@@ -101,12 +101,12 @@
         name="ignored_channels"
         type="text"
         value="{{ runtime_settings.ignored_channels }}"
-        placeholder="general, chat, shoes, boots, tickets, tcg-singles"
+        placeholder="general, chat, off-topic, tickets, tcg-singles"
         class="w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
       />
       <div class="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
         <span class="text-slate-500">Quick-add noise filter:</span>
-        {% for chip in ["shoes", "boots", "tickets", "tcg-singles", "used-shoes", "running-shoes"] %}
+        {% for chip in ["tcg-singles", "tickets", "general", "chat", "off-topic", "success"] %}
         <button
           type="button"
           onclick="addIgnoredChip('{{ chip }}')"

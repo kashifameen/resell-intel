@@ -58,21 +58,54 @@ def test_parse_ebay_uk_sold_html_and_bot_check_fallback():
     sample_html = """
     <ul>
       <li class="s-item">
-        <div class="s-item__title">Nike Air Max 95 OG Neon UK 9 Deadstock</div>
-        <div class="s-item__price">£210.00</div>
-        <span class="s-item__caption--signal">Sold 10 Dec 2026</span>
+        <div class="s-item__title">Pokemon Prismatic Evolutions ETB Sealed UK</div>
+        <div class="s-item__price">£115.00</div>
+        <span class="s-item__caption--signal">Sold 12 Dec 2026</span>
         <span class="SECONDARY_INFO">Brand New</span>
-        <a class="s-item__link" href="https://www.ebay.co.uk/itm/123456">Link</a>
+        <a class="s-item__link" href="https://www.ebay.co.uk/itm/123456?hash=item123">Link</a>
       </li>
     </ul>
     """
     comps = parse_ebay_uk_sold_html(sample_html)
     assert len(comps) == 1
-    assert comps[0].price_gbp == 210.0
+    assert comps[0].price_gbp == 115.0
     assert comps[0].marketplace == "eBay UK"
+    assert comps[0].url == "https://www.ebay.co.uk/itm/123456"
 
     challenge_html = "<html><body><h1>Pardon Our Interruption</h1><p>Checking your browser...</p></body></html>"
     assert parse_ebay_uk_sold_html(challenge_html) == []
+
+
+def test_classify_deal_category_and_instant_alert_rules():
+    from app.services.normalizer import classify_deal_category
+    from app.services.worker import should_notify_deal
+
+    assert classify_deal_category("🃏┇tcg-singles", "Lugia V PSA 10", "https://vinted.co.uk/items/1") == ("trading_cards", "vinted")
+    assert classify_deal_category("🧥┇outerwear", "Ralph Lauren Fleece", "https://vinted.co.uk/items/2") == ("clothes", "vinted")
+    assert classify_deal_category("📦┇lego-sealed", "LEGO 75367", "https://argos.co.uk/product/75367") == ("lego_toys", "retail")
+
+    # Deal that did NOT meet High ROI gate, but user subscribed to Trading Cards instant alerts
+    card_deal = Deal(
+        id="tcg1",
+        category="trading_cards",
+        source_platform="vinted",
+        title="Charizard ex SIR",
+        retailer="Vinted UK",
+        buy_price_gbp=40.0,
+        avg_sold_price_gbp=45.0,
+        fee_amount_gbp=5.85,
+        shipping_gbp=4.5,
+        net_profit_gbp=-5.35,
+        net_roi_pct=-13.4,
+        qualified=False,
+    )
+    prefs_tcg = AppSettings(id=1, notify_high_roi=True, notify_categories="trading_cards")
+    should_send, reason = should_notify_deal(card_deal, prefs_tcg)
+    assert should_send is True
+    assert "Trading Cards" in reason
+
+    prefs_only_roi = AppSettings(id=1, notify_high_roi=True, notify_categories="")
+    assert should_notify_deal(card_deal, prefs_only_roi) == (False, "")
 
 
 @pytest.mark.asyncio

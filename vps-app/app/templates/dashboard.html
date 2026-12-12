@@ -3,14 +3,14 @@
 
 {% block content %}
 <!-- KPI Bento Strip -->
-<section class="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+<section class="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
   <div class="glass-card rounded-2xl border border-slate-800/90 p-4 shadow-lg">
     <div class="flex items-center justify-between">
       <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Leads Analyzed</span>
-      <span class="rounded-md bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">24/7</span>
+      <span class="rounded-md bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">LIVE</span>
     </div>
     <div class="mt-2 font-mono text-2xl sm:text-3xl font-bold text-white">{{ stats.total }}</div>
-    <div class="mt-1 text-[11px] text-slate-500">Deduplicated UK leads</div>
+    <div class="mt-1 text-[11px] text-slate-500">Newest-first 6-worker scan</div>
   </div>
 
   <div class="glass-qualified rounded-2xl border border-emerald-500/30 p-4 shadow-lg shadow-emerald-500/5">
@@ -45,10 +45,35 @@
   </div>
 </section>
 
-<!-- Filter, Search & Sort Toolbar -->
+<!-- Flip Type Category Bar -->
+<section class="mb-4 overflow-x-auto pb-1">
+  <div class="flex items-center gap-2 min-w-max">
+    {% set cat_tabs = [
+      ("all", "✨", "All Sections"),
+      ("trading_cards", "🃏", "Trading Cards"),
+      ("clothes", "🧥", "Clothes & Fashion"),
+      ("lego_toys", "🧱", "LEGO & Toys"),
+      ("vinted", "♻️", "Vinted Flips"),
+      ("retail_tech", "🏷️", "Retail & Tech")
+    ] %}
+    {% for key, icon, label in cat_tabs %}
+    <a
+      href="/?category={{ key }}&filter={{ active_filter }}&sort={{ active_sort }}{% if search_q %}&q={{ search_q }}{% endif %}"
+      class="inline-flex items-center gap-2 rounded-2xl px-3.5 py-2 text-xs sm:text-sm font-semibold transition border {% if active_category == key %}border-cyan-400/50 bg-cyan-500/15 text-cyan-200 shadow-md shadow-cyan-500/10{% else %}border-slate-800 bg-slate-900/75 text-slate-300 hover:border-slate-700 hover:text-white{% endif %}"
+    >
+      <span>{{ icon }}</span>
+      <span>{{ label }}</span>
+      <span class="rounded-full bg-slate-950/80 px-2 py-0.5 font-mono text-[10px] {% if active_category == key %}text-cyan-300{% else %}text-slate-400{% endif %}">
+        {{ cat_counts.get(key, 0) }}
+      </span>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+
+<!-- Status Filter, Search & Sort Toolbar -->
 <section class="glass-card mb-6 rounded-2xl border border-slate-800/90 p-3.5 sm:p-4">
   <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-    <!-- Filter Pills -->
     <div class="flex flex-wrap gap-1.5 text-xs sm:text-sm">
       {% set tabs = [
         ("all", "All"),
@@ -59,18 +84,18 @@
       ] %}
       {% for key, label in tabs %}
       <a
-        href="/?filter={{ key }}&sort={{ active_sort }}{% if search_q %}&q={{ search_q }}{% endif %}"
-        class="rounded-xl px-3.5 py-1.5 font-semibold transition {% if active_filter == key %}bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20{% else %}border border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700 hover:text-white{% endif %}"
+        href="/?category={{ active_category }}&filter={{ key }}&sort={{ active_sort }}{% if search_q %}&q={{ search_q }}{% endif %}"
+        class="rounded-xl px-3 py-1.5 font-semibold transition {% if active_filter == key %}bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20{% else %}border border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700 hover:text-white{% endif %}"
       >
         {{ label }}
       </a>
       {% endfor %}
     </div>
 
-    <!-- Search + Sort Form -->
     <form method="get" action="/" class="flex flex-wrap items-center gap-2">
+      <input type="hidden" name="category" value="{{ active_category }}" />
       <input type="hidden" name="filter" value="{{ active_filter }}" />
-      <div class="relative flex-1 sm:w-56">
+      <div class="relative flex-1 sm:w-52">
         <input
           type="search"
           name="q"
@@ -98,20 +123,45 @@
   </div>
 </section>
 
-<!-- Deal Feed -->
-{% if deals %}
-<div class="space-y-4">
-  {% for deal in deals %}
-    {% include "partials/deal_card.html" %}
-  {% endfor %}
-</div>
+<!-- Deal Feed: Separated by Flip Type Sections when viewing All, or focused list when filtered -->
+{% if active_category == 'all' and sections %}
+  <div class="space-y-8">
+    {% for sec in sections %}
+    <section class="space-y-3.5">
+      <div class="flex items-center justify-between border-b border-slate-800/90 pb-2.5">
+        <div class="flex items-center gap-2.5">
+          <span class="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-900 border border-slate-800 text-base">{{ sec.icon }}</span>
+          <h2 class="text-base sm:text-lg font-extrabold text-white tracking-tight">{{ sec.label }}</h2>
+          <span class="rounded-full bg-slate-800 px-2.5 py-0.5 font-mono text-xs text-slate-300">{{ sec.count }}</span>
+        </div>
+        <a
+          href="/?category={{ sec.key }}&filter={{ active_filter }}&sort={{ active_sort }}"
+          class="text-xs font-semibold text-cyan-300 hover:text-cyan-200 transition"
+        >
+          View {{ sec.label }} only →
+        </a>
+      </div>
+      <div class="space-y-3.5">
+        {% for deal in sec.deals %}
+          {% include "partials/deal_card.html" %}
+        {% endfor %}
+      </div>
+    </section>
+    {% endfor %}
+  </div>
+{% elif deals %}
+  <div class="space-y-3.5">
+    {% for deal in deals %}
+      {% include "partials/deal_card.html" %}
+    {% endfor %}
+  </div>
 {% else %}
-<div class="glass-card rounded-2xl border border-dashed border-slate-800 px-6 py-16 text-center">
-  <div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-900 border border-slate-800 text-emerald-400 font-mono text-lg">£</div>
-  <p class="text-base font-semibold text-slate-200">No deals match this view yet.</p>
-  <p class="mt-1.5 text-sm text-slate-500 max-w-md mx-auto">
-    Incoming Discord leads from Proxmox LXC are analyzed 24/7 by Gemini. Qualifying flips appear here and trigger instant push alerts.
-  </p>
-</div>
+  <div class="glass-card rounded-2xl border border-dashed border-slate-800 px-6 py-16 text-center">
+    <div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-900 border border-slate-800 text-emerald-400 font-mono text-lg">£</div>
+    <p class="text-base font-semibold text-slate-200">No flips match this section &amp; filter yet.</p>
+    <p class="mt-1.5 text-sm text-slate-500 max-w-md mx-auto">
+      Your Proxmox LXC forwarder streams Discord alerts in real time — new drops appear within seconds.
+    </p>
+  </div>
 {% endif %}
 {% endblock %}

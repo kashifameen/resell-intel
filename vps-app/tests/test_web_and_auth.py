@@ -163,3 +163,33 @@ def test_devices_registration_head_routes_search_and_update_trigger(client, test
     assert "Update check triggered" in r_upd.text
     assert Path(test_settings.update_trigger_path).is_file()
 
+
+def test_flip_sections_sold_comps_modal_and_alerts_page(client):
+    _seed_deal(client)
+
+    # Dashboard renders Flip Type Sections and Recently Sold modal JSON with marketplace, date, and listing URL
+    r_dash = client.get("/")
+    assert r_dash.status_code == 200
+    assert "Trading Cards" in r_dash.text
+    assert "Clothes &amp; Fashion" in r_dash.text
+    assert "Vinted Flips" in r_dash.text
+    assert "Recently Sold (1)" in r_dash.text
+    assert "https://www.ebay.co.uk/itm/555111" in r_dash.text
+    assert "used-shoes" not in r_dash.text.lower()
+
+    # /alerts page saves High ROI + Trading Cards & Vinted preferences
+    r_alerts_get = client.get("/alerts")
+    assert r_alerts_get.status_code == 200
+    assert "Push Alert Preferences" in r_alerts_get.text
+
+    r_alerts_post = client.post(
+        "/alerts",
+        data={
+            "notify_high_roi": "1",
+            "notify_categories": ["trading_cards", "vinted"],
+        },
+    )
+    assert r_alerts_post.status_code == 200
+    assert "Notification preferences saved" in r_alerts_post.text
+
+

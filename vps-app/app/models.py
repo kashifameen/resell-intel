@@ -1,4 +1,4 @@
-"""SQLAlchemy ORM models for deals, sold comps, deduplication, and runtime settings."""
+"""SQLAlchemy ORM models for deals, sold comps, deduplication, devices, and runtime settings."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ def generate_report_id() -> str:
 
 
 class AppSettings(Base):
-    """Singleton runtime configuration editable from /settings without restarts."""
+    """Singleton runtime configuration editable from /settings & /alerts without restarts."""
 
     __tablename__ = "app_settings"
 
@@ -30,6 +30,11 @@ class AppSettings(Base):
     platform_fee_pct: Mapped[float] = mapped_column(Float, default=13.0, nullable=False)
     default_shipping_gbp: Mapped[float] = mapped_column(Float, default=4.50, nullable=False)
     ignored_channels: Mapped[str] = mapped_column(Text, default="", nullable=False)
+
+    # Notification Preferences (mobile app /settings & /alerts)
+    notify_high_roi: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    notify_categories: Mapped[str] = mapped_column(Text, default="", nullable=False)
+
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
     @property
@@ -38,6 +43,14 @@ class AppSettings(Base):
             ch.strip().lower().lstrip("#")
             for ch in (self.ignored_channels or "").split(",")
             if ch.strip()
+        }
+
+    @property
+    def notify_category_set(self) -> set[str]:
+        return {
+            cat.strip().lower()
+            for cat in (self.notify_categories or "").split(",")
+            if cat.strip()
         }
 
 
@@ -67,6 +80,10 @@ class Deal(Base):
     channel_id: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     raw_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
     ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+    # Flip categorization
+    category: Mapped[str] = mapped_column(String(64), default="retail_tech", nullable=False, index=True)
+    source_platform: Mapped[str] = mapped_column(String(32), default="retail", nullable=False, index=True)
 
     # Extracted product info
     title: Mapped[str] = mapped_column(String(300), nullable=False)
@@ -122,7 +139,7 @@ class SoldComp(Base):
         nullable=False,
     )
     marketplace: Mapped[str] = mapped_column(String(64), default="eBay UK", nullable=False)
-    sold_date: Mapped[str] = mapped_column(String(64), default="Recent", nullable=False)
+    sold_date: Mapped[str] = mapped_column(String(96), default="Recent", nullable=False)
     condition: Mapped[str] = mapped_column(String(64), default="New", nullable=False)
     price_gbp: Mapped[float] = mapped_column(Float, nullable=False)
     title: Mapped[str] = mapped_column(String(300), default="", nullable=False)
@@ -141,4 +158,3 @@ class DeviceToken(Base):
     platform: Mapped[str] = mapped_column(String(32), default="android", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
-

@@ -170,21 +170,27 @@ class MarketResearchEngine:
 
     async def extract_lead(self, lead: NormalizedLead) -> ExtractedLead:
         """Tier 1 (gemini-3.5-flash-lite): Extract structured product fields from a Discord lead."""
-        prompt = f"""You are a UK retail arbitrage lead parser.
+        prompt = f"""You are a UK physical retail arbitrage lead parser.
 Analyze the following Discord monitor message from #{lead.channel_name} ({lead.guild_name}) and extract the product details.
-If this is NOT a real purchasable product/restock/deal lead (e.g. chatter, announcement, giveaway, or missing a concrete item), set "is_product_lead": false.
+STRICT EXCLUSIONS — set "is_product_lead": false if the message is:
+- Non-product chatter, announcement, giveaway, or missing a concrete purchasable item
+- Event, concert, festival, theatre, show, or sports TICKETS (e.g. Ticketmaster, AXS, SeeTickets, Live Nation, StubHub, Viagogo)
+- Footwear of any kind (trainers, cleats, boots, running footwear)
+
+Focus on physical arbitrage goods: trading cards (TCG), clothes & outerwear, LEGO & toys, collectibles, electronics, gaming hardware, home/kitchen, and clearance/price errors.
 
 Return ONLY a single raw JSON object (no markdown commentary outside the JSON) matching this exact schema:
 {{
   "is_product_lead": true,
-  "title": "Exact item title including colorway/edition/size if stated",
+  "category": "One of: trading_cards, clothes, lego_toys, retail_tech, other",
+  "title": "Exact item title including edition/model if stated",
   "brand": "Brand name",
-  "sku": "SKU, model number, EAN, or style code if present, else N/A",
+  "sku": "SKU, model number, EAN, or ASIN if present, else N/A",
   "buy_price_gbp": 79.99,
-  "retailer": "UK retailer name (e.g. Argos, Currys, Nike UK, END., Amazon UK)",
+  "retailer": "UK retailer or platform name (e.g. Vinted UK, Argos, Currys, John Lewis, Amazon UK, Smyths)",
   "buy_url": "Direct product purchase URL from the message, or empty string",
-  "stock_urgency": "Short urgency label e.g. 'Low Stock / Act Fast', 'Live Restock', 'Price Error', or 'Check Stock'",
-  "search_query": "Best concise search query to find exact UK sold listings on eBay UK / StockX / Vinted UK"
+  "stock_urgency": "Short urgency label e.g. 'Low Stock / Act Fast', 'Live Listing', 'Price Error', or 'Check Stock'",
+  "search_query": "Best concise search query to find exact UK sold listings on eBay UK / Vinted UK"
 }}
 
 Discord Message:
@@ -209,6 +215,7 @@ Extracted URLs:
             buy_url=str(data.get("buy_url") or (lead.urls[0] if lead.urls else "")).strip(),
             stock_urgency=str(data.get("stock_urgency") or "Check Stock").strip(),
             search_query=str(data.get("search_query") or data.get("title") or "").strip(),
+            category=str(data.get("category") or "").strip().lower(),
         )
         return extracted
 
@@ -221,15 +228,16 @@ Extracted URLs:
         ebay_context = (
             json.dumps([c.model_dump() for c in ebay_comps], indent=2)
             if ebay_comps
-            else "No direct eBay HTML comps scraped — use Google Search to inspect eBay UK sold listings, StockX/Alias UK, Vinted UK, and UK retail availability."
+            else "No direct eBay HTML comps scraped — use Google Search to inspect eBay UK sold listings, Vinted UK, Cardmarket, BrickLink, and UK retail availability."
         )
 
-        prompt = f"""You are a UK reselling & retail arbitrage market researcher.
+        prompt = f"""You are a UK physical retail arbitrage market researcher (trading cards, clothes, LEGO, toys, electronics, home/kitchen, clearance/price errors).
 Research ACTUAL RECENT SOLD PRICES in GBP (£) in the United Kingdom for this item.
 CRITICAL RULES:
-1. Ignore unsold asking/listing prices. Only use verified SOLD / completed transactions from eBay UK, StockX/Alias (for sneakers/streetwear/collectibles), and Vinted UK.
-2. Check current UK retail stock availability (Argos, Currys, John Lewis, Amazon UK, Nike UK, etc.) via Google Search. If it is widely in stock at UK retail for the same price, note that clearly.
-3. Be conservative when estimating avg_sold_price_gbp.
+1. Ignore unsold asking/listing prices. Only use verified SOLD / completed transactions from eBay UK, Vinted UK, Cardmarket, BrickLink, or Depop UK.
+2. For EVERY sold comp, include the exact marketplace where it sold, the exact date and time if available (e.g. "12 Dec 2026, 14:35 GMT" or "11 Dec 2026"), condition, sold price in GBP, and the direct listing URL if found in search results.
+3. Check current UK retail stock availability (Argos, Currys, John Lewis, Amazon UK, Smyths, etc.) via Google Search.
+4. Be conservative when estimating avg_sold_price_gbp.
 
 Item Details:
 - Title: {extracted.title}
@@ -248,16 +256,16 @@ Return ONLY a single raw JSON object with this exact schema:
   "comps": [
     {{
       "marketplace": "eBay UK",
-      "sold_date": "2026-12-10",
+      "sold_date": "12 Dec 2026, 14:35 GMT",
       "condition": "New / Sealed",
       "price_gbp": 128.00,
       "title": "Sold listing title",
-      "url": "https://..."
+      "url": "https://www.ebay.co.uk/itm/..."
     }}
   ],
-  "value_driver": "Concise explanation of why it sells above buy price (e.g. discontinued SKU, limited release, retail pricing error, seasonal demand).",
+  "value_driver": "Concise explanation of why it sells above buy price (e.g. discontinued SKU, limited release, underpriced Vinted listing, retail pricing error).",
   "sell_through_velocity": "How fast units are selling (e.g. 'High — 15+ sold in past 7 days on eBay UK').",
-  "risk_liquidity_notes": "Return window notes, saturation risk, authenticity/counterfeit checks, or retail restock risk.",
+  "risk_liquidity_notes": "Return window notes, condition/authenticity checks, or saturation risk.",
   "retail_availability": "Current UK retail stock status across major UK retailers."
 }}
 """
@@ -267,7 +275,7 @@ Return ONLY a single raw JSON object with this exact schema:
             use_search=True,
         )
         data = extract_json_object(text)
-        comps = _merge_comps(ebay_comps, data.get("comps") or [])
+        comps = _merge_comps(ebay_comps, data.get("comps") or [], grounding_sources=sources)
         avg_sold = _resolve_avg_sold_price(data.get("avg_sold_price_gbp"), comps)
 
         return MarketResearchResult(
@@ -275,7 +283,7 @@ Return ONLY a single raw JSON object with this exact schema:
             comps=comps,
             value_driver=str(data.get("value_driver") or "Market demand above current buy price.").strip(),
             sell_through_velocity=str(data.get("sell_through_velocity") or "Moderate").strip(),
-            risk_liquidity_notes=str(data.get("risk_liquidity_notes") or "Verify retailer return window before purchasing.").strip(),
+            risk_liquidity_notes=str(data.get("risk_liquidity_notes") or "Verify condition and return policy before purchasing.").strip(),
             retail_availability=str(data.get("retail_availability") or "Check UK retailer stock.").strip(),
             sources=sources,
             model_used=self.settings.gemini_model,
@@ -289,7 +297,7 @@ Return ONLY a single raw JSON object with this exact schema:
     ) -> MarketResearchResult:
         """Tier 2 (gemini-4-neon) with Google Search Grounding: Deep report for qualifying flips."""
         prompt = f"""You are a senior UK retail arbitrage analyst writing an actionable Deal Report for a QUALIFYING flip.
-Use Google Search to double-check recent UK sold comps (eBay UK, Vinted UK) and UK retail availability, and produce a crisp, high-conviction report.
+Use Google Search to double-check recent UK sold comps (eBay UK, Vinted UK, Cardmarket, BrickLink) with exact marketplace, sold date/time, and direct listing URLs, and produce a crisp, high-conviction report.
 
 Item: {extracted.title} | Brand: {extracted.brand} | SKU: {extracted.sku}
 Retailer: {extracted.retailer} | Buy Price: £{roi.buy_price_gbp:.2f}
@@ -304,16 +312,16 @@ Return ONLY a single raw JSON object with this exact schema:
   "comps": [
     {{
       "marketplace": "eBay UK",
-      "sold_date": "2026-12-10",
+      "sold_date": "12 Dec 2026, 14:35 GMT",
       "condition": "New",
       "price_gbp": 128.00,
       "title": "Sold listing title",
-      "url": "https://..."
+      "url": "https://www.ebay.co.uk/itm/..."
     }}
   ],
-  "value_driver": "2-3 sentence sharp explanation of WHY this item is worth more (limited release, discontinued SKU, pricing error, seasonal demand, or regional arbitrage).",
+  "value_driver": "2-3 sentence sharp explanation of WHY this item is worth more (limited release, discontinued SKU, pricing error, seasonal demand, or underpriced listing).",
   "sell_through_velocity": "Specific sell-through velocity & demand cadence across UK marketplaces.",
-  "risk_liquidity_notes": "Specific UK return policy notes, saturation/restock risk, counterfeit/authenticity checks, and exit strategy.",
+  "risk_liquidity_notes": "Specific UK return policy notes, saturation/restock risk, authenticity checks, and exit strategy.",
   "retail_availability": "Current stock status across UK retailers."
 }}
 """
@@ -324,7 +332,7 @@ Return ONLY a single raw JSON object with this exact schema:
                 use_search=True,
             )
             data = extract_json_object(text)
-            merged_comps = _merge_comps(tier1.comps, data.get("comps") or [])
+            merged_comps = _merge_comps(tier1.comps, data.get("comps") or [], grounding_sources=sources)
             avg_sold = _resolve_avg_sold_price(data.get("avg_sold_price_gbp"), merged_comps)
             combined_sources = _dedup_sources(tier1.sources + sources)
             return MarketResearchResult(
@@ -384,9 +392,29 @@ Return ONLY a single raw JSON object with this exact schema:
         return extracted, final_result, roi
 
 
-def _merge_comps(existing: list[SoldCompItem], raw_items: list[dict[str, Any]]) -> list[SoldCompItem]:
+def _merge_comps(
+    existing: list[SoldCompItem],
+    raw_items: list[dict[str, Any]],
+    *,
+    grounding_sources: list[dict[str, Any]] | None = None,
+) -> list[SoldCompItem]:
     merged: list[SoldCompItem] = []
     seen: set[tuple[str, float, str]] = set()
+    source_urls = [str(s.get("url") or "") for s in (grounding_sources or []) if s.get("url")]
+
+    def _match_source_url(marketplace: str) -> str:
+        mp = marketplace.lower()
+        for u in source_urls:
+            ul = u.lower()
+            if "ebay" in mp and "ebay." in ul:
+                return u
+            if "vinted" in mp and "vinted." in ul:
+                return u
+            if "cardmarket" in mp and "cardmarket." in ul:
+                return u
+            if "bricklink" in mp and "bricklink." in ul:
+                return u
+        return ""
 
     for comp in existing:
         key = (comp.marketplace.lower(), round(comp.price_gbp, 2), comp.title.lower()[:60])
@@ -403,13 +431,17 @@ def _merge_comps(existing: list[SoldCompItem], raw_items: list[dict[str, Any]]) 
             continue
         if price <= 0:
             continue
+        mp = str(item.get("marketplace") or "eBay UK")[:64]
+        raw_url = str(item.get("url") or "").strip()
+        if not raw_url.startswith("http"):
+            raw_url = _match_source_url(mp)
         comp = SoldCompItem(
-            marketplace=str(item.get("marketplace") or "eBay UK")[:64],
-            sold_date=str(item.get("sold_date") or "Recent")[:64],
+            marketplace=mp,
+            sold_date=str(item.get("sold_date") or "Recent")[:96],
             condition=str(item.get("condition") or "New")[:64],
             price_gbp=price,
             title=str(item.get("title") or "")[:280],
-            url=str(item.get("url") or ""),
+            url=raw_url,
         )
         key = (comp.marketplace.lower(), comp.price_gbp, comp.title.lower()[:60])
         if key not in seen:

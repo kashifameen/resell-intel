@@ -52,20 +52,21 @@ async def send_deal_notifications(
     *,
     session_factory: sessionmaker[Session] | None = None,
     http_client: httpx.AsyncClient | None = None,
+    alert_reason: str = "High ROI Flip",
 ) -> dict[str, bool]:
     """Send high-priority FCM (non-collapsible), free VPS ntfy, and optional Telegram alerts."""
     report_url = f"{settings.normalized_base_url}/reports/{deal.id}"
     results: dict[str, bool] = {}
 
     if session_factory is not None and settings.firebase_configured:
-        results["fcm"] = await _send_fcm(deal, report_url, settings, session_factory)
+        results["fcm"] = await _send_fcm(deal, report_url, settings, session_factory, alert_reason=alert_reason)
 
     owns_client = http_client is None
     client = http_client or httpx.AsyncClient(timeout=12.0)
 
     try:
         if settings.ntfy_base_url and settings.ntfy_topic:
-            results["ntfy"] = await _send_ntfy(client, deal, report_url, settings)
+            results["ntfy"] = await _send_ntfy(client, deal, report_url, settings, alert_reason=alert_reason)
 
         if settings.telegram_bot_token and settings.telegram_chat_id:
             results["telegram"] = await _send_telegram(client, deal, report_url, settings)
@@ -81,6 +82,8 @@ async def _send_fcm(
     report_url: str,
     settings: Settings,
     session_factory: sessionmaker[Session],
+    *,
+    alert_reason: str = "High ROI Flip",
 ) -> bool:
     """Send high-priority, non-collapsible FCM push alerts to all registered Android devices."""
     app = _ensure_firebase_app(settings.firebase_service_account_path)
@@ -96,13 +99,18 @@ async def _send_fcm(
 
     from firebase_admin import messaging
 
-    title = f"+{deal.net_roi_pct:.0f}% ROI (£{deal.net_profit_gbp:.2f} Net) — {deal.retailer}"
+    if alert_reason == "High ROI Flip":
+        title = f"+{deal.net_roi_pct:.0f}% ROI (£{deal.net_profit_gbp:.2f} Net) — {deal.retailer}"
+    else:
+        title = f"{alert_reason}: £{deal.buy_price_gbp:.2f} at {deal.retailer}"
     body = (
-        f"{deal.title} | Buy £{deal.buy_price_gbp:.2f} → Avg Sold £{deal.avg_sold_price_gbp:.2f}"
+        f"{deal.title} | Buy £{deal.buy_price_gbp:.2f} → Avg Sold £{deal.avg_sold_price_gbp:.2f} (Est. £{deal.net_profit_gbp:.2f})"
     )
 
     data_payload = {
         "type": "deal_alert",
+        "alert_reason": alert_reason,
+        "category": str(deal.category),
         "report_id": str(deal.id),
         "report_url": report_url,
         "buy_url": str(deal.buy_url or ""),
@@ -240,9 +248,14 @@ async def _send_ntfy(
     deal: Deal,
     report_url: str,
     settings: Settings,
+    *,
+    alert_reason: str = "High ROI Flip",
 ) -> bool:
     url = f"{settings.ntfy_base_url.rstrip('/')}/{settings.ntfy_topic.lstrip('/')}"
-    title = f"+{deal.net_roi_pct:.0f}% ROI (GBP {deal.net_profit_gbp:.2f} Net) - {deal.retailer}"
+    if alert_reason == "High ROI Flip":
+        title = f"+{deal.net_roi_pct:.0f}% ROI (GBP {deal.net_profit_gbp:.2f} Net) - {deal.retailer}"
+    else:
+        title = f"{alert_reason}: GBP {deal.buy_price_gbp:.2f} at {deal.retailer}"
     body = (
         f"{deal.title}\n"
         f"Buy: £{deal.buy_price_gbp:.2f} -> Avg Sold: £{deal.avg_sold_price_gbp:.2f}\n"

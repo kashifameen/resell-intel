@@ -49,21 +49,21 @@ def test_parse_channel_allowlist():
 def test_should_forward_and_build_payload():
     mod = _load_forwarder_module()
     embed = SimpleNamespace(
-        title="Nike Dunk Low Panda UK 9",
+        title="LEGO Star Wars Venator 75367",
         description="Restock live now!",
-        url="https://www.nike.com/gb/t/dunk-low-dd1391-100",
+        url="https://www.johnlewis.com/lego-75367",
         author=SimpleNamespace(name="UK Monitor", url=""),
         footer=SimpleNamespace(text="Stock Alert"),
-        image=SimpleNamespace(url="https://img.example.com/dunk.png"),
+        image=SimpleNamespace(url="https://img.example.com/lego.png"),
         thumbnail=None,
         fields=[
-            SimpleNamespace(name="Price", value="£89.99", inline=True),
-            SimpleNamespace(name="SKU", value="DD1391-100", inline=True),
+            SimpleNamespace(name="Price", value="£399.99", inline=True),
+            SimpleNamespace(name="SKU", value="75367", inline=True),
         ],
     )
     msg = SimpleNamespace(
         guild=SimpleNamespace(id=999, name="UK Cooks"),
-        channel=SimpleNamespace(id=1234, name="sneaker-restocks"),
+        channel=SimpleNamespace(id=1234, name="lego-restocks"),
         content="Go go go!",
         embeds=[embed],
         created_at=datetime(2026, 12, 12, 12, 0, tzinfo=timezone.utc),
@@ -76,12 +76,12 @@ def test_should_forward_and_build_payload():
 
     payload = mod.build_payload(msg)
     assert payload["guild_name"] == "UK Cooks"
-    assert payload["channel_name"] == "sneaker-restocks"
+    assert payload["channel_name"] == "lego-restocks"
     assert payload["channel_id"] == "1234"
     assert payload["content"] == "Go go go!"
     assert len(payload["embeds"]) == 1
-    assert payload["embeds"][0]["title"] == "Nike Dunk Low Panda UK 9"
-    assert payload["embeds"][0]["fields"][0]["value"] == "£89.99"
+    assert payload["embeds"][0]["title"] == "LEGO Star Wars Venator 75367"
+    assert payload["embeds"][0]["fields"][0]["value"] == "£399.99"
 
 
 @pytest.mark.asyncio

@@ -1,4 +1,4 @@
-"""Live runtime settings page (/settings) — thresholds, FCM/ntfy test alerts, and 1-click auto-update trigger."""
+"""Live runtime settings (/settings) & Mobile Notification Preferences (/alerts)."""
 
 from __future__ import annotations
 
@@ -16,10 +16,20 @@ from app.services.worker import get_or_create_runtime_settings
 
 router = APIRouter(tags=["settings"])
 
+ALERT_CATEGORY_CHOICES = [
+    ("trading_cards", "🃏", "Trading Cards", "Instant ping on new Pokemon, TCG singles, sealed & bulk drops"),
+    ("clothes", "🧥", "Clothes & Fashion", "Instant ping on outerwear, designer & vintage clothing flips"),
+    ("lego_toys", "🧱", "LEGO & Toys", "Instant ping on sealed/unsealed LEGO sets, minifigs & toys"),
+    ("vinted", "♻️", "Vinted Flips", "Instant ping on any new Vinted UK sourcing listing"),
+    ("retail_tech", "🏷️", "Retail & Tech", "Instant ping on UK retailer discounts, electronics & clearance"),
+]
+
 
 def _render_settings(
     request: Request,
     *,
+    template_name: str = "settings.html",
+    active_nav: str = "settings",
     saved: bool = False,
     test_notify_status: str | None = None,
     test_fcm_message: str | None = None,
@@ -37,11 +47,13 @@ def _render_settings(
     templates = request.app.state.templates
     return templates.TemplateResponse(
         request=request,
-        name="settings.html",
+        name=template_name,
         context={
             "runtime_settings": runtime_settings,
             "env_settings": settings,
             "device_count": device_count,
+            "alert_category_choices": ALERT_CATEGORY_CHOICES,
+            "selected_alert_categories": runtime_settings.notify_category_set,
             "version_info": settings.read_version_info(),
             "saved": saved,
             "test_notify_status": test_notify_status,
@@ -49,10 +61,39 @@ def _render_settings(
             "test_fcm_ok": test_fcm_ok,
             "update_message": update_message,
             "error": error,
-            "active_nav": "settings",
+            "active_nav": active_nav,
         },
         status_code=status_code,
     )
+
+
+@router.get("/alerts", response_class=HTMLResponse)
+async def alerts_page(request: Request):
+    settings = request.app.state.settings
+    if not is_authenticated(request, settings.session_secret):
+        return login_redirect(request)
+    return _render_settings(request, template_name="alerts.html", active_nav="alerts")
+
+
+@router.post("/alerts", response_class=HTMLResponse)
+async def alerts_update(request: Request):
+    settings = request.app.state.settings
+    if not is_authenticated(request, settings.session_secret):
+        return login_redirect(request)
+
+    form = await request.form()
+    notify_high_roi = form.get("notify_high_roi") in ("1", "true", "on", "yes")
+    valid_keys = {k for k, _, _, _ in ALERT_CATEGORY_CHOICES}
+    selected = [str(v).strip().lower() for v in form.getlist("notify_categories") if str(v).strip().lower() in valid_keys]
+
+    session_factory = request.app.state.session_factory
+    with session_factory() as db:
+        runtime_settings = get_or_create_runtime_settings(db, settings)
+        runtime_settings.notify_high_roi = notify_high_roi
+        runtime_settings.notify_categories = ",".join(sorted(set(selected)))
+        db.commit()
+
+    return _render_settings(request, template_name="alerts.html", active_nav="alerts", saved=True)
 
 
 @router.get("/settings", response_class=HTMLResponse)
@@ -105,22 +146,26 @@ async def settings_update(
 
 
 @router.post("/settings/test-notify", response_class=HTMLResponse)
-async def settings_test_notify(request: Request):
+async def settings_test_notify(request: Request, source: str = Form(default="settings")):
     settings = request.app.state.settings
     if not is_authenticated(request, settings.session_secret):
         return login_redirect(request)
 
     ok = await send_test_ntfy(settings)
+    if source == "alerts":
+        return _render_settings(request, template_name="alerts.html", active_nav="alerts", test_notify_status="sent" if ok else "failed")
     return _render_settings(request, test_notify_status="sent" if ok else "failed")
 
 
 @router.post("/settings/test-fcm", response_class=HTMLResponse)
-async def settings_test_fcm(request: Request):
+async def settings_test_fcm(request: Request, source: str = Form(default="settings")):
     settings = request.app.state.settings
     if not is_authenticated(request, settings.session_secret):
         return login_redirect(request)
 
     ok, message = await send_test_fcm(settings, request.app.state.session_factory)
+    if source == "alerts":
+        return _render_settings(request, template_name="alerts.html", active_nav="alerts", test_fcm_ok=ok, test_fcm_message=message)
     return _render_settings(request, test_fcm_ok=ok, test_fcm_message=message)
 
 

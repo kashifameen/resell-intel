@@ -1,11 +1,11 @@
-"""SQLAlchemy 2.0 database engine and session management (SQLite WAL mode)."""
+"""SQLAlchemy 2.0 database engine, session management (SQLite WAL), and safe schema migrations."""
 
 from __future__ import annotations
 
 from collections.abc import Generator
 from pathlib import Path
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -43,10 +43,38 @@ def build_session_factory(engine: Engine) -> sessionmaker[Session]:
     return sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
 
+def _ensure_sqlite_columns(engine: Engine) -> None:
+    """Idempotently add new columns to existing SQLite tables without losing data."""
+    if not str(engine.url).startswith("sqlite"):
+        return
+
+    migrations = {
+        "deals": [
+            ("category", "VARCHAR(64) NOT NULL DEFAULT 'retail_tech'"),
+            ("source_platform", "VARCHAR(32) NOT NULL DEFAULT 'retail'"),
+        ],
+        "app_settings": [
+            ("notify_high_roi", "BOOLEAN NOT NULL DEFAULT 1"),
+            ("notify_categories", "TEXT NOT NULL DEFAULT ''"),
+        ],
+    }
+
+    with engine.begin() as conn:
+        for table, cols in migrations.items():
+            existing = {
+                row[1]
+                for row in conn.execute(text(f"PRAGMA table_info({table})")).fetchall()
+            }
+            for col_name, col_ddl in cols:
+                if col_name not in existing:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_ddl}"))
+
+
 def init_db(engine: Engine) -> None:
     from app import models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    _ensure_sqlite_columns(engine)
 
 
 def get_db_session(session_factory: sessionmaker[Session]) -> Generator[Session, None, None]:

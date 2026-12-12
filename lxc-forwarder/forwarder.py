@@ -191,7 +191,8 @@ class ReadOnlyForwarderClient(discord.Client):
             return
 
         payload = build_payload(message)
-        await self.forward_payload(payload)
+        # Non-blocking concurrent dispatch so burst messages forward instantaneously
+        asyncio.create_task(self.forward_payload(payload))
 
     async def forward_payload(self, payload: dict[str, Any]) -> bool:
         """POST payload to the VPS ingest API with exponential backoff on transient failures."""

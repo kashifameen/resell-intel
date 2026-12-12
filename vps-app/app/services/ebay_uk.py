@@ -68,12 +68,13 @@ def parse_ebay_uk_sold_html(html: str, max_items: int = 8) -> list[SoldCompItem]
         condition = cond_el.get_text(" ", strip=True) if cond_el else "Unknown"
 
         link_el = item.select_one("a.s-item__link")
-        url = str(link_el.get("href", "")) if link_el else ""
+        raw_url = str(link_el.get("href", "")) if link_el else ""
+        url = raw_url.split("?")[0] if "/itm/" in raw_url else raw_url
 
         results.append(
             SoldCompItem(
                 marketplace="eBay UK",
-                sold_date=sold_date[:60],
+                sold_date=sold_date[:90],
                 condition=condition[:60],
                 price_gbp=round(price_gbp, 2),
                 title=title[:280],
@@ -92,7 +93,7 @@ async def fetch_ebay_uk_sold_comps(
     max_items: int = 8,
     http_client: httpx.AsyncClient | None = None,
 ) -> list[SoldCompItem]:
-    """Fetch recent eBay UK Completed & Sold listings. Returns [] on errors or bot checks."""
+    """Fetch recent eBay UK Completed & Sold listings. Returns [] fast on errors or bot checks."""
     cleaned_query = (query or "").strip()
     if not cleaned_query:
         return []
@@ -115,7 +116,7 @@ async def fetch_ebay_uk_sold_comps(
     }
 
     owns_client = http_client is None
-    client = http_client or httpx.AsyncClient(timeout=12.0, follow_redirects=True)
+    client = http_client or httpx.AsyncClient(timeout=4.0, follow_redirects=True)
     try:
         response = await client.get(url, headers=headers)
         if response.status_code != 200:

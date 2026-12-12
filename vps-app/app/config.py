@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     update_trigger_path: str = "/app/data/.update-requested"
 
     database_url: str = "sqlite:///./data/resell_intel.db"
-    worker_concurrency: int = 4
+    worker_concurrency: int = 6
     log_level: str = "INFO"
 
     @property

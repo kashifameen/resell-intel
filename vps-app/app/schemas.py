@@ -65,6 +65,7 @@ class ExtractedLead(BaseModel):
     buy_url: str = ""
     stock_urgency: str = "Check Stock"
     search_query: str = ""
+    category: str = ""
 
 
 class MarketResearchResult(BaseModel):

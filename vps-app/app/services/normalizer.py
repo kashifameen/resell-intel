@@ -191,13 +191,47 @@ EXCLUDED_DOMAINS = {
 }
 
 EXCLUDED_TEXT_REGEX = re.compile(
-    r"\b(presale\s+code|ticketmaster|seetickets|tour\s+tickets|concert\s+tickets|show\s+tickets|air\s+jordan\s+\d|nike\s+dunk|yeezy\s+boost|snkrs\s+drop)\b",
+    r"\b(presale\s+code|ticketmaster|seetickets|tour\s+tickets|concert\s+tickets|show\s+tickets|air\s+jordan\s+\d|nike\s+dunk|air\s+max|vapormax|yeezy|snkrs\s+drop|hoka\s+|saucony\s+|football\s+boots|running\s+shoes|used\s+shoes|trainers\s+size|footwear)\b",
     re.IGNORECASE,
 )
 
+CATEGORY_LABELS: dict[str, tuple[str, str]] = {
+    "trading_cards": ("🃏", "Trading Cards"),
+    "clothes": ("🧥", "Clothes & Fashion"),
+    "lego_toys": ("🧱", "LEGO & Toys"),
+    "retail_tech": ("🏷️", "Retail & Tech"),
+    "other": ("📦", "Other Flips"),
+}
+
+
+def classify_deal_category(
+    channel_name: str,
+    title: str = "",
+    buy_url: str = "",
+    llm_category: str = "",
+) -> tuple[str, str]:
+    """Return (category, source_platform) for a deal."""
+    ch = (channel_name or "").lower()
+    txt = f"{ch} {(title or '').lower()}"
+    url_l = (buy_url or "").lower()
+
+    source_platform = "vinted" if ("vinted.co.uk" in url_l or "vinted.com" in url_l or "vinted" in ch) else "retail"
+
+    if any(k in txt for k in ("tcg", "pokemon", "pokémon", "yu-gi-oh", "yugioh", "magic the gathering", "psa 10", "psa 9", "holo", "booster", "trading card", "topps", "panini")):
+        return "trading_cards", source_platform
+    if any(k in txt for k in ("lego", "minifig", "playmobil", "funko", "hot wheels", "smyths", "squishmallow", "jellycat")):
+        return "lego_toys", source_platform
+    if any(k in txt for k in ("outerwear", "ralph lauren", "jacket", "coat", "hoodie", "fleece", "jumper", "polo", "north face", "patagonia", "arcteryx", "arc'teryx", "carhartt", "stone island", "pyjamas", "clothing", "vest", "gilet")):
+        return "clothes", source_platform
+    if llm_category in CATEGORY_LABELS:
+        return llm_category, source_platform
+    if any(k in txt for k in ("discount", "argos", "currys", "john lewis", "amazon", "asda", "sony", "nintendo", "playstation", "xbox", "dyson", "ninja", "apple", "samsung", "lego", "tech")):
+        return "retail_tech", source_platform
+    return "retail_tech" if source_platform == "retail" else "other", source_platform
+
 
 def is_excluded_category(unified_text: str, urls: list[str]) -> bool:
-    """Filter out show/event tickets and sneaker drops."""
+    """Filter out show/event tickets and footwear leads."""
     for u in urls:
         try:
             host = (urlparse(u).netloc or "").lower()
