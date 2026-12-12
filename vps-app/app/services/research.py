@@ -32,7 +32,7 @@ from google.genai import types
 from app.config import Settings
 from app.models import AppSettings
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
-from app.services.ebay_uk import fetch_ebay_uk_sold_comps
+from app.services.ebay_uk import fetch_ebay_uk_sold_comps, verify_listing_url
 
 logger = logging.getLogger("resell-intel.research")
 
@@ -49,6 +49,51 @@ class ROIMetrics:
     net_profit_gbp: float
     net_roi_pct: float
     qualified: bool
+    disqualification_reason: str = ""
+
+
+def build_disqualification_reason(
+    *,
+    buy_price_gbp: float,
+    avg_sold_price_gbp: float,
+    fee_amount_gbp: float,
+    shipping_gbp: float,
+    net_profit_gbp: float,
+    net_roi_pct: float,
+    min_roi_pct: float,
+    min_net_profit_gbp: float,
+) -> str:
+    """Return a clear, human-readable explanation of why a deal did not qualify."""
+    if buy_price_gbp <= 0:
+        return "Missing or invalid buy price in source listing."
+    if avg_sold_price_gbp <= 0:
+        return "No verified UK sold comps found to establish resale value."
+
+    fails_profit = net_profit_gbp < min_net_profit_gbp
+    fails_roi = net_roi_pct < min_roi_pct
+
+    if not fails_profit and not fails_roi:
+        return ""
+
+    if net_profit_gbp <= 0:
+        return (
+            f"Net loss of £{net_profit_gbp:.2f} ({net_roi_pct:.1f}% ROI) after £{fee_amount_gbp:.2f} selling fees "
+            f"& £{shipping_gbp:.2f} tracked postage (needs ≥£{min_net_profit_gbp:.2f} profit & ≥{min_roi_pct:.0f}% ROI)."
+        )
+    if fails_profit and fails_roi:
+        return (
+            f"Net profit £{net_profit_gbp:.2f} is below £{min_net_profit_gbp:.2f} minimum AND "
+            f"net ROI {net_roi_pct:.1f}% is below {min_roi_pct:.0f}% minimum."
+        )
+    if fails_profit:
+        return (
+            f"Net profit £{net_profit_gbp:.2f} is below your £{min_net_profit_gbp:.2f} minimum gate "
+            f"(ROI {net_roi_pct:.1f}% passed, but total £ margin is too small after fees & postage)."
+        )
+    return (
+        f"Net ROI {net_roi_pct:.1f}% is below your {min_roi_pct:.0f}% minimum gate "
+        f"(profit £{net_profit_gbp:.2f} passed, but capital return % is too low for buy price £{buy_price_gbp:.2f})."
+    )
 
 
 def calculate_uk_roi(
@@ -60,7 +105,7 @@ def calculate_uk_roi(
     min_roi_pct: float,
     min_net_profit_gbp: float,
 ) -> ROIMetrics:
-    """Deterministically calculate UK resale net profit (£), ROI (%), and qualification."""
+    """Deterministically calculate UK resale net profit (£), ROI (%), qualification, and reason."""
     buy = round(max(float(buy_price_gbp), 0.0), 2)
     avg_sold = round(max(float(avg_sold_price_gbp), 0.0), 2)
     fee_rate = max(float(fee_pct), 0.0)
@@ -69,7 +114,17 @@ def calculate_uk_roi(
     fee_amount = round(avg_sold * (fee_rate / 100.0), 2)
     net_profit = round(avg_sold - buy - fee_amount - ship, 2)
     net_roi = round((net_profit / buy) * 100.0, 1) if buy > 0 else 0.0
-    qualified = bool(buy > 0 and net_roi >= min_roi_pct and net_profit >= min_net_profit_gbp)
+    qualified = bool(buy > 0 and avg_sold > 0 and net_roi >= min_roi_pct and net_profit >= min_net_profit_gbp)
+    reason = "" if qualified else build_disqualification_reason(
+        buy_price_gbp=buy,
+        avg_sold_price_gbp=avg_sold,
+        fee_amount_gbp=fee_amount,
+        shipping_gbp=ship,
+        net_profit_gbp=net_profit,
+        net_roi_pct=net_roi,
+        min_roi_pct=min_roi_pct,
+        min_net_profit_gbp=min_net_profit_gbp,
+    )
 
     return ROIMetrics(
         buy_price_gbp=buy,
@@ -80,6 +135,7 @@ def calculate_uk_roi(
         net_profit_gbp=net_profit,
         net_roi_pct=net_roi,
         qualified=qualified,
+        disqualification_reason=reason,
     )
 
 
@@ -235,9 +291,10 @@ Extracted URLs:
 Research ACTUAL RECENT SOLD PRICES in GBP (£) in the United Kingdom for this item.
 CRITICAL RULES:
 1. Ignore unsold asking/listing prices. Only use verified SOLD / completed transactions from eBay UK, Vinted UK, Cardmarket, BrickLink, or Depop UK.
-2. For EVERY sold comp, include the exact marketplace where it sold, the exact date and time if available (e.g. "12 Dec 2026, 14:35 GMT" or "11 Dec 2026"), condition, sold price in GBP, and the direct listing URL if found in search results.
-3. Check current UK retail stock availability (Argos, Currys, John Lewis, Amazon UK, Smyths, etc.) via Google Search.
-4. Be conservative when estimating avg_sold_price_gbp.
+2. For EVERY sold comp, include the exact marketplace where it sold, the exact date and time if available (e.g. "12 Dec 2026, 14:35 GMT" or "11 Dec 2026"), condition, and sold price in GBP.
+3. URL RULE (CRITICAL): ONLY put a URL in "url" if that EXACT full URL appeared verbatim in the pre-fetched eBay listings or Google Search results. NEVER invent, guess, or fabricate eBay /itm/ IDs or example URLs — set "url": "" if you do not have an exact verified URL.
+4. Check current UK retail stock availability (Argos, Currys, John Lewis, Amazon UK, Smyths, etc.) via Google Search.
+5. Be conservative when estimating avg_sold_price_gbp.
 
 Item Details:
 - Title: {extracted.title}
@@ -260,7 +317,7 @@ Return ONLY a single raw JSON object with this exact schema:
       "condition": "New / Sealed",
       "price_gbp": 128.00,
       "title": "Sold listing title",
-      "url": "https://www.ebay.co.uk/itm/..."
+      "url": ""
     }}
   ],
   "value_driver": "Concise explanation of why it sells above buy price (e.g. discontinued SKU, limited release, underpriced Vinted listing, retail pricing error).",
@@ -297,7 +354,8 @@ Return ONLY a single raw JSON object with this exact schema:
     ) -> MarketResearchResult:
         """Tier 2 (gemini-4-neon) with Google Search Grounding: Deep report for qualifying flips."""
         prompt = f"""You are a senior UK retail arbitrage analyst writing an actionable Deal Report for a QUALIFYING flip.
-Use Google Search to double-check recent UK sold comps (eBay UK, Vinted UK, Cardmarket, BrickLink) with exact marketplace, sold date/time, and direct listing URLs, and produce a crisp, high-conviction report.
+Use Google Search to double-check recent UK sold comps (eBay UK, Vinted UK, Cardmarket, BrickLink) with exact marketplace and sold date/time.
+URL RULE (CRITICAL): ONLY include "url" if you observed that exact full URL verbatim in search results or Initial Comps. NEVER guess or fabricate eBay /itm/ IDs — leave "url": "" if unsure.
 
 Item: {extracted.title} | Brand: {extracted.brand} | SKU: {extracted.sku}
 Retailer: {extracted.retailer} | Buy Price: £{roi.buy_price_gbp:.2f}
@@ -316,7 +374,7 @@ Return ONLY a single raw JSON object with this exact schema:
       "condition": "New",
       "price_gbp": 128.00,
       "title": "Sold listing title",
-      "url": "https://www.ebay.co.uk/itm/..."
+      "url": ""
     }}
   ],
   "value_driver": "2-3 sentence sharp explanation of WHY this item is worth more (limited release, discontinued SKU, pricing error, seasonal demand, or underpriced listing).",
@@ -388,6 +446,14 @@ Return ONLY a single raw JSON object with this exact schema:
                 min_roi_pct=runtime_settings.min_roi_pct,
                 min_net_profit_gbp=runtime_settings.min_net_profit_gbp,
             )
+
+        # Live-verify every comp URL concurrently so dead/hallucinated eBay links are NEVER saved
+        if final_result.comps:
+            verified_urls = await asyncio.gather(
+                *(verify_listing_url(c.url, buy_url=extracted.buy_url) for c in final_result.comps)
+            )
+            for comp, live_url in zip(final_result.comps, verified_urls):
+                comp.url = live_url
 
         return extracted, final_result, roi
 

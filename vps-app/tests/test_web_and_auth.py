@@ -195,3 +195,48 @@ def test_flip_sections_sold_comps_modal_and_alerts_page(client):
     assert "Notification preferences saved" in r_alerts_post.text
 
 
+def test_disqualified_deal_badge_reason_and_filter(client):
+    session_factory = client.app.state.session_factory
+    with session_factory() as db:
+        bad_deal = Deal(
+            id="disq-01",
+            guild_name="UK Cooks",
+            channel_name="tcg-singles",
+            channel_id="556",
+            category="trading_cards",
+            source_platform="vinted",
+            title="Common Pokemon Card",
+            brand="Pokemon",
+            sku="N/A",
+            retailer="Vinted UK",
+            buy_url="https://www.vinted.co.uk/items/999",
+            buy_price_gbp=3.0,
+            avg_sold_price_gbp=4.0,
+            fee_pct_used=13.0,
+            fee_amount_gbp=0.52,
+            shipping_gbp=4.50,
+            net_profit_gbp=-4.02,
+            net_roi_pct=-134.0,
+            qualified=False,
+            disqualification_reason="Net loss of £-4.02 (-134.0% ROI) after £0.52 selling fees & £4.50 tracked postage.",
+            value_driver="Low demand card.",
+            sell_through_velocity="Low",
+            risk_liquidity_notes="Not profitable.",
+            status="new",
+        )
+        db.add(bad_deal)
+        db.commit()
+
+    r_disq = client.get("/?filter=disqualified")
+    assert r_disq.status_code == 200
+    assert "DISQUALIFIED" in r_disq.text
+    assert "Why Disqualified:" in r_disq.text
+    assert "Net loss of £-4.02" in r_disq.text
+
+    r_rep = client.get("/reports/disq-01")
+    assert r_rep.status_code == 200
+    assert "DISQUALIFIED" in r_rep.text
+    assert "Why Disqualified:" in r_rep.text
+
+
+

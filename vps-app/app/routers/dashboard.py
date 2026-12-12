@@ -17,7 +17,7 @@ from app.services.worker import get_or_create_runtime_settings
 
 router = APIRouter(tags=["dashboard"])
 
-VALID_FILTERS = {"all", "high_roi", "bought", "passed", "watching"}
+VALID_FILTERS = {"all", "high_roi", "disqualified", "bought", "passed", "watching"}
 VALID_CATEGORIES = {"all", "trading_cards", "clothes", "lego_toys", "vinted", "retail_tech", "other"}
 VALID_SORTS = {"newest", "profit", "roi"}
 VALID_STATUSES = {"new", "watching", "bought", "passed"}
@@ -30,6 +30,8 @@ def _query_deals(db, *, active_filter: str, active_category: str, sort_by: str, 
 
     if active_filter == "high_roi":
         query = query.where(Deal.qualified.is_(True))
+    elif active_filter == "disqualified":
+        query = query.where(Deal.qualified.is_(False))
     elif active_filter in {"bought", "passed", "watching"}:
         query = query.where(Deal.status == active_filter)
 

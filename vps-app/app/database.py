@@ -52,6 +52,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
         "deals": [
             ("category", "VARCHAR(64) NOT NULL DEFAULT 'retail_tech'"),
             ("source_platform", "VARCHAR(32) NOT NULL DEFAULT 'retail'"),
+            ("disqualification_reason", "TEXT NOT NULL DEFAULT ''"),
         ],
         "app_settings": [
             ("notify_high_roi", "BOOLEAN NOT NULL DEFAULT 1"),

@@ -102,6 +102,7 @@ class Deal(Base):
     net_profit_gbp: Mapped[float] = mapped_column(Float, nullable=False, index=True)
     net_roi_pct: Mapped[float] = mapped_column(Float, nullable=False, index=True)
     qualified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    disqualification_reason: Mapped[str] = mapped_column(Text, default="", nullable=False)
 
     # Rich report narrative fields
     value_driver: Mapped[str] = mapped_column(Text, default="", nullable=False)

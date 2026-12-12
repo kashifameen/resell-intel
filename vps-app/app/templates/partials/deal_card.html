@@ -1,5 +1,5 @@
 {% set cat_meta = category_labels.get(deal.category, ("📦", "Flip")) if category_labels is defined else ("📦", "Flip") %}
-<article id="deal-{{ deal.id }}" class="rounded-2xl border transition duration-200 p-4 sm:p-5 {% if deal.qualified %}glass-qualified border-emerald-500/35 shadow-lg shadow-emerald-500/5 hover:border-emerald-400/50{% else %}glass-card border-slate-800/90 hover:border-slate-700{% endif %}">
+<article id="deal-{{ deal.id }}" class="rounded-2xl border transition duration-200 p-4 sm:p-5 {% if deal.qualified %}glass-qualified border-emerald-500/35 shadow-lg shadow-emerald-500/5 hover:border-emerald-400/50{% else %}glass-disqualified border-rose-500/45 shadow-lg shadow-rose-950/20 hover:border-rose-400/60{% endif %}">
   {% set comp_list = [] %}
   {% for c in deal.comps %}
     {% set _ = comp_list.append({
@@ -26,6 +26,10 @@
         {% if deal.qualified %}
         <span class="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/40 px-2.5 py-0.5 font-semibold text-emerald-300">
           🔥 QUALIFIED FLIP
+        </span>
+        {% else %}
+        <span class="inline-flex items-center gap-1 rounded-full bg-rose-500/20 border border-rose-500/50 px-2.5 py-0.5 font-bold text-rose-300">
+          ✕ DISQUALIFIED
         </span>
         {% endif %}
         <span class="rounded-full bg-cyan-500/10 border border-cyan-500/30 px-2.5 py-0.5 font-medium text-cyan-200">
@@ -57,10 +61,17 @@
       </div>
 
       <h3 class="mt-2.5 text-base sm:text-lg font-bold text-white leading-snug tracking-tight">
-        <a href="/reports/{{ deal.id }}" class="hover:text-emerald-300 transition">
+        <a href="/reports/{{ deal.id }}" class="{% if deal.qualified %}hover:text-emerald-300{% else %}hover:text-rose-300{% endif %} transition">
           {{ deal.title }}
         </a>
       </h3>
+
+      {% if not deal.qualified %}
+      <div class="mt-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+        <span class="font-bold text-rose-300">Why Disqualified:</span>
+        {{ deal.disqualification_reason or ("Net profit £%.2f (%.1f%% ROI) did not meet your minimum ROI & profit gate." | format(deal.net_profit_gbp, deal.net_roi_pct)) }}
+      </div>
+      {% endif %}
 
       <p class="mt-1.5 text-xs sm:text-sm text-slate-400 line-clamp-2 leading-relaxed">
         {{ deal.value_driver }}

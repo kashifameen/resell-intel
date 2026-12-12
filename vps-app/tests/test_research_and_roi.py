@@ -109,6 +109,33 @@ def test_classify_deal_category_and_instant_alert_rules():
 
 
 @pytest.mark.asyncio
+async def test_listing_url_verification_rejects_hallucinated_and_dead_links():
+    from app.services.ebay_uk import is_suspicious_listing_url, verify_listing_url
+
+    assert is_suspicious_listing_url("https://www.ebay.co.uk/itm/316000000000") is True
+    assert is_suspicious_listing_url("https://www.ebay.co.uk/itm/1234567890ab") is True
+    assert is_suspicious_listing_url("https://www.ebay.co.uk/itm/example-pokemon-card") is True
+    assert is_suspicious_listing_url("https://www.ebay.co.uk/itm/") is True
+    assert is_suspicious_listing_url(
+        "https://www.ebay.co.uk/itm/11193166053",
+        buy_url="https://vinted.co.uk/items/11193166053-pokemon",
+    ) is True
+    assert is_suspicious_listing_url("https://www.ebay.co.uk/itm/406924660623") is False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "406924660623" in str(request.url):
+            return httpx.Response(200, text="<html><body><h1>LEGO Minecraft Frog House</h1></body></html>")
+        if "999888777666" in str(request.url):
+            return httpx.Response(200, text="<html><body>We looked everywhere. Looks like this page is missing.</body></html>")
+        return httpx.Response(404, text="Not found")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as mock_http:
+        assert await verify_listing_url("https://www.ebay.co.uk/itm/406924660623?trk=1", http_client=mock_http) == "https://www.ebay.co.uk/itm/406924660623"
+        assert await verify_listing_url("https://www.ebay.co.uk/itm/999888777666", http_client=mock_http) == ""
+        assert await verify_listing_url("https://www.ebay.co.uk/itm/325812934102", http_client=mock_http) == ""
+
+
+@pytest.mark.asyncio
 async def test_two_tier_gemini_pipeline_calls_report_model_only_when_qualified(test_settings, monkeypatch):
     calls: list[dict] = []
 

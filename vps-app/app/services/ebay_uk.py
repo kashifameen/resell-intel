@@ -129,3 +129,100 @@ async def fetch_ebay_uk_sold_comps(
     finally:
         if owns_client:
             await client.aclose()
+
+
+FAKE_URL_PATTERNS = (
+    re.compile(r"/itm/(\d)\1{5,}"),             # 000000, 111111, etc.
+    re.compile(r"/itm/\d*000000\d*"),           # 316000000000, 125000000000
+    re.compile(r"/itm/123456"),                 # 1234567890...
+    re.compile(r"/itm/[a-zA-Z_-]+"),            # example-pokemon-card-sold
+    re.compile(r"/itm/?$"),                     # bare /itm/
+)
+
+DEAD_PAGE_MARKERS = (
+    "we looked everywhere",
+    "looks like this page is missing",
+    "this listing was ended",
+    "the listing you're looking for is no longer available",
+    "page not found",
+    "404 not found",
+    "error page",
+    "item does not exist",
+)
+
+
+def is_suspicious_listing_url(url: str, *, buy_url: str = "") -> bool:
+    """Quick deterministic check rejecting obviously hallucinated/incomplete listing URLs."""
+    cleaned = (url or "").strip()
+    if not cleaned.startswith(("http://", "https://")):
+        return True
+    if cleaned.rstrip("/") in (
+        "https://www.ebay.co.uk",
+        "https://ebay.co.uk",
+        "https://www.ebay.co.uk/itm",
+        "https://www.cardmarket.com",
+        "https://www.vinted.co.uk",
+        "https://www.vinted.com",
+    ):
+        return True
+    for pat in FAKE_URL_PATTERNS:
+        if pat.search(cleaned):
+            return True
+
+    # Reject eBay /itm/<id> if <id> is not a valid 9-14 digit numeric eBay item ID
+    itm_match = re.search(r"ebay\.[^/]+/itm/([^/?#]+)", cleaned, re.IGNORECASE)
+    if itm_match:
+        item_seg = itm_match.group(1)
+        if not re.fullmatch(r"\d{9,14}", item_seg):
+            return True
+        # Guard against LLM copying a Vinted item ID into an eBay URL
+        if buy_url and item_seg in buy_url and "ebay." not in buy_url.lower():
+            return True
+
+    return False
+
+
+async def verify_listing_url(
+    url: str,
+    *,
+    buy_url: str = "",
+    http_client: httpx.AsyncClient | None = None,
+) -> str:
+    """Return url if it passes syntax + live HTTP 200 verification (not 404/removed), else ''."""
+    cleaned = (url or "").strip()
+    if is_suspicious_listing_url(cleaned, buy_url=buy_url):
+        return ""
+
+    # Clean tracking params on eBay /itm/ URLs
+    if "ebay." in cleaned.lower() and "/itm/" in cleaned.lower():
+        cleaned = cleaned.split("?")[0]
+
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept-Language": "en-GB,en;q=0.9",
+        "Accept": "text/html,application/xhtml+xml",
+    }
+    owns_client = http_client is None
+    client = http_client or httpx.AsyncClient(timeout=4.0, follow_redirects=True)
+    try:
+        resp = await client.get(cleaned, headers=headers)
+        if resp.status_code != 200:
+            logger.debug("Dropped dead listing URL (HTTP %d): %s", resp.status_code, cleaned)
+            return ""
+        body_lower = resp.text[:25000].lower()
+        if any(marker in body_lower for marker in DEAD_PAGE_MARKERS):
+            logger.debug("Dropped dead/missing listing page: %s", cleaned)
+            return ""
+        if any(marker in body_lower for marker in BOT_CHECK_MARKERS):
+            # Cannot verify listing when blocked by bot wall — prefer safe live search link over unverified URL
+            return ""
+        return cleaned
+    except httpx.HTTPError:
+        return ""
+    finally:
+        if owns_client:
+            await client.aclose()
+

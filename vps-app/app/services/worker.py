@@ -159,6 +159,7 @@ class DealWorkerPool:
                 net_profit_gbp=roi.net_profit_gbp,
                 net_roi_pct=roi.net_roi_pct,
                 qualified=roi.qualified,
+                disqualification_reason=roi.disqualification_reason,
                 value_driver=research.value_driver,
                 sell_through_velocity=research.sell_through_velocity,
                 risk_liquidity_notes=research.risk_liquidity_notes,
