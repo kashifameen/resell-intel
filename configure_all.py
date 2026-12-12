@@ -86,7 +86,7 @@ def push_to_vps(vps_host: str, vps_remote_dir: str) -> None:
     _run(["ssh", vps_host, f"chmod 600 {vps_remote_dir}/.env"])
     if VPS_FIREBASE_PATH.is_file():
         _run(["scp", str(VPS_FIREBASE_PATH), f"{vps_host}:{vps_remote_dir}/firebase-service-account.json"])
-        _run(["ssh", vps_host, f"chmod 600 {vps_remote_dir}/firebase-service-account.json"])
+        _run(["ssh", vps_host, f"chown 1000:1000 {vps_remote_dir}/firebase-service-account.json && chmod 600 {vps_remote_dir}/firebase-service-account.json"])
 
 
 def push_to_proxmox_lxc(pve_host: str, lxc_id: str, lxc_remote_dir: str) -> None:
