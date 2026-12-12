@@ -176,6 +176,8 @@ def test_flip_sections_sold_comps_modal_and_alerts_page(client):
     assert "Recently Sold (1)" in r_dash.text
     assert "https://www.ebay.co.uk/itm/555111" in r_dash.text
     assert "used-shoes" not in r_dash.text.lower()
+    assert "Welcome to Resell Intel UK" in r_dash.text
+    assert "welcomeGuideModal" in r_dash.text
 
     # /alerts page saves High ROI + Trading Cards & Vinted preferences
     r_alerts_get = client.get("/alerts")

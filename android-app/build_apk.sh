@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Single-command Gradle APK builder for Resell Intel UK (com.resellintel.app).
+# Single-command Gradle Release APK builder for Resell Intel UK (com.resellintel.app).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -8,17 +8,17 @@ cd "${SCRIPT_DIR}"
 export ANDROID_HOME="${ANDROID_HOME:-/opt/android-sdk}"
 export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
 
-echo "=== [1/5] Installing latest Capacitor npm dependencies ==="
+echo "=== [1/6] Installing latest Capacitor npm dependencies ==="
 npm install
 
 if [[ ! -d "${SCRIPT_DIR}/android" ]]; then
-  echo "=== [2/5] Initializing Capacitor Android platform ==="
+  echo "=== [2/6] Initializing Capacitor Android platform ==="
   npx cap add android
 else
-  echo "=== [2/5] Android platform already initialized ==="
+  echo "=== [2/6] Android platform already initialized ==="
 fi
 
-echo "=== [3/5] Syncing Capacitor plugins & config ==="
+echo "=== [3/6] Syncing Capacitor plugins & config ==="
 npx cap sync android
 
 # Ensure google-services.json is present if supplied via env or already placed
@@ -49,18 +49,43 @@ cat << 'EOF' > "${SCRIPT_DIR}/android/app/src/main/res/values/ic_launcher_backgr
 </resources>
 EOF
 
-echo "=== [4/5] Building resell-intel.apk via Gradle (assembleDebug) ==="
+echo "=== [4/6] Ensuring release signing keystore ==="
+KEYSTORE_PATH="${SCRIPT_DIR}/release-keystore.jks"
+KEYSTORE_PROPS="${SCRIPT_DIR}/android/keystore.properties"
+if [[ ! -f "${KEYSTORE_PATH}" || ! -f "${KEYSTORE_PROPS}" ]]; then
+  STORE_PASS="${APK_KEYSTORE_PASSWORD:-$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')}"
+  keytool -genkeypair -v \
+    -keystore "${KEYSTORE_PATH}" \
+    -alias resellintel \
+    -keyalg RSA \
+    -keysize 2048 \
+    -validity 10000 \
+    -storepass "${STORE_PASS}" \
+    -keypass "${STORE_PASS}" \
+    -dname "CN=Resell Intel UK, OU=Mobile, O=ResellIntel, L=London, ST=England, C=GB"
+  chmod 600 "${KEYSTORE_PATH}"
+  cat << EOF > "${KEYSTORE_PROPS}"
+storeFile=${KEYSTORE_PATH}
+storePassword=${STORE_PASS}
+keyAlias=resellintel
+keyPassword=${STORE_PASS}
+EOF
+  chmod 600 "${KEYSTORE_PROPS}"
+fi
+
+echo "=== [5/6] Building signed Release APK via Gradle (assembleRelease) ==="
 cd "${SCRIPT_DIR}/android"
 chmod +x ./gradlew
-./gradlew assembleDebug --no-daemon
+./gradlew assembleRelease --no-daemon
 
-APK_SRC="${SCRIPT_DIR}/android/app/build/outputs/apk/debug/app-debug.apk"
-APK_OUT="${SCRIPT_DIR}/resell-intel.apk"
+APK_SRC="${SCRIPT_DIR}/android/app/build/outputs/apk/release/app-release.apk"
+APK_OUT="${SCRIPT_DIR}/resell-intel-release.apk"
 
 if [[ ! -f "${APK_SRC}" ]]; then
-  echo "ERROR: Expected APK not found at ${APK_SRC}" >&2
+  echo "ERROR: Expected signed release APK not found at ${APK_SRC}" >&2
   exit 1
 fi
 
 cp "${APK_SRC}" "${APK_OUT}"
-echo "=== [5/5] Build complete: ${APK_OUT} ($(du -h "${APK_OUT}" | cut -f1)) ==="
+cp "${APK_SRC}" "${SCRIPT_DIR}/resell-intel.apk"
+echo "=== [6/6] Release build complete: ${APK_OUT} ($(du -h "${APK_OUT}" | cut -f1)) ==="

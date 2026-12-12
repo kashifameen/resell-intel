@@ -29,9 +29,11 @@ android-app/android/build/
 android-app/android/.gradle/
 android-app/android/local.properties
 *.apk
+!releases/resell-intel-release.apk
 *.aab
 *.keystore
 *.jks
+keystore.properties
 
 # OS / IDE files
 .DS_Store
