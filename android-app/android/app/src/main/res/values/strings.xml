@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Resell Intel UK</string>
+    <string name="title_activity_main">Resell Intel UK</string>
+    <string name="package_name">com.resellintel.app</string>
+    <string name="custom_url_scheme">com.resellintel.app</string>
+</resources>

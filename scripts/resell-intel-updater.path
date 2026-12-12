@@ -1,0 +1,9 @@
+[Unit]
+Description=Instant trigger for Resell Intel UK VPS Auto-Updater from /settings
+
+[Path]
+PathExists=/opt/resell-intel/vps-app/data/.update-requested
+Unit=resell-intel-updater.service
+
+[Install]
+WantedBy=multi-user.target

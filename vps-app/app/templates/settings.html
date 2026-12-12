@@ -1,0 +1,252 @@
+{% extends "base.html" %}
+{% block title %}Settings — Resell Intel UK{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-3xl space-y-6">
+  <div>
+    <h1 class="text-xl sm:text-2xl font-extrabold text-white tracking-tight">Live Runtime Settings</h1>
+    <p class="mt-1 text-sm text-slate-400">
+      Changes apply immediately to incoming Discord leads and qualification gates — no container restart required.
+    </p>
+  </div>
+
+  {% if saved %}
+  <div class="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
+    Settings saved and active immediately.
+  </div>
+  {% endif %}
+
+  {% if error %}
+  <div class="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
+    {{ error }}
+  </div>
+  {% endif %}
+
+  <!-- 1. Qualification Gate & Channel Filters -->
+  <form method="post" action="/settings" class="glass-card space-y-5 rounded-2xl border border-slate-800/90 p-5 sm:p-6">
+    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">UK ROI Gate &amp; Fee Assumptions</h2>
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div>
+        <label for="min_roi_pct" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">
+          Minimum Net ROI (%)
+        </label>
+        <input
+          id="min_roi_pct"
+          name="min_roi_pct"
+          type="number"
+          step="0.5"
+          min="0"
+          required
+          value="{{ runtime_settings.min_roi_pct }}"
+          class="w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none"
+        />
+      </div>
+
+      <div>
+        <label for="min_net_profit_gbp" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">
+          Minimum Net Profit (£)
+        </label>
+        <input
+          id="min_net_profit_gbp"
+          name="min_net_profit_gbp"
+          type="number"
+          step="0.50"
+          min="0"
+          required
+          value="{{ runtime_settings.min_net_profit_gbp }}"
+          class="w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none"
+        />
+      </div>
+
+      <div>
+        <label for="platform_fee_pct" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">
+          Platform Selling Fees (%)
+        </label>
+        <input
+          id="platform_fee_pct"
+          name="platform_fee_pct"
+          type="number"
+          step="0.25"
+          min="0"
+          max="50"
+          required
+          value="{{ runtime_settings.platform_fee_pct }}"
+          class="w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none"
+        />
+      </div>
+
+      <div>
+        <label for="default_shipping_gbp" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">
+          Default Tracked Shipping (£)
+        </label>
+        <input
+          id="default_shipping_gbp"
+          name="default_shipping_gbp"
+          type="number"
+          step="0.10"
+          min="0"
+          required
+          value="{{ runtime_settings.default_shipping_gbp }}"
+          class="w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none"
+        />
+      </div>
+    </div>
+
+    <div>
+      <label for="ignored_channels" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">
+        Ignored Discord Channel Keywords (comma-separated, substring match)
+      </label>
+      <input
+        id="ignored_channels"
+        name="ignored_channels"
+        type="text"
+        value="{{ runtime_settings.ignored_channels }}"
+        placeholder="general, chat, shoes, boots, tickets, tcg-singles"
+        class="w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+      />
+      <div class="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+        <span class="text-slate-500">Quick-add noise filter:</span>
+        {% for chip in ["shoes", "boots", "tickets", "tcg-singles", "used-shoes", "running-shoes"] %}
+        <button
+          type="button"
+          onclick="addIgnoredChip('{{ chip }}')"
+          class="rounded-lg border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-slate-300 hover:border-emerald-500/50 hover:text-emerald-300 transition"
+        >
+          + {{ chip }}
+        </button>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-4">
+      <div class="font-mono text-[11px] text-slate-500">
+        Models: <span class="text-slate-300">{{ env_settings.gemini_model }}</span> →
+        <span class="text-emerald-300">{{ env_settings.gemini_report_model }}</span>
+      </div>
+      <button
+        type="submit"
+        class="rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 shadow-md shadow-emerald-500/20 transition"
+      >
+        Save Settings
+      </button>
+    </div>
+  </form>
+
+  <!-- 2. Push Notifications: Native Android FCM + Free VPS ntfy -->
+  <section class="glass-card rounded-2xl border border-slate-800/90 p-5 sm:p-6 space-y-5">
+    <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-400">Instant Push Notifications (Zero Paid Services)</h2>
+
+    <!-- Native Android FCM -->
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="text-sm font-semibold text-white">Native Android App (Firebase FCM)</span>
+          {% if env_settings.firebase_configured %}
+          <span class="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 font-mono text-[10px] text-emerald-300">READY</span>
+          {% else %}
+          <span class="rounded-full bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 font-mono text-[10px] text-amber-300">NO KEY</span>
+          {% endif %}
+        </div>
+        <p class="mt-1 text-xs text-slate-400">
+          Registered Android devices: <strong class="font-mono text-slate-200">{{ device_count }}</strong> · Non-collapsible high-priority alerts with 1-tap deep-link to reports.
+        </p>
+      </div>
+      <form method="post" action="/settings/test-fcm">
+        <button
+          type="submit"
+          class="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 transition"
+        >
+          Send Test FCM
+        </button>
+      </form>
+    </div>
+
+    {% if test_fcm_message %}
+    <div class="rounded-xl border px-3.5 py-2.5 text-xs {% if test_fcm_ok %}border-emerald-500/40 bg-emerald-500/10 text-emerald-300{% else %}border-amber-500/40 bg-amber-500/10 text-amber-300{% endif %}">
+      {{ test_fcm_message }}
+    </div>
+    {% endif %}
+
+    <!-- Free Self-Hosted VPS ntfy -->
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+      <div>
+        <div class="text-sm font-semibold text-white">Self-Hosted VPS ntfy (iOS / Android / Web)</div>
+        {% if env_settings.ntfy_subscribe_url %}
+        <a
+          href="{{ env_settings.ntfy_subscribe_url }}"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="mt-1 inline-block font-mono text-xs text-cyan-300 underline decoration-cyan-500/40 hover:text-cyan-200"
+        >
+          {{ env_settings.ntfy_subscribe_url }} ↗
+        </a>
+        {% else %}
+        <p class="mt-1 text-xs text-slate-400">No ntfy topic configured in <code>.env</code>.</p>
+        {% endif %}
+      </div>
+      {% if env_settings.ntfy_topic %}
+      <form method="post" action="/settings/test-notify">
+        <button
+          type="submit"
+          class="rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-4 py-2 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/20 transition"
+        >
+          Send Test ntfy
+        </button>
+      </form>
+      {% endif %}
+    </div>
+
+    {% if test_notify_status == 'sent' %}
+    <div class="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-300">
+      Test notification dispatched to {{ env_settings.ntfy_subscribe_url }}.
+    </div>
+    {% elif test_notify_status == 'failed' %}
+    <div class="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300">
+      Failed to reach ntfy server ({{ env_settings.ntfy_base_url }}).
+    </div>
+    {% endif %}
+  </section>
+
+  <!-- 3. App Version & Zero-Touch Auto-Update Card -->
+  <section class="glass-card rounded-2xl border border-slate-800/90 p-5 sm:p-6">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div>
+        <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">App Version &amp; Auto-Update</h2>
+        <div class="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-400">
+          <span>Commit: <strong class="rounded-md bg-slate-950 border border-slate-800 px-2 py-0.5 font-mono text-emerald-300">{{ version_info.git_sha }}</strong></span>
+          <span>Updated: <strong class="font-mono text-slate-200">{{ version_info.updated_at }}</strong></span>
+        </div>
+        <p class="mt-1.5 text-xs text-slate-500">
+          Background <code>systemd</code> timer checks <code>origin/main</code> every 5 minutes with automatic rollback if <code>/health</code> fails.
+        </p>
+      </div>
+      <form method="post" action="/settings/check-update">
+        <button
+          type="submit"
+          class="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2.5 text-xs font-semibold text-white hover:border-emerald-500/50 hover:bg-slate-700 transition"
+        >
+          ↻ Check &amp; Update Now
+        </button>
+      </form>
+    </div>
+
+    {% if update_message %}
+    <div class="mt-3 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3.5 py-2.5 text-xs text-cyan-200">
+      {{ update_message }}
+    </div>
+    {% endif %}
+  </section>
+</div>
+
+<script>
+  function addIgnoredChip(keyword) {
+    const input = document.getElementById('ignored_channels');
+    if (!input) return;
+    const parts = input.value.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+    if (!parts.includes(keyword)) {
+      parts.push(keyword);
+      input.value = parts.join(', ');
+    }
+  }
+</script>
+{% endblock %}

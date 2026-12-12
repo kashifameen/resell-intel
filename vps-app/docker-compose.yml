@@ -1,0 +1,43 @@
+services:
+  vps-app:
+    build:
+      context: .
+      args:
+        APP_GIT_SHA: ${APP_GIT_SHA:-dev}
+    container_name: resell-intel-app
+    restart: unless-stopped
+    env_file:
+      - .env
+    mem_limit: 384m
+    volumes:
+      - ./data:/app/data
+      - ./firebase-service-account.json:/app/firebase-service-account.json:ro
+    networks:
+      - aio-vps_aio-net
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: resell-intel-caddy
+    profiles: ["standalone"]
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - vps-app
+    networks:
+      - aio-vps_aio-net
+
+volumes:
+  caddy_data:
+  caddy_config:
+
+networks:
+  aio-vps_aio-net:
+    external: true

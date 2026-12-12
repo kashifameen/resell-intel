@@ -1,0 +1,19 @@
+services:
+  vps-app:
+    build: .
+    container_name: resell-intel-app
+    restart: unless-stopped
+    env_file:
+      - .env
+    mem_limit: 384m
+    volumes:
+      - resell_data:/app/data
+    networks:
+      - aio-vps_aio-net
+
+volumes:
+  resell_data:
+
+networks:
+  aio-vps_aio-net:
+    external: true

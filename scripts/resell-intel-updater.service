@@ -1,0 +1,11 @@
+[Unit]
+Description=Resell Intel UK VPS Auto-Updater
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/resell-intel
+ExecStart=/opt/resell-intel/scripts/auto_update.sh vps /opt/resell-intel
+StandardOutput=journal
+StandardError=journal

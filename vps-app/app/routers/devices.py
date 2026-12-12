@@ -1,0 +1,45 @@
+"""Device registration router (POST /api/devices) for Capacitor Android FCM tokens."""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, HTTPException, Request, status
+from sqlalchemy import select
+
+from app.auth import is_authenticated
+from app.models import DeviceToken
+from app.schemas import DeviceRegisterRequest
+
+logger = logging.getLogger("resell-intel.devices")
+
+router = APIRouter(prefix="/api", tags=["devices"])
+
+
+@router.post("/devices", status_code=status.HTTP_200_OK)
+async def register_device(payload: DeviceRegisterRequest, request: Request) -> dict:
+    settings = request.app.state.settings
+    if not is_authenticated(request, settings.session_secret):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required to register push device.",
+        )
+
+    token = payload.token.strip()
+    platform = (payload.platform or "android").strip().lower()[:32]
+    session_factory = request.app.state.session_factory
+
+    with session_factory() as db:
+        existing = db.execute(select(DeviceToken).where(DeviceToken.token == token)).scalar_one_or_none()
+        if existing is not None:
+            existing.platform = platform
+            existing.last_seen_at = datetime.now(timezone.utc)
+            db.commit()
+            return {"status": "updated", "platform": platform}
+
+        db.add(DeviceToken(token=token, platform=platform))
+        db.commit()
+
+    logger.info("Registered new %s FCM device token (prefix=%s...)", platform, token[:12])
+    return {"status": "registered", "platform": platform}

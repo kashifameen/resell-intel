@@ -1,0 +1,135 @@
+# UK Reselling & Retail Arbitrage Intelligence System
+
+A production-ready, two-component retail arbitrage pipeline built for the UK market:
+
+1. **`lxc-forwarder/`** — Strictly read-only Proxmox Ubuntu LXC daemon (`discord.py-self>=2.1.0` + `httpx`) that monitors a target Discord reselling server, extracts plain text and rich monitor embeds, and POSTs normalized JSON payloads to the VPS.
+2. **`vps-app/`** — Dockerized FastAPI + asyncio + SQLite (SQLAlchemy WAL) + Jinja2/Tailwind/HTMX Deal Analyzer, Report Host, and Push Alerter behind Caddy with automatic HTTPS.
+
+---
+
+## Architecture Overview
+
+- **Ingestion & 24h Deduplication (`POST /api/ingest`)**: Validates `X-API-Key`, filters ignored channels, non-product chatter, and excluded categories (event/show tickets & sneakers), canonicalizes product URLs, suppresses duplicates seen within 24 hours, and enqueues leads into a non-blocking `asyncio.Queue` worker pool.
+- **Two-Tier UK Market Research & ROI Engine**:
+  - **Tier 1 (`GEMINI_MODEL=gemini-3.5-flash-lite`)**: Extracts item title, brand, SKU/model, buy price (£), retailer, and buy URL, then combines live eBay UK Completed & Sold listings with Gemini Google Search Grounding (`tools=[{"google_search": {}}]`) across eBay UK, Vinted UK, and UK retailers.
+  - **Deterministic Server-Side ROI Math**: Deducts configurable platform selling fees (default `13%`) and tracked UK postage (default `£4.50`) to compute true Net Profit (£) and Net ROI (%).
+  - **Qualification Gate**: Defaults to `Net ROI >= 25%` **AND** `Net Profit >= £15` (editable live at `/settings` without restarting containers).
+  - **Tier 2 (`GEMINI_REPORT_MODEL=gemini-4-neon`)**: Triggered only on qualifying flips to synthesize the full Deal Report (Buy Action Card, ROI Breakdown, Why It's Worth More, Sales & Price History, and Risk & Liquidity Check).
+- **100% Free Self-Hosted Push Alerts (`ntfy`)**: Posts directly to your VPS `ntfy` container (`http://ntfy:80/<NTFY_TOPIC>`, public `https://notify.kashjelly.vip/<NTFY_TOPIC>`) with clickable **Open Deal Report** and **Buy Now** buttons linking directly to `https://<APP_DOMAIN>/reports/<report_id>`. Optional free Telegram Bot API is also supported.
+- **Passwordless 1-Tap Web Dashboard**: Opens directly without a login wall (optional password auth available via `DASHBOARD_AUTH_ENABLED=true`). Live filterable feed (`All`, `High ROI`, `Watching`, `Bought`, `Passed`) with one-click HTMX status updates, manual realized profit tracking, live `/settings`, and a one-click **Send Test Alert** button.
+
+---
+
+## Directory Structure
+
+```text
+resell-intel/
+├── README.md
+├── configure_all.py
+├── lxc-forwarder/
+│   ├── forwarder.py
+│   ├── requirements.txt
+│   ├── .env.example
+│   └── discord-forwarder.service
+└── vps-app/
+    ├── Dockerfile
+    ├── docker-compose.yml        # Standalone (includes Caddy on ports 80/443)
+    ├── docker-compose.vps.yml    # Attaches to existing Caddy network (aio-vps_aio-net)
+    ├── Caddyfile
+    ├── requirements.txt
+    ├── .env.example
+    ├── app/
+    └── tests/
+```
+
+---
+
+## Quick Start: Single-Command Interactive Config
+
+Run `configure_all.py` once to enter your keys, auto-generate matching `INGEST_SECRET` and `SESSION_SECRET` values, write both `.env` files (`chmod 600`), and push them to your VPS and Proxmox LXC:
+
+```bash
+python3 /home/antigravity/resell-intel/configure_all.py --restart
+```
+
+Options:
+- `--skip-push` — Write local `.env` files only.
+- `--vps-host root@192.255.232.91` — Override SSH target for VPS (default: `vps`).
+- `--pve-host pve --lxc-id 103` — Override Proxmox SSH host and LXC container ID.
+
+---
+
+## Step-by-Step Deployment
+
+### 1. DNS A-Record Setup (Required for Caddy Automatic SSL)
+
+At your DNS provider (e.g. Cloudflare, Namecheap, Porkbun), create an **A** record:
+- **Type:** `A`
+- **Name:** `deals` (for `deals.yourdomain.com`)
+- **Value:** Your VPS public IPv4 (e.g. `192.255.232.91`)
+- **Proxy status:** DNS Only (grey cloud) while Caddy provisions the Let's Encrypt certificate (or Full Strict if using Cloudflare proxy).
+
+Verify propagation:
+```bash
+dig +short A deals.yourdomain.com
+```
+
+### 2. Deploy VPS Stack
+
+#### Option A: Standalone VPS (No Existing Caddy on Ports 80/443)
+```bash
+cd /opt/resell-intel/vps-app
+cp .env.example .env && chmod 600 .env
+# Edit .env with your keys (or run configure_all.py)
+docker compose up -d --build
+docker compose logs -f vps-app caddy
+```
+
+#### Option B: Existing Caddy on RackNerd VPS (`aio-vps_aio-net`)
+1. Start `vps-app` attached to the existing Caddy network (`mem_limit: 384m`):
+   ```bash
+   cd /opt/resell-intel/vps-app
+   docker compose -f docker-compose.vps.yml up -d --build
+   ```
+2. Add the reverse-proxy block to `/opt/aio-vps/Caddyfile`:
+   ```caddyfile
+   deals.kashjelly.vip {
+       encode zstd gzip
+       reverse_proxy resell-intel-app:8000
+   }
+   ```
+3. Reload Caddy cleanly:
+   ```bash
+   docker exec aio-vps-caddy-1 caddy reload --config /etc/caddy/Caddyfile
+   ```
+
+### 3. Deploy Proxmox Ubuntu LXC Forwarder
+
+Inside your Ubuntu 24.04 LXC container:
+```bash
+apt-get update && apt-get install -y python3 python3-venv python3-pip
+useradd --system --home /opt/discord-forwarder --shell /usr/sbin/nologin forwarder || true
+mkdir -p /opt/discord-forwarder
+# Copy forwarder.py, requirements.txt, .env.example, discord-forwarder.service to /opt/discord-forwarder
+python3 -m venv /opt/discord-forwarder/.venv
+/opt/discord-forwarder/.venv/bin/pip install --upgrade pip
+/opt/discord-forwarder/.venv/bin/pip install -r /opt/discord-forwarder/requirements.txt
+cp /opt/discord-forwarder/discord-forwarder.service /etc/systemd/system/discord-forwarder.service
+chown -R forwarder:forwarder /opt/discord-forwarder
+chmod 600 /opt/discord-forwarder/.env
+systemctl daemon-reload
+systemctl enable --now discord-forwarder
+journalctl -u discord-forwarder -f
+```
+
+---
+
+## Local Development & Automated Tests
+
+```bash
+cd /home/antigravity/resell-intel/vps-app
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+pytest tests -v
+```

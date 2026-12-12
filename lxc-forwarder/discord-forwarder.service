@@ -1,0 +1,24 @@
+[Unit]
+Description=Read-Only Discord Reselling Monitor Forwarder
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=forwarder
+Group=forwarder
+WorkingDirectory=/opt/discord-forwarder
+EnvironmentFile=/opt/discord-forwarder/.env
+ExecStart=/opt/discord-forwarder/.venv/bin/python /opt/discord-forwarder/forwarder.py
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/discord-forwarder
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

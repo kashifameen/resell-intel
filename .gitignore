@@ -1,0 +1,39 @@
+# Secrets & local runtime configs
+.env
+*.env
+*.env.*
+!.env.example
+firebase-service-account.json
+google-services.json
+*firebase-adminsdk*.json
+
+# SQLite databases & VPS runtime data
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+vps-app/data/
+
+# Python virtualenvs & caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Node, Capacitor & Android build outputs
+node_modules/
+android-app/android/app/build/
+android-app/android/build/
+android-app/android/.gradle/
+android-app/android/local.properties
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# OS / IDE files
+.DS_Store
+.vscode/
+.idea/

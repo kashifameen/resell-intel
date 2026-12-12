@@ -1,0 +1,207 @@
+{% extends "base.html" %}
+{% block title %}{{ deal.title }} — Deal Report{% endblock %}
+
+{% block content %}
+<div class="mb-4 flex items-center justify-between text-xs sm:text-sm">
+  <a href="/" class="inline-flex items-center gap-1.5 text-slate-400 hover:text-emerald-400 font-medium transition">
+    ← Back to Live Feed
+  </a>
+  <span class="rounded-lg bg-slate-900 border border-slate-800 px-2.5 py-1 font-mono text-[11px] text-slate-400">
+    ID: {{ deal.id }}
+  </span>
+</div>
+
+<!-- 1. Hero Buy Action Card -->
+<section class="rounded-2xl border p-5 sm:p-6 shadow-2xl {% if deal.qualified %}glass-qualified border-emerald-500/40 shadow-emerald-500/10{% else %}glass-card border-slate-800{% endif %}">
+  <div class="flex flex-wrap items-center gap-2 text-xs">
+    {% if deal.qualified %}
+    <span class="rounded-full bg-emerald-500/20 border border-emerald-500/40 px-2.5 py-0.5 font-bold text-emerald-300">
+      🔥 QUALIFIED FLIP
+    </span>
+    {% endif %}
+    <span class="rounded-full bg-amber-500/15 border border-amber-500/30 px-2.5 py-0.5 font-semibold text-amber-300">
+      ⚡ {{ deal.stock_urgency }}
+    </span>
+    <span class="rounded-full bg-slate-800/90 border border-slate-700/60 px-2.5 py-0.5 font-medium text-slate-200">{{ deal.retailer }}</span>
+    <span class="rounded-full bg-slate-900/90 border border-slate-800 px-2.5 py-0.5 text-slate-400">#{{ deal.channel_name }}</span>
+  </div>
+
+  <h1 class="mt-3.5 text-xl sm:text-2xl font-extrabold text-white leading-tight tracking-tight">{{ deal.title }}</h1>
+
+  <div class="mt-2.5 flex flex-wrap gap-x-5 gap-y-1 text-xs sm:text-sm text-slate-400">
+    <span>Brand: <strong class="text-slate-100">{{ deal.brand }}</strong></span>
+    <span>SKU / Model: <strong class="font-mono text-slate-100">{{ deal.sku }}</strong></span>
+  </div>
+
+  <div class="mt-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-t border-slate-800/80 pt-5">
+    <div class="flex flex-wrap items-baseline gap-6">
+      <div>
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Buy Price</div>
+        <div class="font-mono text-3xl font-extrabold text-white">£{{ "%.2f"|format(deal.buy_price_gbp) }}</div>
+      </div>
+      <div>
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">Est. Net Profit</div>
+        <div class="font-mono text-3xl font-extrabold {% if deal.net_profit_gbp >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
+          £{{ "%.2f"|format(deal.net_profit_gbp) }}
+          <span class="text-base font-bold">({{ "%.1f"|format(deal.net_roi_pct) }}% ROI)</span>
+        </div>
+      </div>
+    </div>
+
+    {% if deal.buy_url %}
+    <a
+      href="{{ deal.buy_url }}"
+      target="_blank"
+      rel="noopener noreferrer"
+      class="inline-flex items-center justify-center rounded-xl bg-emerald-500 px-6 py-3.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 transition shadow-lg shadow-emerald-500/25"
+    >
+      Buy Now at {{ deal.retailer }} ↗
+    </a>
+    {% endif %}
+  </div>
+</section>
+
+<div class="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
+  <!-- 2. Visual Margin Bar + ROI Breakdown Table -->
+  <section class="glass-card rounded-2xl border border-slate-800/90 p-5">
+    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">ROI Breakdown (UK)</h2>
+
+    <!-- Visual Cost vs. Profit Stacked Bar -->
+    {% if margin_bar is defined %}
+    <div class="mt-4">
+      <div class="flex h-3 w-full overflow-hidden rounded-full bg-slate-950 border border-slate-800">
+        <div style="width: {{ margin_bar.buy_pct }}%" class="bg-slate-500" title="Buy Cost"></div>
+        <div style="width: {{ margin_bar.fee_pct }}%" class="bg-rose-400/80" title="Marketplace Fees"></div>
+        <div style="width: {{ margin_bar.ship_pct }}%" class="bg-amber-400/80" title="Tracked Shipping"></div>
+        <div style="width: {{ margin_bar.profit_pct }}%" class="bg-emerald-400" title="Net Profit"></div>
+      </div>
+      <div class="mt-2 flex flex-wrap gap-3 text-[11px] text-slate-400">
+        <span class="inline-flex items-center gap-1"><span class="h-2 w-2 rounded-full bg-slate-500"></span>Buy</span>
+        <span class="inline-flex items-center gap-1"><span class="h-2 w-2 rounded-full bg-rose-400/80"></span>Fees</span>
+        <span class="inline-flex items-center gap-1"><span class="h-2 w-2 rounded-full bg-amber-400/80"></span>Postage</span>
+        <span class="inline-flex items-center gap-1"><span class="h-2 w-2 rounded-full bg-emerald-400"></span>Net Profit</span>
+      </div>
+    </div>
+    {% endif %}
+
+    <table class="mt-4 w-full text-sm">
+      <tbody class="divide-y divide-slate-800/80">
+        <tr>
+          <td class="py-2.5 text-slate-400">Average Verified Sold Price</td>
+          <td class="py-2.5 text-right font-mono font-semibold text-white">£{{ "%.2f"|format(deal.avg_sold_price_gbp) }}</td>
+        </tr>
+        <tr>
+          <td class="py-2.5 text-slate-400">Buy Price ({{ deal.retailer }})</td>
+          <td class="py-2.5 text-right font-mono text-rose-300">-£{{ "%.2f"|format(deal.buy_price_gbp) }}</td>
+        </tr>
+        <tr>
+          <td class="py-2.5 text-slate-400">Marketplace Selling Fees ({{ "%.1f"|format(deal.fee_pct_used) }}%)</td>
+          <td class="py-2.5 text-right font-mono text-rose-300">-£{{ "%.2f"|format(deal.fee_amount_gbp) }}</td>
+        </tr>
+        <tr>
+          <td class="py-2.5 text-slate-400">Tracked UK Postage</td>
+          <td class="py-2.5 text-right font-mono text-rose-300">-£{{ "%.2f"|format(deal.shipping_gbp) }}</td>
+        </tr>
+        <tr class="border-t-2 border-slate-700">
+          <td class="py-3 font-bold text-white">True Net Profit</td>
+          <td class="py-3 text-right font-mono text-lg font-extrabold {% if deal.net_profit_gbp >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
+            £{{ "%.2f"|format(deal.net_profit_gbp) }}
+          </td>
+        </tr>
+        <tr>
+          <td class="py-2 font-bold text-white">Net ROI</td>
+          <td class="py-2 text-right font-mono text-lg font-extrabold {% if deal.net_roi_pct >= 25 %}text-emerald-400{% else %}text-amber-300{% endif %}">
+            {{ "%.1f"|format(deal.net_roi_pct) }}%
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- 3. Why It's Worth More + 5. Risk & Liquidity Check -->
+  <div class="space-y-6">
+    <section class="glass-card rounded-2xl border border-slate-800/90 p-5">
+      <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-400">Why It's Worth More</h2>
+      <p class="mt-3 text-sm leading-relaxed text-slate-200">{{ deal.value_driver }}</p>
+      {% if deal.retail_availability %}
+      <div class="mt-3.5 rounded-xl border border-slate-800 bg-slate-950/75 px-3.5 py-2.5 text-xs text-slate-300">
+        <span class="font-semibold text-cyan-300">UK Retail Stock Check:</span> {{ deal.retail_availability }}
+      </div>
+      {% endif %}
+    </section>
+
+    <section class="rounded-2xl border border-amber-500/25 bg-amber-500/5 p-5">
+      <h2 class="text-xs font-bold uppercase tracking-wider text-amber-300">Risk &amp; Liquidity Check</h2>
+      <p class="mt-3 text-sm leading-relaxed text-slate-200">{{ deal.risk_liquidity_notes }}</p>
+    </section>
+  </div>
+</div>
+
+<!-- 4. Sales & Price History -->
+<section class="glass-card mt-6 rounded-2xl border border-slate-800/90 p-5">
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">Sales &amp; Price History (Verified Sold Comps)</h2>
+    <span class="rounded-full bg-emerald-500/10 border border-emerald-500/30 px-3 py-1 text-xs font-medium text-emerald-300">
+      Velocity: {{ deal.sell_through_velocity }}
+    </span>
+  </div>
+
+  {% if deal.comps %}
+  <div class="mt-4 overflow-x-auto">
+    <table class="w-full text-left text-sm">
+      <thead class="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+        <tr>
+          <th class="py-2 pr-4">Marketplace</th>
+          <th class="py-2 pr-4">Date</th>
+          <th class="py-2 pr-4">Condition</th>
+          <th class="py-2 pr-4">Listing</th>
+          <th class="py-2 text-right">Sold Price</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-800/70">
+        {% for comp in deal.comps %}
+        <tr class="hover:bg-slate-800/30 transition">
+          <td class="py-2.5 pr-4 whitespace-nowrap">
+            <span class="rounded-md bg-slate-800/90 px-2 py-0.5 text-xs font-medium text-slate-200">{{ comp.marketplace }}</span>
+          </td>
+          <td class="py-2.5 pr-4 font-mono text-xs text-slate-400 whitespace-nowrap">{{ comp.sold_date }}</td>
+          <td class="py-2.5 pr-4 text-xs text-slate-300 whitespace-nowrap">{{ comp.condition }}</td>
+          <td class="py-2.5 pr-4 text-slate-300">
+            {% if comp.url %}
+            <a href="{{ comp.url }}" target="_blank" rel="noopener noreferrer" class="hover:text-emerald-300 underline decoration-slate-700">
+              {{ comp.title or "View sold comp" }}
+            </a>
+            {% else %}
+            {{ comp.title or "Sold comparable" }}
+            {% endif %}
+          </td>
+          <td class="py-2.5 text-right font-mono font-bold text-emerald-300 whitespace-nowrap">£{{ "%.2f"|format(comp.price_gbp) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="mt-3 text-sm text-slate-400">No individual comp rows recorded; average sold price was derived from grounded UK search sources.</p>
+  {% endif %}
+
+  {% if sources %}
+  <div class="mt-4 border-t border-slate-800/80 pt-3">
+    <div class="text-[11px] uppercase tracking-wider text-slate-500 mb-2">Search Grounding Sources</div>
+    <div class="flex flex-wrap gap-2">
+      {% for src in sources %}
+      <a href="{{ src.url }}" target="_blank" rel="noopener noreferrer" class="rounded-lg bg-slate-950/90 border border-slate-800 px-2.5 py-1 text-xs text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300 transition">
+        {{ src.title[:50] }} ↗
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  {% if deal.model_used %}
+  <div class="mt-4 text-right font-mono text-[11px] text-slate-500">
+    Analyzed by {{ deal.model_used }}
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

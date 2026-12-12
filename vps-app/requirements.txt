@@ -1,0 +1,15 @@
+fastapi
+uvicorn[standard]
+sqlalchemy
+pydantic
+pydantic-settings
+jinja2
+python-multipart
+itsdangerous
+httpx
+beautifulsoup4
+google-genai
+firebase-admin
+python-dotenv
+pytest
+pytest-asyncio

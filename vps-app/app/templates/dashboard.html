@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}Live Deal Feed — Resell Intel UK{% endblock %}
+
+{% block content %}
+<!-- KPI Bento Strip -->
+<section class="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+  <div class="glass-card rounded-2xl border border-slate-800/90 p-4 shadow-lg">
+    <div class="flex items-center justify-between">
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Leads Analyzed</span>
+      <span class="rounded-md bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">24/7</span>
+    </div>
+    <div class="mt-2 font-mono text-2xl sm:text-3xl font-bold text-white">{{ stats.total }}</div>
+    <div class="mt-1 text-[11px] text-slate-500">Deduplicated UK leads</div>
+  </div>
+
+  <div class="glass-qualified rounded-2xl border border-emerald-500/30 p-4 shadow-lg shadow-emerald-500/5">
+    <div class="flex items-center justify-between">
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">Qualifying Flips</span>
+      <span class="rounded-md bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+        ≥{{ "%.0f"|format(runtime_settings.min_roi_pct) }}% / £{{ "%.0f"|format(runtime_settings.min_net_profit_gbp) }}
+      </span>
+    </div>
+    <div class="mt-2 font-mono text-2xl sm:text-3xl font-bold text-emerald-300">{{ stats.qualified }}</div>
+    <div class="mt-1 text-[11px] text-emerald-400/70">Passed ROI &amp; profit gate</div>
+  </div>
+
+  <div class="glass-card rounded-2xl border border-slate-800/90 p-4 shadow-lg">
+    <div class="flex items-center justify-between">
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Purchased</span>
+      <span class="rounded-md bg-sky-500/15 border border-sky-500/30 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">ACTIVE</span>
+    </div>
+    <div class="mt-2 font-mono text-2xl sm:text-3xl font-bold text-sky-300">{{ stats.bought }}</div>
+    <div class="mt-1 text-[11px] text-slate-500">Marked as bought</div>
+  </div>
+
+  <div class="glass-card rounded-2xl border border-slate-800/90 p-4 shadow-lg">
+    <div class="flex items-center justify-between">
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Realized Profit</span>
+      <span class="rounded-md bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">GBP</span>
+    </div>
+    <div class="mt-2 font-mono text-2xl sm:text-3xl font-bold {% if stats.realized_total >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
+      £{{ "%.2f"|format(stats.realized_total) }}
+    </div>
+    <div class="mt-1 text-[11px] text-slate-500">Logged net profit</div>
+  </div>
+</section>
+
+<!-- Filter, Search & Sort Toolbar -->
+<section class="glass-card mb-6 rounded-2xl border border-slate-800/90 p-3.5 sm:p-4">
+  <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+    <!-- Filter Pills -->
+    <div class="flex flex-wrap gap-1.5 text-xs sm:text-sm">
+      {% set tabs = [
+        ("all", "All"),
+        ("high_roi", "🔥 High ROI"),
+        ("watching", "Watching"),
+        ("bought", "Bought"),
+        ("passed", "Passed")
+      ] %}
+      {% for key, label in tabs %}
+      <a
+        href="/?filter={{ key }}&sort={{ active_sort }}{% if search_q %}&q={{ search_q }}{% endif %}"
+        class="rounded-xl px-3.5 py-1.5 font-semibold transition {% if active_filter == key %}bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20{% else %}border border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700 hover:text-white{% endif %}"
+      >
+        {{ label }}
+      </a>
+      {% endfor %}
+    </div>
+
+    <!-- Search + Sort Form -->
+    <form method="get" action="/" class="flex flex-wrap items-center gap-2">
+      <input type="hidden" name="filter" value="{{ active_filter }}" />
+      <div class="relative flex-1 sm:w-56">
+        <input
+          type="search"
+          name="q"
+          value="{{ search_q }}"
+          placeholder="Search item, SKU, retailer..."
+          class="w-full rounded-xl border border-slate-700/90 bg-slate-950/90 px-3 py-1.5 text-xs sm:text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/50"
+        />
+      </div>
+      <select
+        name="sort"
+        onchange="this.form.submit()"
+        class="rounded-xl border border-slate-700/90 bg-slate-950/90 px-3 py-1.5 text-xs sm:text-sm text-slate-200 focus:border-emerald-500 focus:outline-none"
+      >
+        <option value="newest" {% if active_sort == 'newest' %}selected{% endif %}>Sort: Newest</option>
+        <option value="profit" {% if active_sort == 'profit' %}selected{% endif %}>Sort: Highest Profit £</option>
+        <option value="roi" {% if active_sort == 'roi' %}selected{% endif %}>Sort: Highest ROI %</option>
+      </select>
+      <button
+        type="submit"
+        class="rounded-xl border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-200 hover:bg-slate-700 transition"
+      >
+        Go
+      </button>
+    </form>
+  </div>
+</section>
+
+<!-- Deal Feed -->
+{% if deals %}
+<div class="space-y-4">
+  {% for deal in deals %}
+    {% include "partials/deal_card.html" %}
+  {% endfor %}
+</div>
+{% else %}
+<div class="glass-card rounded-2xl border border-dashed border-slate-800 px-6 py-16 text-center">
+  <div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-900 border border-slate-800 text-emerald-400 font-mono text-lg">£</div>
+  <p class="text-base font-semibold text-slate-200">No deals match this view yet.</p>
+  <p class="mt-1.5 text-sm text-slate-500 max-w-md mx-auto">
+    Incoming Discord leads from Proxmox LXC are analyzed 24/7 by Gemini. Qualifying flips appear here and trigger instant push alerts.
+  </p>
+</div>
+{% endif %}
+{% endblock %}

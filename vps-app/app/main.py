@@ -1,0 +1,95 @@
+"""FastAPI application factory and lifespan manager for the VPS Deal Analyzer."""
+
+from __future__ import annotations
+
+import logging
+import sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Response
+from fastapi.templating import Jinja2Templates
+
+from app.config import Settings, get_settings
+from app.database import build_session_factory, create_app_engine, init_db
+from app.routers import auth_routes, dashboard, devices, ingest, settings as settings_router
+from app.services.research import MarketResearchEngine
+from app.services.worker import DealWorkerPool, get_or_create_runtime_settings
+
+TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+
+
+def create_app(
+    custom_settings: Settings | None = None,
+    custom_research_engine: MarketResearchEngine | None = None,
+) -> FastAPI:
+    app_settings = custom_settings or get_settings()
+
+    logging.basicConfig(
+        level=getattr(logging, app_settings.log_level.upper(), logging.INFO),
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        stream=sys.stdout,
+    )
+
+    engine = create_app_engine(app_settings.database_url)
+    session_factory = build_session_factory(engine)
+    init_db(engine)
+    with session_factory() as db:
+        get_or_create_runtime_settings(db, app_settings)
+
+    research_engine = custom_research_engine or MarketResearchEngine(app_settings)
+    worker_pool = DealWorkerPool(
+        session_factory=session_factory,
+        settings=app_settings,
+        research_engine=research_engine,
+        concurrency=app_settings.worker_concurrency,
+    )
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI):
+        await worker_pool.start()
+        try:
+            yield
+        finally:
+            await worker_pool.stop()
+            engine.dispose()
+
+    application = FastAPI(
+        title="UK Reselling & Retail Arbitrage Intelligence",
+        version="2.0.0",
+        lifespan=lifespan,
+    )
+
+    application.state.settings = app_settings
+    application.state.engine = engine
+    application.state.session_factory = session_factory
+    application.state.worker_pool = worker_pool
+    application.state.templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+
+    @application.head("/health")
+    async def healthcheck_head():
+        return Response(status_code=200)
+
+    @application.get("/health")
+    async def healthcheck() -> dict:
+        version_info = app_settings.read_version_info()
+        return {
+            "status": "ok",
+            "git_sha": version_info["git_sha"],
+            "queue_depth": worker_pool.queue.qsize(),
+            "workers": worker_pool.concurrency,
+            "firebase_configured": app_settings.firebase_configured,
+            "gemini_model": app_settings.gemini_model,
+            "gemini_report_model": app_settings.gemini_report_model,
+        }
+
+    application.include_router(ingest.router)
+    application.include_router(devices.router)
+    application.include_router(auth_routes.router)
+    application.include_router(dashboard.router)
+    application.include_router(settings_router.router)
+
+    return application
+
+
+app = create_app()

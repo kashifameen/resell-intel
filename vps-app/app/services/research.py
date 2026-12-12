@@ -1,0 +1,443 @@
+"""Two-tier Gemini market research & deterministic UK ROI engine.
+
+Tier 1 (GEMINI_MODEL, default gemini-3.5-flash-lite):
+  - Extracts structured product metadata from the normalized Discord lead.
+  - Performs grounded UK sold-price research using tools=[{"google_search": {}}]
+    combined with live eBay UK Completed & Sold comps.
+
+Deterministic Server-Side ROI Engine:
+  - Computes platform fees, tracked postage, net profit (£), and net ROI (%).
+  - Applies live runtime qualification gates (min_roi_pct & min_net_profit_gbp).
+
+Tier 2 (GEMINI_REPORT_MODEL, default gemini-4-neon):
+  - Triggered ONLY on qualifying flips to produce the deep high-conviction Deal Report
+    (value driver, sell-through velocity, risk/liquidity check, and refined comps).
+
+Note: No deprecated sampling parameters (temperature, top_p, top_k) are passed, and
+response_mime_type="application/json" is NEVER combined with tools=[{"google_search": {}}].
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from google import genai
+from google.genai import types
+
+from app.config import Settings
+from app.models import AppSettings
+from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
+from app.services.ebay_uk import fetch_ebay_uk_sold_comps
+
+logger = logging.getLogger("resell-intel.research")
+
+JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class ROIMetrics:
+    buy_price_gbp: float
+    avg_sold_price_gbp: float
+    fee_pct: float
+    fee_amount_gbp: float
+    shipping_gbp: float
+    net_profit_gbp: float
+    net_roi_pct: float
+    qualified: bool
+
+
+def calculate_uk_roi(
+    *,
+    buy_price_gbp: float,
+    avg_sold_price_gbp: float,
+    fee_pct: float,
+    shipping_gbp: float,
+    min_roi_pct: float,
+    min_net_profit_gbp: float,
+) -> ROIMetrics:
+    """Deterministically calculate UK resale net profit (£), ROI (%), and qualification."""
+    buy = round(max(float(buy_price_gbp), 0.0), 2)
+    avg_sold = round(max(float(avg_sold_price_gbp), 0.0), 2)
+    fee_rate = max(float(fee_pct), 0.0)
+    ship = round(max(float(shipping_gbp), 0.0), 2)
+
+    fee_amount = round(avg_sold * (fee_rate / 100.0), 2)
+    net_profit = round(avg_sold - buy - fee_amount - ship, 2)
+    net_roi = round((net_profit / buy) * 100.0, 1) if buy > 0 else 0.0
+    qualified = bool(buy > 0 and net_roi >= min_roi_pct and net_profit >= min_net_profit_gbp)
+
+    return ROIMetrics(
+        buy_price_gbp=buy,
+        avg_sold_price_gbp=avg_sold,
+        fee_pct=fee_rate,
+        fee_amount_gbp=fee_amount,
+        shipping_gbp=ship,
+        net_profit_gbp=net_profit,
+        net_roi_pct=net_roi,
+        qualified=qualified,
+    )
+
+
+def extract_json_object(text: str) -> dict[str, Any]:
+    """Cleanly extract a JSON object from grounded Gemini text output."""
+    if not text:
+        raise ValueError("Empty response text from Gemini")
+
+    stripped = text.strip()
+    if stripped.startswith("{") and stripped.endswith("}"):
+        try:
+            return json.loads(stripped)
+        except json.JSONDecodeError:
+            pass
+
+    fence_match = JSON_FENCE_RE.search(stripped)
+    if fence_match:
+        try:
+            return json.loads(fence_match.group(1))
+        except json.JSONDecodeError:
+            pass
+
+    start = stripped.find("{")
+    end = stripped.rfind("}")
+    if start != -1 and end > start:
+        candidate = stripped[start : end + 1]
+        return json.loads(candidate)
+
+    raise ValueError(f"No valid JSON object found in Gemini output: {stripped[:200]}")
+
+
+def _extract_grounding_sources(response: Any) -> list[dict[str, str]]:
+    """Extract grounding web URLs/titles from Gemini response metadata if present."""
+    sources: list[dict[str, str]] = []
+    seen: set[str] = set()
+    candidates = getattr(response, "candidates", None) or []
+    for cand in candidates:
+        gm = getattr(cand, "grounding_metadata", None)
+        if not gm:
+            continue
+        chunks = getattr(gm, "grounding_chunks", None) or []
+        for chunk in chunks:
+            web = getattr(chunk, "web", None)
+            if not web:
+                continue
+            uri = getattr(web, "uri", None) or ""
+            title = getattr(web, "title", None) or uri
+            if uri and uri not in seen:
+                seen.add(uri)
+                sources.append({"title": str(title), "url": str(uri)})
+    return sources
+
+
+class MarketResearchEngine:
+    """Two-tier Gemini + eBay UK market research orchestrator."""
+
+    def __init__(self, settings: Settings, genai_client: Any | None = None) -> None:
+        self.settings = settings
+        self._client = genai_client
+
+    def _get_client(self) -> Any:
+        if self._client is None:
+            if not self.settings.gemini_api_key:
+                raise RuntimeError("GEMINI_API_KEY is not configured")
+            self._client = genai.Client(api_key=self.settings.gemini_api_key)
+        return self._client
+
+    async def _generate_grounded(self, *, model: str, prompt: str, use_search: bool) -> tuple[str, list[dict[str, str]]]:
+        """Run a google-genai call without deprecated sampling params or JSON-mode/tool conflicts."""
+        client = self._get_client()
+
+        def _call() -> Any:
+            config = (
+                types.GenerateContentConfig(tools=[{"google_search": {}}])
+                if use_search
+                else types.GenerateContentConfig()
+            )
+            return client.models.generate_content(
+                model=model,
+                contents=prompt,
+                config=config,
+            )
+
+        response = await asyncio.to_thread(_call)
+        text = getattr(response, "text", None) or ""
+        sources = _extract_grounding_sources(response) if use_search else []
+        return text, sources
+
+    async def extract_lead(self, lead: NormalizedLead) -> ExtractedLead:
+        """Tier 1 (gemini-3.5-flash-lite): Extract structured product fields from a Discord lead."""
+        prompt = f"""You are a UK retail arbitrage lead parser.
+Analyze the following Discord monitor message from #{lead.channel_name} ({lead.guild_name}) and extract the product details.
+If this is NOT a real purchasable product/restock/deal lead (e.g. chatter, announcement, giveaway, or missing a concrete item), set "is_product_lead": false.
+
+Return ONLY a single raw JSON object (no markdown commentary outside the JSON) matching this exact schema:
+{{
+  "is_product_lead": true,
+  "title": "Exact item title including colorway/edition/size if stated",
+  "brand": "Brand name",
+  "sku": "SKU, model number, EAN, or style code if present, else N/A",
+  "buy_price_gbp": 79.99,
+  "retailer": "UK retailer name (e.g. Argos, Currys, Nike UK, END., Amazon UK)",
+  "buy_url": "Direct product purchase URL from the message, or empty string",
+  "stock_urgency": "Short urgency label e.g. 'Low Stock / Act Fast', 'Live Restock', 'Price Error', or 'Check Stock'",
+  "search_query": "Best concise search query to find exact UK sold listings on eBay UK / StockX / Vinted UK"
+}}
+
+Discord Message:
+{lead.unified_text}
+
+Extracted URLs:
+{json.dumps(lead.urls)}
+"""
+        text, _ = await self._generate_grounded(
+            model=self.settings.gemini_model,
+            prompt=prompt,
+            use_search=False,
+        )
+        data = extract_json_object(text)
+        extracted = ExtractedLead(
+            is_product_lead=bool(data.get("is_product_lead", False)),
+            title=str(data.get("title") or "").strip(),
+            brand=str(data.get("brand") or "Unknown").strip(),
+            sku=str(data.get("sku") or "N/A").strip(),
+            buy_price_gbp=float(data["buy_price_gbp"]) if data.get("buy_price_gbp") not in (None, "") else None,
+            retailer=str(data.get("retailer") or "Unknown Retailer").strip(),
+            buy_url=str(data.get("buy_url") or (lead.urls[0] if lead.urls else "")).strip(),
+            stock_urgency=str(data.get("stock_urgency") or "Check Stock").strip(),
+            search_query=str(data.get("search_query") or data.get("title") or "").strip(),
+        )
+        return extracted
+
+    async def research_sold_prices(
+        self,
+        extracted: ExtractedLead,
+        ebay_comps: list[SoldCompItem],
+    ) -> MarketResearchResult:
+        """Tier 1 (gemini-3.5-flash-lite) with Google Search Grounding: UK sold-price check."""
+        ebay_context = (
+            json.dumps([c.model_dump() for c in ebay_comps], indent=2)
+            if ebay_comps
+            else "No direct eBay HTML comps scraped — use Google Search to inspect eBay UK sold listings, StockX/Alias UK, Vinted UK, and UK retail availability."
+        )
+
+        prompt = f"""You are a UK reselling & retail arbitrage market researcher.
+Research ACTUAL RECENT SOLD PRICES in GBP (£) in the United Kingdom for this item.
+CRITICAL RULES:
+1. Ignore unsold asking/listing prices. Only use verified SOLD / completed transactions from eBay UK, StockX/Alias (for sneakers/streetwear/collectibles), and Vinted UK.
+2. Check current UK retail stock availability (Argos, Currys, John Lewis, Amazon UK, Nike UK, etc.) via Google Search. If it is widely in stock at UK retail for the same price, note that clearly.
+3. Be conservative when estimating avg_sold_price_gbp.
+
+Item Details:
+- Title: {extracted.title}
+- Brand: {extracted.brand}
+- SKU/Model: {extracted.sku}
+- Buy Price: £{extracted.buy_price_gbp}
+- Retailer: {extracted.retailer}
+- Buy URL: {extracted.buy_url}
+
+Live eBay UK Sold Listings Pre-Fetched:
+{ebay_context}
+
+Return ONLY a single raw JSON object with this exact schema:
+{{
+  "avg_sold_price_gbp": 125.00,
+  "comps": [
+    {{
+      "marketplace": "eBay UK",
+      "sold_date": "2026-12-10",
+      "condition": "New / Sealed",
+      "price_gbp": 128.00,
+      "title": "Sold listing title",
+      "url": "https://..."
+    }}
+  ],
+  "value_driver": "Concise explanation of why it sells above buy price (e.g. discontinued SKU, limited release, retail pricing error, seasonal demand).",
+  "sell_through_velocity": "How fast units are selling (e.g. 'High — 15+ sold in past 7 days on eBay UK').",
+  "risk_liquidity_notes": "Return window notes, saturation risk, authenticity/counterfeit checks, or retail restock risk.",
+  "retail_availability": "Current UK retail stock status across major UK retailers."
+}}
+"""
+        text, sources = await self._generate_grounded(
+            model=self.settings.gemini_model,
+            prompt=prompt,
+            use_search=True,
+        )
+        data = extract_json_object(text)
+        comps = _merge_comps(ebay_comps, data.get("comps") or [])
+        avg_sold = _resolve_avg_sold_price(data.get("avg_sold_price_gbp"), comps)
+
+        return MarketResearchResult(
+            avg_sold_price_gbp=avg_sold,
+            comps=comps,
+            value_driver=str(data.get("value_driver") or "Market demand above current buy price.").strip(),
+            sell_through_velocity=str(data.get("sell_through_velocity") or "Moderate").strip(),
+            risk_liquidity_notes=str(data.get("risk_liquidity_notes") or "Verify retailer return window before purchasing.").strip(),
+            retail_availability=str(data.get("retail_availability") or "Check UK retailer stock.").strip(),
+            sources=sources,
+            model_used=self.settings.gemini_model,
+        )
+
+    async def enrich_qualifying_report(
+        self,
+        extracted: ExtractedLead,
+        tier1: MarketResearchResult,
+        roi: ROIMetrics,
+    ) -> MarketResearchResult:
+        """Tier 2 (gemini-4-neon) with Google Search Grounding: Deep report for qualifying flips."""
+        prompt = f"""You are a senior UK retail arbitrage analyst writing an actionable Deal Report for a QUALIFYING flip.
+Use Google Search to double-check recent UK sold comps (eBay UK, Vinted UK) and UK retail availability, and produce a crisp, high-conviction report.
+
+Item: {extracted.title} | Brand: {extracted.brand} | SKU: {extracted.sku}
+Retailer: {extracted.retailer} | Buy Price: £{roi.buy_price_gbp:.2f}
+Initial Avg Sold Price: £{roi.avg_sold_price_gbp:.2f} | Est. Net Profit: £{roi.net_profit_gbp:.2f} ({roi.net_roi_pct:.1f}% ROI)
+
+Initial Comps:
+{json.dumps([c.model_dump() for c in tier1.comps], indent=2)}
+
+Return ONLY a single raw JSON object with this exact schema:
+{{
+  "avg_sold_price_gbp": {roi.avg_sold_price_gbp:.2f},
+  "comps": [
+    {{
+      "marketplace": "eBay UK",
+      "sold_date": "2026-12-10",
+      "condition": "New",
+      "price_gbp": 128.00,
+      "title": "Sold listing title",
+      "url": "https://..."
+    }}
+  ],
+  "value_driver": "2-3 sentence sharp explanation of WHY this item is worth more (limited release, discontinued SKU, pricing error, seasonal demand, or regional arbitrage).",
+  "sell_through_velocity": "Specific sell-through velocity & demand cadence across UK marketplaces.",
+  "risk_liquidity_notes": "Specific UK return policy notes, saturation/restock risk, counterfeit/authenticity checks, and exit strategy.",
+  "retail_availability": "Current stock status across UK retailers."
+}}
+"""
+        try:
+            text, sources = await self._generate_grounded(
+                model=self.settings.gemini_report_model,
+                prompt=prompt,
+                use_search=True,
+            )
+            data = extract_json_object(text)
+            merged_comps = _merge_comps(tier1.comps, data.get("comps") or [])
+            avg_sold = _resolve_avg_sold_price(data.get("avg_sold_price_gbp"), merged_comps)
+            combined_sources = _dedup_sources(tier1.sources + sources)
+            return MarketResearchResult(
+                avg_sold_price_gbp=avg_sold,
+                comps=merged_comps,
+                value_driver=str(data.get("value_driver") or tier1.value_driver).strip(),
+                sell_through_velocity=str(data.get("sell_through_velocity") or tier1.sell_through_velocity).strip(),
+                risk_liquidity_notes=str(data.get("risk_liquidity_notes") or tier1.risk_liquidity_notes).strip(),
+                retail_availability=str(data.get("retail_availability") or tier1.retail_availability).strip(),
+                sources=combined_sources,
+                model_used=f"{self.settings.gemini_model} -> {self.settings.gemini_report_model}",
+            )
+        except Exception as exc:
+            logger.warning(
+                "Tier 2 report model (%s) failed, retaining Tier 1 report: %s",
+                self.settings.gemini_report_model,
+                exc,
+            )
+            return tier1
+
+    async def analyze_lead(
+        self,
+        lead: NormalizedLead,
+        runtime_settings: AppSettings,
+    ) -> tuple[ExtractedLead, MarketResearchResult, ROIMetrics] | None:
+        """Execute full two-tier analysis pipeline for a normalized Discord lead."""
+        extracted = await self.extract_lead(lead)
+        if not extracted.is_product_lead or not extracted.title or not extracted.buy_price_gbp or extracted.buy_price_gbp <= 0:
+            logger.info("Lead from #%s skipped after Tier 1 extraction (not a valid priced product).", lead.channel_name)
+            return None
+
+        ebay_query = extracted.search_query or f"{extracted.brand} {extracted.title} {extracted.sku}".strip()
+        ebay_comps = await fetch_ebay_uk_sold_comps(ebay_query)
+
+        tier1_result = await self.research_sold_prices(extracted, ebay_comps)
+        roi = calculate_uk_roi(
+            buy_price_gbp=extracted.buy_price_gbp,
+            avg_sold_price_gbp=tier1_result.avg_sold_price_gbp,
+            fee_pct=runtime_settings.platform_fee_pct,
+            shipping_gbp=runtime_settings.default_shipping_gbp,
+            min_roi_pct=runtime_settings.min_roi_pct,
+            min_net_profit_gbp=runtime_settings.min_net_profit_gbp,
+        )
+
+        final_result = tier1_result
+        if roi.qualified and self.settings.gemini_report_model and self.settings.gemini_report_model != self.settings.gemini_model:
+            final_result = await self.enrich_qualifying_report(extracted, tier1_result, roi)
+            roi = calculate_uk_roi(
+                buy_price_gbp=extracted.buy_price_gbp,
+                avg_sold_price_gbp=final_result.avg_sold_price_gbp,
+                fee_pct=runtime_settings.platform_fee_pct,
+                shipping_gbp=runtime_settings.default_shipping_gbp,
+                min_roi_pct=runtime_settings.min_roi_pct,
+                min_net_profit_gbp=runtime_settings.min_net_profit_gbp,
+            )
+
+        return extracted, final_result, roi
+
+
+def _merge_comps(existing: list[SoldCompItem], raw_items: list[dict[str, Any]]) -> list[SoldCompItem]:
+    merged: list[SoldCompItem] = []
+    seen: set[tuple[str, float, str]] = set()
+
+    for comp in existing:
+        key = (comp.marketplace.lower(), round(comp.price_gbp, 2), comp.title.lower()[:60])
+        if key not in seen:
+            seen.add(key)
+            merged.append(comp)
+
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        try:
+            price = round(float(item.get("price_gbp", 0)), 2)
+        except (TypeError, ValueError):
+            continue
+        if price <= 0:
+            continue
+        comp = SoldCompItem(
+            marketplace=str(item.get("marketplace") or "eBay UK")[:64],
+            sold_date=str(item.get("sold_date") or "Recent")[:64],
+            condition=str(item.get("condition") or "New")[:64],
+            price_gbp=price,
+            title=str(item.get("title") or "")[:280],
+            url=str(item.get("url") or ""),
+        )
+        key = (comp.marketplace.lower(), comp.price_gbp, comp.title.lower()[:60])
+        if key not in seen:
+            seen.add(key)
+            merged.append(comp)
+
+    return merged[:12]
+
+
+def _resolve_avg_sold_price(reported_avg: Any, comps: list[SoldCompItem]) -> float:
+    try:
+        parsed = float(reported_avg)
+        if parsed > 0:
+            return round(parsed, 2)
+    except (TypeError, ValueError):
+        pass
+
+    if comps:
+        return round(sum(c.price_gbp for c in comps) / len(comps), 2)
+    return 0.0
+
+
+def _dedup_sources(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen: set[str] = set()
+    unique: list[dict[str, Any]] = []
+    for src in sources:
+        url = str(src.get("url") or "")
+        if url and url not in seen:
+            seen.add(url)
+            unique.append({"title": str(src.get("title") or url), "url": url})
+    return unique

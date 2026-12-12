@@ -1,0 +1,10 @@
+[Unit]
+Description=Check GitHub origin/main every 5 minutes for Discord Forwarder updates
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

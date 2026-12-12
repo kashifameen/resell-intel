@@ -1,0 +1,165 @@
+"""Tests for passwordless default mode, optional auth, dashboard HTMX actions, report page, and live settings."""
+
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+from app.models import Deal, SoldComp
+
+
+def _seed_deal(client) -> str:
+    session_factory = client.app.state.session_factory
+    with session_factory() as db:
+        deal = Deal(
+            id="rep-test-01",
+            guild_name="UK Cooks",
+            channel_name="lego-alerts",
+            channel_id="555",
+            raw_text="LEGO Star Wars Venator £399",
+            title="LEGO Star Wars Venator-Class Republic Attack Cruiser 75367",
+            brand="LEGO",
+            sku="75367",
+            retailer="John Lewis",
+            buy_url="https://www.johnlewis.com/lego-75367",
+            buy_price_gbp=399.0,
+            stock_urgency="Low Stock / Act Fast",
+            avg_sold_price_gbp=560.0,
+            fee_pct_used=13.0,
+            fee_amount_gbp=72.80,
+            shipping_gbp=4.50,
+            net_profit_gbp=83.70,
+            net_roi_pct=21.0,
+            qualified=True,
+            value_driver="Retired UCS collector set with strong UK eBay demand.",
+            sell_through_velocity="High — 8+ sealed sets sold weekly on eBay UK",
+            risk_liquidity_notes="35-day John Lewis return window; inspect outer box corners.",
+            retail_availability="Sold out at LEGO UK and Argos.",
+            model_used="gemini-3.5-flash-lite -> gemini-4-neon",
+            status="new",
+        )
+        deal.comps.append(
+            SoldComp(
+                marketplace="eBay UK",
+                sold_date="2026-12-10",
+                condition="New / Sealed",
+                price_gbp=565.0,
+                title="LEGO 75367 Venator Sealed BNIB",
+                url="https://www.ebay.co.uk/itm/555111",
+            )
+        )
+        db.add(deal)
+        db.commit()
+        return deal.id
+
+
+def test_passwordless_dashboard_and_report_open_directly(client):
+    report_id = _seed_deal(client)
+
+    # Opens directly with 200 (no login redirect)
+    r_report = client.get(f"/reports/{report_id}", follow_redirects=False)
+    assert r_report.status_code == 200
+    html = r_report.text
+    assert "LEGO Star Wars Venator-Class Republic Attack Cruiser 75367" in html
+    assert "ROI Breakdown" in html
+    assert "Why It's Worth More" in html
+    assert "Sales &amp; Price History" in html
+    assert "Risk &amp; Liquidity Check" in html
+    assert "75367" in html
+
+
+def test_optional_password_auth_when_enabled(test_settings):
+    auth_settings = test_settings.model_copy(
+        update={"dashboard_auth_enabled": True, "dashboard_password": "secret-pass"}
+    )
+    app = create_app(custom_settings=auth_settings)
+    with TestClient(app) as auth_client:
+        report_id = _seed_deal(auth_client)
+        r_unauth = auth_client.get(f"/reports/{report_id}", follow_redirects=False)
+        assert r_unauth.status_code == 303
+        assert f"/login?next=/reports/{report_id}" in r_unauth.headers["location"]
+
+        r_ok = auth_client.post(
+            "/login",
+            data={"password": "secret-pass", "next_url": f"/reports/{report_id}"},
+            follow_redirects=False,
+        )
+        assert r_ok.status_code == 303
+        assert r_ok.headers["location"] == f"/reports/{report_id}"
+
+
+def test_dashboard_htmx_status_profit_and_live_settings(client, test_settings):
+    report_id = _seed_deal(client)
+
+    r_feed = client.get("/?filter=high_roi")
+    assert r_feed.status_code == 200
+    assert "LEGO Star Wars Venator" in r_feed.text
+
+    r_status = client.post(f"/deals/{report_id}/status", data={"status": "bought"})
+    assert r_status.status_code == 200
+    assert "bought" in r_status.text.lower()
+
+    r_profit = client.post(f"/deals/{report_id}/profit", data={"realized_profit_gbp": "91.50"})
+    assert r_profit.status_code == 200
+    assert "£91.50" in r_profit.text
+
+    r_settings = client.post(
+        "/settings",
+        data={
+            "min_roi_pct": "30",
+            "min_net_profit_gbp": "20",
+            "platform_fee_pct": "12.5",
+            "default_shipping_gbp": "3.99",
+            "ignored_channels": "general, lounge, #memes",
+        },
+    )
+    assert r_settings.status_code == 200
+    assert "Settings saved and active immediately." in r_settings.text
+    assert "https://notify.kashjelly.vip/resell-deals-test123" in r_settings.text
+
+    r_ingest = client.post(
+        "/api/ingest",
+        json={
+            "guild_name": "UK Cooks",
+            "channel_name": "memes",
+            "channel_id": "99",
+            "content": "Item £100 https://argos.co.uk/product/123",
+            "embeds": [],
+        },
+        headers={"X-API-Key": test_settings.ingest_secret},
+    )
+    assert r_ingest.status_code == 202
+    assert r_ingest.json()["reason"] == "ignored_channel"
+
+
+def test_devices_registration_head_routes_search_and_update_trigger(client, test_settings):
+    from pathlib import Path
+
+    _seed_deal(client)
+
+    assert client.head("/").status_code == 200
+    assert client.head("/health").status_code == 200
+    health = client.get("/health").json()
+    assert health["status"] == "ok"
+    assert "git_sha" in health
+
+    # Search & sort on dashboard
+    r_search = client.get("/?q=Venator&sort=profit")
+    assert r_search.status_code == 200
+    assert "LEGO Star Wars Venator" in r_search.text
+
+    # Register & update Android FCM device token
+    r_dev1 = client.post("/api/devices", json={"token": "fcm-token-android-1234567890", "platform": "android"})
+    assert r_dev1.status_code == 200
+    assert r_dev1.json()["status"] == "registered"
+
+    r_dev2 = client.post("/api/devices", json={"token": "fcm-token-android-1234567890", "platform": "android"})
+    assert r_dev2.status_code == 200
+    assert r_dev2.json()["status"] == "updated"
+
+    # Trigger 1-click auto-update check from /settings
+    r_upd = client.post("/settings/check-update")
+    assert r_upd.status_code == 200
+    assert "Update check triggered" in r_upd.text
+    assert Path(test_settings.update_trigger_path).is_file()
+
