@@ -113,6 +113,7 @@ class FreeScreener:
         self._ebay_recent: deque[bool] = deque(maxlen=5)  # did the last few eBay lookups get a real page?
         self._ebay_last_try = 0.0
         self.browse = None  # EbayBrowse: official API asking prices when sold results can't be read
+        self.market = None  # MarketPrices: BrickLink (LEGO) / TCGdex (Pokémon singles) reference prices
 
     def ebay_down(self) -> bool:
         """The last 5 lookups all failed (blocked/error page): skip eBay, re-try it every 5 minutes."""
@@ -140,17 +141,26 @@ class FreeScreener:
             self.stats["too_cheap_to_check"] += 1
             return False
         backlog = self._paused_backlog()
-        if backlog is not None and self.ebay_down() and not self._browse_on():
-            # eBay is blocking us: Claude does its own sold-price research, so keep the lead unscreened
-            return self._keep_unscreened(backlog, lead, buy, query)
+        if backlog is not None and self.ebay_down():
+            if not (self._browse_on() or self._market_on()):
+                # eBay is blocking us: Claude does its own sold-price research, so keep the lead unscreened
+                return self._keep_unscreened(backlog, lead, buy, query)
+            self._spawn(self.screen(lead))  # no eBay lookup, so it doesn't use the hourly eBay allowance
+            return True
         if not self._under_cap():
             self.stats["skipped_hourly_cap"] += 1
             return False
         self._times.append(time.monotonic())
-        task = asyncio.get_running_loop().create_task(self.screen(lead))
+        self._spawn(self.screen(lead))
+        return True
+
+    def _spawn(self, coro) -> None:
+        task = asyncio.get_running_loop().create_task(coro)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
-        return True
+
+    def _market_on(self) -> bool:
+        return self.market is not None and self.market.enabled
 
     def _browse_on(self) -> bool:
         return self.browse is not None and self.browse.enabled
@@ -185,11 +195,21 @@ class FreeScreener:
             if ok:
                 prices = [c.price_gbp for c in comps if c.price_gbp > 0]
                 if len(prices) < 2:
+                    prices = None
                     self.stats["no_ebay_sales"] += 1
-                    return False
             else:
                 self.stats["ebay_failed"] += 1
+                ok = None
+        else:
+            ok = None
         backlog = self._paused_backlog()
+        if prices is None and self._market_on():
+            ref = await self.market.reference(lead.unified_text)  # LEGO sold prices / Cardmarket card averages
+            if ref is not None:
+                self.stats[f"priced_from_{ref.source}"] += 1
+                prices = [ref.price_gbp]
+        if prices is None and ok:
+            return False  # eBay could be read and shows no market, and no specialist price either
         if prices is None:
             # sold results unreadable: fall back to the official API's current UK asking prices (cautious end)
             resale = cautious_resale(await self.browse.asking_prices(query)) if self._browse_on() else None
@@ -221,6 +241,9 @@ class FreeScreener:
         return {
             "last_hour": len(self._times), "per_hour_cap": self.settings.free_screen_per_hour,
             "ebay_down": self.ebay_down(), "browse_api": bool(self._browse_on()),
+            "bricklink": bool(self.market is not None and self.market.bricklink_enabled),
+            "tcgdex": bool(self.market is not None and self.settings.tcgdex_enabled),
+            **({f"market_{k}": v for k, v in self.market.stats.items()} if self.market is not None else {}),
             **({f"browse_{k}": v for k, v in self.browse.stats.items()} if self.browse is not None else {}),
             **dict(self.stats),
         }

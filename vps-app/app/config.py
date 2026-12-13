@@ -148,6 +148,14 @@ class Settings(BaseSettings):
     # results can't be read. Off until both are set in .env.
     ebay_client_id: str = ""
     ebay_client_secret: str = ""
+    # Specialist reference prices (free): BrickLink sold prices for LEGO (needs all four keys from a BrickLink
+    # account, API page; register the VPS IP there), TCGdex/Cardmarket averages for Pokémon singles (no key)
+    bricklink_consumer_key: str = ""
+    bricklink_consumer_secret: str = ""
+    bricklink_token: str = ""
+    bricklink_token_secret: str = ""
+    tcgdex_enabled: bool = True
+    eur_to_gbp: float = 0.86
     free_screen_min_buy_gbp: float = 10.0  # cheaper posts rarely clear the profit bar: don't spend a lookup on them
     free_screen_per_hour: int = 60  # free eBay-only checks on channels that haven't earned AI time (0 = off)
     unproven_budget_share: float = 0.6  # channels with no £30+ deal yet stop at this share of the released budget  # grounded search for active/sold counts when eBay won't answer

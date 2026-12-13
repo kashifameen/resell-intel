@@ -225,6 +225,20 @@ Est. profit uses the low end of the range after fees and postage. When search is
   ```
   When sold results can't be read, the free screen then uses the lower quartile of current UK Buy It Now asking prices as a cautious resale price (shown as asks, never as sales). `/health` → `free_screen.browse_api` says whether it's on.
 
+- **Pokémon singles: TCGdex** (free, no key, on by default). A post with a card number and set size ("125/197") is matched to the exact card; its Cardmarket 30-day average (€, converted at `EUR_TO_GBP`=0.86) prices it when eBay can't. Graded cards (PSA/BGS/CGC) are skipped. `TCGDEX_ENABLED=false` turns it off.
+- **LEGO: BrickLink sold prices** (free, last 6 months, UK sales first, then Europe). Set up once:
+  1. Log in at bricklink.com → My BrickLink → Account → API (bricklink.com/v2/api/register_consumer.page).
+  2. Register a consumer and add the **VPS's IP address** as an allowed IP (BrickLink refuses other IPs).
+  3. Add the four values to the VPS `.env` and restart:
+     ```
+     BRICKLINK_CONSUMER_KEY=...
+     BRICKLINK_CONSUMER_SECRET=...
+     BRICKLINK_TOKEN=...
+     BRICKLINK_TOKEN_SECRET=...
+     ```
+  `/health` → `free_screen.bricklink` / `free_screen.tcgdex` show what's on; `priced_from_*` counts what each source priced.
+- Order used: eBay sold results → BrickLink / TCGdex → eBay Browse asks → (AI paused) Claude researches it unscreened.
+
 ### 🤖 Claude backup while Gemini is paused
 
 When the day's Gemini allowance is used up, leads are no longer simply dropped:

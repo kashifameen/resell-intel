@@ -28,6 +28,7 @@ def test_settings(tmp_path: Path) -> Settings:
         ingest_secret="super-secret-ingest-key",
         radar_feed_issue=0,  # never poll GitHub from tests
         backlog_feed_issue=0,
+        tcgdex_enabled=False,  # no live TCGdex calls from tests
         dashboard_auth_enabled=False,
         dashboard_password="",
         session_secret="test-session-secret-value",

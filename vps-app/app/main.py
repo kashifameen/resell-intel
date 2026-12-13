@@ -27,6 +27,7 @@ from app.services.ai_budget import AIBudget
 from app.services.channel_picker import ChannelPicker
 from app.services.claude_backlog import ClaudeBacklog
 from app.services.ebay_browse import EbayBrowse
+from app.services.market_prices import MarketPrices
 from app.services.free_screen import FreeScreener
 from app.services.raffles import RaffleScanner, raffle_alert_text, users_to_alert
 from app.services.release_radar import ReleaseRadar
@@ -113,6 +114,7 @@ def create_app(
     claude_backlog = ClaudeBacklog(app_settings, session_factory, ai_paused=_ai_paused)
     free_screener.backlog = claude_backlog
     free_screener.browse = EbayBrowse(app_settings)
+    free_screener.market = MarketPrices(app_settings)
     # A lead the workers had to drop for budget gets the free eBay screen; promising ones wait for Claude
     worker_pool.on_budget_skip = lambda lead: _ai_paused() and free_screener.submit(lead)
     remote_fetch = RemoteFetchBroker()
