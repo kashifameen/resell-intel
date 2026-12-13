@@ -225,3 +225,33 @@ def test_import_stores_releases_and_web_raffles_without_ai(app, test_settings, n
     assert "Pokemon 30th Celebration ETB ballot" in page and "found on the web" in page
     status = app.state.release_radar.status()
     assert status["last_status"] == "imported" and status["mode"] == "import" and status["upcoming"] == 1
+
+
+def test_github_issue_feed_imports_on_change_only(app, test_settings, no_sold_prices, monkeypatch):
+    from app.services.release_radar import feed_payload
+
+    radar = app.state.release_radar
+    radar.engine = FakeEngine(fail=AssertionError("the feed must not call Gemini"))
+    body = "Updated daily.\n\n```json\n" + json.dumps(_import_payload()) + "\n```\n"
+    calls = {"n": 0}
+    responses = [
+        (200, {"updated_at": "2026-12-14T06:45:00Z", "body": body}, '"e1"'),
+        (304, None, '"e1"'),
+        (200, {"updated_at": "2026-12-14T06:45:00Z", "body": body}, '"e2"'),  # same edit, new etag
+        (500, None, ""),
+    ]
+
+    async def fake_fetch():
+        calls["n"] += 1
+        return responses[calls["n"] - 1]
+
+    monkeypatch.setattr(radar, "_fetch_issue", fake_fetch)
+    first = asyncio.run(radar.poll_feed())
+    assert first and (first["releases"], first["raffles"]) == (1, 1)
+    assert asyncio.run(radar.poll_feed()) is None  # 304: unchanged
+    assert asyncio.run(radar.poll_feed()) is None  # same updated_at: not re-imported
+    assert asyncio.run(radar.poll_feed()) is None and radar.feed["error"] == "GitHub HTTP 500"
+    assert radar.status()["feed"]["imported_at"]
+    with app.state.session_factory() as db:
+        assert db.query(Raffle).count() == 2
+    assert feed_payload("no fence") is None and feed_payload("```json\n{bad\n```") is None

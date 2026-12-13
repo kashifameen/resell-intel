@@ -121,6 +121,11 @@ class Settings(BaseSettings):
     radar_enabled: bool = False
     radar_interval_hours: float = 168.0
     radar_budget_share: float = 0.15
+    # Key-free feed: the daily research run writes its JSON into this public GitHub issue (only repo collaborators
+    # can edit it); the app polls it with ETags (a 304 costs nothing) and imports changes. 0 turns the feed off.
+    radar_feed_repo: str = "kashifameen/resell-intel"
+    radar_feed_issue: int = 3
+    radar_feed_poll_seconds: int = 300
     ai_search_budget_share: float = 0.5  # search fees may use at most this share of the day's allowance
     ai_input_usd_per_m: float = 0.10  # flash-lite input $/1M tokens (check your AI Studio pricing page)
     ai_output_usd_per_m: float = 0.40  # flash-lite output $/1M tokens
