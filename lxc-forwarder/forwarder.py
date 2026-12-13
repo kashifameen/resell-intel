@@ -126,6 +126,7 @@ def build_payload(message: Any) -> dict[str, Any]:
         "guild_name": str(getattr(guild, "name", "unknown") or "unknown"),
         "channel_name": str(getattr(channel, "name", "unknown") or "unknown"),
         "channel_id": str(getattr(channel, "id", "") or ""),
+        "category_name": str(getattr(getattr(channel, "category", None), "name", "") or ""),
         "message_id": str(getattr(message, "id", "") or ""),
         "content": (getattr(message, "content", None) or "").strip(),
         "embeds": embeds,
@@ -141,6 +142,7 @@ CATCH_UP_MAX_AGE = timedelta(hours=6)  # older than this is stale for a deal fee
 CATCH_UP_PACE_SECONDS = 1.0
 EDIT_WINDOW = timedelta(minutes=15)  # monitors fill in price / photo shortly after posting
 HEARTBEAT_SECONDS = 60
+CATALOGUE_SECONDS = 6 * 3600  # re-send the channel list so new/renamed channels are picked up
 
 # eBay sold searches done from this (home) connection for the VPS, which eBay blocks as a datacenter
 EBAY_ALLOWED_HOSTS = ("www.ebay.co.uk",)
@@ -257,6 +259,7 @@ class ReadOnlyForwarderClient(discord.Client):
         heartbeat_url: str = "",
         catch_up_pace: float = CATCH_UP_PACE_SECONDS,
         jobs_url: str = "",
+        channels_url: str = "",
         ebay_per_hour: int = 150,
         ebay_http_client: httpx.AsyncClient | None = None,
         ebay_min_gap: float = EBAY_MIN_GAP_SECONDS,
@@ -264,6 +267,8 @@ class ReadOnlyForwarderClient(discord.Client):
     ) -> None:
         super().__init__(**kwargs)
         self.jobs_url = jobs_url
+        self.channels_url = channels_url
+        self._catalogue_sent_at: float = 0.0
         self.ebay_per_hour = max(0, ebay_per_hour)
         self.ebay_min_gap = ebay_min_gap
         self._ebay: httpx.AsyncClient | None = ebay_http_client
@@ -518,8 +523,29 @@ class ReadOnlyForwarderClient(discord.Client):
             logger.debug("Heartbeat failed: %s", exc)
             return False
 
+    async def send_channel_catalogue(self) -> bool:
+        """POST the channel list to the VPS (on start-up, then every 6 h; cheap, one request)."""
+        guild = self.get_guild(self.target_guild_id) if self.target_guild_id else None
+        if self._http is None or not self.channels_url or guild is None:
+            return False
+        try:
+            resp = await self._http.post(
+                self.channels_url,
+                json={"guild": getattr(guild, "name", "") or "", "channels": channel_catalogue(guild)},
+                headers={"X-API-Key": self.ingest_secret, "Content-Type": "application/json"},
+            )
+            ok = 200 <= resp.status_code < 300
+        except httpx.HTTPError as exc:
+            logger.debug("Channel list upload failed: %s", exc)
+            ok = False
+        if ok:
+            self._catalogue_sent_at = time.monotonic()
+        return ok
+
     async def _heartbeat_loop(self) -> None:
         while True:
+            if not self._catalogue_sent_at or time.monotonic() - self._catalogue_sent_at > CATALOGUE_SECONDS:
+                await self.send_channel_catalogue()
             await self.send_heartbeat()
             self.state.save()  # debounced persistence of last forwarded ids
             await asyncio.sleep(HEARTBEAT_SECONDS)
@@ -593,6 +619,25 @@ def default_heartbeat_url(ingest_url: str) -> str:
     return base[: -len("/ingest")] + "/forwarder/heartbeat" if base.endswith("/ingest") else ""
 
 
+def channel_catalogue(guild: Any) -> list[dict[str, Any]]:
+    """Every readable text channel (id, name, category) so the VPS can pick which ones are worth analysing."""
+    out = []
+    for ch in list(getattr(guild, "text_channels", []) or [])[:3000]:
+        out.append({
+            "id": str(getattr(ch, "id", "") or ""),
+            "name": str(getattr(ch, "name", "") or "")[:200],
+            "category": str(getattr(getattr(ch, "category", None), "name", "") or "")[:200],
+            "position": int(getattr(ch, "position", 0) or 0),
+        })
+    return out
+
+
+def default_channels_url(ingest_url: str) -> str:
+    """https://deals.example/api/ingest -> https://deals.example/api/forwarder/channels"""
+    base = ingest_url.rstrip("/")
+    return base[: -len("/ingest")] + "/forwarder/channels" if base.endswith("/ingest") else ""
+
+
 def default_jobs_url(ingest_url: str) -> str:
     """https://deals.example/api/ingest -> https://deals.example/api/forwarder/jobs"""
     base = ingest_url.rstrip("/")
@@ -622,6 +667,7 @@ def main() -> None:
         ingest_secret=ingest_secret,
         state_path=state_path,
         heartbeat_url=os.getenv("VPS_HEARTBEAT_URL", "").strip() or default_heartbeat_url(vps_ingest_url),
+        channels_url=default_channels_url(vps_ingest_url),
         jobs_url=default_jobs_url(vps_ingest_url) if os.getenv("EBAY_VIA_HOME", "true").strip().lower() not in ("0", "false", "no") else "",
         ebay_per_hour=int(os.getenv("EBAY_FETCH_PER_HOUR", "150") or 150),
     )

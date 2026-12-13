@@ -218,3 +218,31 @@ async def test_heartbeat_reports_forward_activity(tmp_path):
     assert beat["forwarded_1h"] == 1 and beat["last_message_at"]
     assert set(beat) >= {"connected", "guild", "channels_watched", "last_message_at", "forwarded_1h", "last_catch_up"}
     await client._http.aclose()
+
+
+@pytest.mark.asyncio
+async def test_forwarder_sends_channel_list_with_categories(tmp_path):
+    mod = _load_forwarder_module()
+    sent: list[dict] = []
+
+    def handler(request):
+        sent.append({"url": str(request.url), "body": json.loads(request.content)})
+        return httpx.Response(202, json={"status": "ok"})
+
+    client = _client(mod, tmp_path, handler, channels_url=mod.default_channels_url("https://deals.example.com/api/ingest"))
+    flips = SimpleNamespace(name="💸 FLIPS")
+    chans = [SimpleNamespace(id=1, name="tcg-singles", category=flips, position=0),
+             SimpleNamespace(id=2, name="rules", category=None, position=1)]
+    guild = SimpleNamespace(id=999, name="UK Cooks", text_channels=chans)
+    client.get_guild = lambda gid: guild
+
+    assert await client.send_channel_catalogue() is True
+    assert sent[0]["url"] == "https://deals.example.com/api/forwarder/channels"
+    assert sent[0]["body"]["channels"] == [
+        {"id": "1", "name": "tcg-singles", "category": "💸 FLIPS", "position": 0},
+        {"id": "2", "name": "rules", "category": "", "position": 1},
+    ]
+    payload = mod.build_payload(SimpleNamespace(
+        id=5, content="x", embeds=[], attachments=[], created_at=None, guild=guild,
+        channel=SimpleNamespace(id=1, name="tcg-singles", category=flips)))
+    assert payload["category_name"] == "💸 FLIPS"

@@ -22,6 +22,7 @@ from app.services.price_basis import price_basis
 from app.services.remote_fetch import RemoteFetchBroker, set_remote_fetcher
 from app.services.notifier import send_admin_alert
 from app.services.ai_budget import AIBudget
+from app.services.channel_picker import ChannelPicker
 from app.services.research import MarketResearchEngine
 from app.services.order_importer import MailSyncScheduler, OrderEmailExtractor
 from app.services.worker import pipeline_status, DealWorkerPool, get_or_create_runtime_settings
@@ -66,6 +67,7 @@ def create_app(
         await send_admin_alert(app_settings, session_factory, title=title, body=body)
 
     forwarder_monitor = ForwarderMonitor(alert=_forwarder_alert)
+    channel_picker = ChannelPicker(session_factory, enabled=app_settings.channel_auto_select)
     ai_budget = AIBudget(app_settings, session_factory, alert=_forwarder_alert)
     if getattr(research_engine, "budget", None) is None:
         research_engine.budget = ai_budget  # every Gemini call is costed and capped at AI_MONTHLY_BUDGET_USD
@@ -107,6 +109,7 @@ def create_app(
     application.state.forwarder_monitor = forwarder_monitor
     application.state.remote_fetch = remote_fetch
     application.state.ai_budget = ai_budget
+    application.state.channel_picker = channel_picker
     application.state.reanalyzing = {}  # deal id -> {done, ok, message} for the report page
     application.state.env_integration_defaults = env_integration_defaults
     application.state.oauth_http_client = None  # tests inject an httpx.AsyncClient(MockTransport)
@@ -139,6 +142,7 @@ def create_app(
             "ebay": {"via_home_online": remote_fetch.online, "last_hour": remote_fetch.stats()},
             "pipeline": pipeline_status(worker_pool),
             "ai_budget": ai_budget.status(),
+            "channels": channel_picker.summary(),
             "version": "2.2.0",
         }
 

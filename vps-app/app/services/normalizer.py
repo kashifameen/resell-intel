@@ -180,6 +180,48 @@ def lacks_price_signal(unified_text: str, has_images: bool) -> bool:
     return True
 
 
+# Lines that change between repeat posts of the same item (stock pings, timestamps, monitor branding)
+VOLATILE_LINE_RE = re.compile(
+    r"^\s*(?:footer|author|url|stock|qty|quantity|sizes?|size\s+run|available|time|date|posted|updated|last\s+seen|"
+    r"checked|views|watchers|likes|favourites|seller\s+rating|feedback|ping|pinged|powered\s+by|via|status)\b.*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+_MENTION_RE = re.compile(r"<(?:@[!&]?|#|a?:\w+:)\d+>|@everyone|@here")
+_TIME_RE = re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:am|pm)?\b|\b\d{4}-\d{2}-\d{2}t?[\d:.+z-]*", re.IGNORECASE)
+_RELATIVE_RE = re.compile(r"\b\d+\s*(?:s|sec|secs|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?)\s+ago\b", re.IGNORECASE)
+
+
+def content_fingerprint(unified_text: str) -> str:
+    """The item's details with the noise stripped, so a reply/re-ping/cross-post of the same deal matches.
+
+    Drops URLs, mentions, emoji, timestamps, "x mins ago", embed numbering and stock/size/footer lines; keeps the
+    title, brand, model numbers and price, which is what makes it the same deal.
+    """
+    text = URL_REGEX.sub(" ", unified_text or "")
+    text = _MENTION_RE.sub(" ", text)
+    text = re.sub(r"\[embed \d+\]", " ", text, flags=re.IGNORECASE)
+    text = re.sub(r"^\s*(?:title|description)\s*:\s*", "", text, flags=re.IGNORECASE | re.MULTILINE)
+    text = VOLATILE_LINE_RE.sub(" ", text)
+    text = _TIME_RE.sub(" ", text)
+    text = _RELATIVE_RE.sub(" ", text)
+    text = re.sub(r"[^a-z0-9£.\s]", " ", text.lower())
+    text = re.sub(r"(?<!\d)\.|\.(?!\d)", " ", text)
+    return re.sub(r"\s+", " ", text).strip()[:400]
+
+
+def _hash(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def same_item_hashes(unified_text: str, urls: list[str], primary: str) -> list[str]:
+    """Extra dedup keys beyond the primary one: the content fingerprint and every other product URL."""
+    keys = [f"url:{u}" for u in urls[1:4]]
+    content = content_fingerprint(unified_text)
+    if len(content) >= 12:  # too little text would make unrelated posts collide
+        keys.append(f"content:{content}")
+    return [h for h in dict.fromkeys(_hash(k) for k in keys) if h != primary]
+
+
 def build_dedup_key(unified_text: str, urls: list[str]) -> tuple[str, str | None, str]:
     """Build a stable SHA-256 deduplication hash from canonical product URL or normalized text."""
     if urls:
@@ -359,12 +401,14 @@ def normalize_ingest_payload(payload: IngestPayload) -> tuple[NormalizedLead | N
         dedup_hash=dedup_hash,
         item_fingerprint=fingerprint,
         image_urls=image_urls,
+        extra_hashes=same_item_hashes(unified_text, urls, dedup_hash),
     )
     return lead, None
 
 
-def is_duplicate_within_24h(db: Session, dedup_hash: str) -> bool:
-    """Return True if an identical dedup_hash was recorded in the last 24 hours."""
+def is_duplicate_within_24h(db: Session, dedup_hash: str | list[str]) -> bool:
+    """Return True if any of the given dedup hashes was recorded in the last 24 hours."""
+    hashes = [dedup_hash] if isinstance(dedup_hash, str) else list(dedup_hash)
     cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
     # Opportunistic cleanup of expired entries older than 48h
     prune_cutoff = datetime.now(timezone.utc) - timedelta(hours=48)
@@ -372,7 +416,7 @@ def is_duplicate_within_24h(db: Session, dedup_hash: str) -> bool:
 
     existing = db.execute(
         select(SeenLead.id).where(
-            SeenLead.dedup_hash == dedup_hash,
+            SeenLead.dedup_hash.in_(hashes),
             SeenLead.created_at >= cutoff,
         ).limit(1)
     ).scalar_one_or_none()
@@ -385,7 +429,7 @@ def claim_lead_if_new(db: Session, lead: NormalizedLead) -> bool:
     The check and insert run synchronously with no await in between, so on the single-process asyncio server two
     concurrent identical posts cannot interleave between them.
     """
-    if is_duplicate_within_24h(db, lead.dedup_hash):
+    if is_duplicate_within_24h(db, [lead.dedup_hash, *lead.extra_hashes]):
         db.rollback()
         return False
     record_seen_lead(db, lead)
@@ -401,5 +445,8 @@ def record_seen_lead(db: Session, lead: NormalizedLead) -> SeenLead:
         channel_name=lead.channel_name,
     )
     db.add(entry)
+    for extra in lead.extra_hashes:  # so a later repost matching on content or another URL is caught too
+        db.add(SeenLead(dedup_hash=extra, canonical_url=lead.canonical_url,
+                        item_fingerprint=lead.item_fingerprint, channel_name=lead.channel_name))
     db.commit()
     return entry

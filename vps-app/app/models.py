@@ -355,3 +355,17 @@ class AIUsageDay(Base):
     output_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     blocked: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+class DiscordChannel(Base):
+    """Channel catalogue sent by the forwarder, with the admin's watch/skip override."""
+
+    __tablename__ = "discord_channels"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    category: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    guild: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    position: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    override: Mapped[str] = mapped_column(String(8), default="", nullable=False)  # "", "watch" or "skip"
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

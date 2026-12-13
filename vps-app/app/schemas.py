@@ -29,11 +29,24 @@ class IngestPayload(BaseModel):
     guild_name: str = "unknown"
     channel_name: str = "unknown"
     channel_id: str = ""
+    category_name: str = ""
     message_id: str = ""
     content: str = ""
     embeds: list[EmbedPayload] = Field(default_factory=list)
     attachments: list[str] = Field(default_factory=list)
     timestamp: str = ""
+
+
+class CatalogueChannel(BaseModel):
+    id: str = Field(default="", max_length=32)
+    name: str = Field(default="", max_length=200)
+    category: str = Field(default="", max_length=200)
+    position: int = 0
+
+
+class ChannelCatalogue(BaseModel):
+    guild: str = Field(default="", max_length=200)
+    channels: list[CatalogueChannel] = Field(default_factory=list, max_length=3000)
 
 
 class ForwarderHeartbeat(BaseModel):
@@ -58,6 +71,7 @@ class NormalizedLead(BaseModel):
     dedup_hash: str
     item_fingerprint: str
     image_urls: list[str] = Field(default_factory=list)  # listing photos from embeds / attachments
+    extra_hashes: list[str] = Field(default_factory=list)  # same-item keys: content fingerprint + other product URLs
 
 
 class SoldCompItem(BaseModel):

@@ -10,7 +10,7 @@ import zlib
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
 
-from app.schemas import ForwarderHeartbeat, IngestPayload
+from app.schemas import ChannelCatalogue, ForwarderHeartbeat, IngestPayload
 from app.services.normalizer import (
     claim_lead_if_new,
     is_ignored_channel,
@@ -49,6 +49,19 @@ async def forwarder_heartbeat(
 
 
 MAX_RESULT_BYTES = 4 * 1024 * 1024
+
+
+@router.post("/forwarder/channels", status_code=status.HTTP_202_ACCEPTED)
+async def forwarder_channels(
+    catalogue: ChannelCatalogue,
+    request: Request,
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+) -> dict:
+    """The forwarder's full channel list, so the VPS can pick which channels are worth analysing."""
+    _require_api_key(request, x_api_key)
+    picker = request.app.state.channel_picker
+    stored = picker.store_catalogue(catalogue.guild, [c.model_dump() for c in catalogue.channels])
+    return {"status": "ok", "stored": stored, **{k: v for k, v in picker.summary().items() if k != "enabled"}}
 
 
 @router.get("/forwarder/jobs")
@@ -118,6 +131,9 @@ async def ingest_discord_message(
         if is_ignored_channel(payload.channel_name, runtime_settings.ignored_channel_set):
             worker_pool.stats["ingest_ignored_channel"] += 1
             return {"status": "ignored", "reason": "ignored_channel"}
+        if not request.app.state.channel_picker.should_watch(payload.channel_id, payload.channel_name, payload.category_name):
+            worker_pool.stats["ingest_not_watched"] += 1
+            return {"status": "ignored", "reason": "not_watched"}
 
         lead, ignore_reason = normalize_ingest_payload(payload)
         if lead is None:

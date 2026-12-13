@@ -102,7 +102,9 @@ class Settings(BaseSettings):
     ai_search_usd: float = 0.035  # per grounded search ($35 / 1,000)
     skip_search_min_comps: int = 2  # this many matching eBay sold listings => price from them, no AI search
     report_tier2_enabled: bool = False  # second grounded "deep report" on qualifying deals (costs a search each)
-    saturation_ai_fallback: bool = False  # grounded search for active/sold counts when eBay won't answer
+    saturation_ai_fallback: bool = False
+    # Only analyse channels whose name/category says flips, releases or deals (never shoes/chat); see Settings
+    channel_auto_select: bool = True  # grounded search for active/sold counts when eBay won't answer
 
     # UK exit-platform fee defaults for the 4-platform Payout Matrix
     default_ebay_business_fee_pct: float = 12.8

@@ -102,6 +102,8 @@ def _render_settings(
             "ai_budget": request.app.state.ai_budget.status() if hasattr(request.app.state, "ai_budget") else None,
             "channel_top": request.app.state.worker_pool.channels.top(20) if user.is_admin else [],
             "channel_busiest": request.app.state.worker_pool.channels.busiest(10) if user.is_admin else [],
+            "channel_catalogue": request.app.state.channel_picker.catalogue() if user.is_admin and hasattr(request.app.state, "channel_picker") else [],
+            "channel_auto_select": settings.channel_auto_select,
         },
         status_code=status_code,
     )
@@ -304,6 +306,18 @@ async def admin_link_check(request: Request):
         return _render_settings(request, link_check_message="Only the admin can run the link check.", status_code=403)
     counts = await request.app.state.link_checker.run_once()
     return _render_settings(request, link_check_message=describe_link_counts(counts))
+
+
+@router.post("/admin/channels/{channel_id}", response_class=HTMLResponse)
+async def admin_channel_override(request: Request, channel_id: str, mode: str = Form("")):
+    """Force a Discord channel to be watched or skipped ("" = back to automatic)."""
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    if not user.is_admin:
+        return _render_settings(request, error="Only the admin can change watched channels.", status_code=403)
+    request.app.state.channel_picker.set_override(channel_id[:32], mode)
+    return _render_settings(request, account_message="Channel updated.")
 
 
 BULK_REANALYZE_LIMIT = 30
