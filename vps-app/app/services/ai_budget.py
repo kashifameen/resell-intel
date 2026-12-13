@@ -120,9 +120,21 @@ class AIBudget:
             logger.warning("Could not save AI usage: %s", exc)
 
     # -- budget maths ------------------------------------------------------------------------------------
+    def month_budget(self) -> float:
+        """This month's cap: AI_BUDGET_MONTH_OVERRIDES ("2026-12=6") wins over AI_MONTHLY_BUDGET_USD."""
+        key = self.clock().strftime("%Y-%m")
+        for item in (self.settings.ai_budget_month_overrides or "").split(","):
+            month, _, value = item.partition("=")
+            if month.strip() == key:
+                try:
+                    return max(float(value), 0.0)
+                except ValueError:
+                    logger.warning("Bad AI_BUDGET_MONTH_OVERRIDES entry %r", item)
+        return self.settings.ai_monthly_budget_usd
+
     @property
     def capped(self) -> bool:
-        return self.settings.ai_monthly_budget_usd > 0
+        return self.month_budget() > 0
 
     def _days(self) -> tuple[int, int]:
         now = self.clock()
@@ -130,7 +142,7 @@ class AIBudget:
 
     def allowance_today(self) -> float:
         day, days_in_month = self._days()
-        remaining = max(self.settings.ai_monthly_budget_usd - self._before_today, 0.0)
+        remaining = max(self.month_budget() - self._before_today, 0.0)
         return remaining / max(days_in_month - day + 1, 1)
 
     def allowance_so_far(self) -> float:
@@ -198,14 +210,14 @@ class AIBudget:
             title = "AI searches paused for now"
             body = (
                 f"Gemini spend today is ${self._today.cost_usd:.2f} of a ${allowance:.2f} daily allowance "
-                f"(${self.settings.ai_monthly_budget_usd:.0f}/month). Deals priced from eBay sold listings still come "
+                f"(${self.month_budget():.0f}/month). Deals priced from eBay sold listings still come "
                 "through; ones that would need a Google search are skipped until more allowance is released."
             )
         else:
             title = "AI analysis paused for now"
             body = (
                 f"Gemini spend today reached ${self._today.cost_usd:.2f}, the full daily allowance "
-                f"(${self.settings.ai_monthly_budget_usd:.0f}/month) released so far. New Discord posts are skipped until "
+                f"(${self.month_budget():.0f}/month) released so far. New Discord posts are skipped until "
                 "the next hour's allowance. Watching fewer channels (WATCH_CHANNEL_IDS) gets more deals from the budget."
             )
         try:
@@ -219,7 +231,7 @@ class AIBudget:
         spent_month = self._before_today + self._today.cost_usd
         allowance = self.allowance_today()
         return {
-            "budget_usd_month": self.settings.ai_monthly_budget_usd,
+            "budget_usd_month": self.month_budget(),
             "spent_usd_month": round(spent_month, 4),
             "projected_usd_month": round(spent_month / day * days_in_month, 2) if day else 0.0,
             "allowance_usd_today": round(allowance, 4) if self.capped else None,

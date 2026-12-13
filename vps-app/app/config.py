@@ -111,6 +111,9 @@ class Settings(BaseSettings):
     # Gemini spend control. Google Search grounding is billed per search, so it is the expensive part:
     # it only runs when eBay's own sold results can't price the item, and never past the budget.
     ai_monthly_budget_usd: float = 10.0  # hard cap per calendar month (0 = no cap); the full $10 Pro credit
+    # Per-month caps that replace the one above, "YYYY-MM=USD" comma-separated. December 2026 runs on ~£6 of
+    # prepaid credit (not the Pro credit), so it is capped lower with headroom for estimate error.
+    ai_budget_month_overrides: str = "2026-12=6"
     ai_search_budget_share: float = 0.5  # search fees may use at most this share of the day's allowance
     ai_input_usd_per_m: float = 0.10  # flash-lite input $/1M tokens (check your AI Studio pricing page)
     ai_output_usd_per_m: float = 0.40  # flash-lite output $/1M tokens

@@ -60,6 +60,7 @@ def test_settings(tmp_path: Path) -> Settings:
         smtp_inbound_enabled=False,
         link_check_enabled=False,
         ai_monthly_budget_usd=0,  # no spend cap in tests (test_ai_budget.py covers it)
+        ai_budget_month_overrides="",
     )
 
 

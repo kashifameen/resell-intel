@@ -243,3 +243,21 @@ def test_retired_neon_model_and_old_env_names(monkeypatch):
     assert s.gemini_research_model == "gemini-3.8-flash"  # neon refused, default used
     monkeypatch.setenv("GEMINI_RESEARCH_MODEL", "gemini-3.8-flash-002")
     assert Settings(_env_file=None).gemini_research_model == "gemini-3.8-flash-002"  # new name wins
+
+
+def test_month_override_caps_one_month_only(test_settings):
+    settings = test_settings.model_copy(
+        update={"ai_monthly_budget_usd": 10.0, "ai_budget_month_overrides": "2026-12=6, 2027-02=bad"}
+    )
+    december = AIBudget(settings, clock=lambda: datetime(2026, 12, 13, 23, 0, tzinfo=timezone.utc))
+    assert december.month_budget() == 6.0
+    assert december.allowance_today() == pytest.approx(6.0 / 19)  # 13th..31st
+    assert december.status()["budget_usd_month"] == 6.0
+    assert AIBudget(settings, clock=_clock(5, month=1)).month_budget() == 10.0  # January back to the Pro credit
+    assert AIBudget(settings, clock=_clock(5, month=2)).month_budget() == 10.0  # bad entry ignored
+
+
+def test_default_december_cap_is_below_prepaid_credit():
+    from app.config import Settings
+
+    assert "2026-12=6" in Settings(_env_file=None).ai_budget_month_overrides
