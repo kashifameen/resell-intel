@@ -28,8 +28,12 @@ VALID_STATUSES = {"new", "watching", "bought", "passed"}
 SECTION_ORDER = ["trading_cards", "clothes", "lego_toys", "retail_tech", "other"]
 
 
-def _query_deals(db, user: User, *, active_filter: str, active_category: str, sort_by: str, search_q: str):
+def _query_deals(
+    db, user: User, *, active_filter: str, active_category: str, sort_by: str, search_q: str, hide_disqualified: bool = False
+):
     query = select(Deal).options(selectinload(Deal.comps)).where(visible_to(user.id))
+    if hide_disqualified and active_filter != "disqualified":
+        query = query.where(Deal.qualified.is_(True))
 
     if active_filter == "high_roi":
         query = query.where(Deal.qualified.is_(True))
@@ -86,6 +90,7 @@ def _group_deals_into_sections(deals: list[Deal]) -> list[dict]:
     return sections
 
 
+HIDE_DQ_COOKIE = "hide_dq"
 GUEST_FILTERS = {"all", "high_roi", "disqualified"}
 
 
@@ -117,8 +122,11 @@ async def dashboard_feed(
     category: str = "all",
     sort: str = "newest",
     q: str = "",
+    hide_dq: str | None = None,
 ):
     user, is_guest = _viewer(request)
+    # "Hide disqualified" sticks between visits (cookie) until toggled back
+    hide_disqualified = (hide_dq == "1") if hide_dq in ("0", "1") else request.cookies.get(HIDE_DQ_COOKIE) == "1"
     active_filter = filter if filter in VALID_FILTERS else "all"
     if is_guest and active_filter not in GUEST_FILTERS:
         return login_redirect(request, signup=True)
@@ -128,7 +136,8 @@ async def dashboard_feed(
     with request.app.state.session_factory() as db:
         runtime_settings = _runtime_settings_for(db, request, user, is_guest)
         deals = list(
-            _query_deals(db, user, active_filter=active_filter, active_category=active_category, sort_by=active_sort, search_q=q)
+            _query_deals(db, user, active_filter=active_filter, active_category=active_category, sort_by=active_sort, search_q=q,
+                         hide_disqualified=hide_disqualified)
         )
         attach_user_state(db, user, deals)
 
@@ -151,7 +160,7 @@ async def dashboard_feed(
 
     sections = _group_deals_into_sections(deals) if active_category == "all" else []
 
-    return request.app.state.templates.TemplateResponse(
+    response = request.app.state.templates.TemplateResponse(
         request=request,
         name="dashboard.html",
         context={
@@ -173,9 +182,13 @@ async def dashboard_feed(
             "runtime_settings": runtime_settings,
             "current_user": None if is_guest else user,
             "is_guest": is_guest,
+            "hide_disqualified": hide_disqualified,
             "active_nav": "feed",
         },
     )
+    if hide_dq in ("0", "1"):
+        response.set_cookie(HIDE_DQ_COOKIE, hide_dq, max_age=365 * 86400, samesite="lax", httponly=True)
+    return response
 
 
 def _render_card(request: Request, user: User, deal_id: str) -> HTMLResponse:

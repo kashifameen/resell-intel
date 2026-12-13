@@ -283,3 +283,28 @@ async def test_send_deal_notifications_ntfy_and_telegram(test_settings):
     assert "Open Deal Report" in ntfy_req[1].get("actions", "")
     assert "Buy Now" in ntfy_req[1].get("actions", "")
     assert any("api.telegram.org" in url for url, _, _ in sent_requests)
+
+
+def test_parse_ebay_uk_sold_html_new_card_markup_keeps_only_real_listings():
+    html = """
+    <ul class="srp-results">
+      <li class="s-card" data-listingid="123456789012">
+        <div class="s-card__title"><span>New listing</span>LEGO Icons Orchid 10311</div>
+        <div class="s-card__subtitle">Brand new</div>
+        <span class="s-card__price">£34.99</span>
+        <div class="s-card__caption">Sold  9 Dec 2026</div>
+        <a class="su-link" href="https://www.ebay.co.uk/itm/123456789012?_skw=lego&hash=x">x</a>
+      </li>
+      <li class="s-card" data-listingid="">
+        <div class="s-card__title">Shop on eBay</div><span class="s-card__price">£20.00</span>
+      </li>
+      <li class="s-card">
+        <div class="s-card__title">No link card</div><span class="s-card__price">£11.00</span>
+      </li>
+    </ul>
+    """
+    comps = parse_ebay_uk_sold_html(html)
+    assert len(comps) == 1
+    c = comps[0]
+    assert c.url == "https://www.ebay.co.uk/itm/123456789012"
+    assert c.price_gbp == 34.99 and c.sold_date == "9 Dec 2026" and c.title == "LEGO Icons Orchid 10311"

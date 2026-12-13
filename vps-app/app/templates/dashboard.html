@@ -104,6 +104,14 @@
         {{ label }}
       </a>
       {% endfor %}
+      <a
+        href="/?category={{ active_category }}&filter={{ 'all' if active_filter == 'disqualified' else active_filter }}&sort={{ active_sort }}{% if search_q %}&q={{ search_q }}{% endif %}&hide_dq={{ '0' if hide_disqualified else '1' }}"
+        title="Remembered on this device"
+        class="ml-auto inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-semibold transition {% if hide_disqualified %}border-emerald-500/50 bg-emerald-500/15 text-emerald-200{% else %}border-slate-800 bg-slate-950/60 text-slate-300 hover:text-white{% endif %}"
+      >
+        <span class="inline-block h-3.5 w-6 rounded-full {% if hide_disqualified %}bg-emerald-500{% else %}bg-slate-700{% endif %} relative"><span class="absolute top-0.5 h-2.5 w-2.5 rounded-full bg-white {% if hide_disqualified %}right-0.5{% else %}left-0.5{% endif %}"></span></span>
+        Hide disqualified
+      </a>
     </div>
 
     <form method="get" action="/" class="flex flex-wrap items-center gap-2">

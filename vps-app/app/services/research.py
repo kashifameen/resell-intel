@@ -559,15 +559,22 @@ Return ONLY a single raw JSON object with this exact schema:
             )
 
         # Live-verify comp URLs and fetch saturation counts concurrently
-        verify_task = asyncio.gather(
-            *(verify_listing_url(c.url, buy_url=extracted.buy_url) for c in final_result.comps)
-        )
+        # Comps scraped from eBay's own sold results already carry real /itm/ links; only check the AI-supplied ones
+        scraped_urls = {c.url for c in ebay_comps if c.url}
+
+        async def _checked(comp: SoldCompItem) -> str:
+            if comp.url in scraped_urls:
+                return comp.url
+            return await verify_listing_url(comp.url, buy_url=extracted.buy_url)
+
+        verify_task = asyncio.gather(*(_checked(c) for c in final_result.comps))
         saturation_task = self.research_saturation(
             extracted, allow_ai_fallback=roi.qualified or force_saturation_fallback
         )
         verified_urls, saturation = await asyncio.gather(verify_task, saturation_task)
         for comp, live_url in zip(final_result.comps, verified_urls):
             comp.url = live_url
+        final_result.comps.sort(key=lambda c: 0 if c.url else 1)  # sales you can open first
 
         payout = compute_payout_matrix(
             roi.buy_price_gbp,
@@ -606,22 +613,6 @@ def _merge_comps(
 ) -> list[SoldCompItem]:
     merged: list[SoldCompItem] = []
     seen: set[tuple[str, float, str]] = set()
-    source_urls = [str(s.get("url") or "") for s in (grounding_sources or []) if s.get("url")]
-
-    def _match_source_url(marketplace: str) -> str:
-        mp = marketplace.lower()
-        for u in source_urls:
-            ul = u.lower()
-            if "ebay" in mp and "ebay." in ul:
-                return u
-            if "vinted" in mp and "vinted." in ul:
-                return u
-            if "cardmarket" in mp and "cardmarket." in ul:
-                return u
-            if "bricklink" in mp and "bricklink." in ul:
-                return u
-        return ""
-
     for comp in existing:
         key = (comp.marketplace.lower(), round(comp.price_gbp, 2), comp.title.lower()[:60])
         if key not in seen:
@@ -638,9 +629,11 @@ def _merge_comps(
         if price <= 0:
             continue
         mp = str(item.get("marketplace") or "eBay UK")[:64]
+        # Keep only a URL the model gave for this exact sale. Search-grounding redirects are the same for every
+        # row and don't open the sale, so they are dropped and the row is shown as an unverified estimate.
         raw_url = str(item.get("url") or "").strip()
-        if not raw_url.startswith("http"):
-            raw_url = _match_source_url(mp)
+        if not raw_url.startswith("http") or "vertexaisearch" in raw_url or "/sch/" in raw_url:
+            raw_url = ""
         comp = SoldCompItem(
             marketplace=mp,
             sold_date=str(item.get("sold_date") or "Recent")[:96],

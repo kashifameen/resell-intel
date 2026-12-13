@@ -24,8 +24,28 @@ BOT_CHECK_MARKERS = (
 )
 
 
+ITEM_ID_RE = re.compile(r"/itm/(?:[^/?#]+/)?(\d{6,14})")
+SOLD_DATE_RE = re.compile(r"sold\s+(\d{1,2}\s+[a-z]{3,9}\.?\s+\d{4})", re.I)
+CARD_SELECTOR = "li.s-item, li.s-card, li[data-listingid]"
+
+
+def canonical_item_url(raw_url: str, listing_id: str = "") -> str:
+    """https://www.ebay.co.uk/itm/<id>, or '' when no real item id is present (search/redirect links)."""
+    match = ITEM_ID_RE.search(raw_url or "")
+    item_id = match.group(1) if match else (listing_id if listing_id.isdigit() and 6 <= len(listing_id) <= 14 else "")
+    return f"https://www.ebay.co.uk/itm/{item_id}" if item_id else ""
+
+
+def _first_text(node, selectors: str) -> str:
+    el = node.select_one(selectors)
+    return el.get_text(" ", strip=True) if el else ""
+
+
 def parse_ebay_uk_sold_html(html: str, max_items: int = 8) -> list[SoldCompItem]:
-    """Parse completed & sold listing cards from an eBay UK search results HTML page."""
+    """Parse sold listing cards from eBay UK search HTML (classic `s-item` and 2025+ `s-card` markup).
+
+    Every comp returned links to its own /itm/<id> page, so each price on the report opens the exact sale.
+    """
     lower_html = html.lower()
     if any(marker in lower_html for marker in BOT_CHECK_MARKERS):
         logger.info("eBay UK returned a bot/verification page; skipping direct HTML scrape.")
@@ -33,21 +53,17 @@ def parse_ebay_uk_sold_html(html: str, max_items: int = 8) -> list[SoldCompItem]
 
     soup = BeautifulSoup(html, "html.parser")
     results: list[SoldCompItem] = []
+    seen_ids: set[str] = set()
 
-    for item in soup.select("li.s-item"):
-        title_el = item.select_one(".s-item__title")
-        if not title_el:
-            continue
-        title = title_el.get_text(" ", strip=True)
+    for item in soup.select(CARD_SELECTOR):
+        title = _first_text(item, ".s-card__title, .s-item__title")
+        title = re.sub(r"^(new listing|sponsored)\s*", "", title, flags=re.I).replace("Opens in a new window or tab", "").strip()
         if not title or title.lower().startswith("shop on ebay"):
             continue
 
-        price_el = item.select_one(".s-item__price")
-        if not price_el:
-            continue
-        price_text = price_el.get_text(" ", strip=True)
+        price_text = _first_text(item, ".s-card__price, .s-item__price")
         # Skip price ranges ("£20.00 to £45.00") because they aren't single sold comps
-        if " to " in price_text.lower():
+        if not price_text or " to " in price_text.lower():
             continue
         match = PRICE_GBP_RE.search(price_text)
         if not match:
@@ -59,17 +75,21 @@ def parse_ebay_uk_sold_html(html: str, max_items: int = 8) -> list[SoldCompItem]
         if price_gbp <= 0:
             continue
 
+        link_el = item.select_one('a[href*="/itm/"]')
+        url = canonical_item_url(str(link_el.get("href", "")) if link_el else "", str(item.get("data-listingid", "") or ""))
+        if not url or url in seen_ids:
+            continue  # no real listing to open: a comp nobody can check isn't shown as verified
+        seen_ids.add(url)
+
         sold_date = "Recent"
-        caption_el = item.select_one(".s-item__caption--signal, .POSITIVE, .s-item__title--tagblock")
-        if caption_el:
-            sold_date = caption_el.get_text(" ", strip=True).replace("Sold", "").strip() or "Recent"
+        date_match = SOLD_DATE_RE.search(item.get_text(" ", strip=True))
+        if date_match:
+            sold_date = date_match.group(1)
+        else:
+            caption = _first_text(item, ".s-card__caption, .s-item__caption--signal, .POSITIVE, .s-item__title--tagblock")
+            sold_date = caption.replace("Sold", "").strip() or "Recent"
 
-        cond_el = item.select_one(".SECONDARY_INFO")
-        condition = cond_el.get_text(" ", strip=True) if cond_el else "Unknown"
-
-        link_el = item.select_one("a.s-item__link")
-        raw_url = str(link_el.get("href", "")) if link_el else ""
-        url = raw_url.split("?")[0] if "/itm/" in raw_url else raw_url
+        condition = _first_text(item, ".s-card__subtitle, .SECONDARY_INFO") or "Unknown"
 
         results.append(
             SoldCompItem(

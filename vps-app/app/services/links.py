@@ -13,12 +13,33 @@ def _search_query(deal) -> str:
     return title[:80]
 
 
+def _sold_query(deal) -> str:
+    """Tight eBay query: brand + model/SKU when known (e.g. "LEGO 75367"), else the first 8 title words."""
+    sku = (getattr(deal, "sku", "") or "").strip()
+    brand = (getattr(deal, "brand", "") or "").strip()
+    if sku and sku.upper() != "N/A" and len(sku) >= 4:
+        prefix = brand if brand and brand.lower() != "unknown" and brand.lower() not in sku.lower() else ""
+        return f"{prefix} {sku}".strip()
+    words = (getattr(deal, "title", "") or "").split()
+    return " ".join(words[:8])
+
+
+def ebay_sold_url(deal, *, price_band: bool = True) -> str:
+    """eBay UK sold listings, newest first, limited to roughly the price we quote so the results line up."""
+    params = {"_nkw": _sold_query(deal), "LH_Sold": "1", "LH_Complete": "1", "LH_PrefLoc": "1", "_sop": "13"}
+    avg = float(getattr(deal, "avg_sold_price_gbp", 0) or 0)
+    if price_band and avg > 0:
+        params["_udlo"] = f"{avg * 0.6:.0f}"
+        params["_udhi"] = f"{avg * 1.4:.0f}"
+    return "https://www.ebay.co.uk/sch/i.html?" + urlencode(params)
+
+
 def uk_deep_links(deal) -> dict[str, str]:
     q = _search_query(deal)
     retailer = (getattr(deal, "retailer", "") or "").strip()
     return {
-        "ebay_sold": "https://www.ebay.co.uk/sch/i.html?"
-        + urlencode({"_nkw": q, "LH_Sold": "1", "LH_Complete": "1", "LH_PrefLoc": "1", "_sop": "13"}),
+        "ebay_sold": ebay_sold_url(deal),
+        "ebay_sold_all": ebay_sold_url(deal, price_band=False),
         "ebay_active": "https://www.ebay.co.uk/sch/i.html?" + urlencode({"_nkw": q, "LH_PrefLoc": "1", "_sop": "15"}),
         "vinted": "https://www.vinted.co.uk/catalog?" + urlencode({"search_text": q, "order": "price_low_to_high"}),
         "topcashback": "https://www.topcashback.co.uk/search/merchants/?s=" + quote_plus(retailer or q),

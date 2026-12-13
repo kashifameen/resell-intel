@@ -224,23 +224,12 @@
         'Avg Sold: £' + Number(payload.avg_sold || 0).toFixed(2) + ' · Velocity: ' + (payload.velocity || 'Verified UK comps');
       document.getElementById('soldModalReportLink').href = '/reports/' + encodeURIComponent(dealId);
 
-      const ebayQuery = encodeURIComponent(payload.title || '');
-      const ebaySoldSearchUrl = 'https://www.ebay.co.uk/sch/i.html?_nkw=' + ebayQuery + '&LH_Complete=1&LH_Sold=1&_sop=13';
-      document.getElementById('soldModalEbayFallback').href = ebaySoldSearchUrl;
+      // One price-filtered eBay sold search for the whole item; individual rows only link to their exact sale
+      document.getElementById('soldModalEbayFallback').href = payload.ebay_sold ||
+        ('https://www.ebay.co.uk/sch/i.html?_nkw=' + encodeURIComponent(payload.title || '') + '&LH_Complete=1&LH_Sold=1&_sop=13&LH_PrefLoc=1');
 
-      function buildLiveSearchUrl(marketplace, queryText) {
-        const q = encodeURIComponent(queryText || payload.title || '');
-        const mp = String(marketplace || '').toLowerCase();
-        if (mp.indexOf('vinted') !== -1) {
-          return 'https://www.vinted.co.uk/catalog?search_text=' + q;
-        }
-        if (mp.indexOf('cardmarket') !== -1) {
-          return 'https://www.cardmarket.com/en/Pokemon/Products/Search?searchString=' + q;
-        }
-        if (mp.indexOf('bricklink') !== -1) {
-          return 'https://www.bricklink.com/v2/search.page?q=' + q;
-        }
-        return 'https://www.ebay.co.uk/sch/i.html?_nkw=' + q + '&LH_Complete=1&LH_Sold=1&_sop=13&LH_PrefLoc=1';
+      function isRealSale(url) {
+        return url && url.indexOf('http') === 0 && url.indexOf('vertexaisearch') === -1 && url.indexOf('/sch/') === -1;
       }
 
       const body = document.getElementById('soldModalBody');
@@ -251,10 +240,9 @@
           '</div>';
       } else {
         body.innerHTML = payload.comps.map(function (c) {
-          const fallbackUrl = buildLiveSearchUrl(c.marketplace, c.title || payload.title);
-          const listingLink = (c.url && c.url.indexOf('http') === 0)
-            ? '<a href="' + escapeHtml(c.url) + '" target="_blank" rel="noopener noreferrer" class="shrink-0 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25 transition">✓ Verified Listing ↗</a>'
-            : '<a href="' + fallbackUrl + '" target="_blank" rel="noopener noreferrer" class="shrink-0 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-semibold text-cyan-200 hover:bg-cyan-500/20 transition">Live Sold on ' + escapeHtml(c.marketplace || 'eBay UK') + ' ↗</a>';
+          const listingLink = isRealSale(c.url)
+            ? '<a href="' + escapeHtml(c.url) + '" target="_blank" rel="noopener noreferrer" class="shrink-0 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25 transition">View this sale ↗</a>'
+            : '<span title="Reported by AI web search; no listing link could be verified" class="shrink-0 rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] text-slate-400">AI estimate · unverified</span>';
 
           return (
             '<div class="rounded-xl border border-slate-800 bg-slate-950/75 p-3.5">' +

@@ -92,3 +92,38 @@ def test_health_reports_gemini_presence_only(client):
     body = client.get("/health").json()
     assert body["gemini_configured"] is True or body["gemini_configured"] is False
     assert all("key" not in k for k in body)
+
+
+def test_hide_disqualified_toggle_is_remembered(app):
+    _seed(app)
+    with app.state.session_factory() as db:
+        dq = _deal("dq-1", title="Overpriced Funko Pop Bundle")
+        dq.qualified = False
+        db.add(dq)
+        db.commit()
+    web = TestClient(app)
+    assert "Overpriced Funko Pop Bundle" in web.get("/").text
+    hidden = web.get("/?hide_dq=1")
+    assert "Overpriced Funko Pop Bundle" not in hidden.text and "Pokemon 151 Booster Bundle" in hidden.text
+    assert "Overpriced Funko Pop Bundle" not in web.get("/").text  # cookie remembers
+    assert "Overpriced Funko Pop Bundle" in web.get("/?filter=disqualified").text  # explicit tab still works
+    assert "Overpriced Funko Pop Bundle" in web.get("/?hide_dq=0").text
+
+
+def test_report_links_each_price_to_its_own_sale_or_marks_it_unverified(app):
+    from app.models import SoldComp
+
+    _seed(app)
+    with app.state.session_factory() as db:
+        db.add(SoldComp(deal_id="pub-1", marketplace="eBay UK", sold_date="10 Dec 2026", condition="New", price_gbp=54.0,
+                        title="Pokemon 151 Booster Bundle sealed", url="https://www.ebay.co.uk/itm/306012345678"))
+        db.add(SoldComp(deal_id="pub-1", marketplace="eBay UK", sold_date="Recent", condition="New", price_gbp=58.0,
+                        title="151 bundle", url=""))
+        db.commit()
+    import re
+
+    html = re.sub(r"(?s)<script.*?</script>", "", TestClient(app).get("/reports/pub-1").text)
+    assert html.count(">View this sale ↗</a>") == 1 and "https://www.ebay.co.uk/itm/306012345678" in html
+    assert "AI estimate · unverified" in html
+    assert "Live Sold on eBay UK" not in html  # no more one-search-per-row links
+    assert "_udlo=33" in html and "_udhi=77" in html  # single eBay link filtered to around the quoted £55

@@ -17,6 +17,7 @@
     {{ {
       "title": deal.title,
       "avg_sold": deal.avg_sold_price_gbp,
+      "ebay_sold": ebay_sold_url(deal),
       "velocity": deal.sell_through_velocity,
       "comps": comp_list
     } | tojson }}
