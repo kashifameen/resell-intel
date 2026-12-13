@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import secrets
 from datetime import datetime, timezone
 
@@ -166,6 +168,11 @@ class Deal(Base):
     saturation_label: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     saturation_source: Mapped[str] = mapped_column(String(32), default="", nullable=False)
 
+    # Listing photo + per-item breakdown when the photo shows a bundle
+    image_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    identified_from_image: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    bundle_items_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+
     # Periodic buy-link check (sold / expired deals drop out of the feed)
     link_status: Mapped[str] = mapped_column(String(16), default="unchecked", nullable=False, index=True)
     link_status_detail: Mapped[str] = mapped_column(String(160), default="", nullable=False)
@@ -180,6 +187,14 @@ class Deal(Base):
     actual_sell_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
     realized_profit_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
     notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    @property
+    def bundle_items(self) -> list[dict]:
+        try:
+            items = json.loads(self.bundle_items_json or "[]")
+        except ValueError:
+            return []
+        return items if isinstance(items, list) else []
 
     comps: Mapped[list["SoldComp"]] = relationship(
         "SoldComp",

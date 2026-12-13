@@ -14,7 +14,7 @@ from app.config import Settings, get_settings
 from app.database import build_session_factory, create_app_engine, init_db
 from app.routers import auth_routes, dashboard, devices, ingest, integrations as integrations_router, ledger, oauth_mail, scan, settings as settings_router
 from app.services.inbound_mail import InboundSMTPServer
-from app.services.links import ebay_sold_url
+from app.services.links import ebay_sold_query_url, ebay_sold_url
 from app.services.integrations import apply_overrides, capture_env_defaults
 from app.services.link_checker import LinkCheckScheduler, link_badge
 from app.services.research import MarketResearchEngine
@@ -91,6 +91,7 @@ def create_app(
     application.state.oauth_http_client = None  # tests inject an httpx.AsyncClient(MockTransport)
     application.state.templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
     application.state.templates.env.globals["ebay_sold_url"] = ebay_sold_url
+    application.state.templates.env.globals["ebay_sold_query_url"] = ebay_sold_query_url
     application.state.templates.env.globals["link_badge"] = link_badge
 
     @application.head("/health")

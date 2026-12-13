@@ -181,6 +181,13 @@ Turn it on (one time):
 ### Integrations page (admin)
 Settings → **Integrations** (`/settings/integrations`): set the Gemini API key, Microsoft client ID/secret/redirect URI, and the inbound webhook secret from the browser. Values are Fernet-encrypted in SQLite (keyed by `TOKEN_ENCRYPTION_KEY`, or derived from `SESSION_SECRET`). They override `.env`, apply immediately with no restart, and are never shown again after saving. Optional one-click Outlook sync: register a free app at entra.microsoft.com (personal + work accounts, Web redirect `https://deals.kashjelly.vip/auth/microsoft/callback`, delegated `Mail.Read offline_access openid profile email`) and paste its ID and secret there.
 
+### Items identified from the listing photo; bundles priced per item
+Sold-price research no longer relies on the listing title alone. The Discord message's photos (embed image, thumbnail, image attachments; or the Vinted/eBay page's own photo if Discord had none) go to the vision model with the text. It reads box art, LEGO set numbers, card names and collector numbers, model numbers and brand tags, and builds the eBay search from those.
+- If the photo shows several items (a "bundle", job lot or "x3"), each item gets its own eBay UK sold search. An item's price is the **median of real eBay UK sales** when at least 2 are found (green), otherwise an AI web-search estimate (amber).
+- The resale value is the sum of the items, and ROI is measured against the single bundle price, with postage counted once per distinct item.
+- Cards show a "📦 Bundle · N items" chip with each item's price. The report has a **Bundle breakdown** table (qty, each, subtotal, where the price came from, an eBay-sold link per item) and the combined "sold separately" total.
+- Photos are only downloaded from public https hosts (no private/internal addresses), up to `VISION_MAX_IMAGES` per lead and 6 MB each. Turn it off with `VISION_ENABLED=false`.
+
 ### Sold / expired buy links are hidden automatically
 Every `LINK_CHECK_MINUTES` (default 30) the app opens up to `LINK_CHECK_BATCH` deal buy links from the last `LINK_CHECK_MAX_AGE_DAYS` days, one request at a time per site with a short gap. A link is marked **expired** on a 404/410 or a redirect to the homepage or a search page, or when eBay says the listing ended. It is marked **sold** when Vinted shows the item as sold, Amazon shows "Currently unavailable", or the page's schema.org availability says OutOfStock/SoldOut.
 - A deal leaves the feed (and the counts) only after **2 dead results in a row**, at least 20 minutes apart. Bot walls, 403/429/5xx and timeouts count as *unknown* and never hide anything.

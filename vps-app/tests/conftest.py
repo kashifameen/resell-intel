@@ -75,6 +75,12 @@ def _no_live_ebay_counts(monkeypatch):
 
     monkeypatch.setattr("app.services.research.fetch_ebay_uk_listing_counts", _blocked)
 
+    async def _no_photos(urls, **kwargs):
+        return []
+
+    # Never download listing photos / marketplace pages in tests (bundle tests patch in their own)
+    monkeypatch.setattr("app.services.research.fetch_listing_images", _no_photos)
+
 
 def login(test_client: TestClient, email: str = ADMIN_EMAIL, password: str = ADMIN_PASSWORD) -> TestClient:
     resp = test_client.post("/login", data={"email": email, "password": password, "next_url": "/"}, follow_redirects=False)

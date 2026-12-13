@@ -31,7 +31,15 @@
     {% include "partials/saturation_badge.html" %}
   </div>
 
-  <h1 class="mt-3.5 text-xl sm:text-2xl font-extrabold text-white leading-tight tracking-tight">{{ deal.title }}</h1>
+  <div class="mt-3.5 flex items-start gap-4">
+    {% if deal.image_url %}
+    <a href="{{ deal.image_url }}" target="_blank" rel="noopener noreferrer" class="shrink-0"><img src="{{ deal.image_url }}" alt="Listing photo" referrerpolicy="no-referrer" onerror="this.parentElement.remove()" class="h-20 w-20 rounded-xl border border-slate-700 object-cover sm:h-28 sm:w-28" /></a>
+    {% endif %}
+    <div class="min-w-0">
+      <h1 class="text-xl sm:text-2xl font-extrabold text-white leading-tight tracking-tight">{{ deal.title }}</h1>
+      {% if deal.identified_from_image %}<p class="mt-1 text-xs text-slate-400">🖼 Items identified from the listing photo, not just the title.</p>{% endif %}
+    </div>
+  </div>
 
   {% if not deal.qualified %}
   <div class="mt-3 rounded-xl border border-rose-500/45 bg-rose-500/15 px-4 py-3 text-sm text-rose-100">
@@ -207,6 +215,63 @@
     </section>
   </div>
 </div>
+
+{% set bundle = deal.bundle_items %}
+{% if bundle %}
+<!-- Bundle breakdown: each pictured item priced on its own -->
+<section id="bundle-breakdown" class="glass-card mt-6 rounded-2xl border border-violet-500/30 p-5">
+  <div class="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
+    <h2 class="text-xs font-bold uppercase tracking-wider text-violet-200">📦 Bundle breakdown · {{ bundle | sum(attribute='quantity') }} items</h2>
+    <p class="text-xs text-slate-400">Bundle price £{{ "%.2f"|format(deal.buy_price_gbp) }} · sold separately ≈ <strong class="text-white">£{{ "%.2f"|format(deal.avg_sold_price_gbp) }}</strong></p>
+  </div>
+  <p class="mt-1 text-xs text-slate-500">Each item is searched on eBay UK sold on its own. <span class="text-emerald-300">Green</span> = median of real eBay UK sales; <span class="text-amber-200">amber</span> = AI estimate, so check it. Profit assumes one parcel per distinct item.</p>
+
+  <div class="mt-4 space-y-2 sm:hidden">
+    {% for item in bundle %}
+    <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+      <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0 text-sm font-semibold text-white">{% if item.quantity > 1 %}{{ item.quantity }}× {% endif %}{{ item.name }}</div>
+        <div class="shrink-0 text-right font-mono text-sm font-bold {% if item.price_source == 'ebay_sold' %}text-emerald-300{% else %}text-amber-200{% endif %}">{% if item.subtotal_gbp %}£{{ "%.2f"|format(item.subtotal_gbp) }}{% else %}—{% endif %}</div>
+      </div>
+      <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
+        {% if item.identifier %}<span class="font-mono">{{ item.identifier }}</span>{% endif %}
+        {% if item.condition %}<span>{{ item.condition }}</span>{% endif %}
+        {% if item.quantity > 1 and item.est_price_gbp %}<span>£{{ "%.2f"|format(item.est_price_gbp) }} each</span>{% endif %}
+        <span>{% if item.price_source == 'ebay_sold' %}eBay sold median{% elif item.price_source %}AI estimate{% else %}No price found{% endif %}{% if item.verified_sales %} · {{ item.verified_sales }} sale{{ 's' if item.verified_sales != 1 }}{% endif %}</span>
+        <a href="{{ ebay_sold_query_url(item.search_query or item.name, item.est_price_gbp) }}" target="_blank" rel="noopener noreferrer" class="font-semibold text-cyan-300 hover:text-cyan-200">eBay sold ↗</a>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  <div class="mt-4 hidden overflow-x-auto sm:block">
+    <table class="w-full text-left text-sm">
+      <thead class="text-[11px] uppercase tracking-wider text-slate-500">
+        <tr><th class="py-2 pr-3">Item</th><th class="py-2 pr-3">Qty</th><th class="py-2 pr-3 text-right">Each</th><th class="py-2 pr-3 text-right">Subtotal</th><th class="py-2 pr-3">Price from</th><th class="py-2"></th></tr>
+      </thead>
+      <tbody class="divide-y divide-slate-800/80">
+        {% for item in bundle %}
+        <tr>
+          <td class="py-2.5 pr-3"><div class="font-semibold text-white">{{ item.name }}</div><div class="text-[11px] text-slate-500">{% if item.identifier %}<span class="font-mono">{{ item.identifier }}</span>{% endif %}{% if item.identifier and item.condition %} · {% endif %}{{ item.condition }}</div></td>
+          <td class="py-2.5 pr-3 font-mono text-slate-300">{{ item.quantity }}</td>
+          <td class="py-2.5 pr-3 text-right font-mono text-slate-300">{% if item.est_price_gbp %}£{{ "%.2f"|format(item.est_price_gbp) }}{% else %}—{% endif %}</td>
+          <td class="py-2.5 pr-3 text-right font-mono font-bold {% if item.price_source == 'ebay_sold' %}text-emerald-300{% else %}text-amber-200{% endif %}">{% if item.subtotal_gbp %}£{{ "%.2f"|format(item.subtotal_gbp) }}{% else %}—{% endif %}</td>
+          <td class="py-2.5 pr-3 text-xs text-slate-400">{% if item.price_source == 'ebay_sold' %}eBay sold median{% elif item.price_source %}AI estimate{% else %}No price found{% endif %}{% if item.verified_sales %} · {{ item.verified_sales }} sale{{ 's' if item.verified_sales != 1 }}{% endif %}</td>
+          <td class="py-2.5 text-right"><a href="{{ ebay_sold_query_url(item.search_query or item.name, item.est_price_gbp) }}" target="_blank" rel="noopener noreferrer" class="whitespace-nowrap text-xs font-semibold text-cyan-300 hover:text-cyan-200">eBay sold ↗</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr class="border-t border-slate-700">
+          <td class="py-2.5 pr-3 font-bold text-white" colspan="3">Sold separately (total)</td>
+          <td class="py-2.5 pr-3 text-right font-mono font-extrabold text-white">£{{ "%.2f"|format(deal.avg_sold_price_gbp) }}</td>
+          <td class="py-2.5 text-xs text-slate-400" colspan="2">vs bundle price £{{ "%.2f"|format(deal.buy_price_gbp) }}</td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+</section>
+{% endif %}
 
 <!-- 4. Sales & Price History -->
 <section class="glass-card mt-6 rounded-2xl border border-slate-800/90 p-5">

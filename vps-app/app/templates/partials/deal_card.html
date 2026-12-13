@@ -60,6 +60,15 @@
           {% else %}bg-indigo-500/15 text-indigo-300 border border-indigo-500/30{% endif %}">
           {{ ustatus }}
         </span>
+        {% set bundle = deal.bundle_items %}
+        {% if bundle %}
+        <span class="rounded-full bg-violet-500/15 border border-violet-500/35 px-2.5 py-0.5 font-semibold text-violet-200" title="Each item in the photo priced on its own">
+          📦 Bundle · {{ bundle | sum(attribute='quantity') }} items
+        </span>
+        {% endif %}
+        {% if deal.identified_from_image %}
+        <span class="rounded-full bg-slate-800/90 border border-slate-700/60 px-2.5 py-0.5 text-slate-300" title="Items identified from the listing photo, not just the title">🖼 From photo</span>
+        {% endif %}
         {% if deal.sku and deal.sku != 'N/A' %}
         <span class="rounded-md bg-slate-950/70 border border-slate-800 px-2 py-0.5 font-mono text-[10px] text-slate-400">
           SKU {{ deal.sku }}
@@ -67,11 +76,16 @@
         {% endif %}
       </div>
 
-      <h3 class="mt-2.5 text-base sm:text-lg font-bold text-white leading-snug tracking-tight">
+      <div class="mt-2.5 flex items-start gap-3">
+        {% if deal.image_url %}
+        <a href="/reports/{{ deal.id }}" class="shrink-0"><img src="{{ deal.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentElement.remove()" class="h-14 w-14 rounded-xl border border-slate-800 object-cover sm:h-16 sm:w-16" /></a>
+        {% endif %}
+      <h3 class="min-w-0 text-base sm:text-lg font-bold text-white leading-snug tracking-tight">
         <a href="/reports/{{ deal.id }}" class="{% if deal.qualified %}hover:text-emerald-300{% else %}hover:text-rose-300{% endif %} transition">
           {{ deal.title }}
         </a>
       </h3>
+      </div>
 
       {% if not deal.qualified %}
       <div class="mt-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
@@ -83,6 +97,17 @@
       <p class="mt-1.5 text-xs sm:text-sm text-slate-400 line-clamp-2 leading-relaxed">
         {{ deal.value_driver }}
       </p>
+      {% if bundle %}
+      <ul class="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+        {% for item in bundle[:6] %}
+        <li class="rounded-lg border border-slate-800 bg-slate-950/60 px-2 py-1 text-slate-300">
+          {% if item.quantity > 1 %}{{ item.quantity }}× {% endif %}{{ item.name | truncate(38, True, '…') }}
+          <span class="font-mono {% if item.price_source == 'ebay_sold' %}text-emerald-300{% else %}text-amber-200{% endif %}">{% if item.est_price_gbp %}£{{ "%.0f"|format(item.est_price_gbp) }}{% else %}?{% endif %}</span>
+        </li>
+        {% endfor %}
+        {% if bundle|length > 6 %}<li class="px-1 py-1 text-slate-500">+{{ bundle|length - 6 }} more</li>{% endif %}
+      </ul>
+      {% endif %}
 
       <!-- Price Spread Strip -->
       <div class="mt-3.5 inline-flex flex-wrap items-center gap-3 rounded-xl border border-slate-800/90 bg-slate-950/75 px-3.5 py-2 font-mono text-xs sm:text-sm">
@@ -92,7 +117,7 @@
         </div>
         <span class="text-slate-600">→</span>
         <div>
-          <span class="text-[10px] uppercase text-slate-500 block">Avg Sold</span>
+          <span class="text-[10px] uppercase text-slate-500 block">{% if bundle %}Sold separately{% else %}Avg Sold{% endif %}</span>
           <span class="font-bold text-slate-200">£{{ "%.2f"|format(deal.avg_sold_price_gbp) }}</span>
         </div>
         <span class="text-slate-700">|</span>

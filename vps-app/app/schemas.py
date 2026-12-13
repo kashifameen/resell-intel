@@ -46,6 +46,7 @@ class NormalizedLead(BaseModel):
     canonical_url: str | None = None
     dedup_hash: str
     item_fingerprint: str
+    image_urls: list[str] = Field(default_factory=list)  # listing photos from embeds / attachments
 
 
 class SoldCompItem(BaseModel):
@@ -55,6 +56,24 @@ class SoldCompItem(BaseModel):
     price_gbp: float
     title: str = ""
     url: str = ""
+
+
+class BundleItem(BaseModel):
+    """One item identified in a listing photo (a bundle lists several)."""
+
+    name: str
+    brand: str = ""
+    identifier: str = ""  # set number, card number, model, EAN
+    quantity: int = 1
+    condition: str = ""
+    search_query: str = ""
+    est_price_gbp: float = 0.0  # per unit
+    price_source: str = ""  # "ebay_sold" (median of scraped sales) | "ai_estimate" | ""
+    comps: list[SoldCompItem] = Field(default_factory=list)
+
+    @property
+    def subtotal_gbp(self) -> float:
+        return round(self.est_price_gbp * max(self.quantity, 1), 2)
 
 
 class ExtractedLead(BaseModel):
@@ -68,6 +87,13 @@ class ExtractedLead(BaseModel):
     stock_urgency: str = "Check Stock"
     search_query: str = ""
     category: str = ""
+    items: list[BundleItem] = Field(default_factory=list)
+    image_url: str = ""  # first photo the model looked at
+    used_image: bool = False
+
+    @property
+    def is_bundle(self) -> bool:
+        return len(self.items) >= 2 or sum(max(i.quantity, 1) for i in self.items) >= 2
 
 
 class MarketResearchResult(BaseModel):
@@ -79,6 +105,7 @@ class MarketResearchResult(BaseModel):
     retail_availability: str = ""
     sources: list[dict[str, Any]] = Field(default_factory=list)
     model_used: str = ""
+    bundle_items: list[BundleItem] = Field(default_factory=list)
 
 
 class DeviceRegisterRequest(BaseModel):

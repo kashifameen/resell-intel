@@ -155,6 +155,17 @@ def build_deal_from_analysis(analysis, *, lead_meta: dict, owner_user_id: int | 
         sold_90d_count=analysis.saturation.sold_90d_count,
         saturation_label=analysis.saturation.label,
         saturation_source=analysis.saturation.source,
+        image_url=(extracted.image_url or "")[:2000],
+        identified_from_image=bool(extracted.used_image),
+        bundle_items_json=json.dumps([
+            {
+                "name": i.name, "brand": i.brand, "identifier": i.identifier, "quantity": i.quantity,
+                "condition": i.condition, "search_query": i.search_query, "est_price_gbp": i.est_price_gbp,
+                "price_source": i.price_source, "subtotal_gbp": i.subtotal_gbp,
+                "verified_sales": sum(1 for c in i.comps if c.url and "/itm/" in c.url),
+            }
+            for i in research.bundle_items
+        ]),
         status="new",
     )
     for comp in research.comps:

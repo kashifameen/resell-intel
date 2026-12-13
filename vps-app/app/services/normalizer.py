@@ -292,6 +292,27 @@ def is_excluded_category(unified_text: str, urls: list[str]) -> bool:
     return False
 
 
+IMAGE_EXT_RE = re.compile(r"\.(?:jpe?g|png|webp|gif|heic)(?:$|[?#])", re.IGNORECASE)
+
+
+def collect_image_urls(payload: IngestPayload, limit: int = 6) -> list[str]:
+    """Listing photos: embed images first (the monitor's product shot), then thumbnails and image attachments."""
+    candidates: list[str] = []
+    for embed in payload.embeds:
+        candidates.append(embed.image_url)
+    for embed in payload.embeds:
+        candidates.append(embed.thumbnail_url)
+    candidates.extend(a for a in payload.attachments if IMAGE_EXT_RE.search(a or ""))
+    seen: set[str] = set()
+    out: list[str] = []
+    for url in candidates:
+        url = (url or "").strip()
+        if url.startswith("https://") and url not in seen:
+            seen.add(url)
+            out.append(url)
+    return out[:limit]
+
+
 def normalize_ingest_payload(payload: IngestPayload) -> tuple[NormalizedLead | None, str | None]:
     """Normalize payload and return (NormalizedLead, None) or (None, ignore_reason)."""
     unified_text, urls = flatten_payload(payload)
@@ -311,6 +332,7 @@ def normalize_ingest_payload(payload: IngestPayload) -> tuple[NormalizedLead | N
         canonical_url=canonical_url,
         dedup_hash=dedup_hash,
         item_fingerprint=fingerprint,
+        image_urls=collect_image_urls(payload),
     )
     return lead, None
 

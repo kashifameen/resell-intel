@@ -86,6 +86,12 @@ class Settings(BaseSettings):
     link_check_batch: int = 60
     link_check_max_age_days: int = 21
 
+    # Listing photos: identify items from the image (not just the title) and price bundles item by item
+    vision_enabled: bool = True
+    vision_max_images: int = 4
+    vision_max_image_mb: float = 6.0
+    bundle_max_items: int = 10
+
     # UK exit-platform fee defaults for the 4-platform Payout Matrix
     default_ebay_business_fee_pct: float = 12.8
     default_ebay_business_order_fee_gbp: float = 0.30

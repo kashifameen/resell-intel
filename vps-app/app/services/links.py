@@ -34,6 +34,15 @@ def ebay_sold_url(deal, *, price_band: bool = True) -> str:
     return "https://www.ebay.co.uk/sch/i.html?" + urlencode(params)
 
 
+def ebay_sold_query_url(query: str, unit_price: float = 0.0) -> str:
+    """eBay UK sold search for one bundle item, banded around the price we quote for it."""
+    params = {"_nkw": (query or "")[:100], "LH_Sold": "1", "LH_Complete": "1", "LH_PrefLoc": "1", "_sop": "13"}
+    if unit_price and unit_price > 0:
+        params["_udlo"] = f"{unit_price * 0.6:.0f}"
+        params["_udhi"] = f"{unit_price * 1.4:.0f}"
+    return "https://www.ebay.co.uk/sch/i.html?" + urlencode(params)
+
+
 def uk_deep_links(deal) -> dict[str, str]:
     q = _search_query(deal)
     retailer = (getattr(deal, "retailer", "") or "").strip()

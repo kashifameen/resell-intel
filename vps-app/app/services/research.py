@@ -31,8 +31,9 @@ from google.genai import types
 
 from app.config import Settings
 from app.models import AppSettings
-from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
+from app.schemas import BundleItem, ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
 from app.services.ebay_uk import fetch_ebay_uk_listing_counts, fetch_ebay_uk_sold_comps, verify_listing_url
+from app.services.listing_images import ListingImage, fetch_listing_images
 from app.services.payouts import FeeConfig, PayoutMatrix, compute_payout_matrix
 
 logger = logging.getLogger("resell-intel.research")
@@ -264,8 +265,20 @@ class MarketResearchEngine:
         sources = _extract_grounding_sources(response) if use_search else []
         return text, sources
 
-    async def extract_lead(self, lead: NormalizedLead) -> ExtractedLead:
-        """Tier 1 (gemini-3.5-flash-lite): Extract structured product fields from a Discord lead."""
+    async def extract_lead(self, lead: NormalizedLead, images: list[ListingImage] | None = None) -> ExtractedLead:
+        """Tier 1 (gemini-3.5-flash-lite, vision when photos exist): structured product fields + every item pictured."""
+        images = images or []
+        image_rules = ""
+        if images:
+            image_rules = f"""
+LISTING PHOTOS ({len(images)} attached) — THE PHOTOS ARE THE SOURCE OF TRUTH:
+- Identify each item from what is VISIBLE: box art and printed names, LEGO set numbers, card names + set symbols + collector numbers
+  (e.g. "Charizard ex 199/165"), console/model numbers, clothing brand tags, edition/colour. Prefer this over a vague message title.
+- If the photos show more than one distinct item (a bundle / job lot / "x3"), list EVERY item separately in "items" with its own
+  precise "search_query" for eBay UK sold listings. Group identical items with "quantity". Ignore props, packaging filler and backgrounds.
+- If you cannot make out an item, describe it as precisely as possible rather than guessing a specific edition.
+- The main "title" should name the listing (e.g. "Pokemon TCG bundle: 3 ETBs + 2 booster bundles")."""
+
         prompt = f"""You are a UK physical retail arbitrage lead parser.
 Analyze the following Discord monitor message from #{lead.channel_name} ({lead.guild_name}) and extract the product details.
 STRICT EXCLUSIONS — set "is_product_lead": false if the message is:
@@ -274,7 +287,7 @@ STRICT EXCLUSIONS — set "is_product_lead": false if the message is:
 - Footwear of any kind (trainers, cleats, boots, running footwear)
 
 Focus on physical arbitrage goods: trading cards (TCG), clothes & outerwear, LEGO & toys, collectibles, electronics, gaming hardware, home/kitchen, and clearance/price errors.
-
+{image_rules}
 Return ONLY a single raw JSON object (no markdown commentary outside the JSON) matching this exact schema:
 {{
   "is_product_lead": true,
@@ -286,8 +299,13 @@ Return ONLY a single raw JSON object (no markdown commentary outside the JSON) m
   "retailer": "UK retailer or platform name (e.g. Vinted UK, Argos, Currys, John Lewis, Amazon UK, Smyths)",
   "buy_url": "Direct product purchase URL from the message, or empty string",
   "stock_urgency": "Short urgency label e.g. 'Low Stock / Act Fast', 'Live Listing', 'Price Error', or 'Check Stock'",
-  "search_query": "Best concise search query to find exact UK sold listings on eBay UK / Vinted UK"
+  "search_query": "Best concise search query to find exact UK sold listings on eBay UK / Vinted UK",
+  "items": [
+    {{"name": "Each distinct item for sale, precisely identified", "brand": "Brand", "identifier": "Set/card/model number or N/A",
+      "quantity": 1, "condition": "New / Sealed, Used, etc.", "search_query": "eBay UK sold search for THIS item alone"}}
+  ]
 }}
+"items" lists every distinct item being sold (one entry for a single product). buy_price_gbp is the price for the whole listing.
 
 Discord Message:
 {lead.unified_text}
@@ -295,13 +313,34 @@ Discord Message:
 Extracted URLs:
 {json.dumps(lead.urls)}
 """
-        text, _ = await self._generate_grounded(
-            model=self.settings.gemini_model,
-            prompt=prompt,
-            use_search=False,
-        )
+        if images:
+            text = await self._generate_with_images(model=self.settings.gemini_model, prompt=prompt, images=images)
+        else:
+            text, _ = await self._generate_grounded(
+                model=self.settings.gemini_model,
+                prompt=prompt,
+                use_search=False,
+            )
         data = extract_json_object(text)
-        return _extracted_from_dict(data, fallback_url=lead.urls[0] if lead.urls else "")
+        extracted = _extracted_from_dict(data, fallback_url=lead.urls[0] if lead.urls else "")
+        if images:
+            extracted.used_image = True
+            extracted.image_url = images[0].url
+        elif lead.image_urls:
+            extracted.image_url = lead.image_urls[0]
+        return extracted
+
+    async def _generate_with_images(self, *, model: str, prompt: str, images: list[ListingImage]) -> str:
+        client = self._get_client()
+        parts = [types.Part.from_bytes(data=img.data, mime_type=img.mime_type) for img in images]
+
+        def _call() -> Any:
+            return client.models.generate_content(
+                model=model, contents=[*parts, prompt], config=types.GenerateContentConfig()
+            )
+
+        response = await asyncio.to_thread(_call)
+        return getattr(response, "text", None) or ""
 
     async def extract_from_image(self, image_bytes: bytes, mime_type: str = "image/jpeg") -> ExtractedLead:
         """Shelf scanner (gemini-3.5-flash-lite vision): identify product + shelf/clearance price from a photo."""
@@ -508,7 +547,18 @@ Return ONLY a single raw JSON object with this exact schema:
         runtime_settings: AppSettings,
     ) -> LeadAnalysis | None:
         """Execute the full two-tier analysis pipeline for a normalized Discord lead."""
-        extracted = await self.extract_lead(lead)
+        images: list[ListingImage] = []
+        if self.settings.vision_enabled:
+            try:
+                images = await fetch_listing_images(
+                    lead.image_urls,
+                    buy_url=lead.urls[0] if lead.urls else "",
+                    max_images=self.settings.vision_max_images,
+                    max_mb=self.settings.vision_max_image_mb,
+                )
+            except Exception as exc:  # photos are a bonus; never lose the lead over them
+                logger.info("Listing photos unavailable for #%s: %s", lead.channel_name, exc)
+        extracted = await self.extract_lead(lead, images)
         if not extracted.is_product_lead or not extracted.title or not extracted.buy_price_gbp or extracted.buy_price_gbp <= 0:
             logger.info("Lead from #%s skipped after Tier 1 extraction (not a valid priced product).", lead.channel_name)
             return None
@@ -533,6 +583,8 @@ Return ONLY a single raw JSON object with this exact schema:
         *,
         force_saturation_fallback: bool = False,
     ) -> LeadAnalysis:
+        if extracted.is_bundle:
+            return await self.analyze_bundle(extracted, runtime_settings)
         ebay_query = extracted.search_query or f"{extracted.brand} {extracted.title} {extracted.sku}".strip()
         ebay_comps = await fetch_ebay_uk_sold_comps(ebay_query)
 
@@ -584,6 +636,137 @@ Return ONLY a single raw JSON object with this exact schema:
         )
         return LeadAnalysis(extracted, final_result, roi, payout, saturation)
 
+    async def research_bundle(self, extracted: ExtractedLead) -> MarketResearchResult:
+        """Price every item in a bundle on its own: eBay UK sold scrape per item + one grounded Gemini pass."""
+        items = [i.model_copy(deep=True) for i in extracted.items[: max(1, self.settings.bundle_max_items)]]
+        sem = asyncio.Semaphore(3)  # polite to eBay
+
+        async def _scrape(item: BundleItem) -> list[SoldCompItem]:
+            async with sem:
+                try:
+                    return await fetch_ebay_uk_sold_comps(item.search_query, max_items=6)
+                except Exception:
+                    return []
+
+        scraped = await asyncio.gather(*(_scrape(i) for i in items))
+        item_context = [
+            {
+                "index": n,
+                "name": item.name,
+                "identifier": item.identifier,
+                "quantity": item.quantity,
+                "condition": item.condition,
+                "search_query": item.search_query,
+                "scraped_ebay_uk_sold": [c.model_dump() for c in comps],
+            }
+            for n, (item, comps) in enumerate(zip(items, scraped))
+        ]
+        prompt = f"""You are a UK resale pricing analyst. A seller is offering this BUNDLE as one listing:
+"{extracted.title}" for £{extracted.buy_price_gbp} on {extracted.retailer} ({extracted.buy_url}).
+The items were identified from the listing photos. Price EACH ITEM ON ITS OWN using actual recent UK SOLD prices
+(eBay UK sold/completed, Vinted UK, Cardmarket, BrickLink). Use Google Search plus the scraped eBay UK sold listings below.
+RULES:
+1. Ignore asking prices. Only sold/completed prices, per single unit, in matching condition.
+2. If an item can't be identified precisely enough to price, give a conservative estimate and say so in "note".
+3. URL RULE (CRITICAL): ONLY put a URL in "url" if that EXACT URL appeared in the scraped listings or your search results. Otherwise "url": "".
+
+Items:
+{json.dumps(item_context, indent=2)}
+
+Return ONLY a single raw JSON object:
+{{
+  "items": [
+    {{"index": 0, "unit_sold_price_gbp": 24.50, "note": "short pricing note",
+      "comps": [{{"marketplace": "eBay UK", "sold_date": "11 Dec 2026", "condition": "New", "price_gbp": 25.0, "title": "Sold listing title", "url": ""}}]}}
+  ],
+  "value_driver": "Why the bundle is worth more split up (or not).",
+  "sell_through_velocity": "How quickly these items sell individually in the UK.",
+  "risk_liquidity_notes": "Splitting effort, condition/authenticity checks, items that are hard to move.",
+  "retail_availability": "Whether any of these are still available at UK retail."
+}}
+"""
+        model = self.settings.gemini_report_model or self.settings.gemini_model
+        data: dict[str, Any] = {}
+        sources: list[dict[str, str]] = []
+        try:
+            text, sources = await self._generate_grounded(model=model, prompt=prompt, use_search=True)
+            data = extract_json_object(text)
+        except Exception as exc:
+            logger.warning("Bundle pricing model failed, using scraped eBay comps only: %s", exc)
+
+        by_index: dict[int, dict[str, Any]] = {}
+        for entry in data.get("items") or []:
+            if isinstance(entry, dict):
+                try:
+                    by_index[int(entry.get("index"))] = entry
+                except (TypeError, ValueError):
+                    continue
+
+        all_comps: list[SoldCompItem] = []
+        for n, (item, comps) in enumerate(zip(items, scraped)):
+            ai = by_index.get(n, {})
+            item.comps = _merge_comps(comps, ai.get("comps") or [])[:5]
+            scraped_prices = [c.price_gbp for c in comps if c.price_gbp > 0]
+            if len(scraped_prices) >= 2:
+                item.est_price_gbp = round(_median(scraped_prices), 2)
+                item.price_source = "ebay_sold"
+            else:
+                try:
+                    item.est_price_gbp = round(max(float(ai.get("unit_sold_price_gbp") or 0), 0.0), 2)
+                except (TypeError, ValueError):
+                    item.est_price_gbp = 0.0
+                if item.est_price_gbp <= 0 and scraped_prices:
+                    item.est_price_gbp = round(scraped_prices[0], 2)
+                item.price_source = "ai_estimate" if item.est_price_gbp > 0 else ""
+            for comp in item.comps:
+                tagged = comp.model_copy()
+                tagged.title = f"[{item.name[:50]}] {comp.title}".strip()[:280]
+                all_comps.append(tagged)
+
+        total = round(sum(i.subtotal_gbp for i in items), 2)
+        return MarketResearchResult(
+            avg_sold_price_gbp=total,
+            comps=all_comps,
+            value_driver=str(data.get("value_driver") or f"Bundle of {len(items)} items priced individually.").strip(),
+            sell_through_velocity=str(data.get("sell_through_velocity") or "Varies by item.").strip(),
+            risk_liquidity_notes=str(data.get("risk_liquidity_notes") or "Selling items separately takes more listings and postage.").strip(),
+            retail_availability=str(data.get("retail_availability") or "Check UK retailer stock.").strip(),
+            sources=_dedup_sources(sources),
+            model_used=f"{self.settings.gemini_model} (vision) -> {model} (bundle)" if extracted.used_image else f"{self.settings.gemini_model} -> {model} (bundle)",
+            bundle_items=items,
+        )
+
+    async def analyze_bundle(self, extracted: ExtractedLead, runtime_settings: AppSettings) -> LeadAnalysis:
+        """Bundle: resale value = sum of each item's own UK sold price; ROI against the single bundle price."""
+        result = await self.research_bundle(extracted)
+        roi = calculate_uk_roi(
+            buy_price_gbp=extracted.buy_price_gbp,
+            avg_sold_price_gbp=result.avg_sold_price_gbp,
+            fee_pct=runtime_settings.platform_fee_pct,
+            # split up, each distinct item goes out as its own parcel (identical units can share one)
+            shipping_gbp=runtime_settings.default_shipping_gbp * max(1, len(result.bundle_items)),
+            min_roi_pct=runtime_settings.min_roi_pct,
+            min_net_profit_gbp=runtime_settings.min_net_profit_gbp,
+        )
+
+        scraped_urls = {c.url for i in result.bundle_items for c in i.comps if c.url and "/itm/" in c.url}
+
+        async def _checked(comp: SoldCompItem) -> str:
+            if not comp.url or comp.url in scraped_urls:
+                return comp.url
+            return await verify_listing_url(comp.url, buy_url=extracted.buy_url)
+
+        flat = [c for i in result.bundle_items for c in i.comps]
+        verified = await asyncio.gather(*(_checked(c) for c in flat + result.comps))
+        for comp, url in zip(flat + result.comps, verified):
+            comp.url = url
+        result.comps.sort(key=lambda c: 0 if c.url else 1)
+
+        payout = compute_payout_matrix(
+            roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(runtime_settings), cashback_pct=0.0
+        )
+        return LeadAnalysis(extracted, result, roi, payout, SaturationResult())
+
 
 def _extracted_from_dict(data: dict[str, Any], *, fallback_url: str) -> ExtractedLead:
     raw_price = data.get("buy_price_gbp")
@@ -602,7 +785,34 @@ def _extracted_from_dict(data: dict[str, Any], *, fallback_url: str) -> Extracte
         stock_urgency=str(data.get("stock_urgency") or "Check Stock").strip(),
         search_query=str(data.get("search_query") or data.get("title") or "").strip(),
         category=str(data.get("category") or "").strip().lower(),
+        items=_items_from_list(data.get("items")),
     )
+
+
+def _items_from_list(raw: Any, limit: int = 20) -> list[BundleItem]:
+    items: list[BundleItem] = []
+    if not isinstance(raw, list):
+        return items
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name") or "").strip()
+        if not name:
+            continue
+        try:
+            qty = max(1, min(int(float(entry.get("quantity") or 1)), 99))
+        except (TypeError, ValueError):
+            qty = 1
+        identifier = str(entry.get("identifier") or "").strip()
+        if identifier.upper() in ("N/A", "NA", "NONE", "UNKNOWN"):
+            identifier = ""
+        brand = str(entry.get("brand") or "").strip()
+        query = str(entry.get("search_query") or "").strip() or " ".join(x for x in (brand, name, identifier) if x)
+        items.append(BundleItem(
+            name=name[:160], brand=brand[:80], identifier=identifier[:80], quantity=qty,
+            condition=str(entry.get("condition") or "").strip()[:64], search_query=query[:120],
+        ))
+    return items[:limit]
 
 
 def _merge_comps(
@@ -648,6 +858,12 @@ def _merge_comps(
             merged.append(comp)
 
     return merged[:12]
+
+
+def _median(values: list[float]) -> float:
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    return ordered[mid] if len(ordered) % 2 else (ordered[mid - 1] + ordered[mid]) / 2
 
 
 def _resolve_avg_sold_price(reported_avg: Any, comps: list[SoldCompItem]) -> float:
