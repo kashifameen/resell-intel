@@ -132,6 +132,7 @@ class Settings(BaseSettings):
     backlog_feed_issue: int = 4
     backlog_max_pending: int = 200
     backlog_expire_hours: int = 24
+    backlog_unscreened_min_buy_gbp: float = 10.0  # eBay-unscreened leads cheaper than this rarely clear the bar
     ai_search_budget_share: float = 0.5  # search fees may use at most this share of the day's allowance
     ai_input_usd_per_m: float = 0.10  # flash-lite input $/1M tokens (check your AI Studio pricing page)
     ai_output_usd_per_m: float = 0.40  # flash-lite output $/1M tokens

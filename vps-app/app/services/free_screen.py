@@ -148,6 +148,9 @@ class FreeScreener:
         return True
 
     def _keep_unscreened(self, backlog, lead: NormalizedLead, buy: float, query: str) -> bool:
+        if buy < self.settings.backlog_unscreened_min_buy_gbp:
+            self.stats["unscreened_too_cheap"] += 1  # a £1 single won't make £30: don't spend Claude's time on it
+            return False
         if backlog.offer(lead, buy_price=buy, query=query, est_profit=None):
             self.stats["kept_for_claude_unscreened"] += 1
             return True

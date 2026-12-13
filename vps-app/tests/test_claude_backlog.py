@@ -189,3 +189,9 @@ def test_screened_leads_outrank_and_are_not_evicted_by_unscreened(app):
     assert [p["search_query"] for p in pending if not p["screened"]] == ["cccccc"]
     assert backlog.offer(_lead(5), buy_price=10, query="eeeeee", est_profit=50)  # screened evicts unscreened
     assert [p["est_profit_gbp"] for p in backlog.pending()] == [50, 35]
+
+
+def test_cheap_unscreened_leads_are_not_kept(app):
+    screener, backlog = app.state.free_screener, app.state.claude_backlog
+    assert not screener._keep_unscreened(backlog, _lead(9), 1.2, "Mawile 78 122")
+    assert screener.stats["unscreened_too_cheap"] == 1 and backlog.pending() == []
