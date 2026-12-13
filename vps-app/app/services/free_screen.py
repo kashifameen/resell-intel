@@ -89,6 +89,9 @@ class FreeScreener:
 
     def submit(self, lead: NormalizedLead) -> bool:
         """Screen in the background; False if this hour's free eBay lookups are used up."""
+        if not parse_price(lead.unified_text) or len(search_phrase(lead.unified_text)) < 6:
+            self.stats["unreadable"] += 1  # no price/product to look up: don't spend an eBay lookup slot on it
+            return False
         if not self._under_cap():
             self.stats["skipped_hourly_cap"] += 1
             return False

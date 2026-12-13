@@ -130,3 +130,10 @@ def test_worker_budget_skip_rescreens(app):
 
     asyncio.run(run())
     assert seen and pool.stats["budget_skip_rescreened"] == 1
+
+
+def test_unreadable_posts_do_not_use_the_hourly_screen_slots(app):
+    screener = app.state.free_screener
+    screener.settings.free_screen_per_hour = 1
+    assert not screener.submit(_lead(1, text="gm everyone, who's around tonight?"))
+    assert screener.status()["last_hour"] == 0 and screener.stats["unreadable"] == 1
