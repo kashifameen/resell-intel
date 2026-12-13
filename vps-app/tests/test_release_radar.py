@@ -131,6 +131,9 @@ def test_page_section_and_admin_button(app, test_settings, no_sold_prices):
     assert "not released yet" in guest and "data-radar-run" not in guest
     with TestClient(app) as admin:
         login(admin)
+        assert "data-radar-run" not in admin.get("/raffles").text  # Gemini radar off by default (import mode)
+        assert admin.post("/raffles/radar/run", follow_redirects=False).headers["location"] == "/raffles?radar=off"
+        app.state.release_radar.settings = test_settings.model_copy(update={"radar_enabled": True})
         page = admin.get("/raffles").text
         assert "data-radar-run" in page
         app.state.release_radar.engine = FakeEngine(search_ok=False)
@@ -173,3 +176,82 @@ def test_run_cost_is_measured(app, test_settings, no_sold_prices):
     run = asyncio.run(_radar(app, settings, engine).run())
     assert run.cost_usd == pytest.approx(0.12)
     assert _radar(app, settings, engine).run_cost_estimate() == pytest.approx(0.12)
+
+
+def _import_payload():
+    closes = (datetime.now(timezone.utc) + timedelta(days=2)).replace(microsecond=0).isoformat()
+    return {
+        "origin": "claude daily research",
+        "sources": [{"title": "Release calendar", "url": "https://example.com/cal"}, {"title": "bad", "url": "javascript:x"}],
+        "releases": [
+            {"title": "Pokemon Flowing Fists Pokemon Center ETB", "product_type": "ETB", "game": "Pokemon",
+             "release_date": _future(50), "retailer": "Pokemon Center UK", "buy_url": "https://www.pokemoncenter.com/en-gb",
+             "preorders_open": "open now", "rrp_gbp": 54.99, "est_resale_low_gbp": 110, "est_resale_high_gbp": 140,
+             "hype": "high", "reasons": ["Demand: sold out in days last set."]},
+            {"kind": "raffle", "title": "Pokemon 30th Celebration ETB ballot", "retailer": "Smyths",
+             "entry_url": "https://www.smythstoys.com/uk/en-gb/x", "closes_at": closes, "rrp_gbp": 49.99,
+             "est_resale_low_gbp": 95, "est_resale_high_gbp": 120, "hype": "high",
+             "sources": [{"title": "News", "url": "https://example.com/news"}]},
+            {"kind": "raffle", "title": "Closed ballot", "closes_at": "2020-01-01T10:00:00Z", "est_resale_low_gbp": 50},
+            {"title": "Past set", "release_date": _future(-2)},
+            "junk",
+        ],
+    }
+
+
+def test_import_needs_ingest_key(client):
+    assert client.post("/api/radar/import", json=_import_payload()).status_code == 401
+    assert client.post("/api/radar/import", json=_import_payload(), headers={"X-API-Key": "wrong"}).status_code == 401
+
+
+def test_import_stores_releases_and_web_raffles_without_ai(app, test_settings, no_sold_prices):
+    app.state.release_radar.engine = FakeEngine(fail=AssertionError("imports must not call Gemini"))
+    headers = {"X-API-Key": test_settings.ingest_secret}
+    with TestClient(app) as c:
+        resp = c.post("/api/radar/import", json=_import_payload(), headers=headers)
+        assert resp.status_code == 202, resp.text
+        body = resp.json()
+        assert (body["releases"], body["raffles"], body["skipped"]) == (1, 1, 3)
+        c.post("/api/radar/import", json=_import_payload(), headers=headers)  # daily re-run updates, never duplicates
+        page = c.get("/raffles").text
+    with app.state.session_factory() as db:
+        rows = {r.source: r for r in db.query(Raffle).all()}
+        assert db.query(Raffle).count() == 2
+        etb, ballot = rows["radar"], rows["web"]
+        assert etb.recommendation == "enter" and etb.ask_count == 4 and "pre-orders open now" in etb.raw_text
+        assert [s["url"] for s in etb.sources] == ["https://example.com/cal"]  # unsafe link dropped
+        assert ballot.retailer == "Smyths" and ballot.recommendation == "enter"
+        assert ballot.sources[0]["url"] == "https://example.com/news"
+    assert "Pokemon 30th Celebration ETB ballot" in page and "found on the web" in page
+    status = app.state.release_radar.status()
+    assert status["last_status"] == "imported" and status["mode"] == "import" and status["upcoming"] == 1
+
+
+def test_github_issue_feed_imports_on_change_only(app, test_settings, no_sold_prices, monkeypatch):
+    from app.services.release_radar import feed_payload
+
+    radar = app.state.release_radar
+    radar.engine = FakeEngine(fail=AssertionError("the feed must not call Gemini"))
+    body = "Updated daily.\n\n```json\n" + json.dumps(_import_payload()) + "\n```\n"
+    calls = {"n": 0}
+    responses = [
+        (200, {"updated_at": "2026-12-14T06:45:00Z", "body": body}, '"e1"'),
+        (304, None, '"e1"'),
+        (200, {"updated_at": "2026-12-14T06:45:00Z", "body": body}, '"e2"'),  # same edit, new etag
+        (500, None, ""),
+    ]
+
+    async def fake_fetch():
+        calls["n"] += 1
+        return responses[calls["n"] - 1]
+
+    monkeypatch.setattr(radar, "_fetch_issue", fake_fetch)
+    first = asyncio.run(radar.poll_feed())
+    assert first and (first["releases"], first["raffles"]) == (1, 1)
+    assert asyncio.run(radar.poll_feed()) is None  # 304: unchanged
+    assert asyncio.run(radar.poll_feed()) is None  # same updated_at: not re-imported
+    assert asyncio.run(radar.poll_feed()) is None and radar.feed["error"] == "GitHub HTTP 500"
+    assert radar.status()["feed"]["imported_at"]
+    with app.state.session_factory() as db:
+        assert db.query(Raffle).count() == 2
+    assert feed_payload("no fence") is None and feed_payload("```json\n{bad\n```") is None

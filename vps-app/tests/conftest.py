@@ -26,6 +26,7 @@ def test_settings(tmp_path: Path) -> Settings:
         app_domain="deals.kashjelly.vip",
         public_base_url="https://deals.kashjelly.vip",
         ingest_secret="super-secret-ingest-key",
+        radar_feed_issue=0,  # never poll GitHub from tests
         dashboard_auth_enabled=False,
         dashboard_password="",
         session_secret="test-session-secret-value",

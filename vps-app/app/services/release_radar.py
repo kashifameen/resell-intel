@@ -8,6 +8,12 @@ Schedule: weekly (RADAR_INTERVAL_HOURS), looking 90 days ahead and reporting whe
 sweep gives notice before the drop. Each run's real cost is measured from the AI budget; if runs prove dear the
 gap grows so the radar never uses more than RADAR_BUDGET_SHARE (15%) of the month's AI budget.
 Items are stored as Raffle rows with source="radar" so they share the profit maths, the close sweep and alerts.
+
+Import mode (the default): the built-in Gemini loop is off (RADAR_ENABLED=false) and a daily Claude research run
+POSTs its findings to /api/radar/import (X-API-Key = INGEST_SECRET). Imported releases go through the same
+store/verdict/eBay-asks/alert path; imported web raffles become source="web" rows in the raffles list. No AI spend.
+Key-free feed: the run can instead write the same JSON into a GitHub issue (RADAR_FEED_ISSUE); the app polls it
+every 5 minutes with an ETag and imports when it changes.
 """
 
 from __future__ import annotations
@@ -20,6 +26,7 @@ import re
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+import httpx
 from sqlalchemy import select
 
 from app.models import RadarRun, Raffle
@@ -30,7 +37,23 @@ from app.services.research import extract_json_object
 
 logger = logging.getLogger("resell-intel.radar")
 
+_FENCE = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
+
+
+def feed_payload(issue_body: str) -> dict | None:
+    """The JSON object inside the issue's ```json fenced block."""
+    match = _FENCE.search(issue_body or "")
+    if not match:
+        return None
+    try:
+        data = json.loads(match.group(1))
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
 MAX_ITEMS = 15
+MAX_IMPORT_ITEMS = 40
 _URL_OK = re.compile(r"^https?://[^\s]+$", re.IGNORECASE)
 
 
@@ -53,6 +76,25 @@ def _release_day(value: Any) -> date | None:
         return None
 
 
+def _parse_dt(value: Any) -> datetime | None:
+    """ISO date-time; a naive value is UK local time."""
+    try:
+        parsed = datetime.fromisoformat(str(value or "").strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=LONDON)
+    return parsed.astimezone(timezone.utc)
+
+
+def _clean_sources(value: Any) -> list[dict]:
+    out = []
+    for src in value if isinstance(value, list) else []:
+        if isinstance(src, dict) and _URL_OK.match(str(src.get("url") or "").strip()):
+            out.append({"title": str(src.get("title") or "")[:120], "url": str(src["url"]).strip()[:2000]})
+    return out[:8]
+
+
 class ReleaseRadar:
     def __init__(self, settings, session_factory, engine, raffle_scanner) -> None:
         self.settings = settings
@@ -61,7 +103,9 @@ class ReleaseRadar:
         self.raffles = raffle_scanner  # reuse profit() and _maybe_notify()
         self.stats: dict[str, int] = {}
         self._task: asyncio.Task | None = None
+        self._feed_task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
+        self.feed: dict[str, Any] = {"etag": "", "updated_at": "", "checked_at": None, "imported_at": None, "error": ""}
 
     def _bump(self, key: str) -> None:
         self.stats[key] = self.stats.get(key, 0) + 1
@@ -171,6 +215,84 @@ Return ONLY a raw JSON object:
             db.expunge(row)
         return row
 
+    # -- import from an outside research run (Claude) ---------------------------------------------------------
+    async def import_items(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Store releases/raffles researched elsewhere. Same rules as a Gemini run: future dates, http(s) links only."""
+        async with self._lock:
+            today = datetime.now(LONDON).date()
+            shared = _clean_sources(payload.get("sources"))
+            bar = self.raffles.profit_bar()
+            stored: list[Raffle] = []
+            counts = {"releases": 0, "raffles": 0, "skipped": 0}
+            items = payload.get("releases") or []
+            if not isinstance(items, list):
+                items = []
+            for item in items[:MAX_IMPORT_ITEMS]:
+                if not isinstance(item, dict):
+                    counts["skipped"] += 1
+                    continue
+                sources = _clean_sources(item.get("sources")) or shared
+                if str(item.get("kind") or "").lower() == "raffle":
+                    row = await self._store_raffle(item, sources, bar)
+                    key = "raffles"
+                else:
+                    row = await self._store(item, today, sources, bar)
+                    key = "releases"
+                if row is None:
+                    counts["skipped"] += 1
+                    continue
+                counts[key] += 1
+                stored.append(row)
+            for row in stored:
+                await self.raffles._maybe_notify(row)
+            origin = str(payload.get("origin") or "external research").strip()[:60]
+            note = f"imported by {origin}: {counts['releases']} releases, {counts['raffles']} raffles"
+            run = self._record("imported", len(stored), note)
+            self._bump("imports")
+            return {"status": "ok", "run_id": run.id, **counts,
+                    "stored": [{"id": r.id, "title": r.title, "source": r.source, "verdict": r.recommendation,
+                                "est_profit_gbp": r.est_profit_gbp} for r in stored]}
+
+    async def _store_raffle(self, item: dict[str, Any], sources: list[dict], bar: float) -> Raffle | None:
+        """An open raffle/ballot found on the web: shown in the raffles list until it closes."""
+        title = str(item.get("title") or "").strip()[:300]
+        closes = _parse_dt(item.get("closes_at"))
+        now = datetime.now(timezone.utc)
+        if not title or closes is None or closes <= now:
+            return None
+        low, high = _num(item.get("est_resale_low_gbp")), _num(item.get("est_resale_high_gbp"))
+        if low and high and high < low:
+            low, high = high, low
+        hype = str(item.get("hype") or "").lower().strip()
+        url = str(item.get("entry_url") or item.get("buy_url") or "").strip()
+        day = _release_day(item.get("release_date"))
+        dedup = hashlib.sha256(f"web-raffle:{_norm(title)}:{_norm(str(item.get('retailer') or ''))}:{closes.date()}".encode()).hexdigest()
+        with self.session_factory() as db:
+            row = db.execute(select(Raffle).where(Raffle.dedup_hash == dedup)).scalar_one_or_none()
+            if row is None:
+                row = Raffle(dedup_hash=dedup, source="web")
+                db.add(row)
+            row.title = title
+            row.retailer = str(item.get("retailer") or "").strip()[:160]
+            row.entry_url = url[:2000] if _URL_OK.match(url) else ""
+            row.channel_name = ""
+            row.raw_text = str(item.get("product_type") or "").strip()[:200]
+            row.release_date = day.isoformat() if day else ""
+            row.closes_at = closes
+            row.retail_price_gbp = _num(item.get("rrp_gbp"))
+            row.est_resale_low_gbp, row.est_resale_high_gbp = low, high or low
+            row.hype = hype if hype in ("high", "medium", "low") else ""
+            row.sources_json = json.dumps(sources[:8])
+            row.valuation_state = "valued" if low else "failed"
+            row.status = "open"
+            row.created_at = now
+            row.est_profit_gbp = self.raffles.profit(row)
+            apply_verdict(row, item, bar)
+            db.commit()
+            db.refresh(row)
+            db.expunge(row)
+        return row
+
     def _record(self, status: str, items: int, note: str, cost: float = 0.0) -> RadarRun:
         with self.session_factory() as db:
             run = RadarRun(status=status, items=items, note=note, cost_usd=round(cost, 4))
@@ -243,14 +365,67 @@ Return ONLY a raw JSON object:
                 logger.warning("Release radar loop failed: %s", exc)
             await asyncio.sleep(3600)
 
+    # -- key-free GitHub issue feed ----------------------------------------------------------------------------
+    async def _fetch_issue(self) -> tuple[int, dict | None, str]:
+        url = f"https://api.github.com/repos/{self.settings.radar_feed_repo}/issues/{self.settings.radar_feed_issue}"
+        headers = {"Accept": "application/vnd.github+json", "User-Agent": "resell-intel-radar"}
+        if self.feed["etag"]:
+            headers["If-None-Match"] = self.feed["etag"]
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(url, headers=headers)
+        if resp.status_code == 304:
+            return 304, None, self.feed["etag"]
+        if resp.status_code != 200:
+            return resp.status_code, None, ""
+        return 200, resp.json(), resp.headers.get("ETag", "")
+
+    async def poll_feed(self) -> dict[str, Any] | None:
+        """One poll: import the issue's JSON if it changed since the last import."""
+        self.feed["checked_at"] = datetime.now(timezone.utc).isoformat()
+        try:
+            code, issue, etag = await self._fetch_issue()
+        except Exception as exc:
+            self.feed["error"] = str(exc)[:200]
+            return None
+        if code == 304:
+            return None
+        if code != 200 or not isinstance(issue, dict):
+            self.feed["error"] = f"GitHub HTTP {code}"
+            return None
+        self.feed["etag"], self.feed["error"] = etag, ""
+        updated = str(issue.get("updated_at") or "")
+        if updated and updated == self.feed["updated_at"]:
+            return None
+        payload = feed_payload(str(issue.get("body") or ""))
+        self.feed["updated_at"] = updated
+        if not payload or not payload.get("releases"):
+            return None
+        payload.setdefault("origin", "daily research (GitHub feed)")
+        result = await self.import_items(payload)
+        self.feed["imported_at"] = datetime.now(timezone.utc).isoformat()
+        return result
+
+    async def _feed_loop(self) -> None:
+        await asyncio.sleep(30)
+        while True:
+            try:
+                await self.poll_feed()
+            except Exception as exc:
+                logger.warning("Radar feed poll failed: %s", exc)
+            await asyncio.sleep(max(60, int(self.settings.radar_feed_poll_seconds)))
+
     async def start(self) -> None:
         if self.settings.radar_enabled and self._task is None:
             self._task = asyncio.create_task(self._loop(), name="release-radar")
+        if self.settings.radar_feed_issue and self._feed_task is None:
+            self._feed_task = asyncio.create_task(self._feed_loop(), name="release-radar-feed")
 
     async def stop(self) -> None:
-        if self._task is not None:
-            self._task.cancel()
-            self._task = None
+        for name in ("_task", "_feed_task"):
+            task = getattr(self, name)
+            if task is not None:
+                task.cancel()
+                setattr(self, name, None)
 
     def status(self) -> dict[str, Any]:
         last = self.last_run()
@@ -258,10 +433,11 @@ Return ONLY a raw JSON object:
         with self.session_factory() as db:
             upcoming = len(db.execute(select(Raffle.id).where(Raffle.source == "radar", Raffle.status == "open")).all())
         next_run = None
-        if ok is not None:
+        if ok is not None and self.settings.radar_enabled:
             next_run = (_aware(ok.ran_at) + timedelta(hours=self.interval_hours())).isoformat()
         return {
             "enabled": self.settings.radar_enabled,
+            "mode": "gemini" if self.settings.radar_enabled else "import",
             "last_run": last.ran_at.isoformat() if last else None,
             "last_status": last.status if last else None,
             "upcoming": upcoming,
@@ -269,5 +445,7 @@ Return ONLY a raw JSON object:
             "interval_hours": round(self.interval_hours(), 1),
             "est_cost_per_run_usd": round(self.run_cost_estimate(), 3),
             "last_cost_usd": ok.cost_usd if ok else None,
+            "feed": {"issue": self.settings.radar_feed_issue, "checked_at": self.feed["checked_at"],
+                     "imported_at": self.feed["imported_at"], "error": self.feed["error"]},
             **self.stats,
         }

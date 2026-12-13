@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Body, Header, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 
 from app.auth import get_current_user, login_redirect
 from app.models import Raffle
+from app.routers.ingest import _require_api_key
 from app.services.raffles import LONDON
 
 router = APIRouter(tags=["raffles"])
@@ -98,7 +99,19 @@ RADAR_MESSAGES = {
     "deferred": "Radar postponed: this hour's AI search allowance is used up. It retries automatically.",
     "failed": "Radar search failed (check the Gemini credit). It retries in 6 hours.",
     "busy": "A radar run is already in progress.",
+    "off": "The built-in Gemini radar is off: a daily research run fills this list instead.",
 }
+
+
+@router.post("/api/radar/import", status_code=202)
+async def import_radar(
+    request: Request,
+    payload: dict = Body(...),
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+) -> dict:
+    """Releases and web raffles researched outside the app (the daily Claude run). Auth: X-API-Key = INGEST_SECRET."""
+    _require_api_key(request, x_api_key)
+    return await request.app.state.release_radar.import_items(payload)
 
 
 @router.post("/raffles/radar/run")
@@ -110,6 +123,8 @@ async def run_radar(request: Request):
     if not user.is_admin:
         return RedirectResponse("/raffles", status_code=303)
     radar = request.app.state.release_radar
+    if not radar.settings.radar_enabled:
+        return RedirectResponse("/raffles?radar=off", status_code=303)
     if radar._lock.locked():
         return RedirectResponse("/raffles?radar=busy", status_code=303)
     run = await radar.run()
