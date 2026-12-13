@@ -1,0 +1,138 @@
+name: Android Release APK
+
+# Builds and signs android-app with the existing release keystore (from repository secrets),
+# verifies the signature with apksigner, uploads the APK as an artifact, and attaches it to a
+# GitHub Release when a tag like v2.2.0 is pushed.
+#
+# Required repository secrets (Settings > Secrets and variables > Actions):
+#   ANDROID_KEYSTORE_BASE64      base64 -w0 android-app/release-keystore.jks
+#   ANDROID_KEYSTORE_PASSWORD    storePassword from android-app/android/keystore.properties
+#   ANDROID_KEY_ALIAS            keyAlias (normally: resellintel)
+#   ANDROID_KEY_PASSWORD         keyPassword
+# Optional:
+#   GOOGLE_SERVICES_JSON_BASE64  base64 -w0 android-app/android/app/google-services.json (Firebase FCM)
+#   ANDROID_CERT_SHA256          expected signer SHA-256 digest (from `apksigner verify --print-certs`);
+#                                the build fails if the APK was signed with a different key
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android-app/**"
+      - ".github/workflows/android-release.yml"
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write  # needed only to attach the APK to a Release on tag pushes
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: android-app
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check signing secrets are present
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=0
+          for v in KS KS_PASS KEY_ALIAS KEY_PASS; do
+            if [ -z "${!v}" ]; then echo "::error::Missing signing secret for $v"; missing=1; fi
+          done
+          # Never fall back to build_apk.sh's auto-generated keystore: phones could not upgrade in place.
+          exit $missing
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: android-app/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform and build-tools
+        # compileSdk comes from android/variables.gradle; Gradle also auto-installs a missing platform.
+        run: |
+          COMPILE_SDK="$(sed -n 's/.*compileSdkVersion *= *\([0-9]*\).*/\1/p' android/variables.gradle)"
+          sdkmanager --install "build-tools;36.0.0" >/dev/null
+          sdkmanager --install "platforms;android-${COMPILE_SDK}" >/dev/null || echo "::notice::Platform android-${COMPILE_SDK} will be fetched by Gradle"
+
+      - name: Restore release keystore and Firebase config
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GSJ: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          umask 077
+          echo "$KS" | base64 -d > release-keystore.jks
+          {
+            echo "storeFile=$PWD/release-keystore.jks"
+            echo "storePassword=$KS_PASS"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASS"
+          } > android/keystore.properties
+          if [ -n "$GSJ" ]; then
+            echo "$GSJ" | base64 -d > android/app/google-services.json
+          else
+            echo "::warning::GOOGLE_SERVICES_JSON_BASE64 not set; APK will build without Firebase push."
+          fi
+
+      - name: Build signed release APK
+        run: ./build_apk.sh
+
+      - name: Verify signature and version
+        env:
+          EXPECTED_SHA256: ${{ secrets.ANDROID_CERT_SHA256 }}
+        run: |
+          APKSIGNER="$(ls -1d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)"
+          AAPT="$(ls -1d "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -n1)"
+          "$APKSIGNER" verify --verbose --print-certs resell-intel-release.apk | tee signer.txt
+          "$AAPT" dump badging resell-intel-release.apk | head -n1
+          if [ -n "$EXPECTED_SHA256" ]; then
+            want="$(echo "$EXPECTED_SHA256" | tr -d ': ' | tr 'A-F' 'a-f')"
+            if ! tr -d ': ' < signer.txt | tr 'A-F' 'a-f' | grep -q "$want"; then
+              echo "::error::APK signer does not match ANDROID_CERT_SHA256"; exit 1
+            fi
+          fi
+          VERSION_NAME="$("$AAPT" dump badging resell-intel-release.apk | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+
+      - name: Remove signing material
+        if: always()
+        run: rm -f release-keystore.jks android/keystore.properties android/app/google-services.json
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: resell-intel-release-${{ env.VERSION_NAME }}-${{ github.sha }}
+          path: android-app/resell-intel-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Attach APK to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: android-app/resell-intel-release.apk
+          generate_release_notes: true

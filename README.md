@@ -166,3 +166,24 @@ Build on the machine that holds `android-app/release-keystore.jks` + `android/ke
 ```bash
 ./android-app/build_apk.sh   # npm install, cap sync, assembleRelease, apksigner verify, copies to releases/
 ```
+
+### Signed APK via GitHub Actions
+`.github/workflows/android-release.yml` builds and signs the APK on GitHub's runners on every push to `main` that touches `android-app/`, on manual **Run workflow**, and on `v*` tags. A tag push also attaches the APK to a GitHub Release. Add these repository secrets once (Settings → Secrets and variables → Actions), running the commands from the machine that holds the release keystore:
+
+```bash
+gh secret set ANDROID_KEYSTORE_BASE64 --repo kashifameen/resell-intel < <(base64 -w0 android-app/release-keystore.jks)
+```
+```bash
+gh secret set ANDROID_KEYSTORE_PASSWORD --repo kashifameen/resell-intel
+```
+```bash
+gh secret set ANDROID_KEY_ALIAS --repo kashifameen/resell-intel --body resellintel
+```
+```bash
+gh secret set ANDROID_KEY_PASSWORD --repo kashifameen/resell-intel
+```
+```bash
+gh secret set GOOGLE_SERVICES_JSON_BASE64 --repo kashifameen/resell-intel < <(base64 -w0 android-app/android/app/google-services.json)
+```
+
+Optional: set `ANDROID_CERT_SHA256` to the signer digest printed by `apksigner verify --print-certs` on your current v2.1.0 APK. The workflow then refuses to publish an APK signed with any other key. The job fails early if any signing secret is missing, so it never falls back to a freshly generated keystore.
