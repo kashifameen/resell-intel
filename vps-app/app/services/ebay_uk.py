@@ -130,8 +130,13 @@ def _record(event: str) -> None:
         broker.record(event)
 
 
+# eBay refuses the VPS (a datacenter IP) every time, so trying it directly only adds refusals. Off by default;
+# create_app sets this from EBAY_DIRECT_FALLBACK.
+DIRECT_FALLBACK = False
+
+
 async def _get_ebay_html(url: str, client: httpx.AsyncClient, headers: dict[str, str]) -> tuple[int, str, str]:
-    """(status, html, via). Tries the Proxmox LXC's home connection first, then the VPS directly."""
+    """(status, html, via). Tries the Proxmox LXC's home connection first, then (if enabled) the VPS directly."""
     broker = get_remote_fetcher()
     if broker is not None and broker.online:
         result = await broker.fetch(url)
@@ -140,6 +145,9 @@ async def _get_ebay_html(url: str, client: httpx.AsyncClient, headers: dict[str,
             return 200, result.html, "home"
         if result is not None:
             _record("home_bot_check" if _looks_blocked(result.html) else f"home_failed_{result.status}")
+    if not DIRECT_FALLBACK:
+        _record("skipped_no_home")
+        return 503, "", "home"
     try:
         resp = await client.get(url, headers=headers)
     except httpx.HTTPError:

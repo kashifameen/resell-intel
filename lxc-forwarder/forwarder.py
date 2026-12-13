@@ -150,7 +150,8 @@ EBAY_MIN_GAP_SECONDS = 60.0  # one search a minute at most: a person browsing, n
 EBAY_CAPTCHA_PAUSE_SECONDS = 15 * 60
 EBAY_BOT_MARKERS = ("pardon our interruption", "checking your browser", "verify you are a human", "captcha", "splashui/challenge")
 EBAY_BLOCK_STATUSES = (403, 429)  # eBay's edge refusing this IP ("Error Page | eBay"): back off like a captcha
-EBAY_BACKOFF_SECONDS = (3600, 6 * 3600)  # first refusal: 1 h; each refusal after that: 6 h (reset by a good page)
+# Slow probe while eBay refuses: wait 1 h, then 6 h, then 24 h between single tries; a good page resets it
+EBAY_BACKOFF_SECONDS = (3600, 6 * 3600, 24 * 3600)
 EBAY_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",

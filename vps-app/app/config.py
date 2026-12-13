@@ -146,6 +146,7 @@ class Settings(BaseSettings):
     channel_auto_select: bool = True
     # eBay Browse API (official, free developer account): current UK asking prices, the fallback when sold
     # results can't be read. Off until both are set in .env.
+    ebay_direct_fallback: bool = False  # try eBay from the VPS when home can't: eBay refuses datacenter IPs
     ebay_client_id: str = ""
     ebay_client_secret: str = ""
     # Specialist reference prices (free): BrickLink sold prices for LEGO (needs all four keys from a BrickLink

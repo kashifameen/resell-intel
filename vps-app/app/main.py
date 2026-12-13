@@ -113,6 +113,9 @@ def create_app(
 
     claude_backlog = ClaudeBacklog(app_settings, session_factory, ai_paused=_ai_paused)
     free_screener.backlog = claude_backlog
+    from app.services import ebay_uk as _ebay_uk
+
+    _ebay_uk.DIRECT_FALLBACK = app_settings.ebay_direct_fallback
     free_screener.browse = EbayBrowse(app_settings)
     free_screener.market = MarketPrices(app_settings)
     # A lead the workers had to drop for budget gets the free eBay screen; promising ones wait for Claude

@@ -254,3 +254,12 @@ def test_home_lookups_are_spaced_out(tmp_path):
 
     first, second, per_hour = asyncio.run(go())
     assert first == 200 and second == 429 and per_hour == 20  # second one within a minute is refused, not queued
+
+
+def test_no_direct_ebay_attempt_when_fallback_off(monkeypatch):
+    from app.services import ebay_uk as mod
+
+    monkeypatch.setattr(mod, "DIRECT_FALLBACK", False)
+    calls: list[str] = []
+    comps, ok = asyncio.run(mod.fetch_ebay_uk_sold_comps_checked("lego 10311", http_client=_direct_client(calls)))
+    assert comps == [] and ok is False and calls == []  # home offline and no VPS attempt

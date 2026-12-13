@@ -269,7 +269,7 @@ A vague search ("coat") returns trench coats and double-breasted overcoats that 
 ### eBay sold searches run from the Proxmox LXC (home connection)
 eBay blocks or empties searches from the VPS's datacenter IP, which left every price as an AI estimate. The forwarder now long-polls `/api/forwarder/jobs` (outbound only, same API key), fetches the eBay sold/count pages from home and posts the HTML back gzip-compressed. The VPS parses it.
 - Only `https://www.ebay.co.uk` URLs are ever handed out or fetched; both ends enforce it.
-- Home IP protection: one eBay request a minute at most, `EBAY_FETCH_PER_HOUR` (20) an hour. If eBay shows a captcha or refuses (403/429), lookups pause for 1 h, then 6 h for each refusal after that, until a normal page comes back and the VPS fetches directly meanwhile. Turn it off with `EBAY_VIA_HOME=false` in the LXC `.env`.
+- Home IP protection: one eBay request a minute at most, `EBAY_FETCH_PER_HOUR` (20) an hour. If eBay shows a captcha or refuses (403/429), it switches to a slow probe: one try after 1 h, then 6 h, then every 24 h, back to normal as soon as a page comes through. The VPS doesn't try eBay directly (eBay refuses datacenter IPs); `EBAY_DIRECT_FALLBACK=true` turns that back on. Turn it off with `EBAY_VIA_HOME=false` in the LXC `.env`.
 - If the LXC isn't polling, or a home fetch fails or times out (15 s), the VPS falls back to fetching directly.
 - `/health` → `ebay` and Settings show how many searches went via home vs direct in the last hour, and how many were blocked. Settings also has **Re-run research on AI-estimated deals** (last 7 days, up to 30) so existing deals can pick up real sales.
 
