@@ -6,6 +6,8 @@ import logging
 import re
 from urllib.parse import urlencode
 
+import time
+
 import httpx
 from bs4 import BeautifulSoup
 
@@ -163,6 +165,37 @@ async def fetch_ebay_uk_sold_comps(
     return comps
 
 
+# Sold prices barely move within a day and the same item is posted in many channels: one lookup serves them all
+_SOLD_CACHE: dict[str, tuple[float, list[SoldCompItem]]] = {}
+SOLD_CACHE_TTL = 24 * 3600
+SOLD_CACHE_EMPTY_TTL = 6 * 3600
+SOLD_CACHE_MAX = 5000
+
+
+def _cache_key(query: str) -> str:
+    return " ".join(query.lower().split())
+
+
+def _cache_get(query: str, max_items: int) -> list[SoldCompItem] | None:
+    hit = _SOLD_CACHE.get(_cache_key(query))
+    if hit is None:
+        return None
+    stored_at, comps = hit
+    ttl = SOLD_CACHE_TTL if comps else SOLD_CACHE_EMPTY_TTL
+    if time.time() - stored_at > ttl:
+        _SOLD_CACHE.pop(_cache_key(query), None)
+        return None
+    _record("cache_hit")
+    return [c.model_copy() for c in comps[:max_items]]
+
+
+def _cache_put(query: str, comps: list[SoldCompItem]) -> None:
+    if len(_SOLD_CACHE) >= SOLD_CACHE_MAX:
+        oldest = min(_SOLD_CACHE, key=lambda k: _SOLD_CACHE[k][0])
+        _SOLD_CACHE.pop(oldest, None)
+    _SOLD_CACHE[_cache_key(query)] = (time.time(), [c.model_copy() for c in comps])
+
+
 async def fetch_ebay_uk_sold_comps_checked(
     query: str,
     *,
@@ -173,6 +206,9 @@ async def fetch_ebay_uk_sold_comps_checked(
     cleaned_query = (query or "").strip()
     if not cleaned_query:
         return [], True
+    cached = _cache_get(cleaned_query, max_items)
+    if cached is not None:
+        return cached, True
 
     params = {
         "_nkw": cleaned_query,
@@ -200,10 +236,11 @@ async def fetch_ebay_uk_sold_comps_checked(
             return [], False
         if _looks_blocked(html):
             return [], False
-        comps = parse_ebay_uk_sold_html(html, max_items=max_items)
+        comps = parse_ebay_uk_sold_html(html, max_items=max(max_items, 10))
         if not comps:
             _record(f"{via}_no_results")
-        return comps, True
+        _cache_put(cleaned_query, comps)
+        return comps[:max_items], True
     except httpx.HTTPError as exc:
         logger.warning("eBay UK lookup failed for %r: %s", cleaned_query, exc)
         return [], False

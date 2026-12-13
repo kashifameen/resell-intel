@@ -214,6 +214,17 @@ Shop raffles, ballots and launch draws are picked up from watched channels befor
 
 Est. profit uses the low end of the range after fees and postage. When search is paused for budget the raffle shows as "valued later" and is researched when allowance is released (every 15 min). `/raffles` lists open raffles by est. profit with a close countdown and entry button; raffles past their close time or older than 7 days are hidden. Users whose profit bar is met get a "🎟️ Raffle: … closes 18:00, ~£45 profit" push. `/health` → `raffles`.
 
+### 💷 eBay prices, as cheaply as possible
+
+- **Sold prices** come from eBay UK's sold search, fetched through your home connection (gently: at most one a minute, 20 an hour) and **cached for 24 h**, so an item posted in 20 channels costs one lookup.
+- Leads under £10 (`FREE_SCREEN_MIN_BUY_GBP`) aren't looked up at all.
+- **Fallback: eBay's official Browse API** (free). Once your eBay developer account is approved, create a Production keyset at developer.ebay.com and add these to the VPS `.env`, then restart:
+  ```
+  EBAY_CLIENT_ID=your-app-id
+  EBAY_CLIENT_SECRET=your-cert-id
+  ```
+  When sold results can't be read, the free screen then uses the lower quartile of current UK Buy It Now asking prices as a cautious resale price (shown as asks, never as sales). `/health` → `free_screen.browse_api` says whether it's on.
+
 ### 🤖 Claude backup while Gemini is paused
 
 When the day's Gemini allowance is used up, leads are no longer simply dropped:
@@ -244,7 +255,7 @@ A vague search ("coat") returns trench coats and double-breasted overcoats that 
 ### eBay sold searches run from the Proxmox LXC (home connection)
 eBay blocks or empties searches from the VPS's datacenter IP, which left every price as an AI estimate. The forwarder now long-polls `/api/forwarder/jobs` (outbound only, same API key), fetches the eBay sold/count pages from home and posts the HTML back gzip-compressed. The VPS parses it.
 - Only `https://www.ebay.co.uk` URLs are ever handed out or fetched; both ends enforce it.
-- Home IP protection: one eBay request at a time, 2 s apart, at most `EBAY_FETCH_PER_HOUR` (150). If eBay shows a captcha, lookups pause for 15 min and the VPS fetches directly meanwhile. Turn it off with `EBAY_VIA_HOME=false` in the LXC `.env`.
+- Home IP protection: one eBay request a minute at most, `EBAY_FETCH_PER_HOUR` (20) an hour. If eBay shows a captcha or refuses (403/429), lookups pause for 1 h, then 6 h for each refusal after that, until a normal page comes back and the VPS fetches directly meanwhile. Turn it off with `EBAY_VIA_HOME=false` in the LXC `.env`.
 - If the LXC isn't polling, or a home fetch fails or times out (15 s), the VPS falls back to fetching directly.
 - `/health` → `ebay` and Settings show how many searches went via home vs direct in the last hour, and how many were blocked. Settings also has **Re-run research on AI-estimated deals** (last 7 days, up to 30) so existing deals can pick up real sales.
 

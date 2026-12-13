@@ -71,6 +71,15 @@ ADMIN_PASSWORD = "admin-pass-123"
 
 
 @pytest.fixture(autouse=True)
+def _fresh_sold_cache():
+    from app.services import ebay_uk
+
+    ebay_uk._SOLD_CACHE.clear()
+    yield
+    ebay_uk._SOLD_CACHE.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_live_ebay_counts(monkeypatch):
     """Never hit live eBay for saturation counts in tests (simulates a rate-limited/blocked eBay)."""
 

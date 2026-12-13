@@ -213,3 +213,44 @@ def test_status_coded_failures_are_totalled():
         broker.record(event)
     stats = broker.stats()
     assert stats["home_failed_403"] == 2 and stats["home_failed"] == 3 and stats["direct_http_error"] == 1
+
+
+def test_home_backoff_escalates_and_resets(tmp_path):
+    mod = _load_forwarder_module()
+    statuses = [403, 403, 200]
+
+    async def go():
+        fwd = mod.ReadOnlyForwarderClient(
+            target_guild_id=999, watch_channel_ids=set(), vps_ingest_url="https://deals.example.com/api/ingest",
+            ingest_secret="k", state_path=tmp_path / "s.json", jobs_url="https://deals.example.com/api/forwarder/jobs",
+            ebay_min_gap=0,
+            ebay_http_client=httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(statuses.pop(0), text="x"))),
+        )
+        job = {"id": "1", "url": "https://www.ebay.co.uk/sch/i.html?_nkw=a"}
+        await fwd.run_ebay_job(job)
+        first_pause = fwd.ebay_paused_until - time.monotonic()
+        fwd.ebay_paused_until = 0
+        await fwd.run_ebay_job(job)
+        second_pause = fwd.ebay_paused_until - time.monotonic()
+        fwd.ebay_paused_until = 0
+        await fwd.run_ebay_job(job)
+        return first_pause, second_pause, fwd.ebay_refusals
+
+    first_pause, second_pause, refusals = asyncio.run(go())
+    assert 3500 < first_pause <= 3600 and second_pause > 6 * 3600 - 100 and refusals == 0
+
+
+def test_home_lookups_are_spaced_out(tmp_path):
+    mod = _load_forwarder_module()
+
+    async def go():
+        fwd = mod.ReadOnlyForwarderClient(
+            target_guild_id=999, watch_channel_ids=set(), vps_ingest_url="https://deals.example.com/api/ingest",
+            ingest_secret="k", state_path=tmp_path / "s.json", jobs_url="https://deals.example.com/api/forwarder/jobs",
+            ebay_http_client=httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, text="ok"))),
+        )
+        job = {"id": "1", "url": "https://www.ebay.co.uk/sch/i.html?_nkw=a"}
+        return (await fwd.run_ebay_job(job))["status"], (await fwd.run_ebay_job(job))["status"], fwd.ebay_per_hour
+
+    first, second, per_hour = asyncio.run(go())
+    assert first == 200 and second == 429 and per_hour == 20  # second one within a minute is refused, not queued

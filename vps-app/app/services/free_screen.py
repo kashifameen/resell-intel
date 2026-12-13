@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 from app.config import Settings
 from app.schemas import NormalizedLead
+from app.services.ebay_browse import cautious_resale
 from app.services.ebay_uk import fetch_ebay_uk_sold_comps_checked
 from app.services.normalizer import PRICE_REGEX, URL_REGEX
 
@@ -111,6 +112,7 @@ class FreeScreener:
         self.backlog = None  # ClaudeBacklog: while Gemini is paused, promising posts wait there for Claude
         self._ebay_recent: deque[bool] = deque(maxlen=5)  # did the last few eBay lookups get a real page?
         self._ebay_last_try = 0.0
+        self.browse = None  # EbayBrowse: official API asking prices when sold results can't be read
 
     def ebay_down(self) -> bool:
         """The last 5 lookups all failed (blocked/error page): skip eBay, re-try it every 5 minutes."""
@@ -134,8 +136,11 @@ class FreeScreener:
             # no price/product to look up: don't spend an eBay lookup slot on it
             self.stats["unreadable_no_price" if not buy else "unreadable_no_title"] += 1
             return False
+        if buy < self.settings.free_screen_min_buy_gbp:
+            self.stats["too_cheap_to_check"] += 1
+            return False
         backlog = self._paused_backlog()
-        if backlog is not None and self.ebay_down():
+        if backlog is not None and self.ebay_down() and not self._browse_on():
             # eBay is blocking us: Claude does its own sold-price research, so keep the lead unscreened
             return self._keep_unscreened(backlog, lead, buy, query)
         if not self._under_cap():
@@ -146,6 +151,9 @@ class FreeScreener:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return True
+
+    def _browse_on(self) -> bool:
+        return self.browse is not None and self.browse.enabled
 
     def _keep_unscreened(self, backlog, lead: NormalizedLead, buy: float, query: str) -> bool:
         if buy < self.settings.backlog_unscreened_min_buy_gbp:
@@ -164,22 +172,31 @@ class FreeScreener:
         if not buy or len(query) < 6:
             self.stats["unreadable_no_price" if not buy else "unreadable_no_title"] += 1
             return False
-        self._ebay_last_try = time.monotonic()
-        try:
-            async with self._sem:
-                comps, ok = await fetch_ebay_uk_sold_comps_checked(query, max_items=10)
-        except Exception as exc:
-            logger.debug("Free screen eBay lookup failed for %r: %s", query, exc)
-            comps, ok = [], False
-        self._ebay_recent.append(ok)
+        prices: list[float] | None = None
+        if not self.ebay_down():
+            self._ebay_last_try = time.monotonic()
+            try:
+                async with self._sem:
+                    comps, ok = await fetch_ebay_uk_sold_comps_checked(query, max_items=10)
+            except Exception as exc:
+                logger.debug("Free screen eBay lookup failed for %r: %s", query, exc)
+                comps, ok = [], False
+            self._ebay_recent.append(ok)
+            if ok:
+                prices = [c.price_gbp for c in comps if c.price_gbp > 0]
+                if len(prices) < 2:
+                    self.stats["no_ebay_sales"] += 1
+                    return False
+            else:
+                self.stats["ebay_failed"] += 1
         backlog = self._paused_backlog()
-        if not ok:
-            self.stats["ebay_failed"] += 1
-            return self._keep_unscreened(backlog, lead, buy, query) if backlog is not None else False
-        prices = [c.price_gbp for c in comps if c.price_gbp > 0]
-        if len(prices) < 2:
-            self.stats["no_ebay_sales"] += 1
-            return False
+        if prices is None:
+            # sold results unreadable: fall back to the official API's current UK asking prices (cautious end)
+            resale = cautious_resale(await self.browse.asking_prices(query)) if self._browse_on() else None
+            if resale is None:
+                return self._keep_unscreened(backlog, lead, buy, query) if backlog is not None else False
+            self.stats["priced_from_asks"] += 1
+            prices = [resale]
         runtime = self.runtime_getter()
         profit = potential_profit(buy, prices, fee_pct=runtime.platform_fee_pct, shipping=runtime.default_shipping_gbp)
         if profit < runtime.min_net_profit_gbp:
@@ -203,5 +220,7 @@ class FreeScreener:
         self._under_cap()
         return {
             "last_hour": len(self._times), "per_hour_cap": self.settings.free_screen_per_hour,
-            "ebay_down": self.ebay_down(), **dict(self.stats),
+            "ebay_down": self.ebay_down(), "browse_api": bool(self._browse_on()),
+            **({f"browse_{k}": v for k, v in self.browse.stats.items()} if self.browse is not None else {}),
+            **dict(self.stats),
         }

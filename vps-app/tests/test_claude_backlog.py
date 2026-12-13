@@ -195,3 +195,56 @@ def test_cheap_unscreened_leads_are_not_kept(app):
     screener, backlog = app.state.free_screener, app.state.claude_backlog
     assert not screener._keep_unscreened(backlog, _lead(9), 1.2, "Mawile 78 122")
     assert screener.stats["unscreened_too_cheap"] == 1 and backlog.pending() == []
+
+
+def test_browse_api_asks_price_leads_when_sold_results_are_blocked(app, monkeypatch):
+    screener, backlog = app.state.free_screener, app.state.claude_backlog
+    backlog.ai_paused = lambda: True
+
+    async def blocked(query, **kw):
+        return [], False
+
+    class FakeBrowse:
+        enabled = True
+        stats = {"ok": 1}
+
+        async def asking_prices(self, query, limit=20):
+            return [110.0, 115.0, 120.0, 140.0, 200.0]
+
+    monkeypatch.setattr(free_screen, "fetch_ebay_uk_sold_comps_checked", blocked)
+    screener.browse = FakeBrowse()
+    assert asyncio.run(screener.screen(_lead(1)))  # lower-quartile ask £110 vs £45 buy: ~£50 after fees
+    pending = backlog.pending()
+    assert pending[0]["screened"] and 40 < pending[0]["est_profit_gbp"] < 60
+    assert screener.stats["priced_from_asks"] == 1 and screener.status()["browse_api"] is True
+
+
+def test_cautious_resale_and_cheap_posts_skip_lookups(app):
+    from app.services.ebay_browse import EbayBrowse, cautious_resale
+
+    assert cautious_resale([50, 10, 20, 30, 40]) == 20 and cautious_resale([10, 20]) is None
+    assert EbayBrowse(app.state.settings).enabled is False  # no keys: off
+    screener = app.state.free_screener
+    assert not screener.submit(_lead(5, text="Title: Pokemon booster pack single\nPrice: 4.99"))
+    assert screener.stats["too_cheap_to_check"] == 1 and screener.status()["last_hour"] == 0
+
+
+def test_sold_results_are_cached_for_repeat_posts():
+    import httpx
+
+    from app.services import ebay_uk
+
+    calls = []
+    def handler(request):
+        calls.append(str(request.url))
+        return httpx.Response(200, text="<html><body>no results here</body></html>")
+
+    async def go():
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        first = await ebay_uk.fetch_ebay_uk_sold_comps_checked("Lego 75192  Falcon", http_client=client)
+        second = await ebay_uk.fetch_ebay_uk_sold_comps_checked("lego 75192 falcon", http_client=client)
+        await client.aclose()
+        return first, second
+
+    first, second = asyncio.run(go())
+    assert first == ([], True) and second == ([], True) and len(calls) == 1

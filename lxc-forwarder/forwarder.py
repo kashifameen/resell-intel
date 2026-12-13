@@ -146,10 +146,11 @@ CATALOGUE_SECONDS = 6 * 3600  # re-send the channel list so new/renamed channels
 
 # eBay sold searches done from this (home) connection for the VPS, which eBay blocks as a datacenter
 EBAY_ALLOWED_HOSTS = ("www.ebay.co.uk",)
-EBAY_MIN_GAP_SECONDS = 2.0
+EBAY_MIN_GAP_SECONDS = 60.0  # one search a minute at most: a person browsing, not a bot hammering
 EBAY_CAPTCHA_PAUSE_SECONDS = 15 * 60
 EBAY_BOT_MARKERS = ("pardon our interruption", "checking your browser", "verify you are a human", "captcha", "splashui/challenge")
 EBAY_BLOCK_STATUSES = (403, 429)  # eBay's edge refusing this IP ("Error Page | eBay"): back off like a captcha
+EBAY_BACKOFF_SECONDS = (3600, 6 * 3600)  # first refusal: 1 h; each refusal after that: 6 h (reset by a good page)
 EBAY_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -261,7 +262,7 @@ class ReadOnlyForwarderClient(discord.Client):
         catch_up_pace: float = CATCH_UP_PACE_SECONDS,
         jobs_url: str = "",
         channels_url: str = "",
-        ebay_per_hour: int = 150,
+        ebay_per_hour: int = 20,
         ebay_http_client: httpx.AsyncClient | None = None,
         ebay_min_gap: float = EBAY_MIN_GAP_SECONDS,
         **kwargs: Any,
@@ -278,6 +279,7 @@ class ReadOnlyForwarderClient(discord.Client):
         self._ebay_last: float = 0.0
         self.ebay_paused_until: float = 0.0
         self.ebay_last_status: int | None = None
+        self.ebay_refusals = 0  # consecutive captcha/403/429 pages; sets how long to back off
         self._jobs_task: asyncio.Task | None = None
         self.state = ForwarderState(state_path)
         self.heartbeat_url = heartbeat_url
@@ -446,9 +448,8 @@ class ReadOnlyForwarderClient(discord.Client):
             return {"status": 403, "final_url": "", "html": ""}
         if time.monotonic() < self.ebay_paused_until or self._ebay_count_1h() >= self.ebay_per_hour:
             return {"status": 429, "final_url": "", "html": ""}  # the VPS falls back to fetching directly
-        wait = self._ebay_last + self.ebay_min_gap - time.monotonic()
-        if wait > 0:
-            await asyncio.sleep(wait)
+        if self._ebay_last and self._ebay_last + self.ebay_min_gap > time.monotonic():
+            return {"status": 429, "final_url": "", "html": ""}  # too soon: don't queue up, the VPS copes without it
         if self._ebay is None:
             # Own client so eBay's session cookies persist between searches, like a normal browser
             self._ebay = httpx.AsyncClient(timeout=12.0, follow_redirects=True, headers=EBAY_HEADERS)
@@ -461,12 +462,17 @@ class ReadOnlyForwarderClient(discord.Client):
             return {"status": 0, "final_url": "", "html": ""}
         html = resp.text
         self.ebay_last_status = resp.status_code
-        if any(marker in html[:200_000].lower() for marker in EBAY_BOT_MARKERS):
-            self.ebay_paused_until = time.monotonic() + EBAY_CAPTCHA_PAUSE_SECONDS
-            logger.warning("eBay showed a captcha to the home connection; pausing eBay lookups for 15 min")
-        elif resp.status_code in EBAY_BLOCK_STATUSES:
-            self.ebay_paused_until = time.monotonic() + EBAY_CAPTCHA_PAUSE_SECONDS
-            logger.warning("eBay refused the home connection (HTTP %d); pausing eBay lookups for 15 min", resp.status_code)
+        captcha = any(marker in html[:200_000].lower() for marker in EBAY_BOT_MARKERS)
+        if captcha or resp.status_code in EBAY_BLOCK_STATUSES:
+            pause = EBAY_BACKOFF_SECONDS[min(self.ebay_refusals, len(EBAY_BACKOFF_SECONDS) - 1)]
+            self.ebay_refusals += 1
+            self.ebay_paused_until = time.monotonic() + pause
+            logger.warning(
+                "eBay %s the home connection; pausing eBay lookups for %d h",
+                "showed a captcha to" if captcha else f"refused (HTTP {resp.status_code})", pause // 3600,
+            )
+        elif resp.status_code == 200:
+            self.ebay_refusals = 0
         return {"status": resp.status_code, "final_url": str(resp.url), "html": html}
 
     async def post_job_result(self, job_id: str, result: dict[str, Any]) -> bool:
@@ -676,7 +682,7 @@ def main() -> None:
         heartbeat_url=os.getenv("VPS_HEARTBEAT_URL", "").strip() or default_heartbeat_url(vps_ingest_url),
         channels_url=default_channels_url(vps_ingest_url),
         jobs_url=default_jobs_url(vps_ingest_url) if os.getenv("EBAY_VIA_HOME", "true").strip().lower() not in ("0", "false", "no") else "",
-        ebay_per_hour=int(os.getenv("EBAY_FETCH_PER_HOUR", "150") or 150),
+        ebay_per_hour=int(os.getenv("EBAY_FETCH_PER_HOUR", "20") or 20),
     )
 
     loop = asyncio.new_event_loop()
