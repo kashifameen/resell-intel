@@ -50,15 +50,18 @@ def test_daily_allowance_pauses_searches_then_everything(app, test_settings):
 
     budget = AIBudget(settings, app.state.session_factory, alert=alert, clock=_clock(1))
     assert budget.allowance_today() == pytest.approx(0.10)
-    for _ in range(2):  # 2 searches = $0.07
+    for _ in range(2):  # 2 searches = $0.07: search fees now past half the allowance
         budget.check(search=True)
         budget.record(_resp(), searched=True)
-    budget.check(search=True)
-    budget.record(_resp(), searched=True)  # $0.105 now
+    with pytest.raises(AIBudgetExceeded) as exc:
+        budget.check(search=True)
+    assert exc.value.kind == "search"
+    budget.check(search=False)  # the cheap eBay-priced path keeps the other half
+    budget.record(_resp(tin=350_000), searched=False)  # $0.105 now
     with pytest.raises(AIBudgetExceeded) as exc:
         budget.check(search=False)
     assert exc.value.kind == "all"
-    assert budget.status()["paused"] is True and budget.status()["blocked_today"] == 1
+    assert budget.status()["paused"] is True and budget.status()["blocked_today"] == 2
 
     # A restart keeps today's spend (persisted per day)
     again = AIBudget(settings, app.state.session_factory, clock=_clock(1))
@@ -73,7 +76,8 @@ def test_daily_allowance_pauses_searches_then_everything(app, test_settings):
 def test_search_pause_is_separate_from_full_stop(test_settings):
     settings = test_settings.model_copy(update={"ai_monthly_budget_usd": 3.0})
     budget = AIBudget(settings, clock=_clock(1))
-    budget.record(_resp(tin=850_000), searched=False)  # $0.085: past 80% of $0.10
+    budget.record(_resp(), searched=True)
+    budget.record(_resp(), searched=True)  # $0.07 of search fees: past half of $0.10
     with pytest.raises(AIBudgetExceeded) as exc:
         budget.check(search=True)
     assert exc.value.kind == "search"
@@ -153,7 +157,8 @@ async def test_search_used_when_ebay_has_nothing_and_skipped_past_budget(test_se
     # Same lead once today's search allowance is spent: skipped before any grounded call
     models.calls.clear()
     spent = AIBudget(test_settings.model_copy(update={"ai_monthly_budget_usd": 3.0}), clock=_clock(1))
-    spent.record(_resp(tin=900_000), searched=False)
+    spent.record(_resp(), searched=True)
+    spent.record(_resp(), searched=True)
     engine.budget = spent
     with pytest.raises(AIBudgetExceeded):
         await engine.analyze_lead(_lead(), RUNTIME)

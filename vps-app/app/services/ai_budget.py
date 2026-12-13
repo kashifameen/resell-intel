@@ -5,8 +5,9 @@ fee per Google Search grounding query, at the rates in Settings. They are close,
 Spend page is the authority.
 
 The cap is spread over the month: today's allowance = (budget - spent before today) / days left including
-today. Unused money rolls forward and the month can never exceed the budget. Grounded searches stop first,
-at ``ai_search_budget_share`` of the day's allowance; plain (cheap) calls carry on to 100%.
+today. Unused money rolls forward and the month can never exceed the budget. Search fees may use at most
+``ai_search_budget_share`` of the day's allowance, so the cheap calls (identification, photo match, which
+price deals from eBay sold listings) always keep the rest; every call stops at 100%.
 """
 
 from __future__ import annotations
@@ -135,8 +136,13 @@ class AIBudget:
         self._roll()
         if not self.capped:
             return True
-        share = min(max(self.settings.ai_search_budget_share, 0.0), 1.0) if search else 1.0
-        return self._today.cost_usd < self.allowance_today() * share
+        allowance = self.allowance_today()
+        if self._today.cost_usd >= allowance:
+            return False
+        if search:  # search fees get at most their share, so cheap eBay-priced analyses always have room
+            share = min(max(self.settings.ai_search_budget_share, 0.0), 1.0)
+            return self._today.searches * self.settings.ai_search_usd < allowance * share
+        return True
 
     def check(self, *, search: bool) -> None:
         """Raise AIBudgetExceeded instead of making a call today's allowance can't cover."""

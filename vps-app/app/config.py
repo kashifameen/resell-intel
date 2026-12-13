@@ -96,7 +96,7 @@ class Settings(BaseSettings):
     # Gemini spend control. Google Search grounding is billed per search, so it is the expensive part:
     # it only runs when eBay's own sold results can't price the item, and never past the budget.
     ai_monthly_budget_usd: float = 10.0  # hard cap on estimated spend per calendar month (0 = no cap)
-    ai_search_budget_share: float = 0.8  # grounded searches stop at this share of the day's allowance
+    ai_search_budget_share: float = 0.5  # search fees may use at most this share of the day's allowance
     ai_input_usd_per_m: float = 0.10  # flash-lite input $/1M tokens (check your AI Studio pricing page)
     ai_output_usd_per_m: float = 0.40  # flash-lite output $/1M tokens
     ai_search_usd: float = 0.035  # per grounded search ($35 / 1,000)
