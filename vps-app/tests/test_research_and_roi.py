@@ -100,12 +100,20 @@ def test_classify_deal_category_and_instant_alert_rules():
         qualified=False,
     )
     prefs_tcg = AppSettings(id=1, notify_high_roi=True, notify_categories="trading_cards")
+    # Disqualified deals never alert, even in a subscribed category
+    assert should_notify_deal(card_deal, prefs_tcg) == (False, "")
+
+    card_deal.qualified = True
     should_send, reason = should_notify_deal(card_deal, prefs_tcg)
     assert should_send is True
     assert "Trading Cards" in reason
 
     prefs_only_roi = AppSettings(id=1, notify_high_roi=True, notify_categories="")
     assert should_notify_deal(card_deal, prefs_only_roi) == (False, "")
+
+    gem_dq = Deal(id="g1", category="trading_cards", title="x", retailer="r", buy_price_gbp=40.0,
+                  avg_sold_price_gbp=120.0, net_profit_gbp=60.0, net_roi_pct=150.0, qualified=False, is_gem=True)
+    assert should_notify_deal(gem_dq, prefs_tcg) == (False, "")
 
 
 @pytest.mark.asyncio

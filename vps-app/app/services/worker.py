@@ -107,6 +107,8 @@ def snapshot_settings(row: AppSettings) -> AppSettings:
 
 def should_notify_deal(deal: Deal, runtime_settings: AppSettings) -> tuple[bool, str]:
     """Determine if a deal triggers an instant push alert based on a user's notification preferences."""
+    if not getattr(deal, "qualified", True):
+        return False, ""  # disqualified (red) deals never alert, whatever the category toggles say
     best_net = deal.best_exit_net_gbp if deal.best_exit_net_gbp is not None else deal.net_profit_gbp
     min_net = runtime_settings.min_net_profit_gbp if runtime_settings.min_net_profit_gbp is not None else 15.0
     if getattr(deal, "is_gem", False) and (best_net or 0) >= min_net:
