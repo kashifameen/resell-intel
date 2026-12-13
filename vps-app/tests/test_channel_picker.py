@@ -104,7 +104,8 @@ def test_channels_earn_their_place_with_30_pound_deals(app):
     picker = ChannelPicker(app.state.session_factory, min_profit=lambda: 30.0)
 
     watch, reason = picker.decide("1", "lego-sealed")
-    assert watch is False and reason == "no £30+ deal in its last 45 (14 days)"
+    assert watch is False and reason == "no £30+ deal in its last 45: free eBay check only"
+    assert picker.free_watch_only("1", "lego-sealed") and not picker.free_watch_only("9", "jordan-restocks")
     watch, reason = picker.decide("2", "outerwear")
     assert watch is True and reason == "1 deal £30+ in 14 days"
     assert picker.is_proven("outerwear") and not picker.is_proven("lego-sealed") and picker.any_proven
@@ -122,7 +123,8 @@ def test_budget_kept_for_proven_channels(client, app):
     def ingest(name, content):
         return client.post("/api/ingest", headers=HEADERS, json={"channel_id": "5", "channel_name": name, "content": content}).json()
 
-    assert ingest("tcg-singles", "Charizard PSA 9 £120 https://www.vinted.co.uk/items/77")["reason"] == "budget_kept_for_proven"
+    held = ingest("tcg-singles", "Charizard PSA 9 £120 https://www.vinted.co.uk/items/77")
+    assert held == {"status": "screening", "reason": "budget_kept_for_proven"}  # free eBay check, not ignored
     assert ingest("outerwear", "Barbour Bedale £40 https://www.vinted.co.uk/items/78")["status"] == "queued"
 
 
@@ -143,3 +145,47 @@ def test_old_15_pound_bar_is_raised_once(test_settings, tmp_path):
     third = create_app(custom_settings=settings)
     with third.state.session_factory() as db:
         assert get_or_create_runtime_settings(db, settings).min_net_profit_gbp == 15.0
+
+
+def test_below_bar_channel_is_screened_for_free_and_escalated(client, app, monkeypatch):
+    from app.services import free_screen
+
+    with app.state.session_factory() as db:
+        db.add_all([_deal(n, "lego-sealed", 5.0, False) for n in range(41)])
+        db.commit()
+    app.state.channel_picker.refresh()
+    screened = []
+    monkeypatch.setattr(app.state.free_screener, "submit", lambda lead: screened.append(lead) or True)
+    r = client.post("/api/ingest", headers=HEADERS, json={"channel_id": "7", "channel_name": "lego-sealed",
+                                                         "content": "LEGO 75192 Millennium Falcon £420 https://www.argos.co.uk/p/9"}).json()
+    assert r == {"status": "screening", "reason": "below_bar_channel"} and len(screened) == 1
+    assert client.get("/health").json()["pipeline"]["ingest_free_screen_below_bar_channel"] == 1
+
+
+def test_free_screen_reads_post_and_uses_ebay_only(app, monkeypatch):
+    import asyncio
+    from app.schemas import SoldCompItem
+    from app.services.free_screen import parse_price, potential_profit, search_phrase
+
+    text = "@here\n[Embed 1]\nTitle: LEGO Star Wars 75192 Millennium Falcon - RESTOCK\nPrice: £420.00\nURL: https://www.argos.co.uk/p/9"
+    assert parse_price(text) == 420.0
+    assert search_phrase(text) == "LEGO Star Wars 75192 Millennium Falcon"
+    assert search_phrase("Barbour Bedale wax jacket now only £40 https://vinted.co.uk/items/1") == "Barbour Bedale wax jacket"
+    assert round(potential_profit(40.0, [100.0, 110.0, 400.0], fee_pct=13.0, shipping=4.5), 2) == 51.20
+
+    sold = {"price": 560.0}
+
+    async def _sold(query, **kw):
+        assert query == "LEGO Star Wars 75192 Millennium Falcon"
+        return [SoldCompItem(price_gbp=sold["price"], title="t"), SoldCompItem(price_gbp=sold["price"], title="t")]
+
+    monkeypatch.setattr("app.services.free_screen.fetch_ebay_uk_sold_comps", _sold)
+    lead, _ = normalize_ingest_payload(IngestPayload(channel_name="lego-sealed", content=text))
+    screener = app.state.free_screener
+    queued = []
+    monkeypatch.setattr(screener.worker_pool, "enqueue_nowait", lambda l: queued.append(l) or True)
+
+    assert asyncio.run(screener.screen(lead)) is True and queued  # £560 sold vs £420: ~£63 profit -> AI
+    sold["price"] = 470.0
+    assert asyncio.run(screener.screen(lead)) is False  # ~£4 profit: stays free, no AI call
+    assert screener.stats["escalated_to_ai"] == 1 and screener.stats["below_bar"] == 1

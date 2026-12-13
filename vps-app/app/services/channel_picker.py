@@ -168,9 +168,14 @@ class ChannelPicker:
                 reason = f"{winners} deal{'s' if winners != 1 else ''} £{self.min_profit():.0f}+ in {HISTORY_DAYS} days"
             elif watch and analysed >= PRUNE_AFTER:
                 watch = False
-                reason = f"no £{self.min_profit():.0f}+ deal in its last {analysed} ({HISTORY_DAYS} days)"
+                reason = f"no £{self.min_profit():.0f}+ deal in its last {analysed}: free eBay check only"
             self._cache[key] = (watch, reason)
         return self._cache[key]
+
+    def free_watch_only(self, channel_id: str, name: str, category: str = "") -> bool:
+        """Skipped for its record (not its name): keep an eye on it with the free eBay check instead."""
+        watch, reason = self.decide(channel_id, name, category)
+        return not watch and reason.startswith("no £")
 
     def should_watch(self, channel_id: str, name: str, category: str = "") -> bool:
         return (not self.enabled) or self.decide(channel_id, name, category)[0]
@@ -229,5 +234,5 @@ class ChannelPicker:
             "watching": sum(1 for c in cat if c["watch"]),
             "skipped": sum(1 for c in cat if not c["watch"]),
             "proven": sum(1 for c in cat if c["winners"]),
-            "pruned": sum(1 for c in cat if c["reason"].startswith("no £")),
+            "free_watch_only": sum(1 for c in cat if c["reason"].startswith("no £")),
         }

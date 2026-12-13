@@ -105,6 +105,7 @@ class Settings(BaseSettings):
     saturation_ai_fallback: bool = False
     # Only analyse channels whose name/category says flips, releases or deals (never shoes/chat); see Settings
     channel_auto_select: bool = True
+    free_screen_per_hour: int = 60  # free eBay-only checks on channels that haven't earned AI time (0 = off)
     unproven_budget_share: float = 0.6  # channels with no £30+ deal yet stop at this share of the released budget  # grounded search for active/sold counts when eBay won't answer
 
     # UK exit-platform fee defaults for the 4-platform Payout Matrix

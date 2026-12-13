@@ -23,9 +23,10 @@ from app.services.remote_fetch import RemoteFetchBroker, set_remote_fetcher
 from app.services.notifier import send_admin_alert
 from app.services.ai_budget import AIBudget
 from app.services.channel_picker import ChannelPicker
+from app.services.free_screen import FreeScreener
 from app.services.research import MarketResearchEngine
 from app.services.order_importer import MailSyncScheduler, OrderEmailExtractor
-from app.services.worker import pipeline_status, DealWorkerPool, get_or_create_runtime_settings, raise_profit_bar_once
+from app.services.worker import pipeline_status, DealWorkerPool, get_or_create_runtime_settings, raise_profit_bar_once, snapshot_settings
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 
@@ -72,6 +73,11 @@ def create_app(
             return float(get_or_create_runtime_settings(db, app_settings).min_net_profit_gbp or 0.0)
 
     channel_picker = ChannelPicker(session_factory, enabled=app_settings.channel_auto_select, min_profit=_feed_min_profit)
+    def _feed_runtime():
+        with session_factory() as db:
+            return snapshot_settings(get_or_create_runtime_settings(db, app_settings))
+
+    free_screener = FreeScreener(app_settings, worker_pool, _feed_runtime)
     ai_budget = AIBudget(app_settings, session_factory, alert=_forwarder_alert)
     if getattr(research_engine, "budget", None) is None:
         research_engine.budget = ai_budget  # every Gemini call is costed and capped at AI_MONTHLY_BUDGET_USD
@@ -114,6 +120,7 @@ def create_app(
     application.state.remote_fetch = remote_fetch
     application.state.ai_budget = ai_budget
     application.state.channel_picker = channel_picker
+    application.state.free_screener = free_screener
     application.state.reanalyzing = {}  # deal id -> {done, ok, message} for the report page
     application.state.env_integration_defaults = env_integration_defaults
     application.state.oauth_http_client = None  # tests inject an httpx.AsyncClient(MockTransport)
@@ -147,6 +154,7 @@ def create_app(
             "pipeline": pipeline_status(worker_pool),
             "ai_budget": ai_budget.status(),
             "channels": channel_picker.summary(),
+            "free_screen": free_screener.status(),
             "version": "2.2.0",
         }
 

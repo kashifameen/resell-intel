@@ -131,19 +131,21 @@ async def ingest_discord_message(
         if is_ignored_channel(payload.channel_name, runtime_settings.ignored_channel_set):
             worker_pool.stats["ingest_ignored_channel"] += 1
             return {"status": "ignored", "reason": "ignored_channel"}
-        if not request.app.state.channel_picker.should_watch(payload.channel_id, payload.channel_name, payload.category_name):
-            worker_pool.stats["ingest_not_watched"] += 1
-            return {"status": "ignored", "reason": "not_watched"}
         picker, budget = request.app.state.channel_picker, getattr(request.app.state, "ai_budget", None)
-        if (
+        free_only = ""  # set => screen for free (eBay only) instead of paying for AI
+        if not picker.should_watch(payload.channel_id, payload.channel_name, payload.category_name):
+            if not picker.free_watch_only(payload.channel_id, payload.channel_name, payload.category_name):
+                worker_pool.stats["ingest_not_watched"] += 1
+                return {"status": "ignored", "reason": "not_watched"}
+            free_only = "below_bar_channel"
+        elif (
             budget is not None
             and picker.any_proven
             and not picker.is_proven(payload.channel_name)
             and budget.used_share() >= settings.unproven_budget_share
         ):
             # the rest of this hour's AI allowance is kept for channels that have produced £30+ deals
-            worker_pool.stats["ingest_budget_kept_for_proven"] += 1
-            return {"status": "ignored", "reason": "budget_kept_for_proven"}
+            free_only = "budget_kept_for_proven"
 
         lead, ignore_reason = normalize_ingest_payload(payload)
         if lead is None:
@@ -153,6 +155,12 @@ async def ingest_discord_message(
         if not claim_lead_if_new(db, lead):
             worker_pool.stats["ingest_duplicate_24h"] += 1
             return {"status": "ignored", "reason": "duplicate_24h"}
+
+    if free_only:
+        screener = request.app.state.free_screener
+        started = settings.free_screen_per_hour > 0 and screener.submit(lead)
+        worker_pool.stats[f"ingest_free_screen_{free_only}" if started else f"ingest_skipped_{free_only}"] += 1
+        return {"status": "screening" if started else "ignored", "reason": free_only}
 
     queued = worker_pool.enqueue_nowait(lead)
     if queued:

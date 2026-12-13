@@ -1,0 +1,132 @@
+"""Free watch on channels that haven't earned AI time: price from the post + eBay sold results, no Gemini.
+
+Channels whose recent deals never reached the profit bar (and posts held back while the hour's AI budget is
+kept for proven channels) are not ignored. Each post is screened for free:
+  1. the buy price and a search phrase are read from the post with plain text rules;
+  2. eBay UK sold listings are fetched (free, via the home connection when the forwarder is polling);
+  3. if selling at the median of those sales would clear the profit bar, the post goes to the full AI analysis.
+A hit that the AI confirms makes the channel "proven" again, so it is watched normally from then on.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import time
+from collections import Counter, deque
+from typing import TYPE_CHECKING
+
+from app.config import Settings
+from app.schemas import NormalizedLead
+from app.services.ebay_uk import fetch_ebay_uk_sold_comps
+from app.services.normalizer import PRICE_REGEX, URL_REGEX
+
+if TYPE_CHECKING:  # pragma: no cover
+    from app.services.worker import DealWorkerPool
+
+logger = logging.getLogger("resell-intel.free_screen")
+
+_TITLE_LINE_RE = re.compile(r"^\s*title\s*:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
+_NOISE_RE = re.compile(
+    r"<(?:@[!&]?|#|a?:\w+:)\d+>|@everyone|@here|\[embed \d+\]|\b(?:restock(?:ed)?|live|now|in\s+stock|deal|price|only|"
+    r"was|rrp|at|for|from|new|hot|cheap|bargain|sale|clearance|off|link|buy|grab|quick|alert|ping)\b",
+    re.IGNORECASE,
+)
+_FIELD_PREFIX_RE = re.compile(r"^\s*(?:author|url|footer|description|stock|sizes?|retailer|store|site)\s*:.*$", re.IGNORECASE | re.MULTILINE)
+
+
+def parse_price(text: str) -> float | None:
+    m = PRICE_REGEX.search(text or "")
+    if not m:
+        return None
+    digits = re.search(r"\d+(?:[.,]\d{1,2})?", m.group(0))
+    try:
+        return float(digits.group(0).replace(",", ".")) if digits else None
+    except ValueError:
+        return None
+
+
+def search_phrase(text: str, max_words: int = 9) -> str:
+    """A short eBay search from the post's title (embed "Title:" line, else the first meaningful line)."""
+    m = _TITLE_LINE_RE.search(text or "")
+    if m:
+        line = m.group(1)
+    else:
+        body = _FIELD_PREFIX_RE.sub(" ", URL_REGEX.sub(" ", text or ""))
+        line = next((ln for ln in body.splitlines() if re.search(r"[a-zA-Z]{3,}", ln)), "")
+    line = PRICE_REGEX.sub(" ", URL_REGEX.sub(" ", line))
+    line = _NOISE_RE.sub(" ", line)
+    words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'&+-]*", line)
+    return " ".join(words[:max_words])
+
+
+def potential_profit(buy: float, sold_prices: list[float], *, fee_pct: float, shipping: float) -> float:
+    prices = sorted(p for p in sold_prices if p > 0)
+    if not prices or buy <= 0:
+        return 0.0
+    mid = len(prices) // 2
+    median = prices[mid] if len(prices) % 2 else (prices[mid - 1] + prices[mid]) / 2
+    return median - median * fee_pct / 100 - shipping - buy
+
+
+class FreeScreener:
+    def __init__(self, settings: Settings, worker_pool: "DealWorkerPool", runtime_getter) -> None:
+        self.settings = settings
+        self.worker_pool = worker_pool
+        self.runtime_getter = runtime_getter  # -> AppSettings snapshot (fees, profit bar)
+        self.stats: Counter = Counter()
+        self._times: deque[float] = deque()
+        self._sem = asyncio.Semaphore(2)  # polite to eBay / the home connection
+        self._tasks: set[asyncio.Task] = set()
+
+    def _under_cap(self) -> bool:
+        cutoff = time.monotonic() - 3600
+        while self._times and self._times[0] < cutoff:
+            self._times.popleft()
+        return len(self._times) < max(self.settings.free_screen_per_hour, 0)
+
+    def submit(self, lead: NormalizedLead) -> bool:
+        """Screen in the background; False if this hour's free eBay lookups are used up."""
+        if not self._under_cap():
+            self.stats["skipped_hourly_cap"] += 1
+            return False
+        self._times.append(time.monotonic())
+        task = asyncio.get_running_loop().create_task(self.screen(lead))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return True
+
+    async def screen(self, lead: NormalizedLead) -> bool:
+        """True (and queued for AI) when eBay sold prices suggest the post clears the profit bar."""
+        buy = parse_price(lead.unified_text)
+        query = search_phrase(lead.unified_text)
+        if not buy or len(query) < 6:
+            self.stats["unreadable"] += 1
+            return False
+        try:
+            async with self._sem:
+                comps = await fetch_ebay_uk_sold_comps(query, max_items=10)
+        except Exception as exc:
+            logger.debug("Free screen eBay lookup failed for %r: %s", query, exc)
+            self.stats["ebay_failed"] += 1
+            return False
+        prices = [c.price_gbp for c in comps if c.price_gbp > 0]
+        if len(prices) < 2:
+            self.stats["no_ebay_sales"] += 1
+            return False
+        runtime = self.runtime_getter()
+        profit = potential_profit(buy, prices, fee_pct=runtime.platform_fee_pct, shipping=runtime.default_shipping_gbp)
+        if profit < runtime.min_net_profit_gbp:
+            self.stats["below_bar"] += 1
+            return False
+        if self.worker_pool.enqueue_nowait(lead):
+            self.stats["escalated_to_ai"] += 1
+            self.worker_pool.channels.record(lead.channel_id, lead.channel_name, "queued")
+            logger.info("Free screen: #%s %r looks like £%.0f profit, sending to AI", lead.channel_name, query, profit)
+            return True
+        return False
+
+    def status(self) -> dict:
+        self._under_cap()
+        return {"last_hour": len(self._times), "per_hour_cap": self.settings.free_screen_per_hour, **dict(self.stats)}
