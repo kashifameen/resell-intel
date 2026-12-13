@@ -19,6 +19,7 @@ from app.schemas import NormalizedLead
 from app.services.normalizer import CATEGORY_LABELS, classify_deal_category
 from app.services.notifier import send_deal_notifications
 from app.services.ai_budget import AIBudgetExceeded
+from app.services.gems import is_gem
 from app.services.research import MarketResearchEngine
 
 logger = logging.getLogger("resell-intel.worker")
@@ -106,6 +107,11 @@ def snapshot_settings(row: AppSettings) -> AppSettings:
 
 def should_notify_deal(deal: Deal, runtime_settings: AppSettings) -> tuple[bool, str]:
     """Determine if a deal triggers an instant push alert based on a user's notification preferences."""
+    best_net = deal.best_exit_net_gbp if deal.best_exit_net_gbp is not None else deal.net_profit_gbp
+    min_net = runtime_settings.min_net_profit_gbp if runtime_settings.min_net_profit_gbp is not None else 15.0
+    if getattr(deal, "is_gem", False) and (best_net or 0) >= min_net:
+        # Gems go out even when this user's category/high-ROI toggles would mute them
+        return True, "💎 Gem"
     if runtime_settings.notify_high_roi:
         best_net = deal.best_exit_net_gbp if deal.best_exit_net_gbp is not None else deal.net_profit_gbp
         best_roi = deal.best_exit_roi_pct if deal.best_exit_roi_pct is not None else deal.net_roi_pct
@@ -210,6 +216,7 @@ def build_deal_from_analysis(analysis, *, lead_meta: dict, owner_user_id: int | 
                 image_url=comp.image_url,
             )
         )
+    deal.is_gem = is_gem(deal)
     return deal
 
 
@@ -472,6 +479,11 @@ class DealWorkerPool:
                 break
 
             try:
+                if getattr(lead, "kind", "deal") == "raffle":
+                    scanner = getattr(self, "raffle_scanner", None)
+                    found = await scanner.process(lead) if scanner is not None else None
+                    self.stats["raffle_ok" if found else "raffle_skipped"] += 1
+                    continue
                 deal = await self.process_lead(lead)
                 if deal is None:
                     self.stats["analysis_skipped"] += 1

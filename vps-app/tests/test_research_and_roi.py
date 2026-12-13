@@ -184,7 +184,7 @@ async def test_two_tier_gemini_pipeline_calls_report_model_only_when_qualified(t
                 )
             if len(calls) == 4:
                 return SimpleNamespace(text=json.dumps({"active_count": 12, "sold_90d_count": 90}))
-            # Tier 2 report model (gemini-4-neon)
+            # Tier 2 report model (gemini-3.8-flash)
             return SimpleNamespace(
                 text=json.dumps(
                     {
@@ -232,12 +232,12 @@ async def test_two_tier_gemini_pipeline_calls_report_model_only_when_qualified(t
     assert result is not None
     extracted, research, roi = result
 
-    # 4th call: gemini-4-neon Search-Grounded saturation fallback (eBay counts blocked in tests)
+    # 4th call: gemini-3.8-flash Search-Grounded saturation fallback (eBay counts blocked in tests)
     assert len(calls) == 4
     assert calls[0]["model"] == "gemini-3.5-flash-lite"
-    assert calls[1]["model"] == "gemini-3.5-flash-lite"
-    assert calls[2]["model"] == "gemini-4-neon"
-    assert calls[3]["model"] == "gemini-4-neon"
+    assert calls[1]["model"] == "gemini-3.8-flash"  # grounded UK comps on the research model
+    assert calls[2]["model"] == "gemini-3.8-flash"
+    assert calls[3]["model"] == "gemini-3.8-flash"
     # Verify no response_mime_type was combined with google_search tool
     assert getattr(calls[1]["config"], "response_mime_type", None) is None
     assert getattr(calls[2]["config"], "response_mime_type", None) is None

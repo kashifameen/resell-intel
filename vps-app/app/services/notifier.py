@@ -416,3 +416,56 @@ async def send_admin_alert(
             if owns:
                 await client.aclose()
     return sent
+
+
+async def send_user_alert(
+    settings: Settings,
+    session_factory: sessionmaker[Session],
+    *,
+    user_id: int,
+    topic: str,
+    title: str,
+    body: str,
+    click_url: str,
+    http_client: httpx.AsyncClient | None = None,
+) -> bool:
+    """A non-deal alert (e.g. a raffle) to ONE user: their Android devices (FCM) and their ntfy topic."""
+    sent = False
+    with session_factory() as db:
+        tokens = list(db.execute(select(DeviceToken.token).where(DeviceToken.user_id == user_id)).scalars().all())
+    app = _ensure_firebase_app(settings.firebase_service_account_path) if tokens else None
+    if app is not None:
+        from firebase_admin import messaging
+
+        def _send() -> bool:
+            ok = False
+            for token in tokens:
+                try:
+                    messaging.send(messaging.Message(
+                        token=token,
+                        notification=messaging.Notification(title=title[:120], body=body[:240]),
+                        data={"type": "raffle", "report_url": click_url},
+                        android=messaging.AndroidConfig(priority="high"),
+                    ), app=app)
+                    ok = True
+                except Exception as exc:
+                    logger.warning("User FCM alert failed for token %s...: %s", token[:10], exc)
+            return ok
+
+        sent = await asyncio.to_thread(_send)
+    if settings.ntfy_base_url and topic:
+        headers = {"Title": title[:120], "Priority": "4", "Tags": "tickets", "Click": click_url}
+        if settings.ntfy_token:
+            headers["Authorization"] = f"Bearer {settings.ntfy_token}"
+        owns = http_client is None
+        client = http_client or httpx.AsyncClient(timeout=10.0)
+        try:
+            resp = await client.post(f"{settings.ntfy_base_url.rstrip('/')}/{topic.lstrip('/')}",
+                                     content=body.encode("utf-8"), headers=headers)
+            sent = sent or 200 <= resp.status_code < 300
+        except httpx.HTTPError as exc:
+            logger.warning("User ntfy alert failed: %s", exc)
+        finally:
+            if owns:
+                await client.aclose()
+    return sent

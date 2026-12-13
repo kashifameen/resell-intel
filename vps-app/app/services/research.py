@@ -1,6 +1,7 @@
 """Two-tier Gemini market research & deterministic UK ROI engine.
 
-Tier 1 (GEMINI_MODEL, default gemini-3.5-flash-lite). Every call goes through _call_model (AI budget):
+GEMINI_EXTRACTION_MODEL (default gemini-3.5-flash-lite) extracts; GEMINI_RESEARCH_MODEL (default gemini-3.8-flash)
+does every Google Search grounded step. Every call goes through _call_model (AI budget):
   - Extracts structured product metadata from the normalized Discord lead.
   - Grounded UK sold-price research (tools=[{"google_search": {}}]) ONLY when eBay sold listings can't price it,
     combined with live eBay UK Completed & Sold comps.
@@ -9,7 +10,7 @@ Deterministic Server-Side ROI Engine:
   - Computes platform fees, tracked postage, net profit (£), and net ROI (%).
   - Applies live runtime qualification gates (min_roi_pct & min_net_profit_gbp).
 
-Tier 2 (GEMINI_REPORT_MODEL, default gemini-4-neon):
+Tier 2 (GEMINI_RESEARCH_MODEL, grounded):
   - Off by default (REPORT_TIER2_ENABLED). Triggered ONLY on qualifying flips to produce the deep high-conviction Deal Report
     (value driver, sell-through velocity, risk/liquidity check, and refined comps).
 
@@ -262,7 +263,7 @@ class MarketResearchEngine:
 
         response = await asyncio.to_thread(_call)
         if self.budget is not None:
-            self.budget.record(response, searched=use_search)
+            self.budget.record(response, searched=use_search, model=model)
         return response
 
     async def _generate_grounded(self, *, model: str, prompt: str, use_search: bool) -> tuple[str, list[dict[str, str]]]:
@@ -273,7 +274,7 @@ class MarketResearchEngine:
         return text, sources
 
     async def extract_lead(self, lead: NormalizedLead, images: list[ListingImage] | None = None) -> ExtractedLead:
-        """Tier 1 (gemini-3.5-flash-lite, vision when photos exist): structured product fields + every item pictured."""
+        """Extraction model (vision when photos exist): structured product fields + every item pictured."""
         images = images or []
         image_rules = ""
         search_rules = ""
@@ -334,10 +335,10 @@ Extracted URLs:
 {json.dumps(lead.urls)}
 """
         if images:
-            text = await self._generate_with_images(model=self.settings.gemini_model, prompt=prompt, images=images)
+            text = await self._generate_with_images(model=self.settings.gemini_extraction_model, prompt=prompt, images=images)
         else:
             text, _ = await self._generate_grounded(
-                model=self.settings.gemini_model,
+                model=self.settings.gemini_extraction_model,
                 prompt=prompt,
                 use_search=False,
             )
@@ -374,7 +375,7 @@ Return ONLY a single raw JSON object:
   "search_query": "Best concise query to find UK sold listings on eBay UK / Vinted UK"
 }"""
         response = await self._call_model(
-            model=self.settings.gemini_model,
+            model=self.settings.gemini_extraction_model,
             contents=[types.Part.from_bytes(data=image_bytes, mime_type=mime_type), prompt],
         )
         data = extract_json_object(getattr(response, "text", None) or "")
@@ -434,7 +435,7 @@ Candidates:
 
 Return ONLY a raw JSON object: {{"matches": [0, 2], "reason": "one short sentence"}}"""
         try:
-            response = await self._call_model(model=self.settings.gemini_model, contents=[*parts, prompt])
+            response = await self._call_model(model=self.settings.gemini_extraction_model, contents=[*parts, prompt])
             data = extract_json_object(getattr(response, "text", None) or "")
             if not isinstance(data.get("matches"), list):
                 raise ValueError("no 'matches' list in reply")
@@ -446,7 +447,7 @@ Return ONLY a raw JSON object: {{"matches": [0, 2], "reason": "one short sentenc
         return kept, len(comps) - len(kept)
 
     async def research_saturation(self, extracted: ExtractedLead, *, allow_ai_fallback: bool) -> SaturationResult:
-        """eBay UK active vs 90-day sold counts, with gemini-4-neon Search Grounding fallback when eBay blocks."""
+        """eBay UK active vs 90-day sold counts, with research-model Search Grounding fallback when eBay blocks."""
         query = extracted.search_query or f"{extracted.brand} {extracted.title}".strip()
         active, sold = await fetch_ebay_uk_listing_counts(query)
         if active is not None and sold is not None:
@@ -462,7 +463,7 @@ Report (1) how many ACTIVE Buy-It-Now/auction listings exist right now on eBay U
 Return ONLY a single raw JSON object: {{"active_count": 42, "sold_90d_count": 120}}"""
         try:
             text, _ = await self._generate_grounded(
-                model=self.settings.gemini_report_model or self.settings.gemini_model,
+                model=self.settings.gemini_research_model,
                 prompt=prompt,
                 use_search=True,
             )
@@ -479,7 +480,7 @@ Return ONLY a single raw JSON object: {{"active_count": 42, "sold_90d_count": 12
         extracted: ExtractedLead,
         ebay_comps: list[SoldCompItem],
     ) -> MarketResearchResult:
-        """Tier 1 (gemini-3.5-flash-lite) with Google Search Grounding: UK sold-price check."""
+        """Research model with Google Search Grounding: UK sold-price check (only when eBay can't price it)."""
         ebay_context = (
             json.dumps([c.model_dump() for c in ebay_comps], indent=2)
             if ebay_comps
@@ -526,7 +527,7 @@ Return ONLY a single raw JSON object with this exact schema:
 }}
 """
         text, sources = await self._generate_grounded(
-            model=self.settings.gemini_model,
+            model=self.settings.gemini_research_model,
             prompt=prompt,
             use_search=True,
         )
@@ -542,7 +543,7 @@ Return ONLY a single raw JSON object with this exact schema:
             risk_liquidity_notes=str(data.get("risk_liquidity_notes") or "Verify condition and return policy before purchasing.").strip(),
             retail_availability=str(data.get("retail_availability") or "Check UK retailer stock.").strip(),
             sources=sources,
-            model_used=self.settings.gemini_model,
+            model_used=f"{self.settings.gemini_extraction_model} -> {self.settings.gemini_research_model} (search)",
         )
 
     def _cannot_reach_bar(
@@ -582,7 +583,7 @@ Return ONLY a single raw JSON object with this exact schema:
             risk_liquidity_notes="Check condition, size and authenticity against the sold listings before buying.",
             retail_availability="Not checked (no AI search was needed for this price).",
             sources=[],
-            model_used=f"eBay UK sold listings ({self.settings.gemini_model} for identification only)",
+            model_used=f"eBay UK sold listings ({self.settings.gemini_extraction_model} for identification only)",
         )
 
     async def enrich_qualifying_report(
@@ -591,7 +592,7 @@ Return ONLY a single raw JSON object with this exact schema:
         tier1: MarketResearchResult,
         roi: ROIMetrics,
     ) -> MarketResearchResult:
-        """Tier 2 (gemini-4-neon) with Google Search Grounding: Deep report for qualifying flips."""
+        """Tier 2 (research model) with Google Search Grounding: deep report for qualifying flips (off by default)."""
         prompt = f"""You are a senior UK retail arbitrage analyst writing an actionable Deal Report for a QUALIFYING flip.
 Use Google Search to double-check recent UK sold comps (eBay UK, Vinted UK, Cardmarket, BrickLink) with exact marketplace and sold date/time.
 URL RULE (CRITICAL): ONLY include "url" if you observed that exact full URL verbatim in search results or Initial Comps. NEVER guess or fabricate eBay /itm/ IDs — leave "url": "" if unsure.
@@ -624,7 +625,7 @@ Return ONLY a single raw JSON object with this exact schema:
 """
         try:
             text, sources = await self._generate_grounded(
-                model=self.settings.gemini_report_model,
+                model=self.settings.gemini_research_model,
                 prompt=prompt,
                 use_search=True,
             )
@@ -640,12 +641,12 @@ Return ONLY a single raw JSON object with this exact schema:
                 risk_liquidity_notes=str(data.get("risk_liquidity_notes") or tier1.risk_liquidity_notes).strip(),
                 retail_availability=str(data.get("retail_availability") or tier1.retail_availability).strip(),
                 sources=combined_sources,
-                model_used=f"{self.settings.gemini_model} -> {self.settings.gemini_report_model}",
+                model_used=f"{self.settings.gemini_extraction_model} -> {self.settings.gemini_research_model} (deep report)",
             )
         except Exception as exc:
             logger.warning(
                 "Tier 2 report model (%s) failed, retaining Tier 1 report: %s",
-                self.settings.gemini_report_model,
+                self.settings.gemini_research_model,
                 exc,
             )
             return tier1
@@ -727,8 +728,6 @@ Return ONLY a single raw JSON object with this exact schema:
         if (
             roi.qualified
             and self.settings.report_tier2_enabled
-            and self.settings.gemini_report_model
-            and self.settings.gemini_report_model != self.settings.gemini_model
             and self.can_search()
         ):
             final_result = await self.enrich_qualifying_report(extracted, tier1_result, roi)
@@ -849,7 +848,7 @@ Return ONLY a single raw JSON object:
   "retail_availability": "Whether any of these are still available at UK retail."
 }}
 """
-        model = self.settings.gemini_model
+        model = self.settings.gemini_research_model
         data: dict[str, Any] = {}
         sources: list[dict[str, str]] = []
         need = max(self.settings.skip_search_min_comps, 1)
@@ -900,7 +899,7 @@ Return ONLY a single raw JSON object:
             risk_liquidity_notes=str(data.get("risk_liquidity_notes") or "Selling items separately takes more listings and postage.").strip(),
             retail_availability=str(data.get("retail_availability") or "Check UK retailer stock.").strip(),
             sources=_dedup_sources(sources),
-            model_used=f"{self.settings.gemini_model} (vision) -> {model} (bundle)" if extracted.used_image else f"{self.settings.gemini_model} -> {model} (bundle)",
+            model_used=f"{self.settings.gemini_extraction_model} (vision) -> {model} (bundle)" if extracted.used_image else f"{self.settings.gemini_extraction_model} -> {model} (bundle)",
             bundle_items=items,
             comps_rejected=bundle_rejected,
         )

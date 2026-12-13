@@ -323,6 +323,39 @@ def parse_ebay_result_count(html: str) -> int | None:
     return None
 
 
+async def fetch_ebay_uk_active_asks(
+    query: str,
+    *,
+    max_items: int = 10,
+    http_client: httpx.AsyncClient | None = None,
+) -> tuple[int | None, list[float]]:
+    """(active listing count, asking prices) for UK Buy-It-Now listings. Asking prices, NOT sales: used as a
+    pre-release demand signal (raffles), where no sales exist yet."""
+    cleaned_query = (query or "").strip()
+    if not cleaned_query:
+        return None, []
+    url = f"{EBAY_UK_SEARCH_URL}?{urlencode({'_nkw': cleaned_query, 'LH_PrefLoc': '1', 'LH_BIN': '1', '_sop': '15'})}"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept-Language": "en-GB,en;q=0.9",
+        "Accept": "text/html,application/xhtml+xml",
+    }
+    owns_client = http_client is None
+    client = http_client or httpx.AsyncClient(timeout=4.0, follow_redirects=True)
+    try:
+        status, html, _via = await _get_ebay_html(url, client, headers)
+        if status != 200:
+            return None, []
+        cards = parse_ebay_uk_sold_html(html, max_items=max_items)  # same card markup on active searches
+        return parse_ebay_result_count(html), [c.price_gbp for c in cards if c.price_gbp > 0]
+    except httpx.HTTPError as exc:
+        logger.info("eBay UK active lookup failed for %r: %s", cleaned_query, exc)
+        return None, []
+    finally:
+        if owns_client:
+            await client.aclose()
+
+
 async def fetch_ebay_uk_listing_counts(
     query: str,
     *,

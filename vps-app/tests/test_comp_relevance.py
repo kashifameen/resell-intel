@@ -89,7 +89,6 @@ def test_price_comes_only_from_matching_sales(test_settings, monkeypatch):
 
     monkeypatch.setattr("app.services.research.fetch_ebay_uk_sold_comps", scraped)
     monkeypatch.setattr("app.services.research.fetch_listing_images", photos)
-    test_settings.gemini_report_model = test_settings.gemini_model
     engine = MarketResearchEngine(test_settings, genai_client=SimpleNamespace(models=models))
     lead = NormalizedLead(guild_name="g", channel_name="vinted-clothes", channel_id="1", timestamp="t",
                           unified_text="North Face coat £60 https://www.vinted.co.uk/items/9", urls=["https://www.vinted.co.uk/items/9"],

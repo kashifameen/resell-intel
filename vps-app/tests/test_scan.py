@@ -57,7 +57,7 @@ def test_scan_page_and_upload_redirects_to_owned_report(test_settings, monkeypat
     # (the tier-2 deep report is off by default to save search fees)
     assert calls[0]["model"] == "gemini-3.5-flash-lite"
     assert getattr(calls[0]["contents"][0], "inline_data", None) is not None
-    assert [c["model"] for c in calls[2:]] == ["gemini-4-neon"]
+    assert [c["model"] for c in calls[2:]] == ["gemini-3.8-flash"]
 
     with app.state.session_factory() as db:
         deal = db.get(Deal, deal_id)

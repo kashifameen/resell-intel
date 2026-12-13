@@ -16,6 +16,7 @@ from app.services.normalizer import (
     is_ignored_channel,
     normalize_ingest_payload,
 )
+from app.services.raffles import raffle_lead
 from app.services.worker import get_or_create_runtime_settings
 
 logger = logging.getLogger("resell-intel.ingest")
@@ -132,6 +133,22 @@ async def ingest_discord_message(
             worker_pool.stats["ingest_ignored_channel"] += 1
             return {"status": "ignored", "reason": "ignored_channel"}
         picker, budget = request.app.state.channel_picker, getattr(request.app.state, "ai_budget", None)
+
+        # Raffles/ballots have no buy price yet: route them before the price/chatter/channel filters.
+        # Shoes/tickets are excluded inside raffle_lead; channels skipped by name (shoes, chat...) or by the admin stay out.
+        raffle = raffle_lead(payload)
+        if raffle is not None:
+            _, why = picker.decide(payload.channel_id, payload.channel_name, payload.category_name)
+            if why.startswith("skip") or why == "skipped by admin":
+                worker_pool.stats["ingest_raffle_not_watched"] += 1
+                return {"status": "ignored", "reason": "not_watched"}
+            if not claim_lead_if_new(db, raffle):
+                worker_pool.stats["ingest_raffle_duplicate"] += 1
+                return {"status": "ignored", "reason": "duplicate_24h"}
+            queued = worker_pool.enqueue_nowait(raffle)
+            worker_pool.stats["ingest_raffle_queued" if queued else "ingest_queue_full"] += 1
+            return {"status": "queued" if queued else "ignored", "reason": "raffle"}
+
         free_only = ""  # set => screen for free (eBay only) instead of paying for AI
         if not picker.should_watch(payload.channel_id, payload.channel_name, payload.category_name):
             if not picker.free_watch_only(payload.channel_id, payload.channel_name, payload.category_name):

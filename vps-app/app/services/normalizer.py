@@ -273,16 +273,32 @@ def channel_tokens(name: str) -> list[str]:
     return [t for t in CHANNEL_TOKEN_SPLIT_RE.split((name or "").lower()) if t]
 
 
-def is_ignored_channel(channel_name: str, ignored: set[str]) -> bool:
-    """Whole-token channel exclusion (never substring): an entry matches when it equals the full normalized
-    channel name or appears in it as a contiguous sequence of whole tokens.
+# Words that don't change what a channel is about: "#general-chat" is still "general", "#sneakers-uk" still "sneakers"
+_NEUTRAL_SUFFIXES = {"chat", "talk", "talking", "discussion", "discuss", "lounge", "banter", "room", "hangout",
+                     "uk", "gb", "eu", "us", "usa", "global", "intl"}
 
-    Examples with ignored={'general', 'shows', 'football-boots'}: '#general' -> True, '#general-chat' -> True,
-    '#tv-shows' -> True, '#showstoppers' -> False, '#football-boots' -> True, '#boots-deals' -> False.
+
+def is_ignored_channel(channel_name: str, ignored: set[str]) -> bool:
+    """Whole-token channel exclusion. A channel is about its LAST words, so an entry matches when it is the whole
+    name or its trailing token run, or its leading run followed only by talk/region words.
+
+    Examples with ignored={'general', 'shows', 'boots'}: '#general' and '#general-chat' -> True; '#tv-shows' -> True;
+    '#tv-shows-merch' -> False; '#showstoppers' -> False; '#sneakers-boots' -> True; '#boots-deals' (Boots UK) -> False.
+    Names are tokenised on anything that isn't a letter/digit ([-_ |·┇│] and emoji).
     """
     tokens = channel_tokens(channel_name)
     if not tokens:
         return False
+    for entry in ignored:
+        entry_tokens = channel_tokens(entry)
+        n = len(entry_tokens)
+        if not n or n > len(tokens):
+            continue
+        if tokens[-n:] == entry_tokens:
+            return True
+        if tokens[:n] == entry_tokens and all(t in _NEUTRAL_SUFFIXES for t in tokens[n:]):
+            return True
+    return False
     joined = "-".join(tokens)
     for entry in ignored:
         entry_tokens = channel_tokens(entry)
@@ -424,19 +440,25 @@ def is_duplicate_within_24h(db: Session, dedup_hash: str | list[str]) -> bool:
 
 
 def claim_lead_if_new(db: Session, lead: NormalizedLead) -> bool:
-    """Atomically check-and-record a lead for 24h dedup. Returns False if it was already seen.
+    """Atomically check-and-record a lead for 24h dedup in ONE transaction. Returns False if it was already seen.
 
-    The check and insert run synchronously with no await in between, so on the single-process asyncio server two
-    concurrent identical posts cannot interleave between them.
+    Prune, check and insert (primary + same-item keys) share a single SQLite transaction that is committed once or
+    rolled back as a whole, and run synchronously with no await in between, so on the single-process asyncio server
+    two concurrent identical posts cannot both pass.
     """
-    if is_duplicate_within_24h(db, [lead.dedup_hash, *lead.extra_hashes]):
+    try:
+        if is_duplicate_within_24h(db, [lead.dedup_hash, *lead.extra_hashes]):
+            db.rollback()
+            return False
+        record_seen_lead(db, lead, commit=False)
+        db.commit()
+        return True
+    except Exception:
         db.rollback()
-        return False
-    record_seen_lead(db, lead)
-    return True
+        raise
 
 
-def record_seen_lead(db: Session, lead: NormalizedLead) -> SeenLead:
+def record_seen_lead(db: Session, lead: NormalizedLead, *, commit: bool = True) -> SeenLead:
     """Persist a SeenLead entry for 24-hour deduplication."""
     entry = SeenLead(
         dedup_hash=lead.dedup_hash,
@@ -448,5 +470,6 @@ def record_seen_lead(db: Session, lead: NormalizedLead) -> SeenLead:
     for extra in lead.extra_hashes:  # so a later repost matching on content or another URL is caught too
         db.add(SeenLead(dedup_hash=extra, canonical_url=lead.canonical_url,
                         item_fingerprint=lead.item_fingerprint, channel_name=lead.channel_name))
-    db.commit()
+    if commit:
+        db.commit()
     return entry

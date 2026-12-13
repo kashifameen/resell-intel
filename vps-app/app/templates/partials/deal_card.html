@@ -26,6 +26,9 @@
     <!-- Left: Identity + Metrics -->
     <div class="min-w-0 flex-1">
       <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+        {% if deal.is_gem %}
+        <span data-gem class="inline-flex items-center gap-1 rounded-full bg-sky-500/20 border border-sky-400/50 px-2.5 py-0.5 font-bold text-sky-200" title="Clears the profit bar on real eBay sales, in a market that isn't saturated">💎 GEM</span>
+        {% endif %}
         {% if deal.qualified %}
         <span class="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/40 px-2.5 py-0.5 font-semibold text-emerald-300">
           🔥 QUALIFIED FLIP

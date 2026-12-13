@@ -4,16 +4,21 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+# The forwarder contract is strict: an unknown key is a 422, never silently dropped (tests/test_contract.py)
+_STRICT = ConfigDict(extra="forbid")
 
 
 class EmbedFieldPayload(BaseModel):
+    model_config = _STRICT
     name: str = ""
     value: str = ""
     inline: bool = False
 
 
 class EmbedPayload(BaseModel):
+    model_config = _STRICT
     title: str = ""
     description: str = ""
     url: str = ""
@@ -26,6 +31,7 @@ class EmbedPayload(BaseModel):
 
 
 class IngestPayload(BaseModel):
+    model_config = _STRICT
     guild_name: str = "unknown"
     channel_name: str = "unknown"
     channel_id: str = ""
@@ -72,6 +78,7 @@ class NormalizedLead(BaseModel):
     item_fingerprint: str
     image_urls: list[str] = Field(default_factory=list)  # listing photos from embeds / attachments
     extra_hashes: list[str] = Field(default_factory=list)  # same-item keys: content fingerprint + other product URLs
+    kind: str = "deal"  # "deal" or "raffle" (raffle/ballot posts go to the raffle scanner)
 
 
 class SoldCompItem(BaseModel):

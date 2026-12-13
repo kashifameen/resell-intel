@@ -78,6 +78,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("link_status_detail", "VARCHAR(160) NOT NULL DEFAULT ''"),
             ("link_checked_at", "DATETIME"),
             ("link_dead_since", "DATETIME"),
+            ("is_gem", "BOOLEAN NOT NULL DEFAULT 0"),
             ("link_dead_strikes", "INTEGER NOT NULL DEFAULT 0"),
             ("link_unknown_streak", "INTEGER NOT NULL DEFAULT 0"),
         ],
@@ -247,7 +248,25 @@ def init_db(engine: Engine, settings=None) -> int | None:
     session_factory = build_session_factory(engine)
     admin_id = ensure_admin_user(session_factory, settings)
     _migrate_to_multi_user(engine, session_factory, admin_id)
+    _run_once(engine, "gems_v1", _backfill_gems)
     return admin_id
+
+
+def _run_once(engine: Engine, name: str, step) -> None:
+    """Run a one-time data step guarded by schema_migrations (safe across restarts and re-deploys)."""
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE IF NOT EXISTS schema_migrations (name VARCHAR(64) PRIMARY KEY, applied_at VARCHAR(40))"))
+        if conn.execute(text("SELECT 1 FROM schema_migrations WHERE name = :n"), {"n": name}).first():
+            return
+        step(conn)
+        conn.execute(text("INSERT OR IGNORE INTO schema_migrations (name, applied_at) VALUES (:n, datetime('now'))"), {"n": name})
+
+
+def _backfill_gems(conn) -> None:
+    from app.services.gems import GEM_BACKFILL_SQL
+    from app.services.research import SATURATION_HIGH
+
+    conn.execute(text(GEM_BACKFILL_SQL), {"high": SATURATION_HIGH})
 
 
 def get_db_session(session_factory: sessionmaker[Session]) -> Generator[Session, None, None]:

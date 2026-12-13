@@ -176,7 +176,7 @@ async def test_search_used_when_ebay_has_nothing_and_skipped_past_budget(test_se
 
 def _payload(content: str, attachments: list[str] | None = None) -> IngestPayload:
     return IngestPayload(
-        guild_name="g", channel_name="deals", channel_id="1", message_id="m1", author_name="a",
+        guild_name="g", channel_name="deals", channel_id="1", message_id="m1",
         content=content, embeds=[], attachments=attachments or [], timestamp="2026-12-12T12:00:00Z",
     )
 
@@ -224,3 +224,22 @@ async def test_no_more_ai_when_even_the_best_ebay_sale_misses_the_bar(test_setti
 
     assert len(models.calls) == 1  # extraction only: no photo-match call, no search
     assert result.roi.qualified is False and result.research.avg_sold_price_gbp == 62.0
+
+
+def test_research_model_is_costed_at_its_own_rates(test_settings):
+    budget = AIBudget(test_settings.model_copy(update={"ai_monthly_budget_usd": 10.0}))
+    cheap = budget.record(_resp(tin=1_000_000), searched=False, model=test_settings.gemini_extraction_model)
+    dear = budget.record(_resp(tin=1_000_000), searched=False, model=test_settings.gemini_research_model)
+    assert cheap == pytest.approx(0.10) and dear == pytest.approx(0.50)
+
+
+def test_retired_neon_model_and_old_env_names(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setenv("GEMINI_REPORT_MODEL", "gemini-4-neon")
+    s = Settings(_env_file=None)
+    assert s.gemini_extraction_model == "gemini-3.5-flash-lite"
+    assert s.gemini_research_model == "gemini-3.8-flash"  # neon refused, default used
+    monkeypatch.setenv("GEMINI_RESEARCH_MODEL", "gemini-3.8-flash-002")
+    assert Settings(_env_file=None).gemini_research_model == "gemini-3.8-flash-002"  # new name wins

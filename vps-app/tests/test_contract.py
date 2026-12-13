@@ -230,3 +230,75 @@ async def test_end_to_end_forwarder_to_ingest_to_worker_to_dashboard(test_settin
     html = web.get("/").text
     assert "LEGO Icons Orchid 10311" in html
     assert "Best Exit" in html
+
+
+def test_strict_contract_rejects_unknown_keys(client, test_settings):
+    import pytest
+    from pydantic import ValidationError
+
+    mod = _load_forwarder_module()
+    payload = mod.build_payload(_discord_message())
+    IngestPayload.model_validate(payload)  # the real forwarder payload passes under extra="forbid"
+    assert set(payload) == set(IngestPayload.model_fields)  # exact match both ways (incl. category_name)
+
+    with pytest.raises(ValidationError):
+        IngestPayload.model_validate({**payload, "unexpected": 1})
+    with pytest.raises(ValidationError):
+        IngestPayload.model_validate({**payload, "embeds": [{**payload["embeds"][0], "colour": 3}]})
+    r = client.post("/api/ingest", json={**payload, "unexpected": 1}, headers={"X-API-Key": test_settings.ingest_secret})
+    assert r.status_code == 422
+
+
+def test_channel_rule_from_spec():
+    ignored = {"boots", "shows", "general"}
+    assert is_ignored_channel("👟┇sneakers-boots", ignored)
+    assert not is_ignored_channel("boots-deals", ignored)  # Boots UK retailer deals
+    assert not is_ignored_channel("tv-shows-merch", ignored)
+    assert is_ignored_channel("tv_shows", ignored)
+    assert is_ignored_channel("General | Chat", ignored)
+    assert is_ignored_channel("general·uk", ignored)
+    assert not is_ignored_channel("general-deals", ignored)
+
+
+@pytest.mark.parametrize("text,excluded", [
+    ("Boots No7 Protect & Perfect serum £25", False),
+    ("Hiking boots size 9 £30", True),
+    ("Hoka Clifton 9 £60", True),
+    ("Hokanson print £20", False),
+    ("Saucony Endorphin £70", True),
+    ("Sauconyish £5", False),
+])
+def test_footwear_text_rules(text, excluded):
+    assert is_excluded_category(text, []) is excluded
+
+
+@pytest.mark.parametrize("text,category", [
+    ("Harvest moon game £20", "retail_tech"),
+    ("Coffee coaster set £8", "retail_tech"),
+    ("North Face puffer vest £40", "clothes"),
+    ("Barbour wax coat £60", "clothes"),
+])
+def test_category_word_boundaries(text, category):
+    from app.services.normalizer import classify_deal_category
+
+    got, _ = classify_deal_category("finds", text)
+    assert (got == "clothes") is (category == "clothes")
+
+
+def test_concurrent_identical_posts_queue_once(app, test_settings):
+    import asyncio
+    import httpx
+
+    queued = []
+    app.state.worker_pool.enqueue_nowait = lambda lead: queued.append(lead) or True
+    body = {"channel_id": "4", "channel_name": "lego-deals", "content": "LEGO 10311 Orchid £24.99 https://www.argos.co.uk/product/1"}
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as http:
+            h = {"X-API-Key": test_settings.ingest_secret}
+            return await asyncio.gather(*(http.post("/api/ingest", json=body, headers=h) for _ in range(5)))
+
+    results = [r.json() for r in asyncio.run(go())]
+    assert sum(r.get("status") == "queued" for r in results) == 1
+    assert sum(r.get("reason") == "duplicate_24h" for r in results) == 4
+    assert len(queued) == 1

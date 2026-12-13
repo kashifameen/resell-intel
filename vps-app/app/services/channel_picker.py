@@ -53,7 +53,7 @@ WATCH_TOKENS = {
     "releases", "restock", "restocks", "drop", "drops", "price", "error", "errors", "priceerror", "priceerrors",
     "glitch", "glitches", "clearance", "discount", "discounts", "sale", "sales", "offer", "offers", "off",
     "percent", "bargain", "bargains", "cheap", "steals", "steal", "profit", "profitable", "monitor",
-    "monitors", "alert", "alerts", "instore", "finds", "freebies", "lowest",
+    "monitors", "alert", "alerts", "raffle", "raffles", "ballot", "ballots", "draws", "instore", "finds", "freebies", "lowest",
     # collectables
     "tcg", "pokemon", "cards", "card", "singles", "sealed", "unsealed", "bulk", "booster", "boosters", "etb",
     "onepiece", "yugioh", "mtg", "magic", "lorcana", "topps", "panini", "graded", "psa", "cgc", "slabs", "lego",

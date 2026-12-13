@@ -167,12 +167,19 @@ class AIBudget:
         self._notify(kind)
         raise AIBudgetExceeded(kind)
 
-    def record(self, response: Any, *, searched: bool) -> float:
+    def rates(self, model: str) -> tuple[float, float]:
+        """($/1M input, $/1M output) for a model: the research model is dearer than the extraction model."""
+        s = self.settings
+        if model and model == s.gemini_research_model and model != s.gemini_extraction_model:
+            return s.ai_research_input_usd_per_m, s.ai_research_output_usd_per_m
+        return s.ai_input_usd_per_m, s.ai_output_usd_per_m
+
+    def record(self, response: Any, *, searched: bool, model: str = "") -> float:
         """Add one Gemini response's estimated cost to today's total; returns that cost in USD."""
         self._roll()
         tokens_in, tokens_out, searches = response_usage(response, searched=searched)
-        s = self.settings
-        cost = tokens_in / 1e6 * s.ai_input_usd_per_m + tokens_out / 1e6 * s.ai_output_usd_per_m + searches * s.ai_search_usd
+        rate_in, rate_out = self.rates(model)
+        cost = tokens_in / 1e6 * rate_in + tokens_out / 1e6 * rate_out + searches * self.settings.ai_search_usd
         t = self._today
         t.calls += 1
         t.searches += searches

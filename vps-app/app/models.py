@@ -185,6 +185,7 @@ class Deal(Base):
     link_status_detail: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     link_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     link_dead_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_gem: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)  # see services/gems.py
     link_dead_strikes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     link_unknown_streak: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
@@ -369,3 +370,41 @@ class DiscordChannel(Base):
     position: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     override: Mapped[str] = mapped_column(String(8), default="", nullable=False)  # "", "watch" or "skip"
     last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Raffle(Base):
+    """A UK raffle / ballot / draw for a new release, valued without sold prices (none exist yet)."""
+
+    __tablename__ = "raffles"
+
+    id: Mapped[str] = mapped_column(String(16), primary_key=True, default=lambda: secrets.token_urlsafe(8)[:11])
+    dedup_hash: Mapped[str] = mapped_column(String(64), index=True, default="", nullable=False)
+    title: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    retailer: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    entry_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    image_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    channel_name: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    raw_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    closes_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    release_date: Mapped[str] = mapped_column(String(40), default="", nullable=False)
+    retail_price_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    est_resale_low_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    est_resale_high_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    est_profit_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # from the LOW end of the range
+    hype: Mapped[str] = mapped_column(String(16), default="", nullable=False)  # high / medium / low
+    verdict_note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    sources_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    ask_count: Mapped[int | None] = mapped_column(Integer, nullable=True)  # eBay active listings (asking, not sold)
+    ask_median_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    valuation_state: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)  # pending/valued/failed
+    status: Mapped[str] = mapped_column(String(16), default="open", nullable=False, index=True)  # open / closed
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+
+    @property
+    def sources(self) -> list[dict]:
+        try:
+            data = json.loads(self.sources_json or "[]")
+            return data if isinstance(data, list) else []
+        except ValueError:
+            return []

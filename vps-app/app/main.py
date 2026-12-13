@@ -13,6 +13,7 @@ from fastapi.templating import Jinja2Templates
 from app.config import Settings, get_settings
 from app.database import build_session_factory, create_app_engine, init_db
 from app.routers import auth_routes, dashboard, devices, ingest, integrations as integrations_router, ledger, oauth_mail, scan, settings as settings_router
+from app.routers import raffles as raffles_router
 from app.services.inbound_mail import InboundSMTPServer
 from app.services.links import ebay_sold_query_url, ebay_sold_url
 from app.services.integrations import apply_overrides, capture_env_defaults
@@ -20,10 +21,11 @@ from app.services.forwarder_status import ForwarderMonitor
 from app.services.link_checker import LinkCheckScheduler, link_badge
 from app.services.price_basis import price_basis
 from app.services.remote_fetch import RemoteFetchBroker, set_remote_fetcher
-from app.services.notifier import send_admin_alert
+from app.services.notifier import send_admin_alert, send_user_alert
 from app.services.ai_budget import AIBudget
 from app.services.channel_picker import ChannelPicker
 from app.services.free_screen import FreeScreener
+from app.services.raffles import RaffleScanner, raffle_alert_text, users_to_alert
 from app.services.research import MarketResearchEngine
 from app.services.order_importer import MailSyncScheduler, OrderEmailExtractor
 from app.services.worker import pipeline_status, DealWorkerPool, get_or_create_runtime_settings, raise_profit_bar_once, snapshot_settings
@@ -78,9 +80,27 @@ def create_app(
             return snapshot_settings(get_or_create_runtime_settings(db, app_settings))
 
     free_screener = FreeScreener(app_settings, worker_pool, _feed_runtime)
+
+    async def _raffle_alert(raffle) -> bool:
+        title, body = raffle_alert_text(raffle)
+        sent = False
+        with session_factory() as db:
+            targets = users_to_alert(db, app_settings, raffle)
+        for user, rt in targets:
+            topic = (rt.ntfy_topic or "").strip() or (app_settings.ntfy_topic if user.is_admin else "")
+            sent = await send_user_alert(
+                app_settings, session_factory, user_id=user.id, topic=topic, title=title, body=body,
+                click_url=app_settings.normalized_base_url + "/raffles",
+            ) or sent
+        return sent
+
+    raffle_scanner = RaffleScanner(app_settings, session_factory, research_engine, notify=_raffle_alert)
+    worker_pool.raffle_scanner = raffle_scanner
     ai_budget = AIBudget(app_settings, session_factory, alert=_forwarder_alert)
     if getattr(research_engine, "budget", None) is None:
         research_engine.budget = ai_budget  # every Gemini call is costed and capped at AI_MONTHLY_BUDGET_USD
+    if getattr(order_extractor, "budget", "missing") is None:
+        order_extractor.budget = ai_budget
     remote_fetch = RemoteFetchBroker()
     set_remote_fetcher(remote_fetch)  # eBay lookups go via the Proxmox LXC's home connection when it's polling
 
@@ -90,11 +110,13 @@ def create_app(
         await mail_scheduler.start()
         await smtp_server.start()
         await link_checker.start()
+        await raffle_scanner.start()
         await forwarder_monitor.start()
         try:
             yield
         finally:
             await link_checker.stop()
+            await raffle_scanner.stop()
             await forwarder_monitor.stop()
             await smtp_server.stop()
             await mail_scheduler.stop()
@@ -121,6 +143,7 @@ def create_app(
     application.state.ai_budget = ai_budget
     application.state.channel_picker = channel_picker
     application.state.free_screener = free_screener
+    application.state.raffle_scanner = raffle_scanner
     application.state.reanalyzing = {}  # deal id -> {done, ok, message} for the report page
     application.state.env_integration_defaults = env_integration_defaults
     application.state.oauth_http_client = None  # tests inject an httpx.AsyncClient(MockTransport)
@@ -144,8 +167,8 @@ def create_app(
             "workers": worker_pool.concurrency,
             "firebase_configured": app_settings.firebase_configured,
             "gemini_configured": bool(app_settings.gemini_api_key),  # presence only, never the value
-            "gemini_model": app_settings.gemini_model,
-            "gemini_report_model": app_settings.gemini_report_model,
+            "gemini_extraction_model": app_settings.gemini_extraction_model,
+            "gemini_research_model": app_settings.gemini_research_model,
             "microsoft_oauth_configured": app_settings.microsoft_configured,
             "inbound_smtp_listening": smtp_server.port is not None,
             "link_checker": link_checker.status(),
@@ -155,6 +178,7 @@ def create_app(
             "ai_budget": ai_budget.status(),
             "channels": channel_picker.summary(),
             "free_screen": free_screener.status(),
+            "raffles": raffle_scanner.status(),
             "version": "2.2.0",
         }
 
@@ -166,6 +190,7 @@ def create_app(
     application.include_router(ledger.router)
     application.include_router(oauth_mail.router)
     application.include_router(scan.router)
+    application.include_router(raffles_router.router)
     application.include_router(integrations_router.router)
 
     return application

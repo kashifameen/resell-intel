@@ -77,7 +77,7 @@ async def test_research_saturation_uses_ebay_then_ai_fallback(test_settings, mon
     res = await engine.research_saturation(item, allow_ai_fallback=True)
     assert (res.label, res.source) == (SATURATION_HIGH, "ai_search")
     model, config = calls[0]
-    assert model == "gemini-4-neon"
+    assert model == "gemini-3.8-flash"
     assert config.tools and getattr(config, "response_mime_type", None) is None
 
 

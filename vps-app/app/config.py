@@ -6,7 +6,14 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
+import logging
+
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+DEFAULT_EXTRACTION_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_RESEARCH_MODEL = "gemini-3.8-flash"
 
 
 class Settings(BaseSettings):
@@ -14,6 +21,7 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
+        populate_by_name=True,
     )
 
     app_domain: str = "deals.kashjelly.vip"
@@ -25,8 +33,15 @@ class Settings(BaseSettings):
     session_secret: str = "dev-session-secret-change-me"
 
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-3.5-flash-lite"
-    gemini_report_model: str = "gemini-4-neon"
+    # Google AI Studio models (both use GEMINI_API_KEY). The old GEMINI_MODEL / GEMINI_REPORT_MODEL names still work.
+    gemini_extraction_model: str = Field(
+        default=DEFAULT_EXTRACTION_MODEL,
+        validation_alias=AliasChoices("GEMINI_EXTRACTION_MODEL", "GEMINI_MODEL", "gemini_extraction_model"),
+    )  # lead extraction, photo match, receipt parsing, shelf-scan vision
+    gemini_research_model: str = Field(
+        default=DEFAULT_RESEARCH_MODEL,
+        validation_alias=AliasChoices("GEMINI_RESEARCH_MODEL", "GEMINI_REPORT_MODEL", "gemini_research_model"),
+    )  # Google Search grounded: UK comps, saturation fallback, bundles, raffle/hype checks
 
     default_min_roi_pct: float = 25.0
     default_min_net_profit_gbp: float = 30.0  # only £30+ per item is worth it
@@ -100,6 +115,8 @@ class Settings(BaseSettings):
     ai_input_usd_per_m: float = 0.10  # flash-lite input $/1M tokens (check your AI Studio pricing page)
     ai_output_usd_per_m: float = 0.40  # flash-lite output $/1M tokens
     ai_search_usd: float = 0.035  # per grounded search ($35 / 1,000)
+    ai_research_input_usd_per_m: float = 0.50  # research model input $/1M tokens (conservative; check pricing page)
+    ai_research_output_usd_per_m: float = 3.00  # research model output $/1M tokens
     skip_search_min_comps: int = 2  # this many matching eBay sold listings => price from them, no AI search
     report_tier2_enabled: bool = False  # second grounded "deep report" on qualifying deals (costs a search each)
     saturation_ai_fallback: bool = False
@@ -122,6 +139,26 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./data/resell_intel.db"
     worker_concurrency: int = 6
     log_level: str = "INFO"
+
+    @field_validator("gemini_extraction_model", "gemini_research_model")
+    @classmethod
+    def _studio_models_only(cls, value: str, info) -> str:
+        value = (value or "").strip()
+        default = DEFAULT_EXTRACTION_MODEL if info.field_name == "gemini_extraction_model" else DEFAULT_RESEARCH_MODEL
+        if not value or "neon" in value.lower():  # gemini-4-neon is retired here: AI Studio Gemini models only
+            if value:
+                logging.getLogger("resell-intel.config").warning("Ignoring model %r for %s; using %s", value, info.field_name, default)
+            return default
+        return value
+
+    # Back-compat names for code/templates written before the model split
+    @property
+    def gemini_model(self) -> str:
+        return self.gemini_extraction_model
+
+    @property
+    def gemini_report_model(self) -> str:
+        return self.gemini_research_model
 
     @property
     def normalized_base_url(self) -> str:

@@ -89,6 +89,7 @@
     <div class="flex flex-wrap gap-1.5 text-xs sm:text-sm">
       {% set tabs = [
         ("all", "All"),
+        ("gems", "💎 Gems"),
         ("high_roi", "🔥 High ROI"),
         ("disqualified", "✕ Disqualified"),
         ("watching", "Watching"),
@@ -96,7 +97,7 @@
         ("passed", "Passed"),
         ("scans", "📷 My Scans")
       ] %}
-      {% for key, label in tabs if not is_guest or key in ("all", "high_roi", "disqualified") %}
+      {% for key, label in tabs if not is_guest or key in ("all", "gems", "high_roi", "disqualified") %}
       <a
         href="/?category={{ active_category }}&filter={{ key }}&sort={{ active_sort }}{% if search_q %}&q={{ search_q }}{% endif %}"
         class="rounded-xl px-3 py-1.5 font-semibold transition {% if active_filter == key %}{% if key == 'disqualified' %}bg-rose-500 text-white shadow-md shadow-rose-500/25{% else %}bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20{% endif %}{% else %}border border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700 hover:text-white{% endif %}"

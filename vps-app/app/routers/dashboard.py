@@ -22,7 +22,7 @@ from app.services.worker import _new_settings_row, get_or_create_runtime_setting
 
 router = APIRouter(tags=["dashboard"])
 
-VALID_FILTERS = {"all", "high_roi", "disqualified", "bought", "passed", "watching", "scans", "gone"}
+VALID_FILTERS = {"all", "gems", "high_roi", "disqualified", "bought", "passed", "watching", "scans", "gone"}
 # Your own lists keep deals even after their buy link sells out or ends; the shared feed drops them
 PERSONAL_FILTERS = {"bought", "passed", "watching", "scans"}
 ADMIN_FILTERS = {"gone"}
@@ -46,6 +46,8 @@ def _query_deals(
 
     if active_filter == "high_roi":
         query = query.where(Deal.qualified.is_(True))
+    elif active_filter == "gems":
+        query = query.where(Deal.is_gem.is_(True))
     elif active_filter == "disqualified":
         query = query.where(Deal.qualified.is_(False))
     elif active_filter == "scans":
@@ -100,7 +102,7 @@ def _group_deals_into_sections(deals: list[Deal]) -> list[dict]:
 
 
 HIDE_DQ_COOKIE = "hide_dq"
-GUEST_FILTERS = {"all", "high_roi", "disqualified"}
+GUEST_FILTERS = {"all", "high_roi", "gems", "disqualified"}
 
 
 def _viewer(request: Request) -> tuple[User, bool]:

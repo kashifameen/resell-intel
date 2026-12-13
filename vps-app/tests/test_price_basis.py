@@ -57,7 +57,6 @@ def test_pipeline_prices_from_real_sales_when_enough_exist(test_settings, monkey
         return [_c(p, f"https://www.ebay.co.uk/itm/{i}") for i, p in enumerate((520.0, 540.0, 600.0))]
 
     monkeypatch.setattr("app.services.research.fetch_ebay_uk_sold_comps", scraped)
-    test_settings.gemini_report_model = test_settings.gemini_model  # single tier
     engine = MarketResearchEngine(test_settings, genai_client=SimpleNamespace(models=FakeModels()))
     runtime = AppSettings(id=1, min_roi_pct=25.0, min_net_profit_gbp=15.0, platform_fee_pct=13.0, default_shipping_gbp=4.5, ignored_channels="")
     analysis = asyncio.run(engine.analyze_extracted(

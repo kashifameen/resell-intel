@@ -59,11 +59,12 @@ def get_cipher(settings: Settings) -> TokenCipher:
 
 
 class OrderEmailExtractor:
-    """gemini-3.5-flash-lite extraction of retail purchases from receipts (filters bills/takeaways)."""
+    """Extraction-model reading of retail purchases from receipts (filters bills/takeaways)."""
 
-    def __init__(self, settings: Settings, genai_client: Any | None = None) -> None:
+    def __init__(self, settings: Settings, genai_client: Any | None = None, budget: Any | None = None) -> None:
         self.settings = settings
         self._client = genai_client
+        self.budget = budget  # AIBudget: receipts count towards the monthly cap too
 
     def _get_client(self) -> Any:
         if self._client is None:
@@ -91,13 +92,16 @@ Body:
 {email.body_text[:6000]}
 """
         client = self._get_client()
+        model = self.settings.gemini_extraction_model
+        if self.budget is not None:
+            self.budget.check(search=False)
 
         def _call() -> Any:
-            return client.models.generate_content(
-                model=self.settings.gemini_model, contents=prompt, config=types.GenerateContentConfig()
-            )
+            return client.models.generate_content(model=model, contents=prompt, config=types.GenerateContentConfig())
 
         response = await asyncio.to_thread(_call)
+        if self.budget is not None:
+            self.budget.record(response, searched=False, model=model)
         return extract_json_object(getattr(response, "text", None) or "")
 
 

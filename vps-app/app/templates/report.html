@@ -40,6 +40,7 @@
     <span class="rounded-full bg-slate-800/90 border border-slate-700/60 px-2.5 py-0.5 font-medium text-slate-200">{{ deal.retailer }}</span>
     <span class="rounded-full bg-slate-900/90 border border-slate-800 px-2.5 py-0.5 text-slate-400">#{{ deal.channel_name }}</span>
     {% include "partials/saturation_badge.html" %}
+    {% if deal.is_gem %}<span data-gem class="rounded-full bg-sky-500/20 border border-sky-400/50 px-2.5 py-0.5 font-bold text-sky-200">💎 Gem: verified sales, clears your bar, not saturated</span>{% endif %}
   </div>
 
   <div class="mt-3.5 flex items-start gap-4">

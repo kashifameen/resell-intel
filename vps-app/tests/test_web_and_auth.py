@@ -32,7 +32,7 @@ def _seed_deal(client) -> str:
             sell_through_velocity="High — 8+ sealed sets sold weekly on eBay UK",
             risk_liquidity_notes="35-day John Lewis return window; inspect outer box corners.",
             retail_availability="Sold out at LEGO UK and Argos.",
-            model_used="gemini-3.5-flash-lite -> gemini-4-neon",
+            model_used="gemini-3.5-flash-lite -> gemini-3.8-flash",
             status="new",
         )
         deal.comps.append(

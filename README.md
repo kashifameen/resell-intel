@@ -11,10 +11,10 @@ A production-ready, two-component retail arbitrage pipeline built for the UK mar
 
 - **Ingestion & 24h Deduplication (`POST /api/ingest`)**: Validates `X-API-Key`, filters ignored channels, non-product chatter, and excluded categories (event/show tickets & sneakers), canonicalizes product URLs, suppresses duplicates seen within 24 hours, and enqueues leads into a non-blocking `asyncio.Queue` worker pool.
 - **Two-Tier UK Market Research & ROI Engine**:
-  - **Tier 1 (`GEMINI_MODEL=gemini-3.5-flash-lite`)**: Extracts item title, brand, SKU/model, buy price (£), retailer, and buy URL, then combines live eBay UK Completed & Sold listings with Gemini Google Search Grounding (`tools=[{"google_search": {}}]`) across eBay UK, Vinted UK, and UK retailers.
+  - **Extraction (`GEMINI_EXTRACTION_MODEL=gemini-3.5-flash-lite`)**: Extracts item title, brand, SKU/model, buy price (£), retailer, and buy URL, then prices from live eBay UK Completed & Sold listings; only when those can't price it does **research (`GEMINI_RESEARCH_MODEL=gemini-3.8-flash`)** use Google Search Grounding (`tools=[{"google_search": {}}]`) across eBay UK, Vinted UK, and UK retailers.
   - **Deterministic Server-Side ROI Math**: Deducts configurable platform selling fees (default `13%`) and tracked UK postage (default `£4.50`) to compute true Net Profit (£) and Net ROI (%).
   - **Qualification Gate**: Defaults to `Net ROI >= 25%` **AND** `Net Profit >= £15` (editable live at `/settings` without restarting containers).
-  - **Tier 2 (`GEMINI_REPORT_MODEL=gemini-4-neon`)**: Triggered only on qualifying flips to synthesize the full Deal Report (Buy Action Card, ROI Breakdown, Why It's Worth More, Sales & Price History, and Risk & Liquidity Check).
+  - **Deep report (research model, off by default: `REPORT_TIER2_ENABLED`)**: Triggered only on qualifying flips to synthesize the full Deal Report (Buy Action Card, ROI Breakdown, Why It's Worth More, Sales & Price History, and Risk & Liquidity Check).
 - **100% Free Self-Hosted Push Alerts (`ntfy`)**: Posts directly to your VPS `ntfy` container (`http://ntfy:80/<NTFY_TOPIC>`, public `https://notify.kashjelly.vip/<NTFY_TOPIC>`) with clickable **Open Deal Report** and **Buy Now** buttons linking directly to `https://<APP_DOMAIN>/reports/<report_id>`. Optional free Telegram Bot API is also supported.
 - **Passwordless 1-Tap Web Dashboard**: Opens directly without a login wall (optional password auth available via `DASHBOARD_AUTH_ENABLED=true`). Live filterable feed (`All`, `High ROI`, `Watching`, `Bought`, `Passed`) with one-click HTMX status updates, manual realized profit tracking, live `/settings`, and a one-click **Send Test Alert** button.
 
@@ -154,7 +154,7 @@ Login is now always required (the old passwordless mode is gone). The Android AP
 
 ### Features
 - **4-platform UK Net Payout Matrix** on every report: eBay Private (0% FVF + postage), eBay Business (12.8% + £0.30 + 0.35% + postage), Vinted UK (0%/£0), StockX/Alias (9.5% + 3% + £4). Fees are configurable per user in `/settings`. The **Cashback / Voucher %** box recalculates live over HTMX.
-- **Saturation / Discord Dump Risk**: eBay UK active vs 90-day sold counts, with `gemini-4-neon` Search Grounding fallback when eBay blocks. Shows a badge: Low Competition / Moderate / High Dump Risk — Fast Flip Only.
+- **Saturation / Discord Dump Risk**: eBay UK active vs 90-day sold counts, with research-model Search Grounding fallback (off by default: `SATURATION_AI_FALLBACK`) when eBay blocks. Shows a badge: Low Competition / Moderate / High Dump Risk — Fast Flip Only.
 - **Speed-to-Checkout bar** (sticky on mobile): Buy Now, Copy SKU/Model, eBay Sold/Active, Vinted UK and TopCashback deep links.
 - **Best-exit push alerts**: FCM (non-collapsible) and ntfy include e.g. `Best on Vinted UK: +£28.50 / 63% ROI`. Alerts are routed per user, using each user's own ROI/profit gate, devices and ntfy topic.
 - **HMRC ledger** `/ledger`: shows Capital Tied Up, Realized Net Profit, and UK tax-year gross sales against the Trading Allowance (£1,000 through 2026/27, £3,000 from 6 April 2027). `/ledger/export.csv` exports your own entries only.
@@ -189,6 +189,8 @@ The forwarder doesn't poll: it holds a live Discord connection and forwards each
 - The forwarder runs on the Proxmox LXC and is not auto-updated. After changing `lxc-forwarder/forwarder.py`, copy it in and restart:
   `pct push <ctid> lxc-forwarder/forwarder.py /opt/discord-forwarder/forwarder.py && pct exec <ctid> -- systemctl restart discord-forwarder`
 
+Both models use `GEMINI_API_KEY` (Google AI Studio). The old `GEMINI_MODEL` / `GEMINI_REPORT_MODEL` names still work as fallbacks; `gemini-4-neon` is refused and the default used.
+
 ### Gemini cost control (target: under $10 a month)
 Tokens are cheap. **Google Search grounding is billed per search** and was the whole bill. Now:
 - **Free pre-filter:** posts with no buy price anywhere (no `£`, `GBP`, `Price: 12.50`, `12.99`, `% off`) never reach Gemini (`/health` → `pipeline.ingest_no_price`). Photo posts with deal wording still go through, since the price can be on the sticker.
@@ -200,6 +202,17 @@ Tokens are cheap. **Google Search grounding is billed per search** and was the w
 - **Only big wins count (£30+).** The shared feed's profit bar default is now £30 (the old £15 is lifted once on deploy; change it in Settings). Per channel over 14 days: a deal over the bar makes the channel *proven* (always watched, gets the AI budget first). A channel with 40 analysed deals and none over the bar loses its AI time but is **watched for free**: each post's price and title are read with text rules, eBay UK sold listings are fetched (free, via home), and only if selling at their median would clear the bar does it go to the AI. Posts held back by the budget rule below get the same free check. Up to `FREE_SCREEN_PER_HOUR` (60) a hour; `/health` → `free_screen` shows escalations. An AI-confirmed £30+ deal makes the channel proven again. When over 60% of the hour's released allowance is spent (`UNPROVEN_BUDGET_SHARE`), only proven channels go straight to the AI; the rest get the free check (`pipeline.ingest_free_screen_budget_kept_for_proven`). If 2+ eBay sales exist and even the dearest can't clear the bar, the deal is priced from eBay with no further AI calls.
 - **Budget default $8/month,** leaving headroom under a $10 credit.
 - **Same item, analysed once:** besides the product URL, each post gets a content fingerprint: title, model numbers and price with URLs, mentions, timestamps, "x mins ago" and stock/size/footer lines stripped. Every product URL in the post is also keyed. A reply, re-ping or cross-post of the same deal within 24 h matches any of these and is skipped. A new price is a new deal.
+
+### 💎 Gems (no extra AI cost)
+A gem is a shared-feed deal that is qualified (clears the £30 bar and ROI gate), priced from eBay sales you can open (price basis *verified*, not an AI estimate) and not in a saturated market. Gems get a 💎 badge, their own **💎 Gems** feed tab (guests too) and a 💎 alert even when that category is muted. Existing deals are tagged once on deploy (`schema_migrations` → `gems_v1`).
+
+### 🎟️ Raffles and ballots
+Shop raffles, ballots and launch draws are picked up from watched channels before the no-price filter (shoes and tickets stay excluded; Discord giveaways are ignored). Each raffle is a **new release, so no sold prices exist and none are looked up**. Instead:
+1. `GEMINI_EXTRACTION_MODEL` reads title, retailer, retail price, close time and entry link.
+2. Free hint: eBay UK *Buy It Now asking prices* (pre-orders / in-hand), shown as asking prices, never as sales.
+3. One grounded `GEMINI_RESEARCH_MODEL` call per raffle estimates a resale range and hype from pre-order asks, sell-out speed and how the brand's past releases resold.
+
+Est. profit uses the low end of the range after fees and postage. When search is paused for budget the raffle shows as "valued later" and is researched when allowance is released (every 15 min). `/raffles` lists open raffles by est. profit with a close countdown and entry button; raffles past their close time or older than 7 days are hidden. Users whose profit bar is met get a "🎟️ Raffle: … closes 18:00, ~£45 profit" push. `/health` → `raffles`.
 
 ### eBay results must match the listing photo
 A vague search ("coat") returns trench coats and double-breasted overcoats that look nothing like the item. Two fixes:
