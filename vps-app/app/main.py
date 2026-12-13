@@ -28,6 +28,7 @@ from app.services.channel_picker import ChannelPicker
 from app.services.claude_backlog import ClaudeBacklog
 from app.services.ebay_browse import EbayBrowse
 from app.services.market_prices import MarketPrices
+from app.services.apify_sold import ApifySold
 from app.services.free_screen import FreeScreener
 from app.services.raffles import RaffleScanner, raffle_alert_text, users_to_alert
 from app.services.release_radar import ReleaseRadar
@@ -116,6 +117,8 @@ def create_app(
     from app.services import ebay_uk as _ebay_uk
 
     _ebay_uk.DIRECT_FALLBACK = app_settings.ebay_direct_fallback
+    apify_sold = ApifySold(app_settings)
+    _ebay_uk.APIFY = apify_sold
     free_screener.browse = EbayBrowse(app_settings)
     free_screener.market = MarketPrices(app_settings)
     # A lead the workers had to drop for budget gets the free eBay screen; promising ones wait for Claude
@@ -206,6 +209,7 @@ def create_app(
             "raffles": raffle_scanner.status(),
             "radar": release_radar.status(),
             "backlog": claude_backlog.status(),
+            "apify": apify_sold.status(),
             "version": "2.2.0",
         }
 

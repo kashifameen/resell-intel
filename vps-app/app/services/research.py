@@ -698,7 +698,10 @@ Return ONLY a single raw JSON object with this exact schema:
         if extracted.is_bundle:
             return await self.analyze_bundle(extracted, runtime_settings, images=images)
         ebay_query = extracted.search_query or f"{extracted.brand} {extracted.title} {extracted.sku}".strip()
-        ebay_comps = await fetch_ebay_uk_sold_comps(ebay_query)
+        # The Apify allowance (real sold prices when home can't read eBay) goes on leads worth checking
+        ebay_comps = await fetch_ebay_uk_sold_comps(
+            ebay_query, paid_fallback=(extracted.buy_price_gbp or 0) >= self.settings.apify_min_buy_gbp,
+        )
         if self._cannot_reach_bar(extracted, ebay_comps, runtime_settings):
             # Even the dearest eBay sale wouldn't clear the profit bar: price it from eBay and stop, no more AI calls
             ebay_comps, rejected = ebay_comps, 0

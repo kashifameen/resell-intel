@@ -194,7 +194,7 @@ async def test_end_to_end_forwarder_to_ingest_to_worker_to_dashboard(test_settin
         def generate_content(self, *, model, contents, config):
             return SimpleNamespace(text=_json.dumps(responses.pop(0) if responses else {"active_count": 5, "sold_90d_count": 60}))
 
-    async def _no_comps(query):
+    async def _no_comps(query, **kw):
         return []
 
     monkeypatch.setattr("app.services.research.fetch_ebay_uk_sold_comps", _no_comps)

@@ -218,6 +218,7 @@ Est. profit uses the low end of the range after fees and postage. When search is
 
 - **Sold prices** come from eBay UK's sold search, fetched through your home connection (gently: at most one a minute, 20 an hour) and **cached for 24 h**, so an item posted in 20 channels costs one lookup.
 - Leads under £10 (`FREE_SCREEN_MIN_BUY_GBP`) aren't looked up at all.
+- **Real sold prices when home is refused: Apify** (`caffein.dev/ebay-sold-listings`), kept inside Apify's **free plan** ($5/month = 1,250 results at $4/1,000). Used only for leads the AI has accepted as real priced products costing ≥ £15 (`APIFY_MIN_BUY_GBP`), 5 sales per check (~8 checks a day), cached 24 h. The month's allowance (`APIFY_MONTHLY_RESULTS`=1200) is spread over the days left and released hourly, so it can't run out early. Set up: free account at apify.com → Settings → API & Integrations → copy the token into the VPS `.env` as `APIFY_TOKEN=...`, restart. `/health` → `apify` shows usage.
 - **Fallback: eBay's official Browse API** (free). Once your eBay developer account is approved, create a Production keyset at developer.ebay.com and add these to the VPS `.env`, then restart:
   ```
   EBAY_CLIENT_ID=your-app-id

@@ -200,7 +200,7 @@ async def test_two_tier_gemini_pipeline_calls_report_model_only_when_qualified(t
 
     fake_client = SimpleNamespace(models=FakeModels())
 
-    async def _no_ebay(query: str):
+    async def _no_ebay(query: str, **kw):
         return []
 
     monkeypatch.setattr("app.services.research.fetch_ebay_uk_sold_comps", _no_ebay)

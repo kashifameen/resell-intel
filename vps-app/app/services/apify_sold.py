@@ -1,0 +1,161 @@
+"""eBay UK sold prices via Apify (caffein.dev/ebay-sold-listings), kept inside the free plan.
+
+Used only when the home connection can't read eBay, and only for leads the AI has already accepted as real priced
+products (so the monthly allowance goes on the leads most likely to be deals). The free Apify plan gives $5 a
+month, at $4 per 1,000 results that's 1,250 sold results; APIFY_MONTHLY_RESULTS caps it below that. The month's
+remaining allowance is spread over the days left and released hourly, so it never runs out early in the month.
+
+APIFY_TOKEN goes in the VPS .env; with it unset this is off.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+import calendar
+
+import httpx
+
+from app.config import Settings
+from app.schemas import SoldCompItem
+
+logger = logging.getLogger("resell-intel.apify")
+
+ACTOR = "caffein.dev~ebay-sold-listings"
+RUN_URL = f"https://api.apify.com/v2/acts/{ACTOR}/run-sync-get-dataset-items"
+
+
+class ApifySold:
+    def __init__(self, settings: Settings, http_client: httpx.AsyncClient | None = None, now=None) -> None:
+        self.settings = settings
+        self._client = http_client
+        self._now = now or (lambda: datetime.now(timezone.utc))
+        self.path = Path(settings.version_file_path).with_name("apify_usage.json")
+        self.stats: dict[str, int] = {}
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.settings.apify_token) and self.settings.apify_monthly_results > 0
+
+    def _count(self, key: str, n: int = 1) -> None:
+        self.stats[key] = self.stats.get(key, 0) + n
+
+    # ---- allowance -----------------------------------------------------------------------------------------
+    def _load(self) -> dict[str, Any]:
+        now = self._now()
+        month, day = now.strftime("%Y-%m"), now.strftime("%Y-%m-%d")
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        if data.get("month") != month:
+            data = {"month": month, "results": 0, "day": day, "today": 0, "before_today": 0}
+        if data.get("day") != day:
+            data.update(day=day, today=0, before_today=int(data.get("results", 0)))
+        return data
+
+    def _save(self, data: dict[str, Any]) -> None:
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(json.dumps(data), encoding="utf-8")
+        except OSError as exc:
+            logger.warning("Could not record Apify usage: %s", exc)
+
+    def allowance(self) -> dict[str, Any]:
+        data = self._load()
+        now = self._now()
+        days_in_month = calendar.monthrange(now.year, now.month)[1]
+        days_left = days_in_month - now.day + 1
+        cap = self.settings.apify_monthly_results
+        today_total = max(0.0, (cap - data["before_today"]) / days_left)
+        released = today_total * (now.hour + 1) / 24  # hourly, so mornings can't spend the whole day
+        return {
+            "month_used": int(data["results"]), "month_cap": cap, "today_used": int(data["today"]),
+            "today_allowance": round(today_total, 1), "released_so_far": round(released, 1),
+            "can_spend": data["today"] + self.settings.apify_results_per_check <= released and data["results"] < cap,
+        }
+
+    def _spend(self, n: int) -> None:
+        data = self._load()
+        data["results"] = int(data["results"]) + n
+        data["today"] = int(data["today"]) + n
+        self._save(data)
+
+    # ---- lookup --------------------------------------------------------------------------------------------
+    async def _http(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(timeout=150.0)
+        return self._client
+
+    async def sold_comps(self, query: str) -> list[SoldCompItem] | None:
+        """Recent UK sold listings for query, or None when off, out of allowance or failed (nothing charged then)."""
+        query = " ".join((query or "").split())
+        if not self.enabled or len(query) < 4:
+            return None
+        if not self.allowance()["can_spend"]:
+            self._count("skipped_allowance")
+            return None
+        count = max(1, self.settings.apify_results_per_check)
+        payload = {
+            "keywords": [query[:120]],
+            "ebaySite": "ebay.co.uk",
+            "count": count,
+            "daysToScrape": 90,
+            "itemLocation": "domestic",
+            "exactMatch": False,
+            "includeCompletedListings": True,
+        }
+        try:
+            client = await self._http()
+            resp = await client.post(
+                RUN_URL,
+                params={"timeout": "120", "memory": "1024", "maxItems": str(count)},
+                headers={"Authorization": f"Bearer {self.settings.apify_token}"},  # header, never in a logged URL
+                json=payload,
+            )
+            if resp.status_code not in (200, 201):
+                self._count(f"http_{resp.status_code}")
+                logger.info("Apify sold search returned HTTP %d for %r", resp.status_code, query)
+                return None
+            items = resp.json()
+        except Exception as exc:
+            self._count("failed")
+            logger.info("Apify sold search failed for %r: %s", query, exc)
+            return None
+        if not isinstance(items, list):
+            self._count("bad_response")
+            return None
+        self._spend(len(items))  # every returned record is charged as one result
+        comps = [c for c in (self._comp(i) for i in items[:count]) if c is not None]
+        self._count("ok")
+        self._count("results", len(items))
+        return comps
+
+    @staticmethod
+    def _comp(item: dict) -> SoldCompItem | None:
+        if not isinstance(item, dict):
+            return None
+        try:
+            price = float(str(item.get("soldPrice") or "").replace(",", "").replace("£", ""))
+        except ValueError:
+            return None
+        if price <= 0 or str(item.get("soldCurrency") or "GBP").upper() not in ("GBP", "£"):
+            return None
+        best_offer = bool(item.get("isBestOfferAccepted")) or item.get("listingType") == "best_offer_accepted"
+        url = str(item.get("url") or "")
+        return SoldCompItem(
+            marketplace="eBay UK",
+            sold_date=str(item.get("endedAt") or "Recent")[:40],
+            # eBay hides accepted Best Offers: the price shown is the asking price, so say so
+            condition=(str(item.get("condition") or "")[:40] + (" · Best Offer (asking price)" if best_offer else "")).strip(" ·"),
+            price_gbp=round(price, 2),
+            title=str(item.get("title") or "")[:280],
+            url=url.split("?")[0] if url.startswith("https://www.ebay.co.uk/itm/") else url[:500],
+            image_url=str(item.get("thumbnailUrl") or "")[:500],
+        )
+
+    def status(self) -> dict[str, Any]:
+        return {"enabled": self.enabled, **(self.allowance() if self.enabled else {}), **self.stats}

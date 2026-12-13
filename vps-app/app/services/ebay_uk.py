@@ -133,6 +133,7 @@ def _record(event: str) -> None:
 # eBay refuses the VPS (a datacenter IP) every time, so trying it directly only adds refusals. Off by default;
 # create_app sets this from EBAY_DIRECT_FALLBACK.
 DIRECT_FALLBACK = False
+APIFY = None  # ApifySold: paid-but-free-tier sold prices, only for callers that ask (paid_fallback=True)
 
 
 async def _get_ebay_html(url: str, client: httpx.AsyncClient, headers: dict[str, str]) -> tuple[int, str, str]:
@@ -167,9 +168,12 @@ async def fetch_ebay_uk_sold_comps(
     *,
     max_items: int = 8,
     http_client: httpx.AsyncClient | None = None,
+    paid_fallback: bool = False,
 ) -> list[SoldCompItem]:
     """Fetch recent eBay UK Completed & Sold listings. Returns [] fast on errors or bot checks."""
-    comps, _ = await fetch_ebay_uk_sold_comps_checked(query, max_items=max_items, http_client=http_client)
+    comps, _ = await fetch_ebay_uk_sold_comps_checked(
+        query, max_items=max_items, http_client=http_client, paid_fallback=paid_fallback,
+    )
     return comps
 
 
@@ -209,8 +213,31 @@ async def fetch_ebay_uk_sold_comps_checked(
     *,
     max_items: int = 8,
     http_client: httpx.AsyncClient | None = None,
+    paid_fallback: bool = False,
 ) -> tuple[list[SoldCompItem], bool]:
-    """(comps, ok): ok is False when eBay couldn't be read (blocked, error page, timeout), not just "no sales"."""
+    """(comps, ok): ok is False when eBay couldn't be read (blocked, error page, timeout), not just "no sales".
+
+    paid_fallback: if eBay can't be read from home, use the Apify monthly allowance (best leads only).
+    """
+    comps, ok = await _fetch_sold_direct(query, max_items=max_items, http_client=http_client)
+    if ok or not paid_fallback or APIFY is None or not APIFY.enabled:
+        return comps, ok
+    paid = await APIFY.sold_comps(query)
+    if paid is None:
+        return comps, ok
+    plain = [c for c in paid if "Best Offer" not in c.condition]
+    paid = plain if len(plain) >= 2 else paid  # Best Offer prices are asking prices: drop them when we can
+    _record("apify_ok" if paid else "apify_no_results")
+    _cache_put(query.strip(), paid)
+    return paid[:max_items], True
+
+
+async def _fetch_sold_direct(
+    query: str,
+    *,
+    max_items: int = 8,
+    http_client: httpx.AsyncClient | None = None,
+) -> tuple[list[SoldCompItem], bool]:
     cleaned_query = (query or "").strip()
     if not cleaned_query:
         return [], True

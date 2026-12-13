@@ -146,6 +146,12 @@ class Settings(BaseSettings):
     channel_auto_select: bool = True
     # eBay Browse API (official, free developer account): current UK asking prices, the fallback when sold
     # results can't be read. Off until both are set in .env.
+    # Apify (caffein.dev/ebay-sold-listings) for real eBay UK sold prices when home can't read eBay. Free plan:
+    # $5/month = 1,250 results at $4/1,000. Only for leads the AI accepted that cost at least APIFY_MIN_BUY_GBP.
+    apify_token: str = ""
+    apify_monthly_results: int = 1200
+    apify_results_per_check: int = 5
+    apify_min_buy_gbp: float = 15.0
     ebay_direct_fallback: bool = False  # try eBay from the VPS when home can't: eBay refuses datacenter IPs
     ebay_client_id: str = ""
     ebay_client_secret: str = ""

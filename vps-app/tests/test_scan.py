@@ -35,7 +35,7 @@ def _engine(settings, found=True):
 
 
 def test_scan_page_and_upload_redirects_to_owned_report(test_settings, monkeypatch):
-    async def _no_comps(q):
+    async def _no_comps(q, **kw):
         return []
 
     monkeypatch.setattr("app.services.research.fetch_ebay_uk_sold_comps", _no_comps)
@@ -72,7 +72,7 @@ def test_scan_page_and_upload_redirects_to_owned_report(test_settings, monkeypat
 
 
 def test_scan_validation_json_mode_and_not_found(test_settings, monkeypatch):
-    async def _no_comps(q):
+    async def _no_comps(q, **kw):
         return []
 
     monkeypatch.setattr("app.services.research.fetch_ebay_uk_sold_comps", _no_comps)
