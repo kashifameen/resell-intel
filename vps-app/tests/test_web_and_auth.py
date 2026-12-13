@@ -245,3 +245,20 @@ def test_disqualified_deal_badge_reason_and_filter(client):
 
 
 
+
+
+def test_deploy_check_writes_trigger_and_throttles(app, test_settings, tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from fastapi.testclient import TestClient
+
+    from app.routers import settings as settings_router
+
+    trigger = tmp_path / "data" / ".update-requested"
+    monkeypatch.setattr(app.state.settings, "update_trigger_path", str(trigger), raising=False)
+    monkeypatch.setitem(settings_router._last_deploy_ping, "at", 0.0)
+    c = TestClient(app)
+    first = c.post("/api/deploy/check")
+    assert first.status_code == 202 and first.json() == {"status": "triggered"}
+    assert Path(trigger).exists()
+    assert c.post("/api/deploy/check").json() == {"status": "throttled"}

@@ -1,0 +1,23 @@
+name: Deploy now
+
+# Pings the VPS on every push to main so its auto-updater pulls and rebuilds immediately instead of
+# waiting for the 5-minute timer. The endpoint only triggers "fetch origin/main and rebuild if changed"
+# (health-checked, with automatic rollback), so it needs no secret.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Trigger VPS update
+        run: |
+          for i in 1 2 3 4; do
+            if curl -fsS --max-time 20 -X POST https://deals.kashjelly.vip/api/deploy/check; then echo; exit 0; fi
+            sleep $((i * 10))
+          done
+          echo "Could not reach the VPS; the 5-minute timer will deploy instead."

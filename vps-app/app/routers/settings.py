@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+
 import json
+import time
 from datetime import datetime, timedelta, timezone
 
 from pathlib import Path
@@ -264,6 +266,36 @@ async def settings_test_fcm(request: Request, source: str = Form(default="settin
     return _render_settings(request, test_fcm_ok=ok, test_fcm_message=message)
 
 
+def _request_update(settings) -> str | None:
+    """Drop the trigger file the systemd .path unit watches; returns an error message or None."""
+    trigger_path = Path(settings.update_trigger_path)
+    try:
+        trigger_path.parent.mkdir(parents=True, exist_ok=True)
+        trigger_path.write_text(datetime.now(timezone.utc).isoformat() + "\n", encoding="utf-8")
+    except OSError as exc:
+        return str(exc)
+    return None
+
+
+_last_deploy_ping = {"at": 0.0}
+DEPLOY_PING_MIN_SECONDS = 20.0
+
+
+@router.post("/api/deploy/check", status_code=202)
+async def deploy_check(request: Request) -> dict:
+    """Instant deploy: a push to main pings this (GitHub Actions), so the VPS updater runs now, not in ≤5 min.
+
+    Unauthenticated on purpose: it can only make the updater fetch origin/main and rebuild if there are new
+    commits (a no-op otherwise), and it is throttled to one trigger per 20 s.
+    """
+    now = time.monotonic()
+    if now - _last_deploy_ping["at"] < DEPLOY_PING_MIN_SECONDS:
+        return {"status": "throttled"}
+    _last_deploy_ping["at"] = now
+    error = _request_update(request.app.state.settings)
+    return {"status": "error", "detail": error} if error else {"status": "triggered"}
+
+
 @router.post("/settings/check-update", response_class=HTMLResponse)
 async def settings_check_update(request: Request):
     settings = request.app.state.settings
@@ -273,13 +305,11 @@ async def settings_check_update(request: Request):
     if not user.is_admin:
         return _render_settings(request, update_message="Only the admin can trigger server updates.", status_code=403)
 
-    trigger_path = Path(settings.update_trigger_path)
-    try:
-        trigger_path.parent.mkdir(parents=True, exist_ok=True)
-        trigger_path.write_text(datetime.now(timezone.utc).isoformat() + "\n", encoding="utf-8")
-        msg = "Update check triggered! The VPS auto-updater will pull any new commits from origin/main and rebuild cleanly if an update is available."
-    except OSError as exc:
-        msg = f"Could not write update trigger file: {exc}"
+    error = _request_update(settings)
+    msg = (
+        f"Could not write update trigger file: {error}" if error else
+        "Update check triggered! The VPS auto-updater will pull any new commits from origin/main and rebuild cleanly if an update is available."
+    )
 
     return _render_settings(request, update_message=msg)
 
