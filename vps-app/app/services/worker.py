@@ -161,6 +161,8 @@ def build_deal_from_analysis(analysis, *, lead_meta: dict, owner_user_id: int | 
         identified_from_image=bool(extracted.used_image),
         price_basis=research.price_basis[:16],
         price_basis_note=research.price_basis_note,
+        search_query=(extracted.search_query or "")[:200],
+        comps_rejected=research.comps_rejected,
         bundle_items_json=json.dumps([
             {
                 "name": i.name, "brand": i.brand, "identifier": i.identifier, "quantity": i.quantity,
@@ -181,6 +183,7 @@ def build_deal_from_analysis(analysis, *, lead_meta: dict, owner_user_id: int | 
                 price_gbp=comp.price_gbp,
                 title=comp.title,
                 url=comp.url,
+                image_url=comp.image_url,
             )
         )
     return deal
@@ -241,7 +244,7 @@ async def reanalyze_deal(
         deal.comps.clear()
         for comp in fresh.comps:
             deal.comps.append(SoldComp(marketplace=comp.marketplace, sold_date=comp.sold_date, condition=comp.condition,
-                                       price_gbp=comp.price_gbp, title=comp.title, url=comp.url))
+                                       price_gbp=comp.price_gbp, title=comp.title, url=comp.url, image_url=comp.image_url))
         db.commit()
     logger.info("Re-analysed deal %s: sold £%.2f, net £%.2f (%.1f%% ROI)", deal_id, fresh.avg_sold_price_gbp,
                 fresh.net_profit_gbp, fresh.net_roi_pct)

@@ -67,6 +67,7 @@ class SoldCompItem(BaseModel):
     price_gbp: float
     title: str = ""
     url: str = ""
+    image_url: str = ""  # sold listing's thumbnail (eBay), used to check it's the same item as the photo
 
 
 class BundleItem(BaseModel):
@@ -119,6 +120,7 @@ class MarketResearchResult(BaseModel):
     bundle_items: list[BundleItem] = Field(default_factory=list)
     price_basis: str = ""  # verified | mixed | ai_estimate
     price_basis_note: str = ""  # plain-English: what the sold price rests on
+    comps_rejected: int = 0  # eBay results dropped because they weren't the same item as the photo
 
 
 class DeviceRegisterRequest(BaseModel):

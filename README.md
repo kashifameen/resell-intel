@@ -189,6 +189,11 @@ The forwarder doesn't poll: it holds a live Discord connection and forwards each
 - The forwarder runs on the Proxmox LXC and is not auto-updated. After changing `lxc-forwarder/forwarder.py`, copy it in and restart:
   `pct push <ctid> lxc-forwarder/forwarder.py /opt/discord-forwarder/forwarder.py && pct exec <ctid> -- systemctl restart discord-forwarder`
 
+### eBay results must match the listing photo
+A vague search ("coat") returns trench coats and double-breasted overcoats that look nothing like the item. Two fixes:
+- **Tighter searches.** The extraction prompt builds the eBay query from the photo: brand + exact style (puffer, parka, harrington...) + colour + material, plus up to 3 `-exclusions` for styles it gets confused with (e.g. `-trench -overcoat -blazer`). The query is saved on the deal, so the report's eBay links run the same search, and the report shows it.
+- **Visual check.** Each eBay sold result's thumbnail is compared with the listing photo by the vision model. Results that aren't the same product (different brand, style, colour; lots vs single items) are dropped before the price is worked out, and the report says how many were left out. With no photo it judges from titles. If the check fails, nothing is dropped. Report rows show each sale's thumbnail.
+
 ### eBay sold searches run from the Proxmox LXC (home connection)
 eBay blocks or empties searches from the VPS's datacenter IP, which left every price as an AI estimate. The forwarder now long-polls `/api/forwarder/jobs` (outbound only, same API key), fetches the eBay sold/count pages from home and posts the HTML back gzip-compressed. The VPS parses it.
 - Only `https://www.ebay.co.uk` URLs are ever handed out or fetched; both ends enforce it.

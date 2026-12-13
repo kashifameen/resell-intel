@@ -91,6 +91,14 @@ def parse_ebay_uk_sold_html(html: str, max_items: int = 8) -> list[SoldCompItem]
             sold_date = caption.replace("Sold", "").strip() or "Recent"
 
         condition = _first_text(item, ".s-card__subtitle, .SECONDARY_INFO") or "Unknown"
+        image_url = ""
+        img = item.select_one(".s-card__image img, .s-item__image img, img")
+        if img is not None:
+            for attr in ("src", "data-src", "data-defer-load"):
+                candidate = str(img.get(attr) or "")
+                if candidate.startswith("https://") and "ebayimg.com" in candidate:
+                    image_url = candidate
+                    break
 
         results.append(
             SoldCompItem(
@@ -100,6 +108,7 @@ def parse_ebay_uk_sold_html(html: str, max_items: int = 8) -> list[SoldCompItem]
                 price_gbp=round(price_gbp, 2),
                 title=title[:280],
                 url=url,
+                image_url=image_url[:500],
             )
         )
         if len(results) >= max_items:

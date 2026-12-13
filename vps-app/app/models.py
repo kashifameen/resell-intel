@@ -176,6 +176,9 @@ class Deal(Base):
     # How the sold price was reached: verified | mixed | ai_estimate, plus a plain-English explanation
     price_basis: Mapped[str] = mapped_column(String(16), default="", nullable=False)
     price_basis_note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    # The exact eBay sold search used (brand, type, colour, -excluded styles) so report links show the same results
+    search_query: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    comps_rejected: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     # Periodic buy-link check (sold / expired deals drop out of the feed)
     link_status: Mapped[str] = mapped_column(String(16), default="unchecked", nullable=False, index=True)
@@ -226,6 +229,7 @@ class SoldComp(Base):
     price_gbp: Mapped[float] = mapped_column(Float, nullable=False)
     title: Mapped[str] = mapped_column(String(300), default="", nullable=False)
     url: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    image_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
 
     deal: Mapped["Deal"] = relationship("Deal", back_populates="comps")
 

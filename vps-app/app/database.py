@@ -72,6 +72,8 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("bundle_items_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("price_basis", "VARCHAR(16) NOT NULL DEFAULT ''"),
             ("price_basis_note", "TEXT NOT NULL DEFAULT ''"),
+            ("search_query", "VARCHAR(200) NOT NULL DEFAULT ''"),
+            ("comps_rejected", "INTEGER NOT NULL DEFAULT 0"),
             ("link_status", "VARCHAR(16) NOT NULL DEFAULT 'unchecked'"),
             ("link_status_detail", "VARCHAR(160) NOT NULL DEFAULT ''"),
             ("link_checked_at", "DATETIME"),
@@ -91,6 +93,9 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("stockx_processing_pct", "FLOAT NOT NULL DEFAULT 3.0"),
             ("stockx_shipping_gbp", "FLOAT NOT NULL DEFAULT 4.0"),
             ("default_cashback_pct", "FLOAT NOT NULL DEFAULT 0.0"),
+        ],
+        "sold_comps": [
+            ("image_url", "TEXT NOT NULL DEFAULT ''"),
         ],
         "device_tokens": [
             ("user_id", "INTEGER REFERENCES users(id) ON DELETE CASCADE"),

@@ -270,6 +270,7 @@ class MarketResearchEngine:
         """Tier 1 (gemini-3.5-flash-lite, vision when photos exist): structured product fields + every item pictured."""
         images = images or []
         image_rules = ""
+        search_rules = ""
         if images:
             image_rules = f"""
 LISTING PHOTOS ({len(images)} attached) — THE PHOTOS ARE THE SOURCE OF TRUTH:
@@ -280,6 +281,17 @@ LISTING PHOTOS ({len(images)} attached) — THE PHOTOS ARE THE SOURCE OF TRUTH:
 - If you cannot make out an item, describe it as precisely as possible rather than guessing a specific edition.
 - The main "title" should name the listing (e.g. "Pokemon TCG bundle: 3 ETBs + 2 booster bundles")."""
 
+        search_rules = """
+SEARCH QUERY RULES (eBay UK sold search — a vague query returns the wrong items):
+- Clothing: brand (from the logo/tag) + exact garment type + colour + key material/feature, e.g.
+  "Barbour Bedale waxed jacket olive", "The North Face Nuptse 1996 puffer black", "Ralph Lauren cable knit jumper navy".
+  Never just "coat" or "jacket": name the style (puffer, parka, gilet, bomber, overcoat, trench, harrington, fleece, shacket...).
+  Add up to 3 eBay exclusions with a leading minus for clearly different styles people confuse it with,
+  e.g. a puffer: "-trench -overcoat -blazer"; a single-breasted wool coat: "-puffer -trench -double".
+- Trading cards: card name + set + collector number (e.g. "Charizard ex 199/165"); sealed product: set + product type.
+- LEGO: "LEGO" + set number (+ "sealed" if new). Electronics: brand + model number.
+- Keep it under 10 words plus exclusions; no prices, sizes or seller words ("bundle", "job lot", "bargain")."""
+
         prompt = f"""You are a UK physical retail arbitrage lead parser.
 Analyze the following Discord monitor message from #{lead.channel_name} ({lead.guild_name}) and extract the product details.
 STRICT EXCLUSIONS — set "is_product_lead": false if the message is:
@@ -289,6 +301,7 @@ STRICT EXCLUSIONS — set "is_product_lead": false if the message is:
 
 Focus on physical arbitrage goods: trading cards (TCG), clothes & outerwear, LEGO & toys, collectibles, electronics, gaming hardware, home/kitchen, and clearance/price errors.
 {image_rules}
+{search_rules}
 Return ONLY a single raw JSON object (no markdown commentary outside the JSON) matching this exact schema:
 {{
   "is_product_lead": true,
@@ -376,6 +389,75 @@ Return ONLY a single raw JSON object:
         if extracted.retailer == "Unknown Retailer":
             extracted.retailer = "In-Store"
         return extracted
+
+    async def filter_comps_to_listing(
+        self,
+        extracted: ExtractedLead,
+        comps: list[SoldCompItem],
+        images: list[ListingImage] | None = None,
+        *,
+        item_name: str = "",
+    ) -> tuple[list[SoldCompItem], int]:
+        """Keep only eBay sold results that are the same item as the listing (photo vs thumbnails, else titles).
+
+        A coat search that returns trench coats or double-breasted styles would otherwise set the price.
+        Returns (kept, rejected_count). If the check itself fails, the comps are returned unchanged.
+        """
+        if not comps:
+            return comps, 0
+        images = (images or [])[:2]
+        thumbs: list[ListingImage | None] = [None] * len(comps)
+        if images:
+            urls = [c.image_url for c in comps]
+            fetched = await asyncio.gather(*(
+                fetch_listing_images([u], max_images=1, max_mb=1.0) if u else _no_images() for u in urls
+            ), return_exceptions=True)
+            thumbs = [r[0] if isinstance(r, list) and r else None for r in fetched]
+
+        target = item_name or extracted.title
+        lines = []
+        parts: list[Any] = []
+        for img in images:
+            parts.append(types.Part.from_bytes(data=img.data, mime_type=img.mime_type))
+        for n, (comp, thumb) in enumerate(zip(comps, thumbs)):
+            if thumb is not None:
+                parts.append(types.Part.from_bytes(data=thumb.data, mime_type=thumb.mime_type))
+            lines.append(f"[{n}] {'(photo attached)' if thumb is not None else '(no photo)'} £{comp.price_gbp:.2f} — {comp.title}")
+        photo_note = (
+            f"The first {len(images)} image(s) are the LISTING being priced. After them come the sold listings' photos, "
+            "in the order of the candidates marked '(photo attached)'."
+            if images else "No listing photo is available: judge from the item description and titles."
+        )
+        prompt = f"""You check eBay UK sold results for a reseller. Which candidates are the SAME product as the listing?
+Listing: {target} | Brand: {extracted.brand} | Model/SKU: {extracted.sku}
+{photo_note}
+Rules: same brand when the brand is identifiable; same product type AND style (a puffer jacket is not a trench coat, parka,
+double-breasted overcoat or blazer; a hoodie is not a jumper); similar colour and material; for trading cards the same card
+and set number; for LEGO the same set number; for electronics the same model. Condition and size may differ.
+Lots/bundles of several items never match a single item. When unsure, leave it out.
+
+Candidates:
+{chr(10).join(lines)}
+
+Return ONLY a raw JSON object: {{"matches": [0, 2], "reason": "one short sentence"}}"""
+        client = self._get_client()
+
+        def _call() -> Any:
+            return client.models.generate_content(
+                model=self.settings.gemini_model, contents=[*parts, prompt], config=types.GenerateContentConfig()
+            )
+
+        try:
+            response = await asyncio.to_thread(_call)
+            data = extract_json_object(getattr(response, "text", None) or "")
+            if not isinstance(data.get("matches"), list):
+                raise ValueError("no 'matches' list in reply")
+            keep = {int(i) for i in data["matches"] if str(i).lstrip("-").isdigit()}
+        except Exception as exc:
+            logger.info("Comp relevance check failed, keeping all %d comps: %s", len(comps), exc)
+            return comps, 0
+        kept = [c for n, c in enumerate(comps) if n in keep]
+        return kept, len(comps) - len(kept)
 
     async def research_saturation(self, extracted: ExtractedLead, *, allow_ai_fallback: bool) -> SaturationResult:
         """eBay UK active vs 90-day sold counts, with gemini-4-neon Search Grounding fallback when eBay blocks."""
@@ -563,7 +645,7 @@ Return ONLY a single raw JSON object with this exact schema:
         if not extracted.is_product_lead or not extracted.title or not extracted.buy_price_gbp or extracted.buy_price_gbp <= 0:
             logger.info("Lead from #%s skipped after Tier 1 extraction (not a valid priced product).", lead.channel_name)
             return None
-        return await self.analyze_extracted(extracted, runtime_settings)
+        return await self.analyze_extracted(extracted, runtime_settings, images=images)
 
     async def analyze_image(
         self,
@@ -575,7 +657,8 @@ Return ONLY a single raw JSON object with this exact schema:
         extracted = await self.extract_from_image(image_bytes, mime_type)
         if not extracted.is_product_lead or not extracted.title or not extracted.buy_price_gbp or extracted.buy_price_gbp <= 0:
             return None
-        return await self.analyze_extracted(extracted, runtime_settings, force_saturation_fallback=True)
+        photo = [ListingImage(url="", data=image_bytes, mime_type=mime_type)]
+        return await self.analyze_extracted(extracted, runtime_settings, force_saturation_fallback=True, images=photo)
 
     async def analyze_extracted(
         self,
@@ -583,11 +666,13 @@ Return ONLY a single raw JSON object with this exact schema:
         runtime_settings: AppSettings,
         *,
         force_saturation_fallback: bool = False,
+        images: list[ListingImage] | None = None,
     ) -> LeadAnalysis:
         if extracted.is_bundle:
-            return await self.analyze_bundle(extracted, runtime_settings)
+            return await self.analyze_bundle(extracted, runtime_settings, images=images)
         ebay_query = extracted.search_query or f"{extracted.brand} {extracted.title} {extracted.sku}".strip()
         ebay_comps = await fetch_ebay_uk_sold_comps(ebay_query)
+        ebay_comps, rejected = await self.filter_comps_to_listing(extracted, ebay_comps, images)
 
         tier1_result = await self.research_sold_prices(extracted, ebay_comps)
         roi = calculate_uk_roi(
@@ -644,6 +729,12 @@ Return ONLY a single raw JSON object with this exact schema:
         final_result.price_basis, final_result.price_basis_note = classify_single(
             final_result.comps, query=ebay_query, model="Gemini"
         )
+        final_result.comps_rejected = rejected
+        if rejected:
+            final_result.price_basis_note += (
+                f" {rejected} eBay result{'s' if rejected != 1 else ''} that didn't match the listing "
+                f"{'photo' if images else 'description'} {'were' if rejected != 1 else 'was'} left out."
+            )
 
         payout = compute_payout_matrix(
             roi.buy_price_gbp,
@@ -653,7 +744,7 @@ Return ONLY a single raw JSON object with this exact schema:
         )
         return LeadAnalysis(extracted, final_result, roi, payout, saturation)
 
-    async def research_bundle(self, extracted: ExtractedLead) -> MarketResearchResult:
+    async def research_bundle(self, extracted: ExtractedLead, images: list[ListingImage] | None = None) -> MarketResearchResult:
         """Price every item in a bundle on its own: eBay UK sold scrape per item + one grounded Gemini pass."""
         items = [i.model_copy(deep=True) for i in extracted.items[: max(1, self.settings.bundle_max_items)]]
         sem = asyncio.Semaphore(3)  # polite to eBay
@@ -666,6 +757,14 @@ Return ONLY a single raw JSON object with this exact schema:
                     return []
 
         scraped = await asyncio.gather(*(_scrape(i) for i in items))
+
+        async def _relevant(item: BundleItem, comps: list[SoldCompItem]) -> tuple[list[SoldCompItem], int]:
+            async with sem:
+                return await self.filter_comps_to_listing(extracted, comps, images, item_name=item.name)
+
+        checked = await asyncio.gather(*(_relevant(i, c) for i, c in zip(items, scraped)))
+        scraped = [kept for kept, _ in checked]
+        bundle_rejected = sum(r for _, r in checked)
         item_context = [
             {
                 "index": n,
@@ -751,11 +850,14 @@ Return ONLY a single raw JSON object:
             sources=_dedup_sources(sources),
             model_used=f"{self.settings.gemini_model} (vision) -> {model} (bundle)" if extracted.used_image else f"{self.settings.gemini_model} -> {model} (bundle)",
             bundle_items=items,
+            comps_rejected=bundle_rejected,
         )
 
-    async def analyze_bundle(self, extracted: ExtractedLead, runtime_settings: AppSettings) -> LeadAnalysis:
+    async def analyze_bundle(
+        self, extracted: ExtractedLead, runtime_settings: AppSettings, images: list[ListingImage] | None = None
+    ) -> LeadAnalysis:
         """Bundle: resale value = sum of each item's own UK sold price; ROI against the single bundle price."""
-        result = await self.research_bundle(extracted)
+        result = await self.research_bundle(extracted, images=images)
         roi = calculate_uk_roi(
             buy_price_gbp=extracted.buy_price_gbp,
             avg_sold_price_gbp=result.avg_sold_price_gbp,
@@ -779,6 +881,11 @@ Return ONLY a single raw JSON object:
             comp.url = url
         result.comps.sort(key=lambda c: 0 if c.url else 1)
         result.price_basis, result.price_basis_note = classify_bundle(result.bundle_items)
+        if result.comps_rejected:
+            result.price_basis_note += (
+                f" {result.comps_rejected} eBay result{'s' if result.comps_rejected != 1 else ''} that didn't match "
+                f"the items in the {'photo' if images else 'listing'} {'were' if result.comps_rejected != 1 else 'was'} left out."
+            )
 
         payout = compute_payout_matrix(
             roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(runtime_settings), cashback_pct=0.0
@@ -876,6 +983,10 @@ def _merge_comps(
             merged.append(comp)
 
     return merged[:12]
+
+
+async def _no_images() -> list:
+    return []
 
 
 def bundle_parcel_rate(extracted: ExtractedLead, runtime_settings: AppSettings, settings: Settings) -> float:

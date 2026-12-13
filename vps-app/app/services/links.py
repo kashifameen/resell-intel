@@ -15,6 +15,9 @@ def _search_query(deal) -> str:
 
 def _sold_query(deal) -> str:
     """Tight eBay query: brand + model/SKU when known (e.g. "LEGO 75367"), else the first 8 title words."""
+    stored = (getattr(deal, "search_query", "") or "").strip()
+    if stored:
+        return stored  # the exact search research used (brand, style, colour, -excluded styles)
     sku = (getattr(deal, "sku", "") or "").strip()
     brand = (getattr(deal, "brand", "") or "").strip()
     if sku and sku.upper() != "N/A" and len(sku) >= 4:
