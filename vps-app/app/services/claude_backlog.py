@@ -65,8 +65,12 @@ class ClaudeBacklog:
         self.feed: dict[str, Any] = {"etag": "", "updated_at": "", "checked_at": None, "imported_at": None, "error": ""}
 
     # ---- backlog -------------------------------------------------------------------------------------------
-    def offer(self, lead: NormalizedLead, *, buy_price: float, query: str, est_profit: float) -> bool:
-        """Keep a promising lead for Claude. False if it is already waiting or the backlog is full."""
+    def offer(self, lead: NormalizedLead, *, buy_price: float, query: str, est_profit: float | None) -> bool:
+        """Keep a lead for Claude. False if it is already waiting or the backlog is full.
+
+        est_profit is the free eBay screen's estimate, or None when eBay couldn't be read ("unscreened").
+        Screened leads always outrank unscreened ones; among unscreened, the newest are kept.
+        """
         if not self.settings.backlog_enabled:
             return False
         self.expire()
@@ -78,12 +82,15 @@ class ClaudeBacklog:
                 return False
             pending = db.execute(select(BacklogLead.id).where(BacklogLead.status == "pending")).all()
             if len(pending) >= max(self.settings.backlog_max_pending, 0):
-                # full: make room only if this one looks better than the weakest waiting lead
+                # full: make room only if this one ranks above the weakest waiting lead
+                # (SQLite sorts NULL first ascending, so unscreened leads, oldest first, are the weakest)
                 weakest = db.execute(
                     select(BacklogLead).where(BacklogLead.status == "pending")
                     .order_by(BacklogLead.est_profit_gbp.asc(), BacklogLead.created_at.asc()).limit(1)
                 ).scalar_one_or_none()
-                if weakest is None or (weakest.est_profit_gbp or 0) >= est_profit:
+                if weakest is None:
+                    return False
+                if weakest.est_profit_gbp is not None and (est_profit is None or weakest.est_profit_gbp >= est_profit):
                     return False
                 weakest.status, weakest.resolved_at, weakest.note = "expired", datetime.now(timezone.utc), "backlog full"
             db.add(BacklogLead(
@@ -96,7 +103,7 @@ class ClaudeBacklog:
                 image_url=_url(lead.image_urls[0] if lead.image_urls else ""),
                 search_query=query[:200],
                 buy_price_gbp=round(buy_price, 2),
-                est_profit_gbp=round(est_profit, 2),
+                est_profit_gbp=round(est_profit, 2) if est_profit is not None else None,
             ))
             db.commit()
         return True
@@ -128,6 +135,7 @@ class ClaudeBacklog:
                     "search_query": r.search_query,
                     "buy_price_gbp": r.buy_price_gbp,
                     "est_profit_gbp": r.est_profit_gbp,
+                    "screened": r.est_profit_gbp is not None,  # False: eBay couldn't be read, research it fully
                     "seen_at": _aware(r.created_at).isoformat(),
                 }
                 for r in rows

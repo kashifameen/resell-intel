@@ -149,6 +149,7 @@ EBAY_ALLOWED_HOSTS = ("www.ebay.co.uk",)
 EBAY_MIN_GAP_SECONDS = 2.0
 EBAY_CAPTCHA_PAUSE_SECONDS = 15 * 60
 EBAY_BOT_MARKERS = ("pardon our interruption", "checking your browser", "verify you are a human", "captcha", "splashui/challenge")
+EBAY_BLOCK_STATUSES = (403, 429)  # eBay's edge refusing this IP ("Error Page | eBay"): back off like a captcha
 EBAY_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -276,6 +277,7 @@ class ReadOnlyForwarderClient(discord.Client):
         self._ebay_times: deque[float] = deque()
         self._ebay_last: float = 0.0
         self.ebay_paused_until: float = 0.0
+        self.ebay_last_status: int | None = None
         self._jobs_task: asyncio.Task | None = None
         self.state = ForwarderState(state_path)
         self.heartbeat_url = heartbeat_url
@@ -426,6 +428,7 @@ class ReadOnlyForwarderClient(discord.Client):
             "last_catch_up": self.last_catch_up,
             "ebay_fetches_1h": self._ebay_count_1h(),
             "ebay_paused_seconds": max(0, int(self.ebay_paused_until - time.monotonic())),
+            "ebay_last_status": self.ebay_last_status,
         }
 
     # ---------------------------------------------------------------- eBay jobs for the VPS
@@ -457,9 +460,13 @@ class ReadOnlyForwarderClient(discord.Client):
             logger.info("eBay fetch failed: %s", exc)
             return {"status": 0, "final_url": "", "html": ""}
         html = resp.text
+        self.ebay_last_status = resp.status_code
         if any(marker in html[:200_000].lower() for marker in EBAY_BOT_MARKERS):
             self.ebay_paused_until = time.monotonic() + EBAY_CAPTCHA_PAUSE_SECONDS
             logger.warning("eBay showed a captcha to the home connection; pausing eBay lookups for 15 min")
+        elif resp.status_code in EBAY_BLOCK_STATUSES:
+            self.ebay_paused_until = time.monotonic() + EBAY_CAPTCHA_PAUSE_SECONDS
+            logger.warning("eBay refused the home connection (HTTP %d); pausing eBay lookups for 15 min", resp.status_code)
         return {"status": resp.status_code, "final_url": str(resp.url), "html": html}
 
     async def post_job_result(self, job_id: str, result: dict[str, Any]) -> bool:

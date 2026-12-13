@@ -149,7 +149,7 @@ def no_sold_prices(monkeypatch):
     for target in (
         "app.services.ebay_uk.fetch_ebay_uk_sold_comps",
         "app.services.research.fetch_ebay_uk_sold_comps",
-        "app.services.free_screen.fetch_ebay_uk_sold_comps",
+        "app.services.free_screen.fetch_ebay_uk_sold_comps_checked",
     ):
         monkeypatch.setattr(target, _forbidden)
 

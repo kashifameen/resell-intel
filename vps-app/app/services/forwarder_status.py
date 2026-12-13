@@ -48,7 +48,7 @@ class ForwarderMonitor:
     def record_heartbeat(self, payload: dict[str, Any], now: datetime | None = None) -> None:
         self.last_heartbeat_at = now or _utcnow()
         allowed = ("connected", "guild", "channels_watched", "last_message_at", "forwarded_1h", "last_catch_up",
-                   "ebay_fetches_1h", "ebay_paused_seconds")
+                   "ebay_fetches_1h", "ebay_paused_seconds", "ebay_last_status")
         self.heartbeat = {k: payload.get(k) for k in allowed}
 
     def record_ingest(self, now: datetime | None = None) -> None:
@@ -78,6 +78,7 @@ class ForwarderMonitor:
             "last_catch_up": self.heartbeat.get("last_catch_up") or {},
             "ebay_fetches_1h": self.heartbeat.get("ebay_fetches_1h") or 0,
             "ebay_paused_seconds": self.heartbeat.get("ebay_paused_seconds") or 0,
+            "ebay_last_status": self.heartbeat.get("ebay_last_status"),
             "last_ingest_at": self.last_ingest_at.isoformat() if self.last_ingest_at else None,
             "last_ingest_ago": _ago(now - self.last_ingest_at) if self.last_ingest_at else None,
             "ingested_1h": len(self._ingests),

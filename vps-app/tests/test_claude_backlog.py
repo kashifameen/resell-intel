@@ -22,9 +22,9 @@ def _lead(n: int = 1, text: str = "Title: Pokemon Prismatic Evolutions Elite Tra
 
 def test_screen_keeps_promising_lead_for_claude_only_while_paused(app, monkeypatch):
     async def comps(query, **kw):
-        return [SoldCompItem(price_gbp=p) for p in (110.0, 120.0, 130.0)]
+        return [SoldCompItem(price_gbp=p) for p in (110.0, 120.0, 130.0)], True
 
-    monkeypatch.setattr(free_screen, "fetch_ebay_uk_sold_comps", comps)
+    monkeypatch.setattr(free_screen, "fetch_ebay_uk_sold_comps_checked", comps)
     screener, backlog = app.state.free_screener, app.state.claude_backlog
     queued = []
     monkeypatch.setattr(screener.worker_pool, "enqueue_nowait", lambda lead: queued.append(lead) or True)
@@ -136,4 +136,56 @@ def test_unreadable_posts_do_not_use_the_hourly_screen_slots(app):
     screener = app.state.free_screener
     screener.settings.free_screen_per_hour = 1
     assert not screener.submit(_lead(1, text="gm everyone, who's around tonight?"))
-    assert screener.status()["last_hour"] == 0 and screener.stats["unreadable"] == 1
+    assert screener.status()["last_hour"] == 0 and screener.stats["unreadable_no_price"] == 1
+
+
+def test_price_formats_ingest_accepts_are_read():
+    from app.services.free_screen import parse_price, search_phrase
+
+    assert parse_price("[Embed 1]\nTitle: Pokemon Surging Sparks ETB\nPrice: 45.00") == 45.0
+    assert parse_price("Lego 75192 now 499.99 at Amazon") == 499.99
+    assert parse_price("RRP £60, yours for £35") == 35.0
+    assert parse_price("was 80.00 now 45.00") == 45.0
+    assert parse_price("20% off everything") is None
+    assert search_phrase("Lego 75192 now 499.99 at Amazon") == "Lego 75192 Amazon"
+
+
+def test_ebay_blocked_keeps_lead_unscreened_and_no_sales_drops_it(app, monkeypatch):
+    screener, backlog = app.state.free_screener, app.state.claude_backlog
+    backlog.ai_paused = lambda: True
+    result = {"value": ([], False)}
+
+    async def checked(query, **kw):
+        return result["value"]
+
+    monkeypatch.setattr(free_screen, "fetch_ebay_uk_sold_comps_checked", checked)
+    assert asyncio.run(screener.screen(_lead(1)))  # eBay blocked: Claude researches it from scratch
+    result["value"] = ([SoldCompItem(price_gbp=50.0)], True)
+    assert not asyncio.run(screener.screen(_lead(2)))  # eBay readable but no market: dropped
+    pending = backlog.pending()
+    assert len(pending) == 1 and pending[0]["screened"] is False and pending[0]["est_profit_gbp"] is None
+    assert screener.stats["kept_for_claude_unscreened"] == 1 and screener.stats["no_ebay_sales"] == 1
+
+
+def test_ebay_down_skips_lookups_without_using_slots(app, monkeypatch):
+    screener, backlog = app.state.free_screener, app.state.claude_backlog
+    backlog.ai_paused = lambda: True
+    for _ in range(5):
+        screener._ebay_recent.append(False)
+    screener._ebay_last_try = __import__("time").monotonic()
+    assert screener.ebay_down()
+    assert screener.submit(_lead(3)) and screener.status()["last_hour"] == 0
+    assert backlog.pending()[0]["screened"] is False
+
+
+def test_screened_leads_outrank_and_are_not_evicted_by_unscreened(app):
+    backlog = app.state.claude_backlog
+    backlog.settings.backlog_max_pending = 2
+    assert backlog.offer(_lead(1), buy_price=10, query="aaaaaa", est_profit=None)
+    assert backlog.offer(_lead(2), buy_price=10, query="bbbbbb", est_profit=35)
+    assert backlog.offer(_lead(3), buy_price=10, query="cccccc", est_profit=None)  # replaces the older unscreened
+    pending = backlog.pending()
+    assert pending[0]["est_profit_gbp"] == 35 and pending[0]["screened"]
+    assert [p["search_query"] for p in pending if not p["screened"]] == ["cccccc"]
+    assert backlog.offer(_lead(5), buy_price=10, query="eeeeee", est_profit=50)  # screened evicts unscreened
+    assert [p["est_profit_gbp"] for p in backlog.pending()] == [50, 35]

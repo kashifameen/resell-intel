@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 from app.config import Settings
 from app.schemas import NormalizedLead
-from app.services.ebay_uk import fetch_ebay_uk_sold_comps
+from app.services.ebay_uk import fetch_ebay_uk_sold_comps_checked
 from app.services.normalizer import PRICE_REGEX, URL_REGEX
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -36,15 +36,44 @@ _NOISE_RE = re.compile(
 _FIELD_PREFIX_RE = re.compile(r"^\s*(?:author|url|footer|description|stock|sizes?|retailer|store|site)\s*:.*$", re.IGNORECASE | re.MULTILINE)
 
 
-def parse_price(text: str) -> float | None:
-    m = PRICE_REGEX.search(text or "")
-    if not m:
-        return None
-    digits = re.search(r"\d+(?:[.,]\d{1,2})?", m.group(0))
+_LABELLED_PRICE_RE = re.compile(
+    r"\b(?:our\s+price|sale\s+price|price|now|sale|cost|only|reduced\s+to|deal)\b\s*[:=\-]?\s*(\d{1,5}(?:[.,]\d{1,2})?)\b",
+    re.IGNORECASE,
+)
+_BARE_DECIMAL_RE = re.compile(r"(?<![\d.,])(\d{1,5}\.\d{2})(?![\d%])")
+_NOT_BUY_PRICE_RE = re.compile(r"\b(?:was|rrp|retail|msrp|resell|resale|sold|ebay)\b\s*[:=\-]?\s*£?\s*$", re.IGNORECASE)
+
+
+def _to_float(text: str) -> float | None:
     try:
-        return float(digits.group(0).replace(",", ".")) if digits else None
+        value = float(text.replace(",", "."))
     except ValueError:
         return None
+    return value if value > 0 else None
+
+
+def parse_price(text: str) -> float | None:
+    """The buy price, read the same ways ingest accepts one: £45 / 45 GBP, "Price: 45.00", "now 499.99", "45.99"."""
+    text = text or ""
+    for m in PRICE_REGEX.finditer(text):
+        if _NOT_BUY_PRICE_RE.search(text[max(0, m.start() - 16):m.start()]):
+            continue  # "RRP £60" / "was £80" is not what you pay
+        digits = re.search(r"\d+(?:[.,]\d{1,2})?", m.group(0))
+        value = _to_float(digits.group(0)) if digits else None
+        if value:
+            return value
+    m = _LABELLED_PRICE_RE.search(text)
+    if m and not text[m.end():m.end() + 3].lstrip().startswith("%"):
+        value = _to_float(m.group(1))
+        if value:
+            return value
+    for m in _BARE_DECIMAL_RE.finditer(text):
+        if _NOT_BUY_PRICE_RE.search(text[max(0, m.start() - 16):m.start()]):
+            continue
+        value = _to_float(m.group(1))
+        if value:
+            return value
+    return None
 
 
 def search_phrase(text: str, max_words: int = 9) -> str:
@@ -55,7 +84,7 @@ def search_phrase(text: str, max_words: int = 9) -> str:
     else:
         body = _FIELD_PREFIX_RE.sub(" ", URL_REGEX.sub(" ", text or ""))
         line = next((ln for ln in body.splitlines() if re.search(r"[a-zA-Z]{3,}", ln)), "")
-    line = PRICE_REGEX.sub(" ", URL_REGEX.sub(" ", line))
+    line = _BARE_DECIMAL_RE.sub(" ", PRICE_REGEX.sub(" ", URL_REGEX.sub(" ", line)))
     line = _NOISE_RE.sub(" ", line)
     words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'&+-]*", line)
     return " ".join(words[:max_words])
@@ -80,6 +109,17 @@ class FreeScreener:
         self._sem = asyncio.Semaphore(2)  # polite to eBay / the home connection
         self._tasks: set[asyncio.Task] = set()
         self.backlog = None  # ClaudeBacklog: while Gemini is paused, promising posts wait there for Claude
+        self._ebay_recent: deque[bool] = deque(maxlen=5)  # did the last few eBay lookups get a real page?
+        self._ebay_last_try = 0.0
+
+    def ebay_down(self) -> bool:
+        """The last 5 lookups all failed (blocked/error page): skip eBay, re-try it every 5 minutes."""
+        down = len(self._ebay_recent) == self._ebay_recent.maxlen and not any(self._ebay_recent)
+        return down and time.monotonic() - self._ebay_last_try < 300
+
+    def _paused_backlog(self):
+        backlog = self.backlog
+        return backlog if backlog is not None and backlog.ai_paused() else None
 
     def _under_cap(self) -> bool:
         cutoff = time.monotonic() - 3600
@@ -89,9 +129,15 @@ class FreeScreener:
 
     def submit(self, lead: NormalizedLead) -> bool:
         """Screen in the background; False if this hour's free eBay lookups are used up."""
-        if not parse_price(lead.unified_text) or len(search_phrase(lead.unified_text)) < 6:
-            self.stats["unreadable"] += 1  # no price/product to look up: don't spend an eBay lookup slot on it
+        buy, query = parse_price(lead.unified_text), search_phrase(lead.unified_text)
+        if not buy or len(query) < 6:
+            # no price/product to look up: don't spend an eBay lookup slot on it
+            self.stats["unreadable_no_price" if not buy else "unreadable_no_title"] += 1
             return False
+        backlog = self._paused_backlog()
+        if backlog is not None and self.ebay_down():
+            # eBay is blocking us: Claude does its own sold-price research, so keep the lead unscreened
+            return self._keep_unscreened(backlog, lead, buy, query)
         if not self._under_cap():
             self.stats["skipped_hourly_cap"] += 1
             return False
@@ -101,20 +147,32 @@ class FreeScreener:
         task.add_done_callback(self._tasks.discard)
         return True
 
+    def _keep_unscreened(self, backlog, lead: NormalizedLead, buy: float, query: str) -> bool:
+        if backlog.offer(lead, buy_price=buy, query=query, est_profit=None):
+            self.stats["kept_for_claude_unscreened"] += 1
+            return True
+        self.stats["backlog_full_or_duplicate"] += 1
+        return False
+
     async def screen(self, lead: NormalizedLead) -> bool:
-        """True (and queued for AI) when eBay sold prices suggest the post clears the profit bar."""
+        """True (and queued for AI, or kept for Claude) when eBay sold prices suggest the post clears the profit bar."""
         buy = parse_price(lead.unified_text)
         query = search_phrase(lead.unified_text)
         if not buy or len(query) < 6:
-            self.stats["unreadable"] += 1
+            self.stats["unreadable_no_price" if not buy else "unreadable_no_title"] += 1
             return False
+        self._ebay_last_try = time.monotonic()
         try:
             async with self._sem:
-                comps = await fetch_ebay_uk_sold_comps(query, max_items=10)
+                comps, ok = await fetch_ebay_uk_sold_comps_checked(query, max_items=10)
         except Exception as exc:
             logger.debug("Free screen eBay lookup failed for %r: %s", query, exc)
+            comps, ok = [], False
+        self._ebay_recent.append(ok)
+        backlog = self._paused_backlog()
+        if not ok:
             self.stats["ebay_failed"] += 1
-            return False
+            return self._keep_unscreened(backlog, lead, buy, query) if backlog is not None else False
         prices = [c.price_gbp for c in comps if c.price_gbp > 0]
         if len(prices) < 2:
             self.stats["no_ebay_sales"] += 1
@@ -124,8 +182,7 @@ class FreeScreener:
         if profit < runtime.min_net_profit_gbp:
             self.stats["below_bar"] += 1
             return False
-        backlog = self.backlog
-        if backlog is not None and backlog.ai_paused():
+        if backlog is not None:
             if backlog.offer(lead, buy_price=buy, query=query, est_profit=profit):
                 self.stats["kept_for_claude"] += 1
                 logger.info("Free screen: #%s %r looks like £%.0f profit, kept for Claude (AI paused)", lead.channel_name, query, profit)
@@ -141,4 +198,7 @@ class FreeScreener:
 
     def status(self) -> dict:
         self._under_cap()
-        return {"last_hour": len(self._times), "per_hour_cap": self.settings.free_screen_per_hour, **dict(self.stats)}
+        return {
+            "last_hour": len(self._times), "per_hour_cap": self.settings.free_screen_per_hour,
+            "ebay_down": self.ebay_down(), **dict(self.stats),
+        }

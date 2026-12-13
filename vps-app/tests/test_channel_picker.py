@@ -177,9 +177,9 @@ def test_free_screen_reads_post_and_uses_ebay_only(app, monkeypatch):
 
     async def _sold(query, **kw):
         assert query == "LEGO Star Wars 75192 Millennium Falcon"
-        return [SoldCompItem(price_gbp=sold["price"], title="t"), SoldCompItem(price_gbp=sold["price"], title="t")]
+        return [SoldCompItem(price_gbp=sold["price"], title="t"), SoldCompItem(price_gbp=sold["price"], title="t")], True
 
-    monkeypatch.setattr("app.services.free_screen.fetch_ebay_uk_sold_comps", _sold)
+    monkeypatch.setattr("app.services.free_screen.fetch_ebay_uk_sold_comps_checked", _sold)
     lead, _ = normalize_ingest_payload(IngestPayload(channel_name="lego-sealed", content=text))
     screener = app.state.free_screener
     queued = []

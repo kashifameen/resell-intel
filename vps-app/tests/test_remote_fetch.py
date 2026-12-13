@@ -182,3 +182,34 @@ def test_forwarder_refuses_non_ebay_and_respects_hourly_cap(tmp_path):
     assert bad["status"] == 403
     assert [r["status"] for r in results] == [200, 200, 429]
     assert len(hits) == 2
+
+
+def test_home_403_pauses_ebay_and_is_reported(tmp_path):
+    mod = _load_forwarder_module()
+
+    async def go():
+        fwd = mod.ReadOnlyForwarderClient(
+            target_guild_id=999, watch_channel_ids=set(), vps_ingest_url="https://deals.example.com/api/ingest",
+            ingest_secret="k", state_path=tmp_path / "s.json", jobs_url="https://deals.example.com/api/forwarder/jobs",
+            ebay_min_gap=0,
+            ebay_http_client=httpx.AsyncClient(transport=httpx.MockTransport(
+                lambda r: httpx.Response(403, text="<title>Error Page | eBay</title>Something went wrong on our end"))),
+        )
+        first = await fwd.run_ebay_job({"id": "1", "url": "https://www.ebay.co.uk/sch/i.html?_nkw=a"})
+        second = await fwd.run_ebay_job({"id": "2", "url": "https://www.ebay.co.uk/sch/i.html?_nkw=b"})
+        return fwd, first, second
+
+    fwd, first, second = asyncio.run(go())
+    assert first["status"] == 403 and second["status"] == 429  # backs off instead of hammering a block
+    beat = fwd.heartbeat_payload()
+    assert beat["ebay_last_status"] == 403 and beat["ebay_paused_seconds"] > 800
+
+
+def test_status_coded_failures_are_totalled():
+    from app.services.remote_fetch import RemoteFetchBroker
+
+    broker = RemoteFetchBroker()
+    for event in ("home_failed_403", "home_failed_403", "home_failed_0", "direct_http_403"):
+        broker.record(event)
+    stats = broker.stats()
+    assert stats["home_failed_403"] == 2 and stats["home_failed"] == 3 and stats["direct_http_error"] == 1

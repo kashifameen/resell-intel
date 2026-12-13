@@ -137,14 +137,14 @@ async def _get_ebay_html(url: str, client: httpx.AsyncClient, headers: dict[str,
             _record("home_ok")
             return 200, result.html, "home"
         if result is not None:
-            _record("home_bot_check" if _looks_blocked(result.html) else "home_failed")
+            _record("home_bot_check" if _looks_blocked(result.html) else f"home_failed_{result.status}")
     try:
         resp = await client.get(url, headers=headers)
     except httpx.HTTPError:
         _record("direct_error")
         raise
     if resp.status_code != 200:
-        _record("direct_http_error")
+        _record(f"direct_http_{resp.status_code}")
     elif _looks_blocked(resp.text):
         _record("direct_bot_check")
     else:
@@ -159,9 +159,20 @@ async def fetch_ebay_uk_sold_comps(
     http_client: httpx.AsyncClient | None = None,
 ) -> list[SoldCompItem]:
     """Fetch recent eBay UK Completed & Sold listings. Returns [] fast on errors or bot checks."""
+    comps, _ = await fetch_ebay_uk_sold_comps_checked(query, max_items=max_items, http_client=http_client)
+    return comps
+
+
+async def fetch_ebay_uk_sold_comps_checked(
+    query: str,
+    *,
+    max_items: int = 8,
+    http_client: httpx.AsyncClient | None = None,
+) -> tuple[list[SoldCompItem], bool]:
+    """(comps, ok): ok is False when eBay couldn't be read (blocked, error page, timeout), not just "no sales"."""
     cleaned_query = (query or "").strip()
     if not cleaned_query:
-        return []
+        return [], True
 
     params = {
         "_nkw": cleaned_query,
@@ -186,14 +197,16 @@ async def fetch_ebay_uk_sold_comps(
         status, html, via = await _get_ebay_html(url, client, headers)
         if status != 200:
             logger.info("eBay UK returned HTTP %d for query %r (%s)", status, cleaned_query, via)
-            return []
+            return [], False
+        if _looks_blocked(html):
+            return [], False
         comps = parse_ebay_uk_sold_html(html, max_items=max_items)
-        if not comps and not _looks_blocked(html):
+        if not comps:
             _record(f"{via}_no_results")
-        return comps
+        return comps, True
     except httpx.HTTPError as exc:
         logger.warning("eBay UK lookup failed for %r: %s", cleaned_query, exc)
-        return []
+        return [], False
     finally:
         if owns_client:
             await client.aclose()

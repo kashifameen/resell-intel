@@ -64,6 +64,7 @@ class ForwarderHeartbeat(BaseModel):
     last_catch_up: dict[str, Any] = Field(default_factory=dict)
     ebay_fetches_1h: int = 0
     ebay_paused_seconds: int = 0  # >0 while eBay served the home connection a captcha
+    ebay_last_status: int | None = None  # HTTP status of the home connection's last eBay page (403 = blocked)
 
 
 class NormalizedLead(BaseModel):

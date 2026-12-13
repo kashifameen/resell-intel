@@ -69,7 +69,13 @@ class RemoteFetchBroker:
 
     def stats(self) -> dict[str, int]:
         now = time.monotonic()
-        return dict(Counter(e for t, e in self._events if now - t <= 3600))
+        counts = Counter(e for t, e in self._events if now - t <= 3600)
+        # status-coded failures (home_failed_403, direct_http_403...) plus the totals the settings page shows
+        for prefix, total in (("home_failed_", "home_failed"), ("direct_http_", "direct_http_error")):
+            n = sum(v for k, v in counts.items() if k.startswith(prefix))
+            if n:
+                counts[total] = n
+        return dict(counts)
 
     async def fetch(self, url: str, *, timeout: float = 15.0) -> RemoteResult | None:
         """HTML for url fetched from home, or None (offline, paused, not allowed, timed out)."""
