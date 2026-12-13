@@ -186,4 +186,8 @@ gh secret set ANDROID_KEY_PASSWORD --repo kashifameen/resell-intel
 gh secret set GOOGLE_SERVICES_JSON_BASE64 --repo kashifameen/resell-intel < <(base64 -w0 android-app/android/app/google-services.json)
 ```
 
+**Key rotation (Dec 2026):** the original v2.1.0 keystore was lost, so v2.2.0 onwards is signed with a new key. Every phone has to uninstall v2.1.0 once before installing v2.2.0, because Android rejects an update signed with a different key. The app's push token re-registers on first launch. Back up the new `release-keystore.jks` and its passwords offline: losing them again means another uninstall for everyone.
+
+**Push notifications:** get `google-services.json` from the Firebase console (Project settings → Your apps → Android app `com.resellintel.app` → download). Without `GOOGLE_SERVICES_JSON_BASE64`, the workflow still builds the APK but warns that FCM push is disabled.
+
 Optional: set `ANDROID_CERT_SHA256` to the signer digest printed by `apksigner verify --print-certs` on your current v2.1.0 APK. The workflow then refuses to publish an APK signed with any other key. The job fails early if any signing secret is missing, so it never falls back to a freshly generated keystore.
