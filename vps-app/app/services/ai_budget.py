@@ -5,7 +5,8 @@ fee per Google Search grounding query, at the rates in Settings. They are close,
 Spend page is the authority.
 
 The cap is spread over the month: today's allowance = (budget - spent before today) / days left including
-today. Unused money rolls forward and the month can never exceed the budget. Search fees may use at most
+today, released evenly hour by hour (UTC) so deals keep coming all day. Unused money rolls forward and
+the month can never exceed the budget. Search fees may use at most
 ``ai_search_budget_share`` of the day's allowance, so the cheap calls (identification, photo match, which
 price deals from eBay sold listings) always keep the rest; every call stops at 100%.
 """
@@ -132,11 +133,15 @@ class AIBudget:
         remaining = max(self.settings.ai_monthly_budget_usd - self._before_today, 0.0)
         return remaining / max(days_in_month - day + 1, 1)
 
+    def allowance_so_far(self) -> float:
+        """Today's allowance released hour by hour (UTC), so a busy night can't use up the whole day."""
+        return self.allowance_today() * min((self.clock().hour + 1) / 24, 1.0)
+
     def can_call(self, *, search: bool) -> bool:
         self._roll()
         if not self.capped:
             return True
-        allowance = self.allowance_today()
+        allowance = self.allowance_so_far()
         if self._today.cost_usd >= allowance:
             return False
         if search:  # search fees get at most their share, so cheap eBay-priced analyses always have room
@@ -175,17 +180,18 @@ class AIBudget:
         self._alerted.add(kind)
         allowance = self.allowance_today()
         if kind == "search":
-            title = "AI searches paused for today"
+            title = "AI searches paused for now"
             body = (
                 f"Gemini spend today is ${self._today.cost_usd:.2f} of a ${allowance:.2f} daily allowance "
                 f"(${self.settings.ai_monthly_budget_usd:.0f}/month). Deals priced from eBay sold listings still come "
-                "through; ones that would need a Google search are skipped until tomorrow."
+                "through; ones that would need a Google search are skipped until more allowance is released."
             )
         else:
-            title = "AI analysis paused for today"
+            title = "AI analysis paused for now"
             body = (
                 f"Gemini spend today reached ${self._today.cost_usd:.2f}, the full daily allowance "
-                f"(${self.settings.ai_monthly_budget_usd:.0f}/month). New Discord posts are skipped until midnight UTC."
+                f"(${self.settings.ai_monthly_budget_usd:.0f}/month) released so far. New Discord posts are skipped until "
+                "the next hour's allowance. Watching fewer channels (WATCH_CHANNEL_IDS) gets more deals from the budget."
             )
         try:
             asyncio.get_running_loop().create_task(self.alert(title, body))
@@ -202,6 +208,7 @@ class AIBudget:
             "spent_usd_month": round(spent_month, 4),
             "projected_usd_month": round(spent_month / day * days_in_month, 2) if day else 0.0,
             "allowance_usd_today": round(allowance, 4) if self.capped else None,
+            "allowance_usd_so_far": round(self.allowance_so_far(), 4) if self.capped else None,
             "spent_usd_today": round(self._today.cost_usd, 4),
             "calls_today": self._today.calls,
             "searches_today": self._today.searches,

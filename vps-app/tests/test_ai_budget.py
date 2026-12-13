@@ -25,8 +25,8 @@ def _resp(text: str = "{}", tin: int = 0, tout: int = 0, queries: int = 0):
     )
 
 
-def _clock(day: int, month: int = 11):  # November: 30 days
-    return lambda: datetime(2026, month, day, 12, 0, tzinfo=timezone.utc)
+def _clock(day: int, month: int = 11, hour: int = 23):  # November: 30 days; 23:00 = whole day released
+    return lambda: datetime(2026, month, day, hour, 0, tzinfo=timezone.utc)
 
 
 def test_response_usage_and_cost(test_settings):
@@ -83,6 +83,15 @@ def test_search_pause_is_separate_from_full_stop(test_settings):
     assert exc.value.kind == "search"
     budget.check(search=False)  # cheap calls still allowed
     assert budget.status()["searches_paused"] is True and budget.status()["paused"] is False
+
+
+def test_allowance_is_released_hour_by_hour(test_settings):
+    settings = test_settings.model_copy(update={"ai_monthly_budget_usd": 3.0})
+    early = AIBudget(settings, clock=_clock(1, hour=5))  # 6 of 24 hours released
+    assert early.allowance_so_far() == pytest.approx(0.10 * 6 / 24)
+    early.record(_resp(tin=250_000), searched=False)  # $0.025 = all released so far
+    with pytest.raises(AIBudgetExceeded):
+        early.check(search=False)
 
 
 def test_no_cap_when_budget_zero(test_settings):

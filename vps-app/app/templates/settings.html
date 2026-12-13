@@ -409,9 +409,9 @@
       <div class="flex flex-wrap items-center gap-2">
         <span class="font-bold uppercase tracking-wider text-slate-300">Gemini spend (estimate)</span>
         {% if ab.paused %}
-        <span class="rounded-full border border-rose-500/50 bg-rose-500/15 px-2 py-0.5 font-semibold text-rose-300">Paused for today</span>
+        <span class="rounded-full border border-rose-500/50 bg-rose-500/15 px-2 py-0.5 font-semibold text-rose-300">Paused until next hour</span>
         {% elif ab.searches_paused %}
-        <span class="rounded-full border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-200">Searches paused for today</span>
+        <span class="rounded-full border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-200">Searches paused for now</span>
         {% else %}
         <span class="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-300">Within budget</span>
         {% endif %}
@@ -419,7 +419,7 @@
       <p class="mt-1.5">
         This month ${{ '%.2f'|format(ab.spent_usd_month) }}{% if ab.budget_usd_month %} of ${{ '%.2f'|format(ab.budget_usd_month) }}{% endif %}
         (on course for about ${{ '%.2f'|format(ab.projected_usd_month) }}).
-        Today ${{ '%.3f'|format(ab.spent_usd_today) }}{% if ab.allowance_usd_today is not none %} of ${{ '%.3f'|format(ab.allowance_usd_today) }}{% endif %}:
+        Today ${{ '%.3f'|format(ab.spent_usd_today) }}{% if ab.allowance_usd_today is not none %} of ${{ '%.3f'|format(ab.allowance_usd_today) }} (released hourly, ${{ '%.3f'|format(ab.allowance_usd_so_far) }} so far){% endif %}:
         {{ ab.calls_today }} AI call{{ 's' if ab.calls_today != 1 }}, {{ ab.searches_today }} Google search{{ 'es' if ab.searches_today != 1 }}{% if ab.blocked_today %}, {{ ab.blocked_today }} skipped over budget{% endif %}.
       </p>
       <p class="mt-1">Searches are only used when eBay's own sold listings can't price an item. Change the cap with AI_MONTHLY_BUDGET_USD. Your AI Studio Spend page is the exact figure.</p>
