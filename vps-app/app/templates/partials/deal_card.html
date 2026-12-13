@@ -118,7 +118,9 @@
         <span class="text-slate-600">→</span>
         <div>
           <span class="text-[10px] uppercase text-slate-500 block">{% if bundle %}Sold separately{% else %}Avg Sold{% endif %}</span>
-          <span class="font-bold text-slate-200">£{{ "%.2f"|format(deal.avg_sold_price_gbp) }}</span>
+          {% set pb = price_basis(deal) %}
+          <span class="font-bold {% if pb.tone == 'verified' %}text-slate-200{% else %}text-amber-200{% endif %}">{% if pb.tone != 'verified' %}~{% endif %}£{{ "%.2f"|format(deal.avg_sold_price_gbp) }}</span>
+          <span data-price-basis="{{ pb.basis }}" title="{{ pb.note }}" class="mt-0.5 block w-fit rounded px-1.5 py-px font-sans text-[10px] font-bold {% if pb.tone == 'verified' %}bg-emerald-500/15 text-emerald-300{% elif pb.tone == 'mixed' %}bg-amber-500/10 text-amber-200{% else %}bg-amber-500/20 text-amber-200{% endif %}">{% if pb.tone == 'verified' %}✓ {{ pb.label }}{% else %}⚠ {{ pb.label }}{% endif %}</span>
         </div>
         <span class="text-slate-700">|</span>
         <div>

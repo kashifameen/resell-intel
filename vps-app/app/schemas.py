@@ -115,6 +115,8 @@ class MarketResearchResult(BaseModel):
     sources: list[dict[str, Any]] = Field(default_factory=list)
     model_used: str = ""
     bundle_items: list[BundleItem] = Field(default_factory=list)
+    price_basis: str = ""  # verified | mixed | ai_estimate
+    price_basis_note: str = ""  # plain-English: what the sold price rests on
 
 
 class DeviceRegisterRequest(BaseModel):

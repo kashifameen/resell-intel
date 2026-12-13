@@ -18,6 +18,7 @@ from app.services.links import ebay_sold_query_url, ebay_sold_url
 from app.services.integrations import apply_overrides, capture_env_defaults
 from app.services.forwarder_status import ForwarderMonitor
 from app.services.link_checker import LinkCheckScheduler, link_badge
+from app.services.price_basis import price_basis
 from app.services.notifier import send_admin_alert
 from app.services.research import MarketResearchEngine
 from app.services.order_importer import MailSyncScheduler, OrderEmailExtractor
@@ -103,6 +104,7 @@ def create_app(
     application.state.templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
     application.state.templates.env.globals["ebay_sold_url"] = ebay_sold_url
     application.state.templates.env.globals["ebay_sold_query_url"] = ebay_sold_query_url
+    application.state.templates.env.globals["price_basis"] = price_basis
     application.state.templates.env.globals["link_badge"] = link_badge
 
     @application.head("/health")

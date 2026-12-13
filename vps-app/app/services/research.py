@@ -35,6 +35,7 @@ from app.schemas import BundleItem, ExtractedLead, MarketResearchResult, Normali
 from app.services.ebay_uk import fetch_ebay_uk_listing_counts, fetch_ebay_uk_sold_comps, verify_listing_url
 from app.services.listing_images import ListingImage, fetch_listing_images
 from app.services.payouts import FeeConfig, PayoutMatrix, compute_payout_matrix
+from app.services.price_basis import classify_bundle, classify_single, verified_median
 
 logger = logging.getLogger("resell-intel.research")
 
@@ -628,6 +629,22 @@ Return ONLY a single raw JSON object with this exact schema:
             comp.url = live_url
         final_result.comps.sort(key=lambda c: 0 if c.url else 1)  # sales you can open first
 
+        # Price from sales the user can open when there are enough of them; otherwise it stays an AI estimate
+        real_median, _ = verified_median(final_result.comps)
+        if real_median is not None and real_median != roi.avg_sold_price_gbp:
+            final_result.avg_sold_price_gbp = real_median
+            roi = calculate_uk_roi(
+                buy_price_gbp=extracted.buy_price_gbp,
+                avg_sold_price_gbp=real_median,
+                fee_pct=runtime_settings.platform_fee_pct,
+                shipping_gbp=runtime_settings.default_shipping_gbp,
+                min_roi_pct=runtime_settings.min_roi_pct,
+                min_net_profit_gbp=runtime_settings.min_net_profit_gbp,
+            )
+        final_result.price_basis, final_result.price_basis_note = classify_single(
+            final_result.comps, query=ebay_query, model="Gemini"
+        )
+
         payout = compute_payout_matrix(
             roi.buy_price_gbp,
             roi.avg_sold_price_gbp,
@@ -761,6 +778,7 @@ Return ONLY a single raw JSON object:
         for comp, url in zip(flat + result.comps, verified):
             comp.url = url
         result.comps.sort(key=lambda c: 0 if c.url else 1)
+        result.price_basis, result.price_basis_note = classify_bundle(result.bundle_items)
 
         payout = compute_payout_matrix(
             roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(runtime_settings), cashback_pct=0.0

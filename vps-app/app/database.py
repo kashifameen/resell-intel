@@ -70,6 +70,8 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("image_url", "TEXT NOT NULL DEFAULT ''"),
             ("identified_from_image", "BOOLEAN NOT NULL DEFAULT 0"),
             ("bundle_items_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("price_basis", "VARCHAR(16) NOT NULL DEFAULT ''"),
+            ("price_basis_note", "TEXT NOT NULL DEFAULT ''"),
             ("link_status", "VARCHAR(16) NOT NULL DEFAULT 'unchecked'"),
             ("link_status_detail", "VARCHAR(160) NOT NULL DEFAULT ''"),
             ("link_checked_at", "DATETIME"),

@@ -173,6 +173,10 @@ class Deal(Base):
     identified_from_image: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     bundle_items_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
 
+    # How the sold price was reached: verified | mixed | ai_estimate, plus a plain-English explanation
+    price_basis: Mapped[str] = mapped_column(String(16), default="", nullable=False)
+    price_basis_note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+
     # Periodic buy-link check (sold / expired deals drop out of the feed)
     link_status: Mapped[str] = mapped_column(String(16), default="unchecked", nullable=False, index=True)
     link_status_detail: Mapped[str] = mapped_column(String(160), default="", nullable=False)

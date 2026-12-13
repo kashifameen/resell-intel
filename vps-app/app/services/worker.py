@@ -157,6 +157,8 @@ def build_deal_from_analysis(analysis, *, lead_meta: dict, owner_user_id: int | 
         saturation_source=analysis.saturation.source,
         image_url=(extracted.image_url or "")[:2000],
         identified_from_image=bool(extracted.used_image),
+        price_basis=research.price_basis[:16],
+        price_basis_note=research.price_basis_note,
         bundle_items_json=json.dumps([
             {
                 "name": i.name, "brand": i.brand, "identifier": i.identifier, "quantity": i.quantity,
