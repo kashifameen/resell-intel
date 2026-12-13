@@ -28,10 +28,11 @@ class FakeEngine:
             {"title": "Pokemon Flowing Fists Pokemon Center ETB", "product_type": "ETB", "game": "Pokemon",
              "release_date": _future(50), "retailer": "Pokemon Center UK", "buy_url": "https://www.pokemoncenter.com/en-gb",
              "rrp_gbp": 54.99, "est_resale_low_gbp": 110.0, "est_resale_high_gbp": 140.0, "hype": "high",
-             "why": "PC exclusives sold out within days last set."},
+             "preorders_open": "2027-01-08", "reasons": ["Demand: PC exclusives sold out in 5 days last set.",
+             "Price: Japanese promo sells for $300.", "Risk: wider allocation this time."]},
             {"title": "Lorcana Into the Inkdark Booster Box", "product_type": "booster box", "game": "Lorcana",
              "release_date": _future(60), "retailer": "Zatu", "buy_url": "javascript:alert(1)", "rrp_gbp": 120.0,
-             "est_resale_low_gbp": 125.0, "est_resale_high_gbp": 150.0, "hype": "medium", "why": "Collector boosters."},
+             "est_resale_low_gbp": 125.0, "est_resale_high_gbp": 150.0, "hype": "medium", "preorders_open": "open now", "why": "Collector boosters."},
             {"title": "Already Out Set", "release_date": _future(-3), "rrp_gbp": 10, "est_resale_low_gbp": 90},
             {"title": "", "release_date": _future(10)},
             "junk",
@@ -43,7 +44,7 @@ class FakeEngine:
     async def _generate_grounded(self, *, model, prompt, use_search):
         if self.fail:
             raise self.fail
-        assert use_search and "NO sold prices" in prompt
+        assert use_search and "NO sold prices" in prompt and "pre-orders open" in prompt
         self.calls.append(model)
         return json.dumps({"releases": self.releases}), [{"title": "PokeBeach", "url": "https://www.pokebeach.com/x"}]
 
@@ -80,6 +81,9 @@ def test_one_search_stores_upcoming_items_and_dedups(app, test_settings, no_sold
         assert etb.est_profit_gbp == pytest.approx(110 - 110 * 0.13 - 4.5 - 54.99, abs=0.01)
         assert etb.ask_count == 4 and etb.ask_median_gbp == 125.0
         assert etb.entry_url.startswith("https://") and rows[0].entry_url == ""  # javascript: dropped
+        assert etb.raw_text == "ETB · pre-orders open 2027-01-08" and "pre-orders open now" in rows[0].raw_text
+        assert etb.recommendation == "enter" and etb.verdict_note.split("\n")[1].startswith("Demand:")
+        assert rows[0].recommendation == "skip" and "Collector boosters." in rows[0].verdict_note
     asyncio.run(radar.run())  # a second sweep updates, never duplicates
     with app.state.session_factory() as db:
         assert db.query(Raffle).filter(Raffle.source == "radar").count() == 2
@@ -117,7 +121,7 @@ def test_alert_only_above_bar(app, test_settings, no_sold_prices):
         return False
 
     asyncio.run(_radar(app, test_settings, FakeEngine(), notify=notify).run())
-    assert len(sent) == 1 and sent[0].startswith("🔭 Upcoming: Pokemon Flowing Fists")  # Lorcana loses money
+    assert len(sent) == 1 and sent[0].startswith("🔭 Upcoming — Buy: Pokemon Flowing Fists")  # Lorcana loses money
 
 
 def test_page_section_and_admin_button(app, test_settings, no_sold_prices):
@@ -141,3 +145,31 @@ def test_page_section_and_admin_button(app, test_settings, no_sold_prices):
 def test_health_has_radar_block(client):
     data = client.get("/health").json()["radar"]
     assert {"enabled", "last_run", "upcoming", "next_run"} <= set(data)
+
+
+def test_weekly_and_cost_aware(app, test_settings, monkeypatch):
+    radar = _radar(app, test_settings, FakeEngine())
+    assert radar.interval_hours() == 168  # weekly by default ($0.15 a run fits easily)
+    monkeypatch.setattr(radar, "_month_budget", lambda: 6.0)
+    monkeypatch.setattr(radar, "run_cost_estimate", lambda: 0.40)  # dear runs: 15% of $6 = $0.90 -> ~2 runs
+    assert radar.interval_hours() > 300
+    monkeypatch.setattr(radar, "_month_budget", lambda: 0.0)  # uncapped
+    assert radar.interval_hours() == 168
+
+
+def test_run_cost_is_measured(app, test_settings, no_sold_prices):
+    from app.services.ai_budget import AIBudget
+
+    engine = FakeEngine()
+    settings = test_settings.model_copy(update={"ai_monthly_budget_usd": 10.0})
+    engine.budget = AIBudget(settings)
+    original = engine._generate_grounded
+
+    async def costly(**kw):
+        engine.budget._today.cost_usd += 0.12  # what a real grounded call would record
+        return await original(**kw)
+
+    engine._generate_grounded = costly
+    run = asyncio.run(_radar(app, settings, engine).run())
+    assert run.cost_usd == pytest.approx(0.12)
+    assert _radar(app, settings, engine).run_cost_estimate() == pytest.approx(0.12)

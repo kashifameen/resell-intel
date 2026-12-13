@@ -133,7 +133,8 @@ class FakeEngine:
         self.grounded_calls.append(model)
         low, high = self.resale
         return (
-            json.dumps({"est_resale_low_gbp": low, "est_resale_high_gbp": high, "hype": "high", "note": "Sold out fast."}),
+            json.dumps({"est_resale_low_gbp": low, "est_resale_high_gbp": high, "hype": "high", "reasons": [
+                "Demand: sold out in minutes in Japan.", "Price: pre-orders asking £200+.", "Risk: a reprint is possible."]}),
             [{"title": "Pre-order asks", "url": "https://example.com/asks"}],
         )
 
@@ -204,7 +205,13 @@ def test_raffle_alert_threshold(app, test_settings, no_sold_prices):
 
     big = RaffleScanner(test_settings, app.state.session_factory, FakeEngine(resale=(260.0, 300.0)), notify=notify)
     raffle = asyncio.run(big.process(_lead()))
-    assert sent and sent[0].startswith("🎟️ Raffle:") and "profit" in sent[0]
+    assert sent and sent[0].startswith("🎟️ Raffle — Enter:") and "profit" in sent[0]
+    assert raffle.recommendation == "enter"
+    why = raffle.verdict_note.split("\n")
+    assert why[0].startswith("Profit if won: about £") and "bar" in why[0]
+    assert any(line.startswith("Demand:") for line in why) and any(line.startswith("Risk:") for line in why)
+    body = raffle_alert_text(raffle)[1]
+    assert "Why: Demand:" in body
     with app.state.session_factory() as db:
         assert db.get(Raffle, raffle.id).notified_at is not None
         assert users_to_alert(db, test_settings, raffle)  # admin's £15 test bar is cleared
@@ -266,3 +273,31 @@ def test_raffles_page_renders_for_guests(app):
 def test_health_reports_raffles(client):
     data = client.get("/health").json()
     assert "raffles" in data and "open" in data["raffles"]
+
+
+def test_verdict_from_the_numbers():
+    from app.services.raffles import apply_verdict
+
+    def verdict(profit, hype="high", reasons=None):
+        r = Raffle(title="x", est_profit_gbp=profit, hype=hype)
+        apply_verdict(r, {"reasons": reasons or ["Demand: d", "Price: p", "Risk: r"]}, 30.0)
+        return r.recommendation, r.verdict_note.split("\n")
+
+    assert verdict(45)[0] == "enter"
+    assert verdict(45, hype="low")[0] == "maybe"  # numbers good, buzz weak
+    rec, lines = verdict(12)
+    assert rec == "maybe" and "under your £30 bar" in lines[0]
+    rec, lines = verdict(-8)
+    assert rec == "skip" and lines[0].startswith("Likely loss")
+    assert verdict(None)[0] == "maybe"
+    assert len(verdict(45, reasons=["a", "b", "c", "d", "e"])[1]) == 4  # money line + 3 reasons
+
+
+def test_page_shows_verdict_and_why(app):
+    with app.state.session_factory() as db:
+        db.add(Raffle(id="v1", title="Why Raffle", valuation_state="valued", est_profit_gbp=50.0, recommendation="enter",
+                      verdict_note="Profit if won: about £50 after fees and postage, above your £30 bar.\nDemand: huge."))
+        db.commit()
+    page = TestClient(app).get("/raffles").text
+    assert 'data-recommendation="enter"' in page and "✅ Enter" in page
+    assert "data-why" in page and "<li>Demand: huge.</li>" in page

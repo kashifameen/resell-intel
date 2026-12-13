@@ -97,6 +97,10 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
         ],
         "raffles": [
             ("source", "VARCHAR(16) NOT NULL DEFAULT 'discord'"),
+            ("recommendation", "VARCHAR(8) NOT NULL DEFAULT ''"),
+        ],
+        "radar_runs": [
+            ("cost_usd", "FLOAT NOT NULL DEFAULT 0"),
         ],
         "sold_comps": [
             ("image_url", "TEXT NOT NULL DEFAULT ''"),

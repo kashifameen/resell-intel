@@ -160,6 +160,38 @@ def _median(values: list[float]) -> float | None:
     return round(vals[mid] if len(vals) % 2 else (vals[mid - 1] + vals[mid]) / 2, 2)
 
 
+# The AI must say WHY, in three labelled reasons the page and alerts can show as they are.
+REASONS_SCHEMA = (
+    '["Demand: who wants it and how fast it sold out / pre-orders went", '
+    '"Price: the asking/pre-order prices or comparable releases behind the resale range", '
+    '"Risk: what could make it resell for less (big print run, reprint, weak buzz)"]'
+)
+RECOMMENDATIONS = {"enter": "Enter", "maybe": "Maybe", "skip": "Skip"}
+
+
+def apply_verdict(raffle: Raffle, data: dict[str, Any], bar: float) -> None:
+    """Enter / Maybe / Skip, decided from the numbers (not the AI's mood), with the reasons that back it."""
+    profit = raffle.est_profit_gbp
+    if profit is None:
+        rec, money = "maybe", "Profit unknown: no retail price or resale estimate found."
+    elif profit >= bar and raffle.hype != "low":
+        rec, money = "enter", f"Profit if won: about £{profit:.0f} after fees and postage, above your £{bar:.0f} bar."
+    elif profit > 0:
+        rec, money = "maybe", f"Profit if won: about £{profit:.0f} after fees and postage, under your £{bar:.0f} bar."
+    else:
+        rec, money = "skip", f"Likely loss: about £{profit:.0f} after fees and postage at the low resale estimate."
+    if rec == "enter" and raffle.hype == "low":
+        rec = "maybe"
+    reasons = data.get("reasons")
+    if isinstance(reasons, str):
+        reasons = [reasons]
+    lines = [money] + [str(r).strip()[:300] for r in (reasons or []) if str(r).strip()][:3]
+    if len(lines) == 1 and str(data.get("note") or data.get("why") or "").strip():
+        lines.append(str(data.get("note") or data.get("why")).strip()[:300])
+    raffle.recommendation = rec
+    raffle.verdict_note = "\n".join(lines)[:1200]
+
+
 class RaffleScanner:
     def __init__(self, settings: Settings, session_factory: sessionmaker[Session], engine: Any, notify=None) -> None:
         self.settings = settings
@@ -213,7 +245,7 @@ Retailer: {raffle.retailer} | Retail price: £{raffle.retail_price_gbp or 0:.2f}
 
 Return ONLY a raw JSON object:
 {{"est_resale_low_gbp": 140.0, "est_resale_high_gbp": 190.0, "hype": "high|medium|low",
- "note": "2 sentences: why, citing the signals you found (asks, sell-out speed, comparable releases)"}}"""
+ "reasons": {REASONS_SCHEMA}}}"""
         try:
             text, sources = await self.engine._generate_grounded(
                 model=self.settings.gemini_research_model, prompt=prompt, use_search=True
@@ -236,11 +268,19 @@ Return ONLY a raw JSON object:
         raffle.est_resale_low_gbp, raffle.est_resale_high_gbp = low, high or low
         hype = str(data.get("hype") or "").lower().strip()
         raffle.hype = hype if hype in ("high", "medium", "low") else ""
-        raffle.verdict_note = str(data.get("note") or "").strip()[:800]
         raffle.sources_json = json.dumps(sources[:8])
         raffle.est_profit_gbp = self.profit(raffle)
+        apply_verdict(raffle, data, self.profit_bar())
         raffle.valuation_state = "valued"
         self._bump("valued")
+
+    def profit_bar(self) -> float:
+        """The shared feed's profit bar (£30 by default): what a raffle must clear to be an "Enter"."""
+        with self.session_factory() as db:
+            from app.services.worker import get_or_create_runtime_settings
+
+            rt = get_or_create_runtime_settings(db, self.settings)
+            return float(rt.min_net_profit_gbp if rt.min_net_profit_gbp is not None else 30.0)
 
     def profit(self, raffle: Raffle) -> float | None:
         """Profit if won, from the LOW resale estimate, after eBay-style fees and postage."""
@@ -373,23 +413,36 @@ def _aware(value: datetime) -> datetime:
 
 def raffle_alert_text(raffle: Raffle) -> tuple[str, str]:
     if (raffle.source or "") == "radar":
-        title = f"🔭 Upcoming: {raffle.title[:70]} ({raffle.release_date}), ~£{raffle.est_profit_gbp:.0f} profit"
+        title = f"🔭 Upcoming{_rec_label(raffle, buy=True)}: {raffle.title[:70]} ({raffle.release_date}), ~£{raffle.est_profit_gbp:.0f} profit"
         body = (
             f"RRP £{raffle.retail_price_gbp or 0:.2f}, est. resale £{raffle.est_resale_low_gbp or 0:.0f}–"
             f"£{raffle.est_resale_high_gbp or 0:.0f} ({raffle.hype or 'unknown'} hype). "
-            f"{raffle.retailer or 'Check UK retailers'}. Estimate only: not released yet."
+            f"{raffle.retailer or 'Check UK retailers'}.{_why(raffle)} Estimate only: not released yet."
         )
         return title, body
     closes = ""
     if raffle.closes_at:
         closes = " — closes " + _aware(raffle.closes_at).astimezone(LONDON).strftime("%a %H:%M")
-    title = f"🎟️ Raffle: {raffle.title[:70]}{closes}, ~£{raffle.est_profit_gbp:.0f} profit"
+    title = f"🎟️ Raffle{_rec_label(raffle)}: {raffle.title[:70]}{closes}, ~£{raffle.est_profit_gbp:.0f} profit"
     body = (
         f"{raffle.retailer or 'UK retailer'} raffle, retail £{raffle.retail_price_gbp or 0:.2f}. "
         f"New release, est. resale £{raffle.est_resale_low_gbp or 0:.0f}–£{raffle.est_resale_high_gbp or 0:.0f} "
-        f"({raffle.hype or 'unknown'} hype). Estimate only: no sales exist yet."
+        f"({raffle.hype or 'unknown'} hype).{_why(raffle)} Estimate only: no sales exist yet."
     )
     return title, body
+
+
+def _rec_label(raffle: Raffle, *, buy: bool = False) -> str:
+    label = RECOMMENDATIONS.get(raffle.recommendation or "")
+    if label == "Enter" and buy:
+        label = "Buy"
+    return f" — {label}" if label else ""
+
+
+def _why(raffle: Raffle) -> str:
+    """The reasons after the money line, for the push body."""
+    reasons = [r for r in (raffle.verdict_note or "").split("\n")[1:] if r.strip()]
+    return (" Why: " + " ".join(reasons[:2])) if reasons else ""
 
 
 def users_to_alert(db: Session, settings: Settings, raffle: Raffle) -> list[tuple[User, AppSettings]]:
