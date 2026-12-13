@@ -89,6 +89,7 @@ def create_app(
             "queue_depth": worker_pool.queue.qsize(),
             "workers": worker_pool.concurrency,
             "firebase_configured": app_settings.firebase_configured,
+            "gemini_configured": bool(app_settings.gemini_api_key),  # presence only, never the value
             "gemini_model": app_settings.gemini_model,
             "gemini_report_model": app_settings.gemini_report_model,
             "microsoft_oauth_configured": app_settings.microsoft_configured,

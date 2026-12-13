@@ -59,6 +59,8 @@ class Settings(BaseSettings):
     admin_password: str = ""
     admin_display_name: str = "Admin"
     registration_invite_code: str = ""
+    # Public sign-up (no invite code). Set OPEN_REGISTRATION=false to go back to invite-only.
+    open_registration: bool = True
 
     # Microsoft OAuth2 (Sign in with Microsoft + Outlook/Hotmail order sync)
     ms_client_id: str = ""

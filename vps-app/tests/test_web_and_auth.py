@@ -50,13 +50,13 @@ def _seed_deal(client) -> str:
         return deal.id
 
 
-def test_signed_in_report_opens_and_anonymous_is_redirected(client, anon_client):
+def test_signed_in_report_opens_and_guests_can_browse(client, anon_client):
     report_id = _seed_deal(client)
 
     r_anon = anon_client.get(f"/reports/{report_id}", follow_redirects=False)
-    assert r_anon.status_code == 303
-    assert f"/login?next=/reports/{report_id}" in r_anon.headers["location"]
-    assert anon_client.get("/", follow_redirects=False).status_code == 303
+    assert r_anon.status_code == 200
+    assert "Sign up free" in r_anon.text
+    assert anon_client.get("/", follow_redirects=False).status_code == 200
 
     r_report = client.get(f"/reports/{report_id}", follow_redirects=False)
     assert r_report.status_code == 200

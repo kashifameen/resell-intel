@@ -46,7 +46,8 @@ def _render(request: Request, name: str, status_code: int = 200, **context):
         name=name,
         context={
             "microsoft_enabled": settings.microsoft_configured,
-            "registration_enabled": bool(settings.registration_invite_code),
+            "registration_enabled": settings.open_registration or bool(settings.registration_invite_code),
+            "invite_required": not settings.open_registration,
             **context,
         },
         status_code=status_code,
@@ -60,6 +61,8 @@ def _login_response(request: Request, user_id: int, target: str) -> RedirectResp
 
 
 def _invite_ok(settings, code: str) -> bool:
+    if settings.open_registration:
+        return True
     expected = settings.registration_invite_code or ""
     return bool(expected) and hmac.compare_digest((code or "").strip().encode(), expected.encode())
 
@@ -90,10 +93,12 @@ async def login_submit(
 
 
 @router.get("/register", response_class=HTMLResponse)
-async def register_page(request: Request, invite: str = ""):
+async def register_page(request: Request, invite: str = "", next: str = "/", error: str = ""):
     if get_current_user(request) is not None:
-        return RedirectResponse(url="/", status_code=303)
-    return _render(request, "register.html", error=None, invite=invite, email="", display_name="")
+        return RedirectResponse(url=_safe_next_url(next), status_code=303)
+    return _render(
+        request, "register.html", error=error or None, invite=invite, email="", display_name="", next_url=_safe_next_url(next)
+    )
 
 
 @router.post("/register", response_class=HTMLResponse)
@@ -103,10 +108,17 @@ async def register_submit(
     password: str = Form(...),
     display_name: str = Form(default=""),
     invite_code: str = Form(default=""),
+    next_url: str = Form(default="/"),
+    website: str = Form(default=""),
 ):
     settings = request.app.state.settings
     cleaned = email.strip().lower()
-    form_ctx = {"invite": invite_code, "email": cleaned, "display_name": display_name}
+    target = _safe_next_url(next_url)
+    form_ctx = {"invite": invite_code, "email": cleaned, "display_name": display_name, "next_url": target}
+
+    if website.strip():  # honeypot: humans never see this field
+        logger.info("Rejected bot registration attempt for %s", cleaned)
+        return _render(request, "register.html", status_code=400, error="Registration failed.", **form_ctx)
 
     if not _invite_ok(settings, invite_code):
         return _render(request, "register.html", status_code=403, error="Invalid or missing invite code.", **form_ctx)
@@ -128,7 +140,7 @@ async def register_submit(
         db.commit()
         user_id = user.id
     logger.info("Registered new user %s (id=%s)", cleaned, user_id)
-    return _login_response(request, user_id, "/")
+    return _login_response(request, user_id, target)
 
 
 @router.post("/logout")

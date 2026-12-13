@@ -91,7 +91,10 @@
           >
             ?
           </button>
-          {% if current_user is defined and current_user %}
+          {% if not (current_user is defined and current_user) %}
+          <a href="/login?next={{ request.url.path|urlencode }}" class="rounded-xl px-2.5 py-1.5 font-medium text-slate-300 hover:text-white hover:bg-slate-800/70 transition">Sign in</a>
+          <a href="/register?next={{ request.url.path|urlencode }}" class="rounded-xl bg-emerald-500 px-2.5 sm:px-3 py-1.5 font-semibold text-slate-950 hover:bg-emerald-400 transition">Sign up</a>
+          {% else %}
           <form method="post" action="/logout" class="inline">
             <button type="submit" class="rounded-xl px-2.5 py-1.5 text-slate-400 hover:text-rose-300 hover:bg-slate-800/70 transition">
               <span class="hidden sm:inline">Sign out</span><span class="sm:hidden">⎋</span>

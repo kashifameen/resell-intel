@@ -8,7 +8,7 @@
     <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 font-bold text-lg">£</div>
     <div>
       <h1 class="text-lg font-semibold text-white">Create your account</h1>
-      <p class="text-xs text-slate-400">Invite-only · shared live deal feed, private ledger</p>
+      <p class="text-xs text-slate-400">{% if invite_required %}Invite-only · {% else %}Free · {% endif %}save deals, private ledger &amp; alerts</p>
     </div>
   </div>
 
@@ -20,12 +20,15 @@
   <p class="text-sm text-slate-400">Registration is currently closed. Ask the admin for an account.</p>
   {% else %}
   <form method="post" action="/register" class="space-y-3.5">
-    {% for name, label, type, val, ac in [
+    <input type="hidden" name="next_url" value="{{ next_url or '/' }}" />
+    <div class="hidden" aria-hidden="true"><label>Website <input type="text" name="website" tabindex="-1" autocomplete="off" /></label></div>
+    {% set fields = [
       ("invite_code", "Invite Code", "text", invite, "off"),
       ("display_name", "Display Name", "text", display_name, "nickname"),
       ("email", "Email", "email", email, "username"),
       ("password", "Password (8+ characters)", "password", "", "new-password")
     ] %}
+    {% for name, label, type, val, ac in fields if invite_required or name != "invite_code" %}
     <div>
       <label for="{{ name }}" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">{{ label }}</label>
       <input id="{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ val or '' }}" autocomplete="{{ ac }}"
@@ -36,12 +39,12 @@
     <button type="submit" class="w-full rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 transition">Create Account</button>
   </form>
   {% if microsoft_enabled %}
-  <button type="button" onclick="const c=document.getElementById('invite_code').value;window.location='/auth/microsoft/login?invite='+encodeURIComponent(c)"
+  <button type="button" onclick="const el=document.getElementById('invite_code');window.location='/auth/microsoft/login?next={{ (next_url or '/')|urlencode }}'+(el?'&invite='+encodeURIComponent(el.value):'')"
     class="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-slate-600 bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 hover:bg-slate-100">
-    Register with Microsoft (uses invite code above)
+    Sign up with Microsoft{% if invite_required %} (uses invite code above){% endif %}
   </button>
   {% endif %}
   {% endif %}
-  <p class="mt-5 text-center text-xs text-slate-400">Already registered? <a href="/login" class="font-semibold text-emerald-300">Sign in</a></p>
+  <p class="mt-5 text-center text-xs text-slate-400">Already registered? <a href="/login?next={{ (next_url or '/')|urlencode }}" class="font-semibold text-emerald-300">Sign in</a> · <a href="/" class="text-slate-300 hover:text-white">Keep browsing</a></p>
 </div>
 {% endblock %}

@@ -144,7 +144,8 @@ Add to the VPS `vps-app/.env` (see `.env.example`):
 | Variable | Purpose |
 |---|---|
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Primary admin, created on first V2 boot. All existing deals, statuses, realized profits, settings and FCM devices are moved onto this account (one-time, idempotent `schema_migrations` marker; no columns dropped). `ADMIN_PASSWORD` is authoritative: change it and restart to recover access. If blank, the legacy `DASHBOARD_PASSWORD` is used. |
-| `REGISTRATION_INVITE_CODE` | Required on `/register` (blank = registration closed). |
+| `OPEN_REGISTRATION` | `true` (default): anyone can sign up with no invite code. `false`: invite-only. |
+| `REGISTRATION_INVITE_CODE` | Required on `/register` when `OPEN_REGISTRATION=false` (blank = registration closed). |
 | `MS_CLIENT_ID` / `MS_CLIENT_SECRET` / `MS_REDIRECT_URI` | Azure App Registration (personal + work accounts), Web redirect `https://deals.kashjelly.vip/auth/microsoft/callback`, delegated `Mail.Read`. Powers **Sign in with Microsoft** and Outlook/Hotmail/Live order sync (15-min Graph polling + "Sync Orders Now"). |
 | `TOKEN_ENCRYPTION_KEY` | Fernet key for OAuth tokens at rest (falls back to an HKDF of `SESSION_SECRET`). |
 | `INBOUND_EMAIL_SECRET` / `FORWARDING_EMAIL_DOMAIN` | Per-user `<token>@orders.kashjelly.vip` → `POST /api/inbound-email/{token}` with `X-Webhook-Secret`. Needs MX + email routing (e.g. Cloudflare Email Routing → Email Worker POSTing JSON `{message_id, from, subject, text, html}`). |
@@ -166,6 +167,9 @@ Build on the machine that holds `android-app/release-keystore.jks` + `android/ke
 ```bash
 ./android-app/build_apk.sh   # npm install, cap sync, assembleRelease, apksigner verify, copies to releases/
 ```
+
+### Public browsing and sign-up
+Anyone can open the live feed and `/reports/<id>` without an account. Guests see only the shared Discord feed (never other people's scans) and can try the cashback calculator. Nothing they do is saved. Watch/Bought/Pass, the ledger, `/scan`, alerts and settings send them to **Sign up**, and they return to the page they were on afterwards. Sign-up is open by default (`OPEN_REGISTRATION=true`) and has a hidden honeypot field to catch bots. Set `OPEN_REGISTRATION=false` to require `REGISTRATION_INVITE_CODE` again. `/health` reports `gemini_configured` (true/false only), so you can confirm the Gemini key is loaded without exposing it.
 
 ### Signed APK via GitHub Actions
 `.github/workflows/android-release.yml` builds and signs the APK on GitHub's runners on every push to `main` that touches `android-app/`, on manual **Run workflow**, and on `v*` tags. A tag push also attaches the APK to a GitHub Release. Add these repository secrets once (Settings → Secrets and variables → Actions), running the commands from the machine that holds the release keystore:

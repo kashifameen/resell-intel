@@ -147,6 +147,11 @@
         {% endif %}
       </div>
 
+      {% if is_guest is defined and is_guest %}
+      <a href="/register?next=/reports/{{ deal.id }}" class="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20 transition">
+        ☆ Sign up free to save, track buys &amp; get alerts
+      </a>
+      {% else %}
       <!-- One-click HTMX status controls -->
       <div class="flex flex-wrap gap-1.5">
         {% for st, label in [("watching", "Watch"), ("bought", "Bought"), ("passed", "Pass")] %}
@@ -189,6 +194,7 @@
       {% include "partials/bought_form.html" %}
       {% if deal.user_ledger %}
       <a href="/ledger" class="text-[11px] text-sky-300 hover:text-sky-200">{{ deal.user_ledger|length }} ledger entr{{ 'y' if deal.user_ledger|length == 1 else 'ies' }} →</a>
+      {% endif %}
       {% endif %}
     </div>
   </div>

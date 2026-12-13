@@ -10,13 +10,13 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.orm import selectinload
 
-from app.auth import get_current_user, login_redirect
+from app.auth import get_current_user, guest_user, login_redirect
 from app.models import Deal, LedgerEntry, User, UserDealState
 from app.services.links import uk_deep_links
 from app.services.normalizer import CATEGORY_LABELS
 from app.services.payouts import PLATFORMS, FeeConfig, compute_payout_matrix, net_profit_for_platform
 from app.services.user_state import attach_user_state, get_state, get_visible_deal, utcnow, visible_to
-from app.services.worker import get_or_create_runtime_settings
+from app.services.worker import _new_settings_row, get_or_create_runtime_settings
 
 router = APIRouter(tags=["dashboard"])
 
@@ -86,6 +86,21 @@ def _group_deals_into_sections(deals: list[Deal]) -> list[dict]:
     return sections
 
 
+GUEST_FILTERS = {"all", "high_roi", "disqualified"}
+
+
+def _viewer(request: Request) -> tuple[User, bool]:
+    """(user, is_guest): anonymous visitors browse the shared feed read-only as a transient guest."""
+    user = get_current_user(request)
+    return (guest_user(), True) if user is None else (user, False)
+
+
+def _runtime_settings_for(db, request: Request, user: User, is_guest: bool):
+    if is_guest:
+        return _new_settings_row(request.app.state.settings, None)  # defaults only; nothing persisted
+    return get_or_create_runtime_settings(db, request.app.state.settings, user.id)
+
+
 def _card_context(user: User, deal: Deal) -> dict:
     return {"deal": deal, "category_labels": CATEGORY_LABELS, "exit_platforms": PLATFORMS, "current_user": user}
 
@@ -103,17 +118,15 @@ async def dashboard_feed(
     sort: str = "newest",
     q: str = "",
 ):
-    user = get_current_user(request)
-    if user is None:
-        return login_redirect(request)
-
-    settings = request.app.state.settings
+    user, is_guest = _viewer(request)
     active_filter = filter if filter in VALID_FILTERS else "all"
+    if is_guest and active_filter not in GUEST_FILTERS:
+        return login_redirect(request, signup=True)
     active_category = category if category in VALID_CATEGORIES else "all"
     active_sort = sort if sort in VALID_SORTS else "newest"
 
     with request.app.state.session_factory() as db:
-        runtime_settings = get_or_create_runtime_settings(db, settings, user.id)
+        runtime_settings = _runtime_settings_for(db, request, user, is_guest)
         deals = list(
             _query_deals(db, user, active_filter=active_filter, active_category=active_category, sort_by=active_sort, search_q=q)
         )
@@ -158,7 +171,8 @@ async def dashboard_feed(
                 "realized_total": round(float(realized_total), 2),
             },
             "runtime_settings": runtime_settings,
-            "current_user": user,
+            "current_user": None if is_guest else user,
+            "is_guest": is_guest,
             "active_nav": "feed",
         },
     )
@@ -187,7 +201,7 @@ def _opt_float(raw: str, *, field: str = "value") -> float | None:
 async def update_deal_status(deal_id: str, request: Request, status_value: str = Form(..., alias="status")):
     user = get_current_user(request)
     if user is None:
-        return login_redirect(request)
+        return login_redirect(request, signup=True)
 
     cleaned = status_value.strip().lower()
     if cleaned not in VALID_STATUSES:
@@ -214,7 +228,7 @@ async def log_deal_bought(
     """Bought workflow: log a purchase into the user's HMRC ledger and mark the deal bought."""
     user = get_current_user(request)
     if user is None:
-        return login_redirect(request)
+        return login_redirect(request, signup=True)
     try:
         qty = max(int((quantity_bought or "1").strip() or 1), 1)
     except ValueError:
@@ -258,7 +272,7 @@ async def update_deal_profit(
     """Quick-log realized profit (or buy/sell) onto the user's latest ledger entry for this deal."""
     user = get_current_user(request)
     if user is None:
-        return login_redirect(request)
+        return login_redirect(request, signup=True)
 
     buy_val = _opt_float(actual_buy_gbp)
     sell_val = _opt_float(actual_sell_gbp)
@@ -321,14 +335,12 @@ def _payout_context(deal: Deal, runtime_settings, cashback_pct: float) -> dict:
 
 @router.get("/reports/{report_id}", response_class=HTMLResponse)
 async def deal_report_page(report_id: str, request: Request):
-    user = get_current_user(request)
-    if user is None:
-        return login_redirect(request)
+    user, is_guest = _viewer(request)
 
     with request.app.state.session_factory() as db:
         deal = get_visible_deal(db, user, report_id)
         attach_user_state(db, user, [deal])
-        runtime_settings = get_or_create_runtime_settings(db, request.app.state.settings, user.id)
+        runtime_settings = _runtime_settings_for(db, request, user, is_guest)
 
     try:
         sources = json.loads(deal.sources_json or "[]")
@@ -355,7 +367,8 @@ async def deal_report_page(report_id: str, request: Request):
             "exit_platforms": PLATFORMS,
             "deep_links": uk_deep_links(deal),
             "cashback_pct": cashback_pct or 0.0,
-            "current_user": user,
+            "current_user": None if is_guest else user,
+            "is_guest": is_guest,
             "active_nav": "feed",
             **_payout_context(deal, runtime_settings, cashback_pct or 0.0),
         },
@@ -365,9 +378,7 @@ async def deal_report_page(report_id: str, request: Request):
 @router.post("/reports/{report_id}/payout", response_class=HTMLResponse)
 async def recalc_payout_matrix(report_id: str, request: Request, cashback_pct: str = Form(default="0")):
     """HTMX: recalculate the 4-platform matrix with a Cashback / Voucher % boost and remember it for this user."""
-    user = get_current_user(request)
-    if user is None:
-        return login_redirect(request)
+    user, is_guest = _viewer(request)
     try:
         pct = float((cashback_pct or "0").strip().rstrip("%") or 0)
     except ValueError:
@@ -376,10 +387,11 @@ async def recalc_payout_matrix(report_id: str, request: Request, cashback_pct: s
 
     with request.app.state.session_factory() as db:
         deal = get_visible_deal(db, user, report_id)
-        runtime_settings = get_or_create_runtime_settings(db, request.app.state.settings, user.id)
-        state = get_state(db, user.id, deal.id, create=True)
-        state.cashback_pct = pct
-        db.commit()
+        runtime_settings = _runtime_settings_for(db, request, user, is_guest)
+        if not is_guest:
+            state = get_state(db, user.id, deal.id, create=True)
+            state.cashback_pct = pct
+            db.commit()
 
     return request.app.state.templates.TemplateResponse(
         request=request,

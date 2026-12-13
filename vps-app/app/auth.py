@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from fastapi import HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
@@ -90,9 +90,24 @@ def request_is_https(request: Request) -> bool:
     return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
 
 
-def login_redirect(request: Request) -> RedirectResponse:
-    next_path = request.url.path
-    if request.url.query:
-        next_path = f"{next_path}?{request.url.query}"
-    safe_next = quote(next_path, safe="/?=&")
-    return RedirectResponse(url=f"/login?next={safe_next}", status_code=303)
+GUEST_USER_ID = 0
+
+
+def guest_user() -> User:
+    """Transient, never-persisted viewer for public browsing: sees only the shared feed, owns nothing."""
+    return User(id=GUEST_USER_ID, email="", display_name="Guest", is_admin=False, password_hash="")
+
+
+def login_redirect(request: Request, *, signup: bool = False) -> Response:
+    """Send anonymous visitors to sign in (or sign up). HTMX calls get HX-Redirect so the whole page navigates."""
+    if request.headers.get("hx-request"):
+        next_path = request.headers.get("hx-current-url", "") or "/"
+        parsed = urlsplit(next_path)
+        next_path = parsed.path + (f"?{parsed.query}" if parsed.query else "")
+    else:
+        next_path = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+    safe_next = quote(next_path or "/", safe="/?=&")
+    target = f"/{'register' if signup else 'login'}?next={safe_next}"
+    if request.headers.get("hx-request"):
+        return Response(status_code=200, headers={"HX-Redirect": target})
+    return RedirectResponse(url=target, status_code=303)

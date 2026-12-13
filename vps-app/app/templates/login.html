@@ -43,7 +43,7 @@
   </form>
 
   {% if registration_enabled %}
-  <p class="mt-5 text-center text-xs text-slate-400">Have an invite code? <a href="/register" class="font-semibold text-emerald-300 hover:text-emerald-200">Create an account</a></p>
+  <p class="mt-5 text-center text-xs text-slate-400">New here? <a href="/register?next={{ (next_url or '/')|urlencode }}" class="font-semibold text-emerald-300 hover:text-emerald-200">Create a free account</a> · <a href="/" class="text-slate-300 hover:text-white">Browse deals first</a></p>
   {% endif %}
 </div>
 {% endblock %}

@@ -50,6 +50,7 @@ def test_settings(tmp_path: Path) -> Settings:
         admin_email="admin@kashjelly.vip",
         admin_password="admin-pass-123",
         registration_invite_code="INVITE-2026",
+        open_registration=False,  # invite-mode tests; public sign-up covered in test_public_browsing.py
         inbound_email_secret="inbound-webhook-secret",
         ms_client_id="ms-client-id",
         ms_client_secret="ms-client-secret",
