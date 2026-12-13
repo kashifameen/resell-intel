@@ -341,3 +341,17 @@ class IntegrationSecret(Base):
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     value_encrypted: Mapped[str] = mapped_column(Text, default="", nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class AIUsageDay(Base):
+    """Estimated Gemini spend per UTC day, so the monthly AI budget survives restarts."""
+
+    __tablename__ = "ai_usage_days"
+
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)  # YYYY-MM-DD (UTC)
+    calls: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    searches: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    blocked: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

@@ -1,0 +1,207 @@
+"""Monthly Gemini budget: estimate what each call costs and stop calling before the cap is reached.
+
+Costs are estimates from the token counts Gemini reports on every response (``usage_metadata``) plus a flat
+fee per Google Search grounding query, at the rates in Settings. They are close, not exact: the AI Studio
+Spend page is the authority.
+
+The cap is spread over the month: today's allowance = (budget - spent before today) / days left including
+today. Unused money rolls forward and the month can never exceed the budget. Grounded searches stop first,
+at ``ai_search_budget_share`` of the day's allowance; plain (cheap) calls carry on to 100%.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import calendar
+import logging
+from datetime import datetime, timezone
+from typing import Any, Awaitable, Callable
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.config import Settings
+from app.models import AIUsageDay
+
+logger = logging.getLogger("resell_intel.ai_budget")
+
+
+class AIBudgetExceeded(RuntimeError):
+    """Raised before a Gemini call that today's allowance can't cover."""
+
+    def __init__(self, kind: str) -> None:
+        self.kind = kind  # "search" (grounded searches paused) or "all" (every AI call paused)
+        super().__init__(f"AI budget reached for today ({kind})")
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _int(value: Any) -> int:
+    try:
+        return max(int(value or 0), 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def response_usage(response: Any, *, searched: bool) -> tuple[int, int, int]:
+    """(input_tokens, output_tokens, search_queries) from a google-genai response; tolerant of fakes."""
+    meta = getattr(response, "usage_metadata", None)
+    tokens_in = _int(getattr(meta, "prompt_token_count", 0)) + _int(getattr(meta, "tool_use_prompt_token_count", 0))
+    tokens_out = _int(getattr(meta, "candidates_token_count", 0)) + _int(getattr(meta, "thoughts_token_count", 0))
+    searches = 0
+    if searched:
+        queries = 0
+        for cand in getattr(response, "candidates", None) or []:
+            gm = getattr(cand, "grounding_metadata", None)
+            queries += len(getattr(gm, "web_search_queries", None) or [])
+        searches = max(queries, 1)  # billed per query on newer models; never count a grounded call as free
+    return tokens_in, tokens_out, searches
+
+
+class AIBudget:
+    def __init__(
+        self,
+        settings: Settings,
+        session_factory: sessionmaker[Session] | None = None,
+        alert: Callable[[str, str], Awaitable[Any]] | None = None,
+        clock: Callable[[], datetime] = _utcnow,
+    ) -> None:
+        self.settings = settings
+        self.session_factory = session_factory
+        self.alert = alert
+        self.clock = clock
+        self._day = ""
+        self._before_today = 0.0  # this month's spend on earlier days
+        self._today = AIUsageDay(day="", calls=0, searches=0, input_tokens=0, output_tokens=0, cost_usd=0.0, blocked=0)
+        self._alerted: set[str] = set()
+        self._roll()
+
+    # -- bookkeeping -------------------------------------------------------------------------------------
+    def _roll(self) -> None:
+        today = self.clock().strftime("%Y-%m-%d")
+        if today == self._day:
+            return
+        self._day = today
+        self._alerted.clear()
+        month = today[:7]
+        self._before_today = 0.0
+        self._today = AIUsageDay(day=today, calls=0, searches=0, input_tokens=0, output_tokens=0, cost_usd=0.0, blocked=0)
+        if self.session_factory is None:
+            return
+        try:
+            with self.session_factory() as db:
+                rows = db.execute(select(AIUsageDay).where(AIUsageDay.day.like(f"{month}-%"))).scalars().all()
+                for row in rows:
+                    if row.day == today:
+                        for col in ("calls", "searches", "input_tokens", "output_tokens", "cost_usd", "blocked"):
+                            setattr(self._today, col, getattr(row, col))
+                    elif row.day < today:
+                        self._before_today += float(row.cost_usd or 0.0)
+        except Exception as exc:  # budget bookkeeping must never take the pipeline down
+            logger.warning("Could not load AI usage history: %s", exc)
+
+    def _save(self) -> None:
+        if self.session_factory is None:
+            return
+        try:
+            with self.session_factory() as db:
+                row = db.get(AIUsageDay, self._today.day)
+                if row is None:
+                    row = AIUsageDay(day=self._today.day)
+                    db.add(row)
+                for col in ("calls", "searches", "input_tokens", "output_tokens", "cost_usd", "blocked"):
+                    setattr(row, col, getattr(self._today, col))
+                db.commit()
+        except Exception as exc:
+            logger.warning("Could not save AI usage: %s", exc)
+
+    # -- budget maths ------------------------------------------------------------------------------------
+    @property
+    def capped(self) -> bool:
+        return self.settings.ai_monthly_budget_usd > 0
+
+    def _days(self) -> tuple[int, int]:
+        now = self.clock()
+        return now.day, calendar.monthrange(now.year, now.month)[1]
+
+    def allowance_today(self) -> float:
+        day, days_in_month = self._days()
+        remaining = max(self.settings.ai_monthly_budget_usd - self._before_today, 0.0)
+        return remaining / max(days_in_month - day + 1, 1)
+
+    def can_call(self, *, search: bool) -> bool:
+        self._roll()
+        if not self.capped:
+            return True
+        share = min(max(self.settings.ai_search_budget_share, 0.0), 1.0) if search else 1.0
+        return self._today.cost_usd < self.allowance_today() * share
+
+    def check(self, *, search: bool) -> None:
+        """Raise AIBudgetExceeded instead of making a call today's allowance can't cover."""
+        if self.can_call(search=search):
+            return
+        kind = "search" if search and self.can_call(search=False) else "all"
+        self._today.blocked += 1
+        self._save()
+        self._notify(kind)
+        raise AIBudgetExceeded(kind)
+
+    def record(self, response: Any, *, searched: bool) -> float:
+        """Add one Gemini response's estimated cost to today's total; returns that cost in USD."""
+        self._roll()
+        tokens_in, tokens_out, searches = response_usage(response, searched=searched)
+        s = self.settings
+        cost = tokens_in / 1e6 * s.ai_input_usd_per_m + tokens_out / 1e6 * s.ai_output_usd_per_m + searches * s.ai_search_usd
+        t = self._today
+        t.calls += 1
+        t.searches += searches
+        t.input_tokens += tokens_in
+        t.output_tokens += tokens_out
+        t.cost_usd = round(t.cost_usd + cost, 6)
+        self._save()
+        return cost
+
+    def _notify(self, kind: str) -> None:
+        if kind in self._alerted or self.alert is None:
+            return
+        self._alerted.add(kind)
+        allowance = self.allowance_today()
+        if kind == "search":
+            title = "AI searches paused for today"
+            body = (
+                f"Gemini spend today is ${self._today.cost_usd:.2f} of a ${allowance:.2f} daily allowance "
+                f"(${self.settings.ai_monthly_budget_usd:.0f}/month). Deals priced from eBay sold listings still come "
+                "through; ones that would need a Google search are skipped until tomorrow."
+            )
+        else:
+            title = "AI analysis paused for today"
+            body = (
+                f"Gemini spend today reached ${self._today.cost_usd:.2f}, the full daily allowance "
+                f"(${self.settings.ai_monthly_budget_usd:.0f}/month). New Discord posts are skipped until midnight UTC."
+            )
+        try:
+            asyncio.get_running_loop().create_task(self.alert(title, body))
+        except RuntimeError:  # no running loop (sync tests/scripts)
+            pass
+
+    def status(self) -> dict[str, Any]:
+        self._roll()
+        day, days_in_month = self._days()
+        spent_month = self._before_today + self._today.cost_usd
+        allowance = self.allowance_today()
+        return {
+            "budget_usd_month": self.settings.ai_monthly_budget_usd,
+            "spent_usd_month": round(spent_month, 4),
+            "projected_usd_month": round(spent_month / day * days_in_month, 2) if day else 0.0,
+            "allowance_usd_today": round(allowance, 4) if self.capped else None,
+            "spent_usd_today": round(self._today.cost_usd, 4),
+            "calls_today": self._today.calls,
+            "searches_today": self._today.searches,
+            "input_tokens_today": self._today.input_tokens,
+            "output_tokens_today": self._today.output_tokens,
+            "blocked_today": self._today.blocked,
+            "searches_paused": not self.can_call(search=True),
+            "paused": not self.can_call(search=False),
+        }

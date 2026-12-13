@@ -29,8 +29,6 @@ def _engine(settings, found=True):
             if n == 2:
                 return SimpleNamespace(text=json.dumps({"avg_sold_price_gbp": 150.0, "comps": [], "value_driver": "Clearance",
                                                         "sell_through_velocity": "High", "risk_liquidity_notes": "Box", "retail_availability": "OOS"}))
-            if n == 3:
-                return SimpleNamespace(text=json.dumps({"avg_sold_price_gbp": 150.0, "comps": []}))
             return SimpleNamespace(text=json.dumps({"active_count": 20, "sold_90d_count": 150}))
 
     return MarketResearchEngine(settings, genai_client=SimpleNamespace(models=FakeModels())), calls
@@ -55,10 +53,11 @@ def test_scan_page_and_upload_redirects_to_owned_report(test_settings, monkeypat
     assert report_path.startswith("/reports/")
     deal_id = report_path.rsplit("/", 1)[1]
 
-    # Vision call got the image bytes as a Part with the flash-lite model, then gemini-4-neon report + saturation
+    # Vision call got the image bytes as a Part with the flash-lite model, then one grounded saturation check
+    # (the tier-2 deep report is off by default to save search fees)
     assert calls[0]["model"] == "gemini-3.5-flash-lite"
     assert getattr(calls[0]["contents"][0], "inline_data", None) is not None
-    assert [c["model"] for c in calls[2:]] == ["gemini-4-neon", "gemini-4-neon"]
+    assert [c["model"] for c in calls[2:]] == ["gemini-4-neon"]
 
     with app.state.session_factory() as db:
         deal = db.get(Deal, deal_id)

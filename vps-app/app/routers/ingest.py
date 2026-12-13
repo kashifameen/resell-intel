@@ -111,6 +111,8 @@ async def ingest_discord_message(
     session_factory = request.app.state.session_factory
     worker_pool = request.app.state.worker_pool
 
+    worker_pool.channels.record(payload.channel_id, payload.channel_name, "received")
+
     with session_factory() as db:
         runtime_settings = get_or_create_runtime_settings(db, settings)
         if is_ignored_channel(payload.channel_name, runtime_settings.ignored_channel_set):
@@ -127,6 +129,8 @@ async def ingest_discord_message(
             return {"status": "ignored", "reason": "duplicate_24h"}
 
     queued = worker_pool.enqueue_nowait(lead)
+    if queued:
+        worker_pool.channels.record(payload.channel_id, payload.channel_name, "queued")
     worker_pool.stats["ingest_queued" if queued else "ingest_queue_full"] += 1
     if not queued:
         raise HTTPException(

@@ -21,6 +21,7 @@ from app.services.link_checker import LinkCheckScheduler, link_badge
 from app.services.price_basis import price_basis
 from app.services.remote_fetch import RemoteFetchBroker, set_remote_fetcher
 from app.services.notifier import send_admin_alert
+from app.services.ai_budget import AIBudget
 from app.services.research import MarketResearchEngine
 from app.services.order_importer import MailSyncScheduler, OrderEmailExtractor
 from app.services.worker import pipeline_status, DealWorkerPool, get_or_create_runtime_settings
@@ -65,6 +66,9 @@ def create_app(
         await send_admin_alert(app_settings, session_factory, title=title, body=body)
 
     forwarder_monitor = ForwarderMonitor(alert=_forwarder_alert)
+    ai_budget = AIBudget(app_settings, session_factory, alert=_forwarder_alert)
+    if getattr(research_engine, "budget", None) is None:
+        research_engine.budget = ai_budget  # every Gemini call is costed and capped at AI_MONTHLY_BUDGET_USD
     remote_fetch = RemoteFetchBroker()
     set_remote_fetcher(remote_fetch)  # eBay lookups go via the Proxmox LXC's home connection when it's polling
 
@@ -102,6 +106,7 @@ def create_app(
     application.state.link_checker = link_checker
     application.state.forwarder_monitor = forwarder_monitor
     application.state.remote_fetch = remote_fetch
+    application.state.ai_budget = ai_budget
     application.state.reanalyzing = {}  # deal id -> {done, ok, message} for the report page
     application.state.env_integration_defaults = env_integration_defaults
     application.state.oauth_http_client = None  # tests inject an httpx.AsyncClient(MockTransport)
@@ -133,6 +138,7 @@ def create_app(
             "discord": {k: v for k, v in forwarder_monitor.status().items() if k not in ("guild",)},
             "ebay": {"via_home_online": remote_fetch.online, "last_hour": remote_fetch.stats()},
             "pipeline": pipeline_status(worker_pool),
+            "ai_budget": ai_budget.status(),
             "version": "2.2.0",
         }
 

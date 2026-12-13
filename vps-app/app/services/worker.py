@@ -17,6 +17,7 @@ from app.models import AppSettings, Deal, SoldComp, User
 from app.schemas import NormalizedLead
 from app.services.normalizer import CATEGORY_LABELS, classify_deal_category
 from app.services.notifier import send_deal_notifications
+from app.services.ai_budget import AIBudgetExceeded
 from app.services.research import MarketResearchEngine
 
 logger = logging.getLogger("resell-intel.worker")
@@ -296,6 +297,34 @@ def _safe_error(exc: Exception) -> str:
     return f"{exc.__class__.__name__}: {text[:160]}"
 
 
+class ChannelActivity:
+    """Per-channel counts since the last restart, to find the channels worth watching (WATCH_CHANNEL_IDS)."""
+
+    def __init__(self) -> None:
+        self.names: dict[str, str] = {}
+        self.counts: dict[str, Counter] = {}
+
+    def record(self, channel_id: str, channel_name: str, what: str) -> None:
+        key = str(channel_id or channel_name or "?")[:32]
+        if key not in self.counts and len(self.counts) >= 2000:
+            return  # bounded memory
+        self.names[key] = (channel_name or "")[:80]
+        self.counts.setdefault(key, Counter())[what] += 1
+
+    def top(self, limit: int = 25) -> list[dict]:
+        rows = [
+            {"id": k, "name": self.names.get(k, ""), "received": c["received"], "queued": c["queued"], "deals": c["deals"]}
+            for k, c in self.counts.items()
+        ]
+        rows.sort(key=lambda r: (r["deals"], r["queued"], r["received"]), reverse=True)
+        return rows[:limit]
+
+    def busiest(self, limit: int = 25) -> list[dict]:
+        rows = self.top(limit=len(self.counts))
+        rows.sort(key=lambda r: r["received"], reverse=True)
+        return rows[:limit]
+
+
 def pipeline_status(pool: "DealWorkerPool") -> dict:
     return {**dict(pool.stats), "last_deal_at": pool.last_deal_at or None,
             "last_error": pool.last_error or None, "last_error_at": pool.last_error_at or None}
@@ -322,6 +351,7 @@ class DealWorkerPool:
         self._running = False
         # Since boot: ingest outcomes + analysis results, shown on /health (no log access needed)
         self.stats: Counter = Counter()
+        self.channels = ChannelActivity()
         self.last_error: str = ""
         self.last_error_at: str = ""
         self.last_deal_at: str = ""
@@ -424,7 +454,11 @@ class DealWorkerPool:
                     self.stats["analysis_skipped"] += 1
                 else:
                     self.stats["analysis_ok"] += 1
+                    self.channels.record(lead.channel_id, lead.channel_name, "deals")
                     self.last_deal_at = datetime.now(timezone.utc).isoformat()
+            except AIBudgetExceeded as exc:
+                # Over today's AI allowance: expected, not an error (the admin gets one push a day about it)
+                self.stats[f"analysis_skipped_budget_{exc.kind}"] += 1
             except Exception as exc:
                 self.stats["analysis_failed"] += 1
                 self.last_error = _safe_error(exc)

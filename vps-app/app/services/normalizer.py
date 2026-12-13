@@ -157,6 +157,29 @@ def is_likely_chatter(unified_text: str, urls: list[str], has_embeds: bool) -> b
     return True
 
 
+# A buy price somewhere in the post: "£12.99", "12.99 GBP", "Price: 12.99", "now 7.50", a bare "12.99"
+PRICE_SIGNAL_REGEX = re.compile(
+    r"£\s*\d|\b\d+(?:[.,]\d{1,2})?\s*(?:gbp|quid)\b"
+    r"|\b(?:price|now|was|rrp|cost|only|reduced\s+to|deal)\b\s*[:=\-]?\s*\d"
+    r"|\b\d{1,5}\.\d{2}\b|\d+\s*%\s*off\b",
+    re.IGNORECASE,
+)
+
+
+def lacks_price_signal(unified_text: str, has_images: bool) -> bool:
+    """Free pre-filter before any AI call: a deal we can analyse needs a buy price in the post.
+
+    Gemini can't find a price that isn't there (extraction runs without web search), so posts with no
+    price anywhere were costing a call each for nothing. A photo can carry the price (shelf/clearance
+    stickers), so photo posts with deal wording still go through.
+    """
+    if PRICE_SIGNAL_REGEX.search(unified_text or ""):
+        return False
+    if has_images and SKU_OR_DEAL_KEYWORDS.search(unified_text or ""):
+        return False
+    return True
+
+
 def build_dedup_key(unified_text: str, urls: list[str]) -> tuple[str, str | None, str]:
     """Build a stable SHA-256 deduplication hash from canonical product URL or normalized text."""
     if urls:
@@ -320,6 +343,9 @@ def normalize_ingest_payload(payload: IngestPayload) -> tuple[NormalizedLead | N
         return None, "excluded_category"
     if is_likely_chatter(unified_text, urls, has_embeds=bool(payload.embeds)):
         return None, "non_product_chatter"
+    image_urls = collect_image_urls(payload)
+    if lacks_price_signal(unified_text, has_images=bool(image_urls)):
+        return None, "no_price"
 
     dedup_hash, canonical_url, fingerprint = build_dedup_key(unified_text, urls)
     lead = NormalizedLead(
@@ -332,7 +358,7 @@ def normalize_ingest_payload(payload: IngestPayload) -> tuple[NormalizedLead | N
         canonical_url=canonical_url,
         dedup_hash=dedup_hash,
         item_fingerprint=fingerprint,
-        image_urls=collect_image_urls(payload),
+        image_urls=image_urls,
     )
     return lead, None
 

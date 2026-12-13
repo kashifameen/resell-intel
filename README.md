@@ -189,6 +189,14 @@ The forwarder doesn't poll: it holds a live Discord connection and forwards each
 - The forwarder runs on the Proxmox LXC and is not auto-updated. After changing `lxc-forwarder/forwarder.py`, copy it in and restart:
   `pct push <ctid> lxc-forwarder/forwarder.py /opt/discord-forwarder/forwarder.py && pct exec <ctid> -- systemctl restart discord-forwarder`
 
+### Gemini cost control (target: under $10 a month)
+Tokens are cheap. **Google Search grounding is billed per search** and was the whole bill. Now:
+- **Free pre-filter:** posts with no buy price anywhere (no `£`, `GBP`, `Price: 12.50`, `12.99`, `% off`) never reach Gemini (`/health` → `pipeline.ingest_no_price`). Photo posts with deal wording still go through, since the price can be on the sticker.
+- **eBay first:** when at least `SKIP_SEARCH_MIN_COMPS` (2) eBay UK sold listings match the photo, the price is their median and **no search is made**. Search is only used when eBay can't price the item.
+- **Extras off by default:** the second "deep report" search on qualifying deals (`REPORT_TIER2_ENABLED`) and the search-based saturation fallback (`SATURATION_AI_FALLBACK`). Bundles use the cheap model and skip the search when every item already has eBay sales. 2 photos per listing (`VISION_MAX_IMAGES`).
+- **Hard cap:** every Gemini call is costed from its reported token counts plus `AI_SEARCH_USD` per search, and stored per day. `AI_MONTHLY_BUDGET_USD` (10) is spread over the month (unused money rolls forward). Searches stop at 80% of the day's allowance and all AI calls at 100%, until midnight UTC. The admin gets one push when that happens. `/health` → `ai_budget` and Settings show spend, projection, calls and searches. Rates (`AI_INPUT_USD_PER_M`, `AI_OUTPUT_USD_PER_M`, `AI_SEARCH_USD`) are configurable; the AI Studio Spend page is the exact figure.
+- **Channel list:** Settings shows posts, analysed and deals per Discord channel since the last restart, and a ready-made `WATCH_CHANNEL_IDS` value for the channels that produce deals.
+
 ### eBay results must match the listing photo
 A vague search ("coat") returns trench coats and double-breasted overcoats that look nothing like the item. Two fixes:
 - **Tighter searches.** The extraction prompt builds the eBay query from the photo: brand + exact style (puffer, parka, harrington...) + colour + material, plus up to 3 `-exclusions` for styles it gets confused with (e.g. `-trench -overcoat -blazer`). The query is saved on the deal, so the report's eBay links run the same search, and the report shows it.

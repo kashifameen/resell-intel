@@ -1,8 +1,8 @@
 """Two-tier Gemini market research & deterministic UK ROI engine.
 
-Tier 1 (GEMINI_MODEL, default gemini-3.5-flash-lite):
+Tier 1 (GEMINI_MODEL, default gemini-3.5-flash-lite). Every call goes through _call_model (AI budget):
   - Extracts structured product metadata from the normalized Discord lead.
-  - Performs grounded UK sold-price research using tools=[{"google_search": {}}]
+  - Grounded UK sold-price research (tools=[{"google_search": {}}]) ONLY when eBay sold listings can't price it,
     combined with live eBay UK Completed & Sold comps.
 
 Deterministic Server-Side ROI Engine:
@@ -10,7 +10,7 @@ Deterministic Server-Side ROI Engine:
   - Applies live runtime qualification gates (min_roi_pct & min_net_profit_gbp).
 
 Tier 2 (GEMINI_REPORT_MODEL, default gemini-4-neon):
-  - Triggered ONLY on qualifying flips to produce the deep high-conviction Deal Report
+  - Off by default (REPORT_TIER2_ENABLED). Triggered ONLY on qualifying flips to produce the deep high-conviction Deal Report
     (value driver, sell-through velocity, risk/liquidity check, and refined comps).
 
 Note: No deprecated sampling parameters (temperature, top_p, top_k) are passed, and
@@ -31,6 +31,7 @@ from google.genai import types
 
 from app.config import Settings
 from app.models import AppSettings
+from app.services.ai_budget import AIBudget, AIBudgetExceeded
 from app.schemas import BundleItem, ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
 from app.services.ebay_uk import fetch_ebay_uk_listing_counts, fetch_ebay_uk_sold_comps, verify_listing_url
 from app.services.listing_images import ListingImage, fetch_listing_images
@@ -234,9 +235,10 @@ def _extract_grounding_sources(response: Any) -> list[dict[str, str]]:
 class MarketResearchEngine:
     """Two-tier Gemini + eBay UK market research orchestrator."""
 
-    def __init__(self, settings: Settings, genai_client: Any | None = None) -> None:
+    def __init__(self, settings: Settings, genai_client: Any | None = None, budget: AIBudget | None = None) -> None:
         self.settings = settings
         self._client = genai_client
+        self.budget = budget  # None = no spend tracking (tests); create_app attaches the real one
 
     def _get_client(self) -> Any:
         if self._client is None:
@@ -245,23 +247,27 @@ class MarketResearchEngine:
             self._client = genai.Client(api_key=self.settings.gemini_api_key)
         return self._client
 
-    async def _generate_grounded(self, *, model: str, prompt: str, use_search: bool) -> tuple[str, list[dict[str, str]]]:
-        """Run a google-genai call without deprecated sampling params or JSON-mode/tool conflicts."""
+    def can_search(self) -> bool:
+        return self.budget is None or self.budget.can_call(search=True)
+
+    async def _call_model(self, *, model: str, contents: Any, use_search: bool = False) -> Any:
+        """Every Gemini request goes through here: budget check first, estimated cost recorded after."""
+        if self.budget is not None:
+            self.budget.check(search=use_search)
         client = self._get_client()
+        config = types.GenerateContentConfig(tools=[{"google_search": {}}]) if use_search else types.GenerateContentConfig()
 
         def _call() -> Any:
-            config = (
-                types.GenerateContentConfig(tools=[{"google_search": {}}])
-                if use_search
-                else types.GenerateContentConfig()
-            )
-            return client.models.generate_content(
-                model=model,
-                contents=prompt,
-                config=config,
-            )
+            return client.models.generate_content(model=model, contents=contents, config=config)
 
         response = await asyncio.to_thread(_call)
+        if self.budget is not None:
+            self.budget.record(response, searched=use_search)
+        return response
+
+    async def _generate_grounded(self, *, model: str, prompt: str, use_search: bool) -> tuple[str, list[dict[str, str]]]:
+        """Run a google-genai call without deprecated sampling params or JSON-mode/tool conflicts."""
+        response = await self._call_model(model=model, contents=prompt, use_search=use_search)
         text = getattr(response, "text", None) or ""
         sources = _extract_grounding_sources(response) if use_search else []
         return text, sources
@@ -345,15 +351,8 @@ Extracted URLs:
         return extracted
 
     async def _generate_with_images(self, *, model: str, prompt: str, images: list[ListingImage]) -> str:
-        client = self._get_client()
         parts = [types.Part.from_bytes(data=img.data, mime_type=img.mime_type) for img in images]
-
-        def _call() -> Any:
-            return client.models.generate_content(
-                model=model, contents=[*parts, prompt], config=types.GenerateContentConfig()
-            )
-
-        response = await asyncio.to_thread(_call)
+        response = await self._call_model(model=model, contents=[*parts, prompt])
         return getattr(response, "text", None) or ""
 
     async def extract_from_image(self, image_bytes: bytes, mime_type: str = "image/jpeg") -> ExtractedLead:
@@ -374,16 +373,10 @@ Return ONLY a single raw JSON object:
   "stock_urgency": "In-Store Clearance",
   "search_query": "Best concise query to find UK sold listings on eBay UK / Vinted UK"
 }"""
-        client = self._get_client()
-
-        def _call() -> Any:
-            return client.models.generate_content(
-                model=self.settings.gemini_model,
-                contents=[types.Part.from_bytes(data=image_bytes, mime_type=mime_type), prompt],
-                config=types.GenerateContentConfig(),
-            )
-
-        response = await asyncio.to_thread(_call)
+        response = await self._call_model(
+            model=self.settings.gemini_model,
+            contents=[types.Part.from_bytes(data=image_bytes, mime_type=mime_type), prompt],
+        )
         data = extract_json_object(getattr(response, "text", None) or "")
         extracted = _extracted_from_dict(data, fallback_url="")
         if extracted.retailer == "Unknown Retailer":
@@ -440,15 +433,8 @@ Candidates:
 {chr(10).join(lines)}
 
 Return ONLY a raw JSON object: {{"matches": [0, 2], "reason": "one short sentence"}}"""
-        client = self._get_client()
-
-        def _call() -> Any:
-            return client.models.generate_content(
-                model=self.settings.gemini_model, contents=[*parts, prompt], config=types.GenerateContentConfig()
-            )
-
         try:
-            response = await asyncio.to_thread(_call)
+            response = await self._call_model(model=self.settings.gemini_model, contents=[*parts, prompt])
             data = extract_json_object(getattr(response, "text", None) or "")
             if not isinstance(data.get("matches"), list):
                 raise ValueError("no 'matches' list in reply")
@@ -557,6 +543,29 @@ Return ONLY a single raw JSON object with this exact schema:
             retail_availability=str(data.get("retail_availability") or "Check UK retailer stock.").strip(),
             sources=sources,
             model_used=self.settings.gemini_model,
+        )
+
+    def result_from_ebay_comps(
+        self, extracted: ExtractedLead, comps: list[SoldCompItem], *, from_photo: bool
+    ) -> MarketResearchResult:
+        """Price straight from matching eBay UK sold listings: no AI call, no search fee."""
+        prices = [c.price_gbp for c in comps if c.price_gbp > 0]
+        median = round(_median(prices), 2) if prices else 0.0
+        n = len(prices)
+        matched = "the listing photo" if from_photo else "the listing description"
+        low, high = (min(prices), max(prices)) if prices else (0.0, 0.0)
+        return MarketResearchResult(
+            avg_sold_price_gbp=median,
+            comps=list(comps),
+            value_driver=(
+                f"Priced from {n} recent eBay UK sold listing{'s' if n != 1 else ''} that match {matched} "
+                f"(median £{median:.2f}, range £{low:.2f}–£{high:.2f})."
+            ),
+            sell_through_velocity=f"{n} matching sale{'s' if n != 1 else ''} in eBay UK's recent sold results.",
+            risk_liquidity_notes="Check condition, size and authenticity against the sold listings before buying.",
+            retail_availability="Not checked (no AI search was needed for this price).",
+            sources=[],
+            model_used=f"eBay UK sold listings ({self.settings.gemini_model} for identification only)",
         )
 
     async def enrich_qualifying_report(
@@ -674,7 +683,16 @@ Return ONLY a single raw JSON object with this exact schema:
         ebay_comps = await fetch_ebay_uk_sold_comps(ebay_query)
         ebay_comps, rejected = await self.filter_comps_to_listing(extracted, ebay_comps, images)
 
-        tier1_result = await self.research_sold_prices(extracted, ebay_comps)
+        # Google Search grounding is the expensive call: only pay for it when eBay's own sold results can't price this
+        enough_ebay = bool(ebay_comps) and len(ebay_comps) >= max(self.settings.skip_search_min_comps, 1)
+        if enough_ebay:
+            tier1_result = self.result_from_ebay_comps(extracted, ebay_comps, from_photo=bool(images))
+        elif self.can_search():
+            tier1_result = await self.research_sold_prices(extracted, ebay_comps)
+        elif ebay_comps:
+            tier1_result = self.result_from_ebay_comps(extracted, ebay_comps, from_photo=bool(images))
+        else:
+            raise AIBudgetExceeded("search")
         roi = calculate_uk_roi(
             buy_price_gbp=extracted.buy_price_gbp,
             avg_sold_price_gbp=tier1_result.avg_sold_price_gbp,
@@ -685,7 +703,13 @@ Return ONLY a single raw JSON object with this exact schema:
         )
 
         final_result = tier1_result
-        if roi.qualified and self.settings.gemini_report_model and self.settings.gemini_report_model != self.settings.gemini_model:
+        if (
+            roi.qualified
+            and self.settings.report_tier2_enabled
+            and self.settings.gemini_report_model
+            and self.settings.gemini_report_model != self.settings.gemini_model
+            and self.can_search()
+        ):
             final_result = await self.enrich_qualifying_report(extracted, tier1_result, roi)
             roi = calculate_uk_roi(
                 buy_price_gbp=extracted.buy_price_gbp,
@@ -707,7 +731,10 @@ Return ONLY a single raw JSON object with this exact schema:
 
         verify_task = asyncio.gather(*(_checked(c) for c in final_result.comps))
         saturation_task = self.research_saturation(
-            extracted, allow_ai_fallback=roi.qualified or force_saturation_fallback
+            extracted,
+            allow_ai_fallback=(
+                (self.settings.saturation_ai_fallback and roi.qualified) or force_saturation_fallback
+            ) and self.can_search(),
         )
         verified_urls, saturation = await asyncio.gather(verify_task, saturation_task)
         for comp, live_url in zip(final_result.comps, verified_urls):
@@ -801,14 +828,18 @@ Return ONLY a single raw JSON object:
   "retail_availability": "Whether any of these are still available at UK retail."
 }}
 """
-        model = self.settings.gemini_report_model or self.settings.gemini_model
+        model = self.settings.gemini_model
         data: dict[str, Any] = {}
         sources: list[dict[str, str]] = []
-        try:
-            text, sources = await self._generate_grounded(model=model, prompt=prompt, use_search=True)
-            data = extract_json_object(text)
-        except Exception as exc:
-            logger.warning("Bundle pricing model failed, using scraped eBay comps only: %s", exc)
+        need = max(self.settings.skip_search_min_comps, 1)
+        if any(len([c for c in comps if c.price_gbp > 0]) < need for comps in scraped) and self.can_search():
+            try:
+                text, sources = await self._generate_grounded(model=model, prompt=prompt, use_search=True)
+                data = extract_json_object(text)
+            except Exception as exc:
+                logger.warning("Bundle pricing model failed, using scraped eBay comps only: %s", exc)
+        else:
+            model = "eBay UK sold listings"
 
         by_index: dict[int, dict[str, Any]] = {}
         for entry in data.get("items") or []:

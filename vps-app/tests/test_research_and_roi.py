@@ -205,7 +205,9 @@ async def test_two_tier_gemini_pipeline_calls_report_model_only_when_qualified(t
 
     monkeypatch.setattr("app.services.research.fetch_ebay_uk_sold_comps", _no_ebay)
 
-    engine = MarketResearchEngine(test_settings, genai_client=fake_client)
+    # The paid extras are off by default (cost); this test covers them when switched on
+    paid = test_settings.model_copy(update={"report_tier2_enabled": True, "saturation_ai_fallback": True})
+    engine = MarketResearchEngine(paid, genai_client=fake_client)
     lead = NormalizedLead(
         guild_name="UK Cooks",
         channel_name="console-alerts",

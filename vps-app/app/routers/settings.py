@@ -99,6 +99,9 @@ def _render_settings(
             "forwarder_status": request.app.state.forwarder_monitor.status() if hasattr(request.app.state, "forwarder_monitor") else None,
             "ebay_fetch": {"online": request.app.state.remote_fetch.online, "stats": request.app.state.remote_fetch.stats()} if hasattr(request.app.state, "remote_fetch") else None,
             "bulk_reanalyze": getattr(request.app.state, "bulk_reanalyze", None),
+            "ai_budget": request.app.state.ai_budget.status() if hasattr(request.app.state, "ai_budget") else None,
+            "channel_top": request.app.state.worker_pool.channels.top(20) if user.is_admin else [],
+            "channel_busiest": request.app.state.worker_pool.channels.busiest(10) if user.is_admin else [],
         },
         status_code=status_code,
     )

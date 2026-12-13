@@ -88,10 +88,21 @@ class Settings(BaseSettings):
 
     # Listing photos: identify items from the image (not just the title) and price bundles item by item
     vision_enabled: bool = True
-    vision_max_images: int = 4
+    vision_max_images: int = 2  # each extra photo is more input tokens on every lead
     vision_max_image_mb: float = 6.0
     bundle_max_items: int = 10
     card_postage_gbp: float = 1.20  # large letter + toploader: per parcel when splitting a card bundle
+
+    # Gemini spend control. Google Search grounding is billed per search, so it is the expensive part:
+    # it only runs when eBay's own sold results can't price the item, and never past the budget.
+    ai_monthly_budget_usd: float = 10.0  # hard cap on estimated spend per calendar month (0 = no cap)
+    ai_search_budget_share: float = 0.8  # grounded searches stop at this share of the day's allowance
+    ai_input_usd_per_m: float = 0.10  # flash-lite input $/1M tokens (check your AI Studio pricing page)
+    ai_output_usd_per_m: float = 0.40  # flash-lite output $/1M tokens
+    ai_search_usd: float = 0.035  # per grounded search ($35 / 1,000)
+    skip_search_min_comps: int = 2  # this many matching eBay sold listings => price from them, no AI search
+    report_tier2_enabled: bool = False  # second grounded "deep report" on qualifying deals (costs a search each)
+    saturation_ai_fallback: bool = False  # grounded search for active/sold counts when eBay won't answer
 
     # UK exit-platform fee defaults for the 4-platform Payout Matrix
     default_ebay_business_fee_pct: float = 12.8
