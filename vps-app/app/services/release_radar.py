@@ -8,6 +8,10 @@ Schedule: weekly (RADAR_INTERVAL_HOURS), looking 90 days ahead and reporting whe
 sweep gives notice before the drop. Each run's real cost is measured from the AI budget; if runs prove dear the
 gap grows so the radar never uses more than RADAR_BUDGET_SHARE (15%) of the month's AI budget.
 Items are stored as Raffle rows with source="radar" so they share the profit maths, the close sweep and alerts.
+
+Import mode (the default): the built-in Gemini loop is off (RADAR_ENABLED=false) and a daily Claude research run
+POSTs its findings to /api/radar/import (X-API-Key = INGEST_SECRET). Imported releases go through the same
+store/verdict/eBay-asks/alert path; imported web raffles become source="web" rows in the raffles list. No AI spend.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ from app.services.research import extract_json_object
 logger = logging.getLogger("resell-intel.radar")
 
 MAX_ITEMS = 15
+MAX_IMPORT_ITEMS = 40
 _URL_OK = re.compile(r"^https?://[^\s]+$", re.IGNORECASE)
 
 
@@ -51,6 +56,25 @@ def _release_day(value: Any) -> date | None:
         return date.fromisoformat(str(value or "").strip()[:10])
     except ValueError:
         return None
+
+
+def _parse_dt(value: Any) -> datetime | None:
+    """ISO date-time; a naive value is UK local time."""
+    try:
+        parsed = datetime.fromisoformat(str(value or "").strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=LONDON)
+    return parsed.astimezone(timezone.utc)
+
+
+def _clean_sources(value: Any) -> list[dict]:
+    out = []
+    for src in value if isinstance(value, list) else []:
+        if isinstance(src, dict) and _URL_OK.match(str(src.get("url") or "").strip()):
+            out.append({"title": str(src.get("title") or "")[:120], "url": str(src["url"]).strip()[:2000]})
+    return out[:8]
 
 
 class ReleaseRadar:
@@ -171,6 +195,84 @@ Return ONLY a raw JSON object:
             db.expunge(row)
         return row
 
+    # -- import from an outside research run (Claude) ---------------------------------------------------------
+    async def import_items(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Store releases/raffles researched elsewhere. Same rules as a Gemini run: future dates, http(s) links only."""
+        async with self._lock:
+            today = datetime.now(LONDON).date()
+            shared = _clean_sources(payload.get("sources"))
+            bar = self.raffles.profit_bar()
+            stored: list[Raffle] = []
+            counts = {"releases": 0, "raffles": 0, "skipped": 0}
+            items = payload.get("releases") or []
+            if not isinstance(items, list):
+                items = []
+            for item in items[:MAX_IMPORT_ITEMS]:
+                if not isinstance(item, dict):
+                    counts["skipped"] += 1
+                    continue
+                sources = _clean_sources(item.get("sources")) or shared
+                if str(item.get("kind") or "").lower() == "raffle":
+                    row = await self._store_raffle(item, sources, bar)
+                    key = "raffles"
+                else:
+                    row = await self._store(item, today, sources, bar)
+                    key = "releases"
+                if row is None:
+                    counts["skipped"] += 1
+                    continue
+                counts[key] += 1
+                stored.append(row)
+            for row in stored:
+                await self.raffles._maybe_notify(row)
+            origin = str(payload.get("origin") or "external research").strip()[:60]
+            note = f"imported by {origin}: {counts['releases']} releases, {counts['raffles']} raffles"
+            run = self._record("imported", len(stored), note)
+            self._bump("imports")
+            return {"status": "ok", "run_id": run.id, **counts,
+                    "stored": [{"id": r.id, "title": r.title, "source": r.source, "verdict": r.recommendation,
+                                "est_profit_gbp": r.est_profit_gbp} for r in stored]}
+
+    async def _store_raffle(self, item: dict[str, Any], sources: list[dict], bar: float) -> Raffle | None:
+        """An open raffle/ballot found on the web: shown in the raffles list until it closes."""
+        title = str(item.get("title") or "").strip()[:300]
+        closes = _parse_dt(item.get("closes_at"))
+        now = datetime.now(timezone.utc)
+        if not title or closes is None or closes <= now:
+            return None
+        low, high = _num(item.get("est_resale_low_gbp")), _num(item.get("est_resale_high_gbp"))
+        if low and high and high < low:
+            low, high = high, low
+        hype = str(item.get("hype") or "").lower().strip()
+        url = str(item.get("entry_url") or item.get("buy_url") or "").strip()
+        day = _release_day(item.get("release_date"))
+        dedup = hashlib.sha256(f"web-raffle:{_norm(title)}:{_norm(str(item.get('retailer') or ''))}:{closes.date()}".encode()).hexdigest()
+        with self.session_factory() as db:
+            row = db.execute(select(Raffle).where(Raffle.dedup_hash == dedup)).scalar_one_or_none()
+            if row is None:
+                row = Raffle(dedup_hash=dedup, source="web")
+                db.add(row)
+            row.title = title
+            row.retailer = str(item.get("retailer") or "").strip()[:160]
+            row.entry_url = url[:2000] if _URL_OK.match(url) else ""
+            row.channel_name = ""
+            row.raw_text = str(item.get("product_type") or "").strip()[:200]
+            row.release_date = day.isoformat() if day else ""
+            row.closes_at = closes
+            row.retail_price_gbp = _num(item.get("rrp_gbp"))
+            row.est_resale_low_gbp, row.est_resale_high_gbp = low, high or low
+            row.hype = hype if hype in ("high", "medium", "low") else ""
+            row.sources_json = json.dumps(sources[:8])
+            row.valuation_state = "valued" if low else "failed"
+            row.status = "open"
+            row.created_at = now
+            row.est_profit_gbp = self.raffles.profit(row)
+            apply_verdict(row, item, bar)
+            db.commit()
+            db.refresh(row)
+            db.expunge(row)
+        return row
+
     def _record(self, status: str, items: int, note: str, cost: float = 0.0) -> RadarRun:
         with self.session_factory() as db:
             run = RadarRun(status=status, items=items, note=note, cost_usd=round(cost, 4))
@@ -258,10 +360,11 @@ Return ONLY a raw JSON object:
         with self.session_factory() as db:
             upcoming = len(db.execute(select(Raffle.id).where(Raffle.source == "radar", Raffle.status == "open")).all())
         next_run = None
-        if ok is not None:
+        if ok is not None and self.settings.radar_enabled:
             next_run = (_aware(ok.ran_at) + timedelta(hours=self.interval_hours())).isoformat()
         return {
             "enabled": self.settings.radar_enabled,
+            "mode": "gemini" if self.settings.radar_enabled else "import",
             "last_run": last.ran_at.isoformat() if last else None,
             "last_status": last.status if last else None,
             "upcoming": upcoming,

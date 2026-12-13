@@ -117,7 +117,8 @@ class Settings(BaseSettings):
     # Release Radar: grounded web search for upcoming hype releases outside the Discord groups. Weekly, looking
     # 90 days ahead incl. when pre-orders open; only spaced further out if runs cost more than
     # radar_budget_share of the month's AI budget. Short-notice drops still come from the Discord channels.
-    radar_enabled: bool = True
+    # Off by default: a daily Claude research run feeds POST /api/radar/import instead (no Gemini spend).
+    radar_enabled: bool = False
     radar_interval_hours: float = 168.0
     radar_budget_share: float = 0.15
     ai_search_budget_share: float = 0.5  # search fees may use at most this share of the day's allowance
