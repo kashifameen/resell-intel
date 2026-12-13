@@ -1,0 +1,143 @@
+"""Release Radar: upcoming hype releases from the wider internet (one budgeted grounded search, no sold prices)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.models import Raffle
+from app.services.ai_budget import AIBudgetExceeded
+from app.services.raffles import RaffleScanner, raffle_alert_text, users_to_alert
+from app.services.release_radar import ReleaseRadar
+from tests.conftest import login, register_user
+
+
+def _future(days: int) -> str:
+    return (date.today() + timedelta(days=days)).isoformat()
+
+
+class FakeEngine:
+    def __init__(self, *, search_ok=True, fail=None, releases=None):
+        self.search_ok, self.fail = search_ok, fail
+        self.calls: list[str] = []
+        self.releases = releases if releases is not None else [
+            {"title": "Pokemon Flowing Fists Pokemon Center ETB", "product_type": "ETB", "game": "Pokemon",
+             "release_date": _future(50), "retailer": "Pokemon Center UK", "buy_url": "https://www.pokemoncenter.com/en-gb",
+             "rrp_gbp": 54.99, "est_resale_low_gbp": 110.0, "est_resale_high_gbp": 140.0, "hype": "high",
+             "why": "PC exclusives sold out within days last set."},
+            {"title": "Lorcana Into the Inkdark Booster Box", "product_type": "booster box", "game": "Lorcana",
+             "release_date": _future(60), "retailer": "Zatu", "buy_url": "javascript:alert(1)", "rrp_gbp": 120.0,
+             "est_resale_low_gbp": 125.0, "est_resale_high_gbp": 150.0, "hype": "medium", "why": "Collector boosters."},
+            {"title": "Already Out Set", "release_date": _future(-3), "rrp_gbp": 10, "est_resale_low_gbp": 90},
+            {"title": "", "release_date": _future(10)},
+            "junk",
+        ]
+
+    def can_search(self):
+        return self.search_ok
+
+    async def _generate_grounded(self, *, model, prompt, use_search):
+        if self.fail:
+            raise self.fail
+        assert use_search and "NO sold prices" in prompt
+        self.calls.append(model)
+        return json.dumps({"releases": self.releases}), [{"title": "PokeBeach", "url": "https://www.pokebeach.com/x"}]
+
+
+@pytest.fixture()
+def no_sold_prices(monkeypatch):
+    async def _forbidden(*a, **k):
+        raise AssertionError("unreleased products have no sold prices: never look them up")
+
+    for target in ("app.services.ebay_uk.fetch_ebay_uk_sold_comps", "app.services.research.fetch_ebay_uk_sold_comps"):
+        monkeypatch.setattr(target, _forbidden)
+
+    async def _asks(query, **k):
+        return 4, [120.0, 130.0]
+
+    monkeypatch.setattr("app.services.release_radar.fetch_ebay_uk_active_asks", _asks)
+
+
+def _radar(app, settings, engine, notify=None):
+    scanner = RaffleScanner(settings, app.state.session_factory, engine, notify=notify)
+    return ReleaseRadar(settings, app.state.session_factory, engine, scanner)
+
+
+def test_one_search_stores_upcoming_items_and_dedups(app, test_settings, no_sold_prices):
+    engine = FakeEngine()
+    radar = _radar(app, test_settings, engine)
+    run = asyncio.run(radar.run())
+    assert run.status == "ok" and run.items == 2
+    assert engine.calls == [test_settings.gemini_research_model]
+    with app.state.session_factory() as db:
+        rows = db.query(Raffle).filter(Raffle.source == "radar").order_by(Raffle.title).all()
+        assert [r.title for r in rows] == ["Lorcana Into the Inkdark Booster Box", "Pokemon Flowing Fists Pokemon Center ETB"]
+        etb = rows[1]
+        assert etb.est_profit_gbp == pytest.approx(110 - 110 * 0.13 - 4.5 - 54.99, abs=0.01)
+        assert etb.ask_count == 4 and etb.ask_median_gbp == 125.0
+        assert etb.entry_url.startswith("https://") and rows[0].entry_url == ""  # javascript: dropped
+    asyncio.run(radar.run())  # a second sweep updates, never duplicates
+    with app.state.session_factory() as db:
+        assert db.query(Raffle).filter(Raffle.source == "radar").count() == 2
+
+
+def test_deferred_when_search_paused_and_schedule(app, test_settings, no_sold_prices):
+    for engine in (FakeEngine(search_ok=False), FakeEngine(fail=AIBudgetExceeded("paused"))):
+        radar = _radar(app, test_settings, engine)
+        assert asyncio.run(radar.run()).status == "deferred"
+        assert radar.due()  # deferred runs retry
+    ok = _radar(app, test_settings, FakeEngine())
+    asyncio.run(ok.run())
+    assert not ok.due()
+    assert ok.due(datetime.now(timezone.utc) + timedelta(hours=169))
+    failing = _radar(app, test_settings, FakeEngine(fail=RuntimeError("402 credit")))
+    assert asyncio.run(failing.run()).status == "failed"
+    soon = datetime.now(timezone.utc) + timedelta(days=8)  # weekly run is due, but the last attempt failed...
+    assert not failing.due(datetime.now(timezone.utc) + timedelta(hours=2))  # ...so wait 6 h after an API error
+    assert failing.due(soon)
+
+
+def test_restart_does_not_rerun_within_the_week(app, test_settings, no_sold_prices):
+    asyncio.run(_radar(app, test_settings, FakeEngine()).run())
+    assert not _radar(app, test_settings, FakeEngine()).due()  # state lives in radar_runs, not memory
+
+
+def test_alert_only_above_bar(app, test_settings, no_sold_prices):
+    sent = []
+
+    async def notify(raffle):
+        with app.state.session_factory() as db:
+            if users_to_alert(db, test_settings, raffle):  # same per-user bar as the live alert
+                sent.append(raffle_alert_text(raffle)[0])
+                return True
+        return False
+
+    asyncio.run(_radar(app, test_settings, FakeEngine(), notify=notify).run())
+    assert len(sent) == 1 and sent[0].startswith("🔭 Upcoming: Pokemon Flowing Fists")  # Lorcana loses money
+
+
+def test_page_section_and_admin_button(app, test_settings, no_sold_prices):
+    asyncio.run(_radar(app, test_settings, FakeEngine()).run())
+    guest = TestClient(app).get("/raffles").text
+    assert "Upcoming hype releases" in guest and "Pokemon Flowing Fists" in guest
+    assert "not released yet" in guest and "data-radar-run" not in guest
+    with TestClient(app) as admin:
+        login(admin)
+        page = admin.get("/raffles").text
+        assert "data-radar-run" in page
+        app.state.release_radar.engine = FakeEngine(search_ok=False)
+        resp = admin.post("/raffles/radar/run", follow_redirects=False)
+        assert resp.status_code == 303 and resp.headers["location"] == "/raffles?radar=deferred"
+        assert "postponed" in admin.get("/raffles?radar=deferred").text
+    other = register_user(app, "member@example.com")
+    resp = other.post("/raffles/radar/run", follow_redirects=False)
+    assert resp.headers["location"] == "/raffles"  # non-admins can't spend the budget
+
+
+def test_health_has_radar_block(client):
+    data = client.get("/health").json()["radar"]
+    assert {"enabled", "last_run", "upcoming", "next_run"} <= set(data)

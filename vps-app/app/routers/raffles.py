@@ -5,10 +5,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 
-from app.auth import get_current_user
+from app.auth import get_current_user, login_redirect
 from app.models import Raffle
 from app.services.raffles import LONDON
 
@@ -43,7 +43,7 @@ def _closes_label(closes_at: datetime | None, now: datetime) -> str:
 
 
 @router.get("/raffles", response_class=HTMLResponse)
-async def raffles_page(request: Request):
+async def raffles_page(request: Request, radar: str = ""):
     user = get_current_user(request)
     now = datetime.now(timezone.utc)
     with request.app.state.session_factory() as db:
@@ -76,13 +76,41 @@ async def raffles_page(request: Request):
             _aware(i["r"].closes_at) or far,
         )
     )
+    radar_engine = getattr(request.app.state, "release_radar", None)
     return request.app.state.templates.TemplateResponse(
         request=request,
         name="raffles.html",
         context={
-            "items": items,
+            "items": [i for i in items if (i["r"].source or "discord") != "radar"],
+            "upcoming": [i for i in items if i["r"].source == "radar"],
+            "radar_status": radar_engine.status() if radar_engine is not None else None,
+            "radar_message": RADAR_MESSAGES.get(radar, ""),
+            "is_admin": bool(user and user.is_admin),
             "current_user": user,
             "is_guest": user is None,
             "active_nav": "raffles",
         },
     )
+
+
+RADAR_MESSAGES = {
+    "ok": "Radar run finished.",
+    "deferred": "Radar postponed: this hour's AI search allowance is used up. It retries automatically.",
+    "failed": "Radar search failed (check the Gemini credit). It retries in 6 hours.",
+    "busy": "A radar run is already in progress.",
+}
+
+
+@router.post("/raffles/radar/run")
+async def run_radar(request: Request):
+    """Admin only: run the Release Radar now (one budgeted grounded search)."""
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    if not user.is_admin:
+        return RedirectResponse("/raffles", status_code=303)
+    radar = request.app.state.release_radar
+    if radar._lock.locked():
+        return RedirectResponse("/raffles?radar=busy", status_code=303)
+    run = await radar.run()
+    return RedirectResponse(f"/raffles?radar={run.status}", status_code=303)

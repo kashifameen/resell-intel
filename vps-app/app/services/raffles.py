@@ -327,7 +327,7 @@ Return ONLY a raw JSON object:
         return n
 
     async def _maybe_notify(self, raffle: Raffle) -> None:
-        if self.notify is None or raffle.notified_at or raffle.est_profit_gbp is None or raffle.status != "open":
+        if self.notify is None or raffle.notified_at or (raffle.est_profit_gbp or 0) <= 0 or raffle.status != "open":
             return
         try:
             sent = await self.notify(raffle)
@@ -372,6 +372,14 @@ def _aware(value: datetime) -> datetime:
 
 
 def raffle_alert_text(raffle: Raffle) -> tuple[str, str]:
+    if (raffle.source or "") == "radar":
+        title = f"🔭 Upcoming: {raffle.title[:70]} ({raffle.release_date}), ~£{raffle.est_profit_gbp:.0f} profit"
+        body = (
+            f"RRP £{raffle.retail_price_gbp or 0:.2f}, est. resale £{raffle.est_resale_low_gbp or 0:.0f}–"
+            f"£{raffle.est_resale_high_gbp or 0:.0f} ({raffle.hype or 'unknown'} hype). "
+            f"{raffle.retailer or 'Check UK retailers'}. Estimate only: not released yet."
+        )
+        return title, body
     closes = ""
     if raffle.closes_at:
         closes = " — closes " + _aware(raffle.closes_at).astimezone(LONDON).strftime("%a %H:%M")

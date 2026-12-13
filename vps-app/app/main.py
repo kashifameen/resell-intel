@@ -26,6 +26,7 @@ from app.services.ai_budget import AIBudget
 from app.services.channel_picker import ChannelPicker
 from app.services.free_screen import FreeScreener
 from app.services.raffles import RaffleScanner, raffle_alert_text, users_to_alert
+from app.services.release_radar import ReleaseRadar
 from app.services.research import MarketResearchEngine
 from app.services.order_importer import MailSyncScheduler, OrderEmailExtractor
 from app.services.worker import pipeline_status, DealWorkerPool, get_or_create_runtime_settings, raise_profit_bar_once, snapshot_settings
@@ -96,6 +97,7 @@ def create_app(
 
     raffle_scanner = RaffleScanner(app_settings, session_factory, research_engine, notify=_raffle_alert)
     worker_pool.raffle_scanner = raffle_scanner
+    release_radar = ReleaseRadar(app_settings, session_factory, research_engine, raffle_scanner)
     ai_budget = AIBudget(app_settings, session_factory, alert=_forwarder_alert)
     if getattr(research_engine, "budget", None) is None:
         research_engine.budget = ai_budget  # every Gemini call is costed and capped at AI_MONTHLY_BUDGET_USD
@@ -111,12 +113,14 @@ def create_app(
         await smtp_server.start()
         await link_checker.start()
         await raffle_scanner.start()
+        await release_radar.start()
         await forwarder_monitor.start()
         try:
             yield
         finally:
             await link_checker.stop()
             await raffle_scanner.stop()
+            await release_radar.stop()
             await forwarder_monitor.stop()
             await smtp_server.stop()
             await mail_scheduler.stop()
@@ -144,6 +148,7 @@ def create_app(
     application.state.channel_picker = channel_picker
     application.state.free_screener = free_screener
     application.state.raffle_scanner = raffle_scanner
+    application.state.release_radar = release_radar
     application.state.reanalyzing = {}  # deal id -> {done, ok, message} for the report page
     application.state.env_integration_defaults = env_integration_defaults
     application.state.oauth_http_client = None  # tests inject an httpx.AsyncClient(MockTransport)
@@ -179,6 +184,7 @@ def create_app(
             "channels": channel_picker.summary(),
             "free_screen": free_screener.status(),
             "raffles": raffle_scanner.status(),
+            "radar": release_radar.status(),
             "version": "2.2.0",
         }
 

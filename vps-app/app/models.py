@@ -397,6 +397,7 @@ class Raffle(Base):
     ask_count: Mapped[int | None] = mapped_column(Integer, nullable=True)  # eBay active listings (asking, not sold)
     ask_median_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
     valuation_state: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)  # pending/valued/failed
+    source: Mapped[str] = mapped_column(String(16), default="discord", nullable=False, index=True)  # discord / radar
     status: Mapped[str] = mapped_column(String(16), default="open", nullable=False, index=True)  # open / closed
     notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
@@ -408,3 +409,15 @@ class Raffle(Base):
             return data if isinstance(data, list) else []
         except ValueError:
             return []
+
+
+class RadarRun(Base):
+    """One Release Radar sweep of the wider market (kept so restarts don't trigger extra paid runs)."""
+
+    __tablename__ = "radar_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ran_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    status: Mapped[str] = mapped_column(String(16), default="ok", nullable=False)  # ok / deferred / failed
+    items: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    note: Mapped[str] = mapped_column(Text, default="", nullable=False)

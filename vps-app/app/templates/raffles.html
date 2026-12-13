@@ -1,9 +1,49 @@
 {% extends "base.html" %}
 {% block title %}Raffles — Resell Intel UK{% endblock %}
 
+{% macro card(item, upcoming=False) %}{% set r = item.r %}
+  <article class="glass-card rounded-2xl border {% if r.est_profit_gbp is not none and r.est_profit_gbp >= 30 %}border-emerald-500/35{% else %}border-slate-800/90{% endif %} p-4" data-raffle="{{ r.id }}">
+    <div class="flex items-start gap-3">
+      {% if item.image_url %}<img src="{{ item.image_url }}" alt="" loading="lazy" class="h-16 w-16 flex-none rounded-xl object-cover bg-slate-900">{% endif %}
+      <div class="min-w-0 flex-1">
+        <h2 class="font-semibold text-white leading-snug">{{ r.title or "Untitled raffle" }}</h2>
+        <div class="mt-0.5 text-xs text-slate-400">{% if upcoming %}{{ r.channel_name or "Release" }}{% if r.raw_text %} · {{ r.raw_text }}{% endif %}{% if r.retailer %} · {{ r.retailer }}{% endif %}{% else %}{{ r.retailer or "Unknown retailer" }}{% if r.channel_name %} · #{{ r.channel_name }}{% endif %}{% endif %}</div>
+      </div>
+      {% if r.hype %}
+      <span class="flex-none rounded-lg px-2 py-0.5 text-[11px] font-semibold {% if r.hype == 'high' %}bg-rose-500/15 text-rose-300{% elif r.hype == 'medium' %}bg-amber-500/15 text-amber-300{% else %}bg-slate-700/40 text-slate-300{% endif %}" data-hype="{{ r.hype }}">{{ r.hype|capitalize }} hype</span>
+      {% endif %}
+    </div>
+
+    <div class="mt-3 text-xs {% if item.closing_soon %}text-amber-300 font-semibold{% else %}text-slate-300{% endif %}">{% if upcoming %}📅 Out {{ r.release_date }}{% else %}⏱ {{ item.closes_label }}{% if r.release_date %} · Release {{ r.release_date }}{% endif %}{% endif %}</div>
+
+    {% if r.valuation_state == "valued" %}
+    <div class="mt-3 grid grid-cols-3 gap-2 text-center">
+      <div class="rounded-xl bg-slate-900/70 p-2"><div class="text-[10px] uppercase text-slate-500">{% if upcoming %}RRP{% else %}Retail{% endif %}</div><div class="font-mono text-sm text-white">{% if r.retail_price_gbp is not none %}£{{ "%.0f"|format(r.retail_price_gbp) }}{% else %}?{% endif %}</div></div>
+      <div class="rounded-xl bg-slate-900/70 p-2"><div class="text-[10px] uppercase text-slate-500">Est. resale</div><div class="font-mono text-sm text-white">{% if r.est_resale_low_gbp is not none %}£{{ "%.0f"|format(r.est_resale_low_gbp) }}{% if r.est_resale_high_gbp %}–{{ "%.0f"|format(r.est_resale_high_gbp) }}{% endif %}{% else %}?{% endif %}</div></div>
+      <div class="rounded-xl bg-slate-900/70 p-2"><div class="text-[10px] uppercase text-slate-500">Est. profit</div><div class="font-mono text-sm {% if (r.est_profit_gbp or 0) >= 0 %}text-emerald-300{% else %}text-rose-300{% endif %}">{% if r.est_profit_gbp is not none %}£{{ "%.0f"|format(r.est_profit_gbp) }}{% else %}?{% endif %}</div></div>
+    </div>
+    <p class="mt-2 text-[11px] text-slate-500">{% if upcoming %}Estimate — not released yet, so no sales exist.{% else %}Estimate for a new release — no sales exist yet.{% endif %}{% if r.ask_count %} eBay has {{ r.ask_count }} listing(s) asking{% if r.ask_median_gbp %} ~£{{ "%.0f"|format(r.ask_median_gbp) }}{% endif %} (asking prices, not sales).{% endif %}</p>
+    {% if r.verdict_note %}<p class="mt-2 text-xs text-slate-300">{{ r.verdict_note }}</p>{% endif %}
+    {% if item.sources %}
+    <div class="mt-2 flex flex-wrap gap-1.5 text-[11px]">
+      {% for s in item.sources %}{% if s.url %}<a href="{{ s.url }}" target="_blank" rel="noopener noreferrer" class="text-cyan-400 hover:underline">{{ (s.title or s.url)[:40] }}</a>{% endif %}{% endfor %}
+    </div>
+    {% endif %}
+    {% elif r.valuation_state == "failed" %}
+    <p class="mt-3 text-xs text-slate-400" data-state="failed">Couldn't value this one. Check the release yourself before {% if upcoming %}buying{% else %}entering{% endif %}.</p>
+    {% else %}
+    <p class="mt-3 text-xs text-slate-400" data-state="pending">Valued later: research is paused to stay within this month's AI budget.</p>
+    {% endif %}
+
+    {% if item.entry_url %}
+    <a href="{{ item.entry_url }}" target="_blank" rel="noopener noreferrer" class="mt-3 inline-block rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400">{% if upcoming %}Where to buy ↗{% else %}Enter raffle ↗{% endif %}</a>
+    {% endif %}
+  </article>
+{% endmacro %}
+
 {% block content %}
 <div>
-  <h1 class="text-xl sm:text-2xl font-extrabold text-white tracking-tight">🎟️ Raffles &amp; ballots</h1>
+  <h1 class="text-xl sm:text-2xl font-extrabold text-white tracking-tight">🎟️ Raffles &amp; upcoming releases</h1>
   <p class="mt-1 text-sm text-slate-400">Open UK raffles picked up from your channels. These are new releases, so <strong class="text-slate-300">no sales exist yet</strong>: each estimate comes from hype, pre-order and asking prices, and how the brand's past releases resold. Profit uses the low end of the range.</p>
 </div>
 
@@ -13,45 +53,31 @@
 </div>
 {% else %}
 <section class="mt-5 grid gap-3 sm:grid-cols-2">
-  {% for item in items %}{% set r = item.r %}
-  <article class="glass-card rounded-2xl border {% if r.est_profit_gbp is not none and r.est_profit_gbp >= 30 %}border-emerald-500/35{% else %}border-slate-800/90{% endif %} p-4" data-raffle="{{ r.id }}">
-    <div class="flex items-start gap-3">
-      {% if item.image_url %}<img src="{{ item.image_url }}" alt="" loading="lazy" class="h-16 w-16 flex-none rounded-xl object-cover bg-slate-900">{% endif %}
-      <div class="min-w-0 flex-1">
-        <h2 class="font-semibold text-white leading-snug">{{ r.title or "Untitled raffle" }}</h2>
-        <div class="mt-0.5 text-xs text-slate-400">{{ r.retailer or "Unknown retailer" }}{% if r.channel_name %} · #{{ r.channel_name }}{% endif %}</div>
-      </div>
-      {% if r.hype %}
-      <span class="flex-none rounded-lg px-2 py-0.5 text-[11px] font-semibold {% if r.hype == 'high' %}bg-rose-500/15 text-rose-300{% elif r.hype == 'medium' %}bg-amber-500/15 text-amber-300{% else %}bg-slate-700/40 text-slate-300{% endif %}" data-hype="{{ r.hype }}">{{ r.hype|capitalize }} hype</span>
-      {% endif %}
-    </div>
-
-    <div class="mt-3 text-xs {% if item.closing_soon %}text-amber-300 font-semibold{% else %}text-slate-300{% endif %}">⏱ {{ item.closes_label }}{% if r.release_date %} · Release {{ r.release_date }}{% endif %}</div>
-
-    {% if r.valuation_state == "valued" %}
-    <div class="mt-3 grid grid-cols-3 gap-2 text-center">
-      <div class="rounded-xl bg-slate-900/70 p-2"><div class="text-[10px] uppercase text-slate-500">Retail</div><div class="font-mono text-sm text-white">{% if r.retail_price_gbp is not none %}£{{ "%.0f"|format(r.retail_price_gbp) }}{% else %}?{% endif %}</div></div>
-      <div class="rounded-xl bg-slate-900/70 p-2"><div class="text-[10px] uppercase text-slate-500">Est. resale</div><div class="font-mono text-sm text-white">{% if r.est_resale_low_gbp is not none %}£{{ "%.0f"|format(r.est_resale_low_gbp) }}{% if r.est_resale_high_gbp %}–{{ "%.0f"|format(r.est_resale_high_gbp) }}{% endif %}{% else %}?{% endif %}</div></div>
-      <div class="rounded-xl bg-slate-900/70 p-2"><div class="text-[10px] uppercase text-slate-500">Est. profit</div><div class="font-mono text-sm {% if (r.est_profit_gbp or 0) >= 0 %}text-emerald-300{% else %}text-rose-300{% endif %}">{% if r.est_profit_gbp is not none %}£{{ "%.0f"|format(r.est_profit_gbp) }}{% else %}?{% endif %}</div></div>
-    </div>
-    <p class="mt-2 text-[11px] text-slate-500">Estimate for a new release — no sales exist yet.{% if r.ask_count %} eBay has {{ r.ask_count }} listing(s) asking{% if r.ask_median_gbp %} ~£{{ "%.0f"|format(r.ask_median_gbp) }}{% endif %} (asking prices, not sales).{% endif %}</p>
-    {% if r.verdict_note %}<p class="mt-2 text-xs text-slate-300">{{ r.verdict_note }}</p>{% endif %}
-    {% if item.sources %}
-    <div class="mt-2 flex flex-wrap gap-1.5 text-[11px]">
-      {% for s in item.sources %}{% if s.url %}<a href="{{ s.url }}" target="_blank" rel="noopener noreferrer" class="text-cyan-400 hover:underline">{{ (s.title or s.url)[:40] }}</a>{% endif %}{% endfor %}
-    </div>
-    {% endif %}
-    {% elif r.valuation_state == "failed" %}
-    <p class="mt-3 text-xs text-slate-400" data-state="failed">Couldn't value this one. Check the release yourself before entering.</p>
-    {% else %}
-    <p class="mt-3 text-xs text-slate-400" data-state="pending">Valued later: research is paused to stay within this month's AI budget.</p>
-    {% endif %}
-
-    {% if item.entry_url %}
-    <a href="{{ item.entry_url }}" target="_blank" rel="noopener noreferrer" class="mt-3 inline-block rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400">Enter raffle ↗</a>
-    {% endif %}
-  </article>
-  {% endfor %}
+  {% for item in items %}{{ card(item) }}{% endfor %}
 </section>
 {% endif %}
+
+<section class="mt-8" id="radar">
+  <div class="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+    <div>
+      <h2 class="text-lg font-bold text-white">🔭 Upcoming hype releases</h2>
+      <p class="mt-1 text-sm text-slate-400">Found on the wider internet, not just your Discord groups: a weekly web search for card and collectible releases due in the next 90 days that should resell above RRP.{% if radar_status and radar_status.last_run %} Last run {{ radar_status.last_run[:16]|replace("T", " ") }} UTC ({{ radar_status.last_status }}).{% endif %}</p>
+    </div>
+    {% if is_admin %}
+    <form method="post" action="/raffles/radar/run">
+      <button type="submit" class="rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3.5 py-2 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/20" data-radar-run>Run radar now (~$0.05)</button>
+    </form>
+    {% endif %}
+  </div>
+  {% if radar_message %}<div class="mt-3 rounded-xl border border-slate-700 bg-slate-900/70 px-3 py-2 text-xs text-slate-300" data-radar-message>{{ radar_message }}</div>{% endif %}
+  {% if not upcoming %}
+  <div class="mt-4 glass-card rounded-2xl border border-slate-800/90 p-6 text-center text-sm text-slate-400" data-radar-empty>
+    Nothing on the radar yet. The first weekly scan runs shortly after deploy.
+  </div>
+  {% else %}
+  <div class="mt-4 grid gap-3 sm:grid-cols-2">
+    {% for item in upcoming %}{{ card(item, True) }}{% endfor %}
+  </div>
+  {% endif %}
+</section>
 {% endblock %}

@@ -214,6 +214,12 @@ Shop raffles, ballots and launch draws are picked up from watched channels befor
 
 Est. profit uses the low end of the range after fees and postage. When search is paused for budget the raffle shows as "valued later" and is researched when allowance is released (every 15 min). `/raffles` lists open raffles by est. profit with a close countdown and entry button; raffles past their close time or older than 7 days are hidden. Users whose profit bar is met get a "🎟️ Raffle: … closes 18:00, ~£45 profit" push. `/health` → `raffles`.
 
+### 🔭 Release Radar (opportunities outside the Discord groups)
+Once a week (`RADAR_INTERVAL_HOURS`, 168) one grounded `GEMINI_RESEARCH_MODEL` web search (~$0.05) lists UK-available card and collectible releases due in the next 90 days (Pokémon incl. Pokémon Center exclusives, One Piece, Lorcana, MTG, strongly hyped LEGO) that should resell above RRP. As with raffles, these are unreleased, so **no sold prices are used**: the estimate comes from pre-order asks, Japanese prices, sell-out speed and comparable releases, plus free eBay UK asking prices. They appear under **🔭 Upcoming hype releases** on `/raffles` with RRP, release date, hype and a where-to-buy link; a push goes out when the estimated profit clears your bar. The admin has a **Run radar now** button. Runs are recorded in `radar_runs`, so restarts don't trigger extra searches; a run waits when the search allowance is used up and backs off 6 h after an API error. `RADAR_ENABLED=false` turns it off. `/health` → `radar`.
+
+### Monthly AI caps
+`AI_MONTHLY_BUDGET_USD` (10) is the normal monthly cap. `AI_BUDGET_MONTH_OVERRIDES` replaces it for listed months, e.g. `2026-12=6` (the default): December 2026 runs on about £6 of prepaid credit, so it is capped at $6 with headroom.
+
 ### eBay results must match the listing photo
 A vague search ("coat") returns trench coats and double-breasted overcoats that look nothing like the item. Two fixes:
 - **Tighter searches.** The extraction prompt builds the eBay query from the photo: brand + exact style (puffer, parka, harrington...) + colour + material, plus up to 3 `-exclusions` for styles it gets confused with (e.g. `-trench -overcoat -blazer`). The query is saved on the deal, so the report's eBay links run the same search, and the report shows it.

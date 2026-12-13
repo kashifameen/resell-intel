@@ -95,6 +95,9 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("stockx_shipping_gbp", "FLOAT NOT NULL DEFAULT 4.0"),
             ("default_cashback_pct", "FLOAT NOT NULL DEFAULT 0.0"),
         ],
+        "raffles": [
+            ("source", "VARCHAR(16) NOT NULL DEFAULT 'discord'"),
+        ],
         "sold_comps": [
             ("image_url", "TEXT NOT NULL DEFAULT ''"),
         ],
@@ -112,6 +115,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
         "CREATE INDEX IF NOT EXISTS ix_deals_owner_user_id ON deals(owner_user_id)",
         "CREATE INDEX IF NOT EXISTS ix_device_tokens_user_id ON device_tokens(user_id)",
         "CREATE INDEX IF NOT EXISTS ix_deals_link_status ON deals(link_status)",
+        "CREATE INDEX IF NOT EXISTS ix_raffles_source ON raffles(source)",
     ]
 
     with engine.begin() as conn:
