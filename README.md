@@ -214,6 +214,18 @@ Shop raffles, ballots and launch draws are picked up from watched channels befor
 
 Est. profit uses the low end of the range after fees and postage. When search is paused for budget the raffle shows as "valued later" and is researched when allowance is released (every 15 min). `/raffles` lists open raffles by est. profit with a close countdown and entry button; raffles past their close time or older than 7 days are hidden. Users whose profit bar is met get a "🎟️ Raffle: … closes 18:00, ~£45 profit" push. `/health` → `raffles`.
 
+### 🤖 Claude backup while Gemini is paused
+
+When the day's Gemini allowance is used up, leads are no longer simply dropped:
+
+1. Each lead the workers can't analyse gets the free eBay screen (buy price from the post vs the median of eBay UK sold prices).
+2. Ones that would clear the profit bar wait in a backlog (`backlog_leads`, max 200, best kept, expire after 24 h).
+3. A Claude scheduled task runs hourly. It reads `GET /api/backlog` and stops at once if Gemini isn't paused or nothing is waiting. Otherwise it researches sold prices for the top leads and writes JSON valuations into the body of GitHub issue #4.
+4. The app polls that issue every 5 minutes and turns each valuation into a normal deal: same ROI, payout matrix and alerts, labelled "Claude".
+
+Valuation JSON (in a fenced `json` block): `{"valuations": [{"id": 12, "title": "...", "avg_sold_price_gbp": 125, "comps": [{"price_gbp": 120, "title": "...", "url": "https://www.ebay.co.uk/itm/...", "sold_date": "10 Dec"}], "notes": "...", "risks": "...", "velocity": "...", "category": "tcg"}]}`, or `{"id": 13, "verdict": "skip", "notes": "why"}`.
+`/health` → `backlog` shows pending/valued counts and the feed state. Turn it off with `BACKLOG_ENABLED=false`.
+
 ### 🔭 Release Radar (opportunities outside the Discord groups)
 **Default: daily Claude research import (no Gemini spend).** A scheduled Claude Code task researches the web once a day for UK card and collectible releases due in the next 90 days (Pokémon incl. Pokémon Center exclusives, One Piece, Lorcana, MTG, strongly hyped LEGO), when UK pre-orders open, and open UK raffles/ballots, then POSTs them to `POST /api/radar/import` with header `X-API-Key: <INGEST_SECRET>` (the same key the forwarder uses). Body: `{"origin": "...", "sources": [{"title","url"}], "releases": [...]}`; each release has `title, product_type, game, release_date (YYYY-MM-DD), retailer, buy_url, preorders_open, rrp_gbp, est_resale_low_gbp, est_resale_high_gbp, hype, reasons[]`; an open raffle adds `"kind": "raffle"`, `entry_url` and `closes_at` (ISO date-time, UK time if no offset). Releases land under **🔭 Upcoming hype releases**, raffles in the raffles list ("found on the web"). Both are de-duplicated across runs, get the free eBay UK asking-price check, the **Enter / Maybe / Skip** verdict worked out from the profit maths with reasons, and the usual push when profit clears your bar. Past dates and non-http(s) links are dropped.
 

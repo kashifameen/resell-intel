@@ -79,6 +79,7 @@ class FreeScreener:
         self._times: deque[float] = deque()
         self._sem = asyncio.Semaphore(2)  # polite to eBay / the home connection
         self._tasks: set[asyncio.Task] = set()
+        self.backlog = None  # ClaudeBacklog: while Gemini is paused, promising posts wait there for Claude
 
     def _under_cap(self) -> bool:
         cutoff = time.monotonic() - 3600
@@ -119,6 +120,14 @@ class FreeScreener:
         profit = potential_profit(buy, prices, fee_pct=runtime.platform_fee_pct, shipping=runtime.default_shipping_gbp)
         if profit < runtime.min_net_profit_gbp:
             self.stats["below_bar"] += 1
+            return False
+        backlog = self.backlog
+        if backlog is not None and backlog.ai_paused():
+            if backlog.offer(lead, buy_price=buy, query=query, est_profit=profit):
+                self.stats["kept_for_claude"] += 1
+                logger.info("Free screen: #%s %r looks like £%.0f profit, kept for Claude (AI paused)", lead.channel_name, query, profit)
+                return True
+            self.stats["backlog_full_or_duplicate"] += 1
             return False
         if self.worker_pool.enqueue_nowait(lead):
             self.stats["escalated_to_ai"] += 1

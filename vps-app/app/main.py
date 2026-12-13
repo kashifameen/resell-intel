@@ -13,6 +13,7 @@ from fastapi.templating import Jinja2Templates
 from app.config import Settings, get_settings
 from app.database import build_session_factory, create_app_engine, init_db
 from app.routers import auth_routes, dashboard, devices, ingest, integrations as integrations_router, ledger, oauth_mail, scan, settings as settings_router
+from app.routers import backlog as backlog_router
 from app.routers import raffles as raffles_router
 from app.services.inbound_mail import InboundSMTPServer
 from app.services.links import ebay_sold_query_url, ebay_sold_url
@@ -24,6 +25,7 @@ from app.services.remote_fetch import RemoteFetchBroker, set_remote_fetcher
 from app.services.notifier import send_admin_alert, send_user_alert
 from app.services.ai_budget import AIBudget
 from app.services.channel_picker import ChannelPicker
+from app.services.claude_backlog import ClaudeBacklog
 from app.services.free_screen import FreeScreener
 from app.services.raffles import RaffleScanner, raffle_alert_text, users_to_alert
 from app.services.release_radar import ReleaseRadar
@@ -103,6 +105,14 @@ def create_app(
         research_engine.budget = ai_budget  # every Gemini call is costed and capped at AI_MONTHLY_BUDGET_USD
     if getattr(order_extractor, "budget", "missing") is None:
         order_extractor.budget = ai_budget
+    def _ai_paused() -> bool:
+        budget = getattr(research_engine, "budget", None)
+        return budget is not None and hasattr(budget, "can_call") and not budget.can_call(search=False)
+
+    claude_backlog = ClaudeBacklog(app_settings, session_factory, ai_paused=_ai_paused)
+    free_screener.backlog = claude_backlog
+    # A lead the workers had to drop for budget gets the free eBay screen; promising ones wait for Claude
+    worker_pool.on_budget_skip = lambda lead: _ai_paused() and free_screener.submit(lead)
     remote_fetch = RemoteFetchBroker()
     set_remote_fetcher(remote_fetch)  # eBay lookups go via the Proxmox LXC's home connection when it's polling
 
@@ -114,6 +124,7 @@ def create_app(
         await link_checker.start()
         await raffle_scanner.start()
         await release_radar.start()
+        await claude_backlog.start()
         await forwarder_monitor.start()
         try:
             yield
@@ -121,6 +132,7 @@ def create_app(
             await link_checker.stop()
             await raffle_scanner.stop()
             await release_radar.stop()
+            await claude_backlog.stop()
             await forwarder_monitor.stop()
             await smtp_server.stop()
             await mail_scheduler.stop()
@@ -149,6 +161,7 @@ def create_app(
     application.state.free_screener = free_screener
     application.state.raffle_scanner = raffle_scanner
     application.state.release_radar = release_radar
+    application.state.claude_backlog = claude_backlog
     application.state.reanalyzing = {}  # deal id -> {done, ok, message} for the report page
     application.state.env_integration_defaults = env_integration_defaults
     application.state.oauth_http_client = None  # tests inject an httpx.AsyncClient(MockTransport)
@@ -185,6 +198,7 @@ def create_app(
             "free_screen": free_screener.status(),
             "raffles": raffle_scanner.status(),
             "radar": release_radar.status(),
+            "backlog": claude_backlog.status(),
             "version": "2.2.0",
         }
 
@@ -197,6 +211,7 @@ def create_app(
     application.include_router(oauth_mail.router)
     application.include_router(scan.router)
     application.include_router(raffles_router.router)
+    application.include_router(backlog_router.router)
     application.include_router(integrations_router.router)
 
     return application

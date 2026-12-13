@@ -126,6 +126,12 @@ class Settings(BaseSettings):
     radar_feed_repo: str = "kashifameen/resell-intel"
     radar_feed_issue: int = 3
     radar_feed_poll_seconds: int = 300
+    # Claude backup while Gemini is paused: promising leads wait in a backlog, Claude's hourly run values them
+    # and writes the results to this GitHub issue, which the app polls (no key needed: only collaborators can edit it)
+    backlog_enabled: bool = True
+    backlog_feed_issue: int = 4
+    backlog_max_pending: int = 200
+    backlog_expire_hours: int = 24
     ai_search_budget_share: float = 0.5  # search fees may use at most this share of the day's allowance
     ai_input_usd_per_m: float = 0.10  # flash-lite input $/1M tokens (check your AI Studio pricing page)
     ai_output_usd_per_m: float = 0.40  # flash-lite output $/1M tokens

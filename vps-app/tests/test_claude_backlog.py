@@ -1,0 +1,132 @@
+"""Claude backup while Gemini is paused: backlog, public list, valuation feed -> deals."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+from fastapi.testclient import TestClient
+
+from app.models import BacklogLead, Deal
+from app.schemas import NormalizedLead, SoldCompItem
+from app.services import free_screen
+
+
+def _lead(n: int = 1, text: str = "Title: Pokemon Prismatic Evolutions Elite Trainer Box\nNow £45.00 at Argos") -> NormalizedLead:
+    return NormalizedLead(
+        guild_name="G", channel_name="tcg-restocks", channel_id="c1", timestamp="2026-12-13T12:00:00+00:00",
+        unified_text=text, urls=["https://www.argos.co.uk/product/1"], canonical_url="https://www.argos.co.uk/product/1",
+        dedup_hash=f"hash-{n}", item_fingerprint=f"fp-{n}", image_urls=[],
+    )
+
+
+def test_screen_keeps_promising_lead_for_claude_only_while_paused(app, monkeypatch):
+    async def comps(query, **kw):
+        return [SoldCompItem(price_gbp=p) for p in (110.0, 120.0, 130.0)]
+
+    monkeypatch.setattr(free_screen, "fetch_ebay_uk_sold_comps", comps)
+    screener, backlog = app.state.free_screener, app.state.claude_backlog
+    queued = []
+    monkeypatch.setattr(screener.worker_pool, "enqueue_nowait", lambda lead: queued.append(lead) or True)
+
+    backlog.ai_paused = lambda: False
+    assert asyncio.run(screener.screen(_lead(1))) and len(queued) == 1  # Gemini available: normal AI queue
+
+    backlog.ai_paused = lambda: True
+    assert asyncio.run(screener.screen(_lead(2))) and len(queued) == 1  # paused: kept for Claude instead
+    assert not asyncio.run(screener.screen(_lead(2)))  # same post twice is not stored twice
+    with app.state.session_factory() as db:
+        row = db.query(BacklogLead).one()
+        assert row.status == "pending" and row.buy_price_gbp == 45.0 and row.est_profit_gbp > 50
+
+    body = TestClient(app).get("/api/backlog").json()
+    assert body["ai_paused"] is True and body["pending_count"] == 1
+    assert body["pending"][0]["search_query"].startswith("Pokemon Prismatic")
+    assert "ingest" not in json.dumps(body).lower()
+
+
+def test_backlog_full_keeps_the_best_leads(app, test_settings):
+    backlog = app.state.claude_backlog
+    backlog.settings.backlog_max_pending = 2
+    assert backlog.offer(_lead(1), buy_price=10, query="aaaaaa", est_profit=20)
+    assert backlog.offer(_lead(2), buy_price=10, query="bbbbbb", est_profit=40)
+    assert not backlog.offer(_lead(3), buy_price=10, query="cccccc", est_profit=15)  # weaker than all: dropped
+    assert backlog.offer(_lead(4), buy_price=10, query="dddddd", est_profit=60)  # replaces the £20 one
+    assert [p["est_profit_gbp"] for p in backlog.pending()] == [60, 40]
+
+
+def test_valuation_feed_turns_claude_valuations_into_deals(app, monkeypatch):
+    backlog = app.state.claude_backlog
+    backlog.offer(_lead(1), buy_price=45, query="Pokemon Prismatic Evolutions ETB", est_profit=60)
+    backlog.offer(_lead(2), buy_price=10, query="random thing", est_profit=30)
+    with app.state.session_factory() as db:
+        ids = [r.id for r in db.query(BacklogLead).order_by(BacklogLead.id)]
+    payload = {"valuations": [
+        {
+            "id": ids[0], "title": "Pokemon Prismatic Evolutions Elite Trainer Box", "brand": "Pokemon",
+            "avg_sold_price_gbp": 125, "notes": "Out of print, steady demand", "category": "tcg",
+            "comps": [
+                {"price_gbp": 120, "title": "PE ETB sealed", "url": "https://www.ebay.co.uk/itm/111", "sold_date": "10 Dec"},
+                {"price_gbp": 125, "title": "PE ETB", "url": "https://www.ebay.co.uk/itm/222"},
+                {"price_gbp": 130, "title": "PE ETB new", "url": "https://www.ebay.co.uk/itm/333"},
+                {"price_gbp": 0, "title": "bad"},
+            ],
+        },
+        {"id": ids[1], "verdict": "skip", "notes": "Not a product"},
+        {"id": 99999, "avg_sold_price_gbp": 50},  # unknown id: ignored
+    ]}
+    body = "Updated.\n\n```json\n" + json.dumps(payload) + "\n```\n"
+    responses = [
+        (200, {"updated_at": "2026-12-13T18:00:00Z", "body": body}, '"e1"'),
+        (200, {"updated_at": "2026-12-13T18:00:00Z", "body": body}, '"e2"'),
+    ]
+
+    async def fake_fetch():
+        return responses.pop(0)
+
+    sent = []
+
+    async def fake_notify(deal, settings, session_factory):
+        sent.append(deal.id)
+        return True
+
+    monkeypatch.setattr(backlog, "_fetch_issue", fake_fetch)
+    monkeypatch.setattr("app.services.worker.dispatch_user_notifications", fake_notify)
+    result = asyncio.run(backlog.poll_feed())
+    assert result == {"deals": 1, "skipped": 1, "ignored": 1}
+    assert asyncio.run(backlog.poll_feed()) is None  # same edit: not imported twice
+    with app.state.session_factory() as db:
+        deal = db.query(Deal).one()
+        assert deal.avg_sold_price_gbp == 125 and deal.buy_price_gbp == 45
+        assert deal.net_profit_gbp > 50 and len(deal.comps) == 3 and "Claude" in deal.model_used
+        rows = {r.id: r for r in db.query(BacklogLead)}
+        assert rows[ids[0]].status == "valued" and rows[ids[0]].deal_id == deal.id
+        assert rows[ids[1]].status == "skipped"
+    assert sent == [deal.id]
+    status = TestClient(app).get("/health").json()["backlog"]
+    assert status["last_24h"]["valued"] == 1 and status["feed"]["imported_at"]
+
+
+def test_worker_budget_skip_rescreens(app):
+    from app.services.ai_budget import AIBudgetExceeded
+
+    pool = app.state.worker_pool
+    seen = []
+    pool.on_budget_skip = lambda lead: seen.append(lead) or True
+
+    async def boom(lead):
+        raise AIBudgetExceeded("all")
+
+    pool.process_lead = boom
+
+    async def run():
+        pool._running = True
+        pool.queue.put_nowait(_lead(7))
+        task = asyncio.create_task(pool._worker_loop(0))
+        while not seen:
+            await asyncio.sleep(0.01)
+        pool._running = False
+        task.cancel()
+
+    asyncio.run(run())
+    assert seen and pool.stats["budget_skip_rescreened"] == 1

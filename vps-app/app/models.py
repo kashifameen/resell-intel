@@ -423,3 +423,26 @@ class RadarRun(Base):
     items: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)  # measured from the AI budget
     note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+
+
+class BacklogLead(Base):
+    """A lead that looked profitable on free eBay prices while Gemini was paused, waiting for Claude's hourly catch-up."""
+
+    __tablename__ = "backlog_leads"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    dedup_hash: Mapped[str] = mapped_column(String(64), index=True, default="", nullable=False)
+    guild_name: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    channel_name: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    channel_id: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    raw_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    buy_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    image_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    search_query: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    buy_price_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    est_profit_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # free eBay-median screen
+    status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False, index=True)  # pending/valued/skipped/expired
+    deal_id: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

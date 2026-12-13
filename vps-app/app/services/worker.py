@@ -494,6 +494,13 @@ class DealWorkerPool:
             except AIBudgetExceeded as exc:
                 # Over today's AI allowance: expected, not an error (the admin gets one push a day about it)
                 self.stats[f"analysis_skipped_budget_{exc.kind}"] += 1
+                hook = getattr(self, "on_budget_skip", None)
+                if hook is not None:
+                    try:
+                        if hook(lead):  # free eBay screen; promising leads wait for Claude's hourly catch-up
+                            self.stats["budget_skip_rescreened"] += 1
+                    except Exception as hook_exc:
+                        logger.debug("Budget-skip hook failed: %s", hook_exc)
             except Exception as exc:
                 self.stats["analysis_failed"] += 1
                 self.last_error = _safe_error(exc)
