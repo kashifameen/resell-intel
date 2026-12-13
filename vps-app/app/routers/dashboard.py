@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections import OrderedDict
 
 from fastapi import APIRouter, Form, HTTPException, Request, Response
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.orm import selectinload
 
@@ -17,7 +18,7 @@ from app.services.normalizer import CATEGORY_LABELS
 from app.services.payouts import PLATFORMS, FeeConfig, compute_payout_matrix, net_profit_for_platform
 from app.services.user_state import attach_user_state, get_state, get_visible_deal, utcnow, visible_to
 from app.services.link_checker import DEAD_STATUSES
-from app.services.worker import _new_settings_row, get_or_create_runtime_settings
+from app.services.worker import _new_settings_row, get_or_create_runtime_settings, reanalyze_deal
 
 router = APIRouter(tags=["dashboard"])
 
@@ -398,9 +399,53 @@ async def deal_report_page(report_id: str, request: Request):
             "current_user": None if is_guest else user,
             "is_guest": is_guest,
             "active_nav": "feed",
+            "can_reanalyze": (not is_guest) and _can_reanalyze(user, deal),
+            "reanalysis": _reanalysis_state(request, report_id),
             **_payout_context(deal, runtime_settings, cashback_pct or 0.0),
         },
     )
+
+
+def _reanalysis_state(request: Request, report_id: str) -> dict | None:
+    state = getattr(request.app.state, "reanalyzing", {}).get(report_id)
+    if not state:
+        return None
+    if state.get("done"):
+        request.app.state.reanalyzing.pop(report_id, None)  # show the result once
+    return {k: v for k, v in state.items() if k != "task"}
+
+
+def _can_reanalyze(user: User, deal: Deal) -> bool:
+    return bool(deal.raw_text or deal.buy_url) and (user.is_admin or (deal.owner_user_id is not None and deal.owner_user_id == user.id))
+
+
+@router.post("/reports/{report_id}/reanalyze")
+async def reanalyze_report(report_id: str, request: Request):
+    """Re-run research (photo identification, bundle split, comps) for one deal, in the background."""
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    with request.app.state.session_factory() as db:
+        deal = get_visible_deal(db, user, report_id)
+        allowed = _can_reanalyze(user, deal)
+    if not allowed:
+        raise HTTPException(status_code=403, detail="Only the admin (or the scan's owner) can re-run research.")
+
+    running: dict = request.app.state.reanalyzing
+    if report_id not in running or running[report_id].get("done"):
+        running[report_id] = {"done": False, "message": ""}
+
+        async def _run() -> None:
+            try:
+                ok, message = await reanalyze_deal(
+                    request.app.state.research_engine, request.app.state.session_factory, request.app.state.settings, report_id
+                )
+            except Exception as exc:  # surfaced on the report page
+                ok, message = False, f"Re-analysis failed: {exc.__class__.__name__}"
+            running[report_id] = {"done": True, "ok": ok, "message": message}
+
+        running[report_id]["task"] = asyncio.create_task(_run())
+    return RedirectResponse(f"/reports/{report_id}", status_code=303)
 
 
 @router.post("/reports/{report_id}/payout", response_class=HTMLResponse)

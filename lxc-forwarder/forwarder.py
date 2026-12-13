@@ -11,12 +11,17 @@ NEVER sends messages, adds reactions, or modifies presence.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import random
+import re
 import signal
 import sys
-from datetime import datetime, timezone
+import time
+from collections import deque
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 import discord
@@ -130,6 +135,77 @@ def build_payload(message: Any) -> dict[str, Any]:
 
 NON_RETRYABLE_STATUS = {400, 401, 403, 404, 413, 422}
 
+CATCH_UP_LIMIT = 50  # messages per channel fetched after a reconnect
+CATCH_UP_MAX_AGE = timedelta(hours=6)  # older than this is stale for a deal feed
+CATCH_UP_PACE_SECONDS = 1.0
+EDIT_WINDOW = timedelta(minutes=15)  # monitors fill in price / photo shortly after posting
+HEARTBEAT_SECONDS = 60
+PRICE_RE = re.compile(r"£\s?\d")
+URL_RE = re.compile(r"https?://\S+")
+
+
+class ForwarderState:
+    """Last forwarded message id per channel, persisted so a restart can catch up on what it missed."""
+
+    def __init__(self, path: Path | None) -> None:
+        self.path = path
+        self.last_ids: dict[str, int] = {}
+        self._dirty = False
+        if path and path.exists():
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                self.last_ids = {str(k): int(v) for k, v in (raw.get("last_ids") or {}).items()}
+            except (ValueError, OSError, AttributeError) as exc:
+                logger.warning("Ignoring unreadable state file %s: %s", path, exc)
+
+    def mark(self, channel_id: str, message_id: int) -> None:
+        if channel_id and message_id and message_id > self.last_ids.get(channel_id, 0):
+            self.last_ids[channel_id] = message_id
+            self._dirty = True
+
+    def save(self, *, force: bool = False) -> None:
+        if not self.path or not (self._dirty or force):
+            return
+        tmp = self.path.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps({"last_ids": self.last_ids}), encoding="utf-8")
+            tmp.replace(self.path)
+            self._dirty = False
+        except OSError as exc:
+            logger.warning("Could not save state to %s: %s", self.path, exc)
+
+
+def _message_signals(message: Any) -> tuple[set[str], set[str], bool]:
+    """(image urls, link urls, has a £ price) across a message's content and embeds."""
+    images: set[str] = set()
+    urls: set[str] = set(URL_RE.findall(getattr(message, "content", None) or ""))
+    texts = [getattr(message, "content", None) or ""]
+    for embed in getattr(message, "embeds", None) or []:
+        data = serialize_embed(embed)
+        images.update(u for u in (data["image_url"], data["thumbnail_url"]) if u)
+        if data["url"]:
+            urls.add(data["url"])
+        texts.extend([data["title"], data["description"]] + [f["value"] for f in data["fields"]])
+    for text in texts:
+        urls.update(URL_RE.findall(text))
+    for att in getattr(message, "attachments", None) or []:
+        if getattr(att, "url", None):
+            images.add(str(att.url))
+    return images, urls, bool(PRICE_RE.search("\n".join(texts)))
+
+
+def edit_adds_deal_info(before: Any, after: Any) -> bool:
+    """True when an edit adds a photo, a link or a price that the original message lacked."""
+    b_img, b_urls, b_price = _message_signals(before)
+    a_img, a_urls, a_price = _message_signals(after)
+    return bool(a_img - b_img) or bool(a_urls - b_urls) or (a_price and not b_price)
+
+
+def _as_utc(value: Any) -> datetime | None:
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
 
 def backoff_delay(attempt: int, *, base: float = 1.0, cap: float = 30.0, retry_after: str | None = None) -> float:
     """Exponential backoff (1s, 2s, 4s, ... capped) with +/-20% jitter, honouring a Retry-After header."""
@@ -155,9 +231,20 @@ class ReadOnlyForwarderClient(discord.Client):
         http_client: httpx.AsyncClient | None = None,
         max_retries: int = 5,
         backoff_base: float = 1.0,
+        state_path: Path | None = None,
+        heartbeat_url: str = "",
+        catch_up_pace: float = CATCH_UP_PACE_SECONDS,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
+        self.state = ForwarderState(state_path)
+        self.heartbeat_url = heartbeat_url
+        self.catch_up_pace = catch_up_pace
+        self.last_message_at: datetime | None = None
+        self.last_catch_up: dict[str, Any] = {}
+        self._forward_times: deque[float] = deque()
+        self._heartbeat_task: asyncio.Task | None = None
+        self._catch_up_lock = asyncio.Lock()
         self.target_guild_id = target_guild_id
         self.watch_channel_ids = watch_channel_ids
         self.vps_ingest_url = vps_ingest_url
@@ -177,8 +264,14 @@ class ReadOnlyForwarderClient(discord.Client):
                     "User-Agent": "resell-intel-forwarder/1.0",
                 },
             )
+        if self.heartbeat_url and self._heartbeat_task is None:
+            self._heartbeat_task = asyncio.create_task(self._heartbeat_loop(), name="vps-heartbeat")
 
     async def close(self) -> None:
+        if self._heartbeat_task is not None:
+            self._heartbeat_task.cancel()
+            self._heartbeat_task = None
+        self.state.save()
         if self._owns_http_client and self._http is not None:
             await self._http.aclose()
             self._http = None
@@ -209,6 +302,47 @@ class ReadOnlyForwarderClient(discord.Client):
             scope,
             self.vps_ingest_url,
         )
+        # on_ready fires on every (re)connect: pick up anything posted while we were away
+        asyncio.create_task(self.catch_up(guild))
+
+    def _watched_channels(self, guild: Any) -> list[Any]:
+        if self.watch_channel_ids:
+            channels = [guild.get_channel(cid) for cid in self.watch_channel_ids]
+        else:
+            channels = list(getattr(guild, "text_channels", []) or [])
+        return [c for c in channels if c is not None and hasattr(c, "history")]
+
+    async def catch_up(self, guild: Any, *, now: datetime | None = None) -> int:
+        """Forward messages posted since the last one we forwarded (per channel), read-only history fetch."""
+        if self._catch_up_lock.locked():
+            return 0
+        async with self._catch_up_lock:
+            cutoff = (now or datetime.now(timezone.utc)) - CATCH_UP_MAX_AGE
+            forwarded = 0
+            for channel in self._watched_channels(guild):
+                last_id = self.state.last_ids.get(str(channel.id))
+                if not last_id:
+                    continue  # never forwarded from here yet: nothing to catch up on (avoids a first-run flood)
+                try:
+                    history = channel.history(limit=CATCH_UP_LIMIT, after=discord.Object(id=last_id), oldest_first=True)
+                    async for message in history:
+                        created = _as_utc(getattr(message, "created_at", None))
+                        if created and created < cutoff:
+                            self.state.mark(str(channel.id), int(message.id))
+                            continue
+                        if not should_forward_message(message, self.target_guild_id, self.watch_channel_ids):
+                            continue
+                        if await self.forward_payload(build_payload(message)):
+                            forwarded += 1
+                        if self.catch_up_pace:
+                            await asyncio.sleep(self.catch_up_pace)
+                except Exception as exc:  # missing permission, deleted channel, rate limit
+                    logger.warning("Catch-up skipped #%s: %s", getattr(channel, "name", channel.id), exc)
+            self.state.save()
+            self.last_catch_up = {"at": datetime.now(timezone.utc).isoformat(), "forwarded": forwarded}
+            if forwarded:
+                logger.info("Caught up on %d message(s) missed while disconnected", forwarded)
+            return forwarded
 
     async def on_message(self, message: discord.Message) -> None:
         if not should_forward_message(message, self.target_guild_id, self.watch_channel_ids):
@@ -217,6 +351,60 @@ class ReadOnlyForwarderClient(discord.Client):
         payload = build_payload(message)
         # Non-blocking concurrent dispatch so burst messages forward instantaneously
         asyncio.create_task(self.forward_payload(payload))
+
+    async def on_message_edit(self, before: discord.Message, after: discord.Message) -> None:
+        """Monitors often post first and edit in the price / photo / link: forward those edits (VPS dedups)."""
+        if not should_forward_message(after, self.target_guild_id, self.watch_channel_ids):
+            return
+        created = _as_utc(getattr(after, "created_at", None))
+        if created and datetime.now(timezone.utc) - created > EDIT_WINDOW:
+            return
+        if not edit_adds_deal_info(before, after):
+            return
+        logger.debug("Forwarding edited message %s in #%s", getattr(after, "id", "?"), getattr(after.channel, "name", "?"))
+        asyncio.create_task(self.forward_payload(build_payload(after)))
+
+    def heartbeat_payload(self) -> dict[str, Any]:
+        cutoff = time.monotonic() - 3600
+        while self._forward_times and self._forward_times[0] < cutoff:
+            self._forward_times.popleft()
+        guild = self.get_guild(self.target_guild_id) if self.target_guild_id else None
+        is_ready = getattr(self, "is_ready", None)
+        return {
+            "connected": bool(is_ready() if callable(is_ready) else guild is not None),
+            "guild": getattr(guild, "name", "") or "",
+            "channels_watched": len(self._watched_channels(guild)) if guild is not None else 0,
+            "last_message_at": self.last_message_at.isoformat() if self.last_message_at else None,
+            "forwarded_1h": len(self._forward_times),
+            "last_catch_up": self.last_catch_up,
+        }
+
+    async def send_heartbeat(self) -> bool:
+        if self._http is None or not self.heartbeat_url:
+            return False
+        try:
+            resp = await self._http.post(
+                self.heartbeat_url, json=self.heartbeat_payload(),
+                headers={"X-API-Key": self.ingest_secret, "Content-Type": "application/json"},
+            )
+            return 200 <= resp.status_code < 300
+        except httpx.HTTPError as exc:
+            logger.debug("Heartbeat failed: %s", exc)
+            return False
+
+    async def _heartbeat_loop(self) -> None:
+        while True:
+            await self.send_heartbeat()
+            self.state.save()  # debounced persistence of last forwarded ids
+            await asyncio.sleep(HEARTBEAT_SECONDS)
+
+    def _record_forward(self, payload: dict[str, Any]) -> None:
+        self.last_message_at = datetime.now(timezone.utc)
+        self._forward_times.append(time.monotonic())
+        try:
+            self.state.mark(str(payload.get("channel_id") or ""), int(payload.get("message_id") or 0))
+        except ValueError:
+            pass
 
     async def forward_payload(self, payload: dict[str, Any]) -> bool:
         """POST payload to the VPS ingest API with exponential backoff on transient failures."""
@@ -231,6 +419,7 @@ class ReadOnlyForwarderClient(discord.Client):
             try:
                 resp = await self._http.post(self.vps_ingest_url, json=payload, headers=headers)
                 if 200 <= resp.status_code < 300:
+                    self._record_forward(payload)
                     logger.debug(
                         "Forwarded #%s (%d embeds) -> HTTP %d",
                         payload["channel_name"],
@@ -272,6 +461,12 @@ class ReadOnlyForwarderClient(discord.Client):
         return False
 
 
+def default_heartbeat_url(ingest_url: str) -> str:
+    """https://deals.example/api/ingest -> https://deals.example/api/forwarder/heartbeat"""
+    base = ingest_url.rstrip("/")
+    return base[: -len("/ingest")] + "/forwarder/heartbeat" if base.endswith("/ingest") else ""
+
+
 def _require_env(name: str) -> str:
     value = os.getenv(name, "").strip()
     if not value:
@@ -286,12 +481,15 @@ def main() -> None:
     vps_ingest_url = _require_env("VPS_INGEST_URL")
     ingest_secret = _require_env("INGEST_SECRET")
     watch_channel_ids = parse_channel_allowlist(os.getenv("WATCH_CHANNEL_IDS", ""))
+    state_path = Path(os.getenv("STATE_PATH", "").strip() or Path(__file__).resolve().parent / "state.json")
 
     client = ReadOnlyForwarderClient(
         target_guild_id=target_guild_id,
         watch_channel_ids=watch_channel_ids,
         vps_ingest_url=vps_ingest_url,
         ingest_secret=ingest_secret,
+        state_path=state_path,
+        heartbeat_url=os.getenv("VPS_HEARTBEAT_URL", "").strip() or default_heartbeat_url(vps_ingest_url),
     )
 
     loop = asyncio.new_event_loop()

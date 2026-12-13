@@ -181,10 +181,21 @@ Turn it on (one time):
 ### Integrations page (admin)
 Settings → **Integrations** (`/settings/integrations`): set the Gemini API key, Microsoft client ID/secret/redirect URI, and the inbound webhook secret from the browser. Values are Fernet-encrypted in SQLite (keyed by `TOKEN_ENCRYPTION_KEY`, or derived from `SESSION_SECRET`). They override `.env`, apply immediately with no restart, and are never shown again after saving. Optional one-click Outlook sync: register a free app at entra.microsoft.com (personal + work accounts, Web redirect `https://deals.kashjelly.vip/auth/microsoft/callback`, delegated `Mail.Read offline_access openid profile email`) and paste its ID and secret there.
 
+### Discord forwarder: live, catches up, reports in
+The forwarder doesn't poll: it holds a live Discord connection and forwards each post the moment it appears.
+- **Catch-up:** it remembers the last forwarded message per channel (`state.json`). After a restart or reconnect it reads back up to 50 missed messages per channel (skipping anything over 6 h old). The VPS's 24 h dedup drops repeats.
+- **Edits:** when a monitor edits a post within 15 min to add a photo, link or £ price, the edit is forwarded too.
+- **Heartbeat:** every 60 s it reports to `/api/forwarder/heartbeat`. `/health` → `discord` and Settings → App Version show connected/offline, messages received in the last hour and the latest one. If heartbeats stop for 15 min the admin gets a push (ntfy + Android), and another when it's back.
+- The forwarder runs on the Proxmox LXC and is not auto-updated. After changing `lxc-forwarder/forwarder.py`, copy it in and restart:
+  `pct push <ctid> lxc-forwarder/forwarder.py /opt/discord-forwarder/forwarder.py && pct exec <ctid> -- systemctl restart discord-forwarder`
+
+### Re-run research
+Report pages have a **↻ Re-run research** button (admin, or the owner of a private scan). It runs today's pipeline again (photo identification, bundle split, comps) and updates the deal in place. Watching/Bought state, the ledger and link-check status stay attached.
+
 ### Items identified from the listing photo; bundles priced per item
 Sold-price research no longer relies on the listing title alone. The Discord message's photos (embed image, thumbnail, image attachments; or the Vinted/eBay page's own photo if Discord had none) go to the vision model with the text. It reads box art, LEGO set numbers, card names and collector numbers, model numbers and brand tags, and builds the eBay search from those.
 - If the photo shows several items (a "bundle", job lot or "x3"), each item gets its own eBay UK sold search. An item's price is the **median of real eBay UK sales** when at least 2 are found (green), otherwise an AI web-search estimate (amber).
-- The resale value is the sum of the items, and ROI is measured against the single bundle price, with postage counted once per distinct item.
+- The resale value is the sum of the items, and ROI is measured against the single bundle price, with postage counted once per distinct item (`CARD_POSTAGE_GBP`, default £1.20 large letter, for trading cards; your default postage otherwise).
 - Cards show a "📦 Bundle · N items" chip with each item's price. The report has a **Bundle breakdown** table (qty, each, subtotal, where the price came from, an eBay-sold link per item) and the combined "sold separately" total.
 - Photos are only downloaded from public https hosts (no private/internal addresses), up to `VISION_MAX_IMAGES` per lead and 6 MB each. Turn it off with `VISION_ENABLED=false`.
 

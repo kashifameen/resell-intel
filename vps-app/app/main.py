@@ -16,7 +16,9 @@ from app.routers import auth_routes, dashboard, devices, ingest, integrations as
 from app.services.inbound_mail import InboundSMTPServer
 from app.services.links import ebay_sold_query_url, ebay_sold_url
 from app.services.integrations import apply_overrides, capture_env_defaults
+from app.services.forwarder_status import ForwarderMonitor
 from app.services.link_checker import LinkCheckScheduler, link_badge
+from app.services.notifier import send_admin_alert
 from app.services.research import MarketResearchEngine
 from app.services.order_importer import MailSyncScheduler, OrderEmailExtractor
 from app.services.worker import DealWorkerPool, get_or_create_runtime_settings
@@ -57,16 +59,23 @@ def create_app(
     smtp_server = InboundSMTPServer(session_factory, app_settings, order_extractor)
     link_checker = LinkCheckScheduler(session_factory, app_settings)
 
+    async def _forwarder_alert(title: str, body: str) -> None:
+        await send_admin_alert(app_settings, session_factory, title=title, body=body)
+
+    forwarder_monitor = ForwarderMonitor(alert=_forwarder_alert)
+
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         await worker_pool.start()
         await mail_scheduler.start()
         await smtp_server.start()
         await link_checker.start()
+        await forwarder_monitor.start()
         try:
             yield
         finally:
             await link_checker.stop()
+            await forwarder_monitor.stop()
             await smtp_server.stop()
             await mail_scheduler.stop()
             await worker_pool.stop()
@@ -87,6 +96,8 @@ def create_app(
     application.state.mail_scheduler = mail_scheduler
     application.state.smtp_server = smtp_server
     application.state.link_checker = link_checker
+    application.state.forwarder_monitor = forwarder_monitor
+    application.state.reanalyzing = {}  # deal id -> {done, ok, message} for the report page
     application.state.env_integration_defaults = env_integration_defaults
     application.state.oauth_http_client = None  # tests inject an httpx.AsyncClient(MockTransport)
     application.state.templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
@@ -113,6 +124,7 @@ def create_app(
             "microsoft_oauth_configured": app_settings.microsoft_configured,
             "inbound_smtp_listening": smtp_server.port is not None,
             "link_checker": link_checker.status(),
+            "discord": {k: v for k, v in forwarder_monitor.status().items() if k not in ("guild",)},
             "version": "2.2.0",
         }
 

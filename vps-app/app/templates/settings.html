@@ -360,6 +360,28 @@
       {{ update_message }}
     </div>
     {% endif %}
+    {% if current_user.is_admin and forwarder_status %}
+    {% set fs = forwarder_status %}
+    <div id="discord-status" class="mt-4 border-t border-slate-800 pt-4 text-xs">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="font-bold uppercase tracking-wider text-slate-300">Discord forwarder</span>
+        {% if fs.connected %}
+        <span class="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-300">● Connected</span>
+        {% elif fs.heartbeat_seen %}
+        <span class="rounded-full border border-rose-500/50 bg-rose-500/15 px-2 py-0.5 font-semibold text-rose-300">● Offline · last heard {{ fs.last_heartbeat_ago }}</span>
+        {% else %}
+        <span class="rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 font-semibold text-slate-300">No heartbeat yet</span>
+        {% endif %}
+      </div>
+      <p class="mt-1.5 text-slate-400">
+        Listens live (no polling): each Discord post is forwarded the moment it appears.
+        {% if fs.guild %}Watching {{ fs.channels_watched }} channel{{ 's' if fs.channels_watched != 1 }} in {{ fs.guild }}.{% endif %}
+        Received {{ fs.ingested_1h }} message{{ 's' if fs.ingested_1h != 1 }} in the last hour{% if fs.last_ingest_ago %}, latest {{ fs.last_ingest_ago }}{% endif %}.
+        {% if fs.last_catch_up and fs.last_catch_up.forwarded %}Caught up on {{ fs.last_catch_up.forwarded }} missed after its last reconnect.{% endif %}
+        {% if not fs.heartbeat_seen %}Heartbeats start once the updated forwarder is running on the Proxmox LXC.{% endif %}
+      </p>
+    </div>
+    {% endif %}
     {% if current_user.is_admin and link_check_status %}
     <div class="mt-4 flex flex-col gap-3 border-t border-slate-800 pt-4 sm:flex-row sm:items-center sm:justify-between">
       <div class="text-xs text-slate-400">

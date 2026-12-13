@@ -7,7 +7,7 @@ import logging
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
 
-from app.schemas import IngestPayload
+from app.schemas import ForwarderHeartbeat, IngestPayload
 from app.services.normalizer import (
     claim_lead_if_new,
     is_ignored_channel,
@@ -20,6 +20,29 @@ logger = logging.getLogger("resell-intel.ingest")
 router = APIRouter(prefix="/api", tags=["ingest"])
 
 
+def _require_api_key(request: Request, x_api_key: str | None) -> None:
+    settings = request.app.state.settings
+    if not x_api_key or not hmac.compare_digest(x_api_key, settings.ingest_secret):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing X-API-Key header.",
+        )
+
+
+@router.post("/forwarder/heartbeat", status_code=status.HTTP_202_ACCEPTED)
+async def forwarder_heartbeat(
+    payload: ForwarderHeartbeat,
+    request: Request,
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+) -> dict:
+    """The LXC forwarder reports in every 60s; silence for 15 min alerts the admin."""
+    _require_api_key(request, x_api_key)
+    monitor = request.app.state.forwarder_monitor
+    monitor.record_heartbeat(payload.model_dump())
+    await monitor.check()  # sends the "back online" alert straight away
+    return {"status": "ok"}
+
+
 @router.post("/ingest", status_code=status.HTTP_202_ACCEPTED)
 async def ingest_discord_message(
     payload: IngestPayload,
@@ -27,11 +50,8 @@ async def ingest_discord_message(
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
 ) -> dict:
     settings = request.app.state.settings
-    if not x_api_key or not hmac.compare_digest(x_api_key, settings.ingest_secret):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or missing X-API-Key header.",
-        )
+    _require_api_key(request, x_api_key)
+    request.app.state.forwarder_monitor.record_ingest()
 
     session_factory = request.app.state.session_factory
     worker_pool = request.app.state.worker_pool

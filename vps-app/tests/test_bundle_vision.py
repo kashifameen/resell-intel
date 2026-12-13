@@ -165,10 +165,10 @@ def test_bundle_photo_is_split_and_each_item_priced(bundle_engine):
     assert etb.subtotal_gbp == 148.0
     assert zard.price_source == "ai_estimate" and zard.est_price_gbp == 85.0
 
-    # combined value = sum of items; postage counted per distinct item
+    # combined value = sum of items; postage counted per distinct parcel
     assert analysis.research.avg_sold_price_gbp == 233.0
     assert analysis.roi.avg_sold_price_gbp == 233.0
-    assert analysis.roi.shipping_gbp == 9.0
+    assert analysis.roi.shipping_gbp == 2.4  # card bundle: 2 large letters at £1.20
     assert analysis.roi.buy_price_gbp == 60.0 and analysis.roi.qualified
     assert any(c.title.startswith("[Charizard ex 199/165]") for c in analysis.research.comps)
 
@@ -212,3 +212,11 @@ def test_single_item_without_photos_keeps_text_path(test_settings, monkeypatch):
     extracted = asyncio.run(engine.extract_lead(lead, []))
     assert isinstance(seen[0], str)  # plain text prompt, no image parts
     assert not extracted.is_bundle and not extracted.used_image
+
+
+def test_bundle_parcel_rate_by_category(test_settings):
+    from app.schemas import ExtractedLead
+    from app.services.research import bundle_parcel_rate
+
+    assert bundle_parcel_rate(ExtractedLead(category="trading_cards"), RUNTIME, test_settings) == 1.20
+    assert bundle_parcel_rate(ExtractedLead(category="lego_toys"), RUNTIME, test_settings) == 4.50

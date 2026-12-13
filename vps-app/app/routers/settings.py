@@ -96,6 +96,7 @@ def _render_settings(
             "account_message": account_message,
             "link_check_message": link_check_message,
             "link_check_status": request.app.state.link_checker.status() if hasattr(request.app.state, "link_checker") else None,
+            "forwarder_status": request.app.state.forwarder_monitor.status() if hasattr(request.app.state, "forwarder_monitor") else None,
         },
         status_code=status_code,
     )

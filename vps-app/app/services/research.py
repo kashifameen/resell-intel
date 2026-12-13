@@ -744,7 +744,7 @@ Return ONLY a single raw JSON object:
             avg_sold_price_gbp=result.avg_sold_price_gbp,
             fee_pct=runtime_settings.platform_fee_pct,
             # split up, each distinct item goes out as its own parcel (identical units can share one)
-            shipping_gbp=runtime_settings.default_shipping_gbp * max(1, len(result.bundle_items)),
+            shipping_gbp=bundle_parcel_rate(extracted, runtime_settings, self.settings) * max(1, len(result.bundle_items)),
             min_roi_pct=runtime_settings.min_roi_pct,
             min_net_profit_gbp=runtime_settings.min_net_profit_gbp,
         )
@@ -858,6 +858,13 @@ def _merge_comps(
             merged.append(comp)
 
     return merged[:12]
+
+
+def bundle_parcel_rate(extracted: ExtractedLead, runtime_settings: AppSettings, settings: Settings) -> float:
+    """Cards go as a large letter; everything else at the user's tracked-postage default."""
+    if (extracted.category or "").lower() == "trading_cards":
+        return round(settings.card_postage_gbp, 2)
+    return round(runtime_settings.default_shipping_gbp, 2)
 
 
 def _median(values: list[float]) -> float:

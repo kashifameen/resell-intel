@@ -91,6 +91,7 @@ class Settings(BaseSettings):
     vision_max_images: int = 4
     vision_max_image_mb: float = 6.0
     bundle_max_items: int = 10
+    card_postage_gbp: float = 1.20  # large letter + toploader: per parcel when splitting a card bundle
 
     # UK exit-platform fee defaults for the 4-platform Payout Matrix
     default_ebay_business_fee_pct: float = 12.8

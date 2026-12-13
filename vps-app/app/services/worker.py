@@ -182,6 +182,68 @@ def build_deal_from_analysis(analysis, *, lead_meta: dict, owner_user_id: int | 
     return deal
 
 
+# Columns a re-run may overwrite; ids, ownership, Discord source, workflow and link-check state are kept
+_REANALYZE_KEEP = {
+    "id", "owner_user_id", "guild_name", "channel_name", "channel_id", "raw_text", "ingested_at", "status",
+    "actual_buy_gbp", "actual_sell_gbp", "realized_profit_gbp", "notified_at",
+    "link_status", "link_status_detail", "link_checked_at", "link_dead_since", "link_dead_strikes", "link_unknown_streak",
+}
+
+
+def lead_from_deal(deal: Deal) -> NormalizedLead:
+    """Rebuild the lead a stored deal came from, so research can be run again with today's pipeline."""
+    urls = [deal.buy_url] if deal.buy_url else []
+    return NormalizedLead(
+        guild_name=deal.guild_name, channel_name=deal.channel_name, channel_id=deal.channel_id,
+        timestamp=(deal.ingested_at or datetime.now(timezone.utc)).isoformat(),
+        unified_text=deal.raw_text or deal.title, urls=urls, canonical_url=urls[0] if urls else None,
+        dedup_hash=f"reanalyze-{deal.id}", item_fingerprint=f"reanalyze:{deal.id}",
+        image_urls=[deal.image_url] if deal.image_url else [],
+    )
+
+
+async def reanalyze_deal(
+    research_engine: MarketResearchEngine,
+    session_factory: sessionmaker[Session],
+    env_settings: Settings,
+    deal_id: str,
+) -> tuple[bool, str]:
+    """Run research again for one deal and update the row in place (same id, so user state & ledger stay linked)."""
+    with session_factory() as db:
+        deal = db.get(Deal, deal_id)
+        if deal is None:
+            return False, "Deal not found."
+        lead = lead_from_deal(deal)
+        meta = {"guild_name": deal.guild_name, "channel_name": deal.channel_name, "channel_id": deal.channel_id,
+                "raw_text": deal.raw_text}
+        owner_user_id = deal.owner_user_id
+        runtime = snapshot_settings(get_or_create_runtime_settings(db, env_settings, owner_user_id))
+
+    analysis = await research_engine.analyze_lead(lead, runtime)
+    if analysis is None:
+        return False, "Research couldn't identify a priced product from this listing any more."
+
+    fresh = build_deal_from_analysis(analysis, lead_meta=meta, owner_user_id=owner_user_id)
+    with session_factory() as db:
+        deal = db.get(Deal, deal_id)
+        if deal is None:
+            return False, "Deal was deleted while re-analysing."
+        old_image = deal.image_url
+        for column in Deal.__table__.columns:
+            if column.key not in _REANALYZE_KEEP:
+                setattr(deal, column.key, getattr(fresh, column.key))
+        if not deal.image_url:
+            deal.image_url = old_image  # Discord photo links expire; keep the one we had
+        deal.comps.clear()
+        for comp in fresh.comps:
+            deal.comps.append(SoldComp(marketplace=comp.marketplace, sold_date=comp.sold_date, condition=comp.condition,
+                                       price_gbp=comp.price_gbp, title=comp.title, url=comp.url))
+        db.commit()
+    logger.info("Re-analysed deal %s: sold £%.2f, net £%.2f (%.1f%% ROI)", deal_id, fresh.avg_sold_price_gbp,
+                fresh.net_profit_gbp, fresh.net_roi_pct)
+    return True, f"Re-analysed: sold value £{fresh.avg_sold_price_gbp:.2f}, net £{fresh.net_profit_gbp:.2f} ({fresh.net_roi_pct:.1f}% ROI)."
+
+
 async def dispatch_user_notifications(
     deal: Deal,
     env_settings: Settings,

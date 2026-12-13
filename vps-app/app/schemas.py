@@ -36,6 +36,15 @@ class IngestPayload(BaseModel):
     timestamp: str = ""
 
 
+class ForwarderHeartbeat(BaseModel):
+    connected: bool = False
+    guild: str = Field(default="", max_length=200)
+    channels_watched: int = 0
+    last_message_at: str | None = Field(default=None, max_length=64)
+    forwarded_1h: int = 0
+    last_catch_up: dict[str, Any] = Field(default_factory=dict)
+
+
 class NormalizedLead(BaseModel):
     guild_name: str
     channel_name: str

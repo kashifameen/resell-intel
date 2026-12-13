@@ -362,3 +362,57 @@ async def _send_telegram(
     except httpx.HTTPError as exc:
         logger.error("Telegram request failed for deal %s: %s", deal.id, exc)
         return False
+
+
+async def send_admin_alert(
+    settings: Settings,
+    session_factory: sessionmaker[Session],
+    *,
+    title: str,
+    body: str,
+    http_client: httpx.AsyncClient | None = None,
+) -> bool:
+    """System alert to the admin: their Android devices (FCM) and the admin ntfy topic."""
+
+    sent = False
+    with session_factory() as db:
+        admin_ids = list(db.execute(select(User.id).where(User.is_admin.is_(True))).scalars().all())
+        tokens = list(db.execute(select(DeviceToken.token).where(DeviceToken.user_id.in_(admin_ids))).scalars().all()) if admin_ids else []
+
+    app = _ensure_firebase_app(settings.firebase_service_account_path) if tokens else None
+    if app is not None:
+        from firebase_admin import messaging
+
+        def _send() -> bool:
+            ok = False
+            for token in tokens:
+                try:
+                    messaging.send(messaging.Message(
+                        token=token,
+                        notification=messaging.Notification(title=title[:120], body=body[:240]),
+                        data={"type": "system_alert", "report_url": settings.normalized_base_url + "/settings"},
+                        android=messaging.AndroidConfig(priority="high"),
+                    ), app=app)
+                    ok = True
+                except Exception as exc:
+                    logger.warning("Admin FCM alert failed for token %s...: %s", token[:10], exc)
+            return ok
+
+        sent = await asyncio.to_thread(_send)
+
+    if settings.ntfy_base_url and settings.ntfy_topic:
+        headers = {"Title": title[:120], "Priority": "4", "Tags": "warning", "Click": settings.normalized_base_url + "/settings"}
+        if settings.ntfy_token:
+            headers["Authorization"] = f"Bearer {settings.ntfy_token}"
+        owns = http_client is None
+        client = http_client or httpx.AsyncClient(timeout=10.0)
+        try:
+            resp = await client.post(f"{settings.ntfy_base_url.rstrip('/')}/{settings.ntfy_topic.lstrip('/')}",
+                                     content=body.encode("utf-8"), headers=headers)
+            sent = sent or 200 <= resp.status_code < 300
+        except httpx.HTTPError as exc:
+            logger.warning("Admin ntfy alert failed: %s", exc)
+        finally:
+            if owns:
+                await client.aclose()
+    return sent

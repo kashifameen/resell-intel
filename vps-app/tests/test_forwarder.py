@@ -5,7 +5,8 @@ from __future__ import annotations
 import importlib.util
 import sys
 import types
-from datetime import datetime, timezone
+import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -30,6 +31,7 @@ def _load_forwarder_module():
 
         stub.Client = _Client
         stub.Message = object
+        stub.Object = lambda id: SimpleNamespace(id=id)
         sys.modules["discord"] = stub
 
     forwarder_path = Path(__file__).resolve().parents[2] / "lxc-forwarder" / "forwarder.py"
@@ -117,3 +119,102 @@ async def test_forward_payload_sends_api_key_header():
     assert ok is True
     assert captured["api_key"] == "my-secret-key"
     assert captured["url"] == "https://deals.example.com/api/ingest"
+
+
+# ---------------------------------------------------------------- catch-up, edits, heartbeat
+
+def _msg(mod_id: int, *, channel_id: int = 1234, minutes_ago: float = 5, content: str = "PS5 £399 https://argos.co.uk/p/1",
+         embeds=None, attachments=None):
+    return SimpleNamespace(
+        id=mod_id,
+        guild=SimpleNamespace(id=999, name="UK Cooks"),
+        channel=SimpleNamespace(id=channel_id, name="argos-alerts"),
+        content=content,
+        embeds=embeds or [],
+        attachments=attachments or [],
+        created_at=datetime.now(timezone.utc) - timedelta(minutes=minutes_ago),
+    )
+
+
+class _FakeChannel:
+    def __init__(self, channel_id: int, messages):
+        self.id = channel_id
+        self.name = f"chan-{channel_id}"
+        self.messages = messages
+        self.calls: list[dict] = []
+
+    def history(self, *, limit, after, oldest_first):
+        self.calls.append({"limit": limit, "after": after.id, "oldest_first": oldest_first})
+
+        async def gen():
+            for m in self.messages:
+                if m.id > after.id:
+                    yield m
+
+        return gen()
+
+
+def _client(mod, tmp_path, handler, **kw):
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return mod.ReadOnlyForwarderClient(
+        target_guild_id=999, watch_channel_ids=set(), vps_ingest_url="https://deals.example.com/api/ingest",
+        ingest_secret="k", http_client=http, state_path=tmp_path / "state.json", catch_up_pace=0, **kw,
+    )
+
+
+@pytest.mark.asyncio
+async def test_catch_up_forwards_only_missed_recent_messages_and_saves_state(tmp_path):
+    mod = _load_forwarder_module()
+    sent: list[str] = []
+
+    def handler(request):
+        sent.append(json.loads(request.content)["message_id"])
+        return httpx.Response(202)
+
+    (tmp_path / "state.json").write_text(json.dumps({"last_ids": {"1234": 100}}))
+    client = _client(mod, tmp_path, handler)
+    watched = _FakeChannel(1234, [_msg(90), _msg(101, minutes_ago=60 * 8), _msg(102), _msg(103, content="", embeds=[])])
+    fresh = _FakeChannel(5678, [_msg(200, channel_id=5678)])  # never forwarded from: no first-run flood
+    guild = SimpleNamespace(id=999, name="UK Cooks", text_channels=[watched, fresh], get_channel=lambda cid: None)
+
+    assert await client.catch_up(guild) == 1
+    assert sent == ["102"]  # 90 already seen, 101 too old, 103 empty
+    assert watched.calls == [{"limit": 50, "after": 100, "oldest_first": True}]
+    assert fresh.calls == []
+    assert json.loads((tmp_path / "state.json").read_text())["last_ids"]["1234"] == 102
+    await client._http.aclose()
+
+
+def test_edit_forwarded_only_when_it_adds_deal_info():
+    mod = _load_forwarder_module()
+    bare = _msg(1, content="Restock incoming")
+    with_price = _msg(1, content="Restock incoming £49.99")
+    typo = _msg(1, content="Restock incoming!")
+    photo_embed = SimpleNamespace(title="", description="", url="", author=None, footer=None,
+                                  image=SimpleNamespace(url="https://cdn.example.com/p.jpg"), thumbnail=None, fields=[])
+    with_photo = _msg(1, content="Restock incoming", embeds=[photo_embed])
+    assert mod.edit_adds_deal_info(bare, with_price)
+    assert mod.edit_adds_deal_info(bare, with_photo)
+    assert not mod.edit_adds_deal_info(bare, typo)
+    assert not mod.edit_adds_deal_info(with_price, _msg(1, content="Restock incoming £49.99 !!"))
+
+
+@pytest.mark.asyncio
+async def test_heartbeat_reports_forward_activity(tmp_path):
+    mod = _load_forwarder_module()
+    beats: list[dict] = []
+
+    def handler(request):
+        if request.url.path.endswith("/heartbeat"):
+            assert request.headers["X-API-Key"] == "k"
+            beats.append(json.loads(request.content))
+        return httpx.Response(202)
+
+    client = _client(mod, tmp_path, handler, heartbeat_url=mod.default_heartbeat_url("https://deals.example.com/api/ingest"))
+    assert client.heartbeat_url == "https://deals.example.com/api/forwarder/heartbeat"
+    await client.forward_payload(mod.build_payload(_msg(7)))
+    assert await client.send_heartbeat()
+    beat = beats[0]
+    assert beat["forwarded_1h"] == 1 and beat["last_message_at"]
+    assert set(beat) >= {"connected", "guild", "channels_watched", "last_message_at", "forwarded_1h", "last_catch_up"}
+    await client._http.aclose()
