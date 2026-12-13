@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git push origin HEAD:main)",
+      "Bash(git fetch -q origin main && git merge-base --is-ancestor origin/main HEAD && echo FF-OK && git push origin HEAD:main 2>&1 | tail -1)",
+      "Bash(gh api -X PUT repos/kashifameen/resell-intel/pulls/*/merge*)"
+    ]
+  }
+}
