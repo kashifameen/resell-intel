@@ -257,8 +257,9 @@
     {% if mail_status == 'connected' %}
     <div class="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-300">Microsoft mailbox connected. Orders sync every {{ env_settings.mail_poll_minutes }} minutes.</div>
     {% elif mail_status == 'not_configured' %}
-    <div class="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">Microsoft OAuth is not configured on the server (MS_CLIENT_ID / MS_CLIENT_SECRET).</div>
+    <div class="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">One-click Outlook sync isn't set up on this server yet. Use your forwarding address below; it works for every provider.</div>
     {% endif %}
+    {% if env_settings.microsoft_configured or mail_account %}
     <div class="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
       <div class="text-sm font-semibold text-white">Outlook / Hotmail / Live (Microsoft Graph)</div>
       {% if mail_account %}
@@ -277,14 +278,44 @@
       <a href="/mail/microsoft/connect" class="mt-3 inline-flex items-center gap-2 rounded-xl border border-sky-500/40 bg-sky-500/10 px-4 py-2 text-xs font-semibold text-sky-200 hover:bg-sky-500/20 transition">⊞ Connect Microsoft Mailbox</a>
       {% endif %}
     </div>
-    <div class="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
-      <div class="text-sm font-semibold text-white">Gmail / iCloud forwarding address</div>
-      <p class="mt-1 text-xs text-slate-400">Set up a forwarding rule for order confirmations to:</p>
-      <div class="mt-2 flex items-center gap-2">
+    {% endif %}
+    <div class="rounded-xl border border-emerald-500/30 bg-slate-950/70 p-4">
+      <div class="text-sm font-semibold text-white">Your receipt forwarding address <span class="ml-1 text-[11px] font-normal text-emerald-300">works with Gmail, Outlook, iCloud, Yahoo…</span></div>
+      <p class="mt-1 text-xs text-slate-400">Forward order confirmations here and they're read into your ledger automatically. No passwords or mailbox access needed.</p>
+      <div class="mt-2 flex flex-wrap items-center gap-2">
         <code id="fwd-address" class="rounded-lg bg-slate-900 border border-slate-800 px-3 py-1.5 font-mono text-xs text-emerald-300">{{ forwarding_address }}</code>
         <button type="button" onclick="navigator.clipboard.writeText(document.getElementById('fwd-address').textContent)" class="rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:text-white">Copy</button>
+        <span class="text-[11px] text-slate-500">Last email received: <span class="font-mono">{{ current_user.last_inbound_at.strftime('%d %b %H:%M') if current_user.last_inbound_at else 'never' }}</span></span>
       </div>
+      {% if forwarding_verification %}
+      <div class="mt-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-100">
+        <strong>Gmail asked to confirm forwarding</strong>{% if forwarding_verification.code %}. Confirmation code: <code class="font-mono text-sm text-white">{{ forwarding_verification.code }}</code>{% endif %}
+        {% if forwarding_verification.link %} · <a href="{{ forwarding_verification.link }}" target="_blank" rel="noopener noreferrer" class="underline">open Google's confirmation link</a>{% endif %}
+      </div>
+      {% endif %}
+      <details class="mt-3 text-xs text-slate-300">
+        <summary class="cursor-pointer font-semibold text-slate-200">Gmail setup (2 minutes)</summary>
+        <ol class="mt-2 list-decimal space-y-1 pl-5 text-slate-400">
+          <li>Gmail → Settings → <em>Forwarding and POP/IMAP</em> → <em>Add a forwarding address</em> → paste the address above.</li>
+          <li>Refresh this page. The confirmation code Gmail sends appears here. Enter it in Gmail.</li>
+          <li>Search Gmail for <code>subject:(order OR confirmation OR receipt) (from:amazon.co.uk OR from:argos.co.uk OR from:currys.co.uk OR from:johnlewis.com OR from:smyths)</code> → <em>Create filter</em> → <em>Forward it to</em> your address. Leave forwarding itself off, so only matching emails go.</li>
+        </ol>
+      </details>
+      <details class="mt-2 text-xs text-slate-300">
+        <summary class="cursor-pointer font-semibold text-slate-200">Outlook / Hotmail setup</summary>
+        <ol class="mt-2 list-decimal space-y-1 pl-5 text-slate-400">
+          <li>Outlook → Settings → Mail → <em>Rules</em> → <em>Add new rule</em>.</li>
+          <li>Condition: <em>Subject includes</em> “order”, “confirmation”, “receipt”. Action: <em>Forward to</em> your address.</li>
+        </ol>
+      </details>
+      <details class="mt-2 text-xs text-slate-300">
+        <summary class="cursor-pointer font-semibold text-slate-200">iCloud / Yahoo</summary>
+        <p class="mt-2 text-slate-400">iCloud.com Mail → Settings → Rules: “If a message contains order” → <em>Forward to</em>. Yahoo: Settings → Filters → forward matching mail.</p>
+      </details>
     </div>
+    {% if current_user.is_admin %}
+    <a href="/settings/integrations" class="inline-flex text-xs font-semibold text-amber-300 hover:text-amber-200">⚙ Integrations (Gemini, Microsoft keys, mail receiver) →</a>
+    {% endif %}
   </section>
 
   <!-- Account -->

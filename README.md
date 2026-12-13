@@ -168,6 +168,19 @@ Build on the machine that holds `android-app/release-keystore.jks` + `android/ke
 ./android-app/build_apk.sh   # npm install, cap sync, assembleRelease, apksigner verify, copies to releases/
 ```
 
+### Order emails: forwarding inbox (any provider, no OAuth app)
+Microsoft and Google only give mailbox access to a website registered with them; the client ID/secret identify the site, not the user. Gmail's read scope also needs Google's paid security audit before a public site may use it. Every user therefore gets a personal address, `<token>@orders.kashjelly.vip`, and sets a Gmail filter or Outlook/iCloud rule to forward receipts to it. The app runs its own SMTP receiver (aiosmtpd, port 2525 inside the container). It accepts mail only for existing users' addresses (never an open relay), caps messages at 2 MB, and imports receipts into the ledger. Gmail's "confirm forwarding" code is shown on the user's Settings page.
+
+Turn it on (one time):
+1. In `vps-app/.env`, add `COMPOSE_PROFILES=mail`. The next auto-update starts `mail-relay`, which publishes host port 25 to the receiver.
+2. DNS: `A mx.kashjelly.vip → 192.255.232.91` (DNS-only; Cloudflare's proxy can't carry SMTP) and `MX orders.kashjelly.vip → mx.kashjelly.vip`, priority 10.
+3. `/health` shows `inbound_smtp_listening: true`. Test it by sending an order email to your own address from Settings.
+
+`POST /api/inbound-email/{token}` (with `X-Webhook-Secret`) still works for an external router such as a Cloudflare Email Worker.
+
+### Integrations page (admin)
+Settings → **Integrations** (`/settings/integrations`): set the Gemini API key, Microsoft client ID/secret/redirect URI, and the inbound webhook secret from the browser. Values are Fernet-encrypted in SQLite (keyed by `TOKEN_ENCRYPTION_KEY`, or derived from `SESSION_SECRET`). They override `.env`, apply immediately with no restart, and are never shown again after saving. Optional one-click Outlook sync: register a free app at entra.microsoft.com (personal + work accounts, Web redirect `https://deals.kashjelly.vip/auth/microsoft/callback`, delegated `Mail.Read offline_access openid profile email`) and paste its ID and secret there.
+
 ### Public browsing and sign-up
 Anyone can open the live feed and `/reports/<id>` without an account. Guests see only the shared Discord feed (never other people's scans) and can try the cashback calculator. Nothing they do is saved. Watch/Bought/Pass, the ledger, `/scan`, alerts and settings send them to **Sign up**, and they return to the page they were on afterwards. Sign-up is open by default (`OPEN_REGISTRATION=true`) and has a hidden honeypot field to catch bots. Set `OPEN_REGISTRATION=false` to require `REGISTRATION_INVITE_CODE` again. `/health` reports `gemini_configured` (true/false only), so you can confirm the Gemini key is loaded without exposing it.
 

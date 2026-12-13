@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import logging
 
@@ -15,7 +14,8 @@ from app.auth import get_current_user, login_redirect
 from app.models import OAuthMailAccount, User
 from app.routers.auth_routes import start_microsoft_flow
 from app.services import microsoft
-from app.services.order_importer import InboundEmail, html_to_text, import_email, sync_microsoft_account
+from app.services.inbound_mail import ForwardingVerification, handle_inbound_for_user
+from app.services.order_importer import html_to_text, sync_microsoft_account
 
 logger = logging.getLogger("resell-intel.mail")
 
@@ -108,15 +108,17 @@ async def inbound_forwarded_email(
         raise HTTPException(status_code=404, detail="Unknown forwarding address.")
 
     body = payload.text or html_to_text(payload.html)
-    fallback_digest = hashlib.sha256(f"{payload.from_}|{payload.subject}|{body[:2000]}".encode("utf-8")).hexdigest()[:24]
-    msg_id = payload.message_id.strip() or f"<fwd-{fallback_digest}@inbound>"
-    result = await import_email(
+    result = await handle_inbound_for_user(
         request.app.state.session_factory,
-        user.id,
-        InboundEmail(internet_message_id=msg_id, subject=payload.subject, sender=payload.from_, body_text=body),
         request.app.state.order_extractor,
-        source="email",
+        user.id,
+        sender=payload.from_,
+        subject=payload.subject,
+        body=body,
+        message_id=payload.message_id,
     )
+    if isinstance(result, ForwardingVerification):
+        return {"status": "forwarding_verification"}
     if result.skipped_duplicates:
         return {"status": "duplicate"}
     return {"status": "processed", "purchases": result.purchases, "ledger_rows": result.ledger_rows, "matched_deals": result.matched_deals}

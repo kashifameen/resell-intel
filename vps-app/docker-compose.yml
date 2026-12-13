@@ -34,6 +34,22 @@ services:
     networks:
       - aio-vps_aio-net
 
+  # Opt-in public SMTP for the receipt forwarding inbox: set COMPOSE_PROFILES=mail in .env.
+  # Relays host :25 to the app's built-in receiver (vps-app:2525). Caddy/web routing untouched.
+  mail-relay:
+    image: alpine/socat:latest
+    container_name: resell-intel-mail-relay
+    profiles: ["mail"]
+    restart: unless-stopped
+    command: ["-d", "TCP-LISTEN:2525,fork,reuseaddr", "TCP:resell-intel-app:2525"]
+    ports:
+      - "${SMTP_PUBLIC_PORT:-25}:2525"
+    mem_limit: 32m
+    depends_on:
+      - vps-app
+    networks:
+      - aio-vps_aio-net
+
 volumes:
   caddy_data:
   caddy_config:

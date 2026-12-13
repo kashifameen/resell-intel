@@ -74,6 +74,11 @@ class Settings(BaseSettings):
     # Per-user order forwarding inbox (<token>@orders.kashjelly.vip -> POST /api/inbound-email/{token})
     inbound_email_secret: str = ""
     forwarding_email_domain: str = "orders.kashjelly.vip"
+    # Built-in SMTP receiver for forwarded receipts (published on :25 by the compose "mail" profile)
+    smtp_inbound_enabled: bool = True
+    smtp_inbound_host: str = "0.0.0.0"
+    smtp_inbound_port: int = 2525
+    smtp_inbound_max_mb: int = 2
 
     # UK exit-platform fee defaults for the 4-platform Payout Matrix
     default_ebay_business_fee_pct: float = 12.8

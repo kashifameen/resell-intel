@@ -1,0 +1,84 @@
+"""Admin-only Integrations page: set Gemini / Microsoft OAuth keys from the site, encrypted at rest."""
+
+from __future__ import annotations
+
+import logging
+
+from fastapi import APIRouter, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from app.auth import get_current_user, login_redirect
+from app.services.integrations import (
+    FIELD_KEYS,
+    apply_overrides,
+    integration_status,
+    load_overrides,
+    save_integrations,
+)
+
+logger = logging.getLogger("resell-intel.integrations")
+router = APIRouter(tags=["integrations"])
+
+
+def _admin_or_redirect(request: Request):
+    user = get_current_user(request)
+    if user is None:
+        return None, login_redirect(request)
+    if not user.is_admin:
+        return None, RedirectResponse(url="/settings", status_code=303)
+    return user, None
+
+
+async def reload_integrations(request: Request, changed: list[str]) -> None:
+    """Push new values onto the live Settings and refresh whatever depends on them (no restart needed)."""
+    state = request.app.state
+    apply_overrides(state.session_factory, state.settings, state.env_integration_defaults)
+    if "gemini_api_key" in changed:
+        for holder in (state.research_engine, state.order_extractor):
+            if hasattr(holder, "_client"):
+                holder._client = None  # rebuilt lazily with the new key
+    if {"ms_client_id", "ms_client_secret", "ms_redirect_uri"} & set(changed):
+        await state.mail_scheduler.start()  # no-op unless now configured and not already running
+
+
+def _render(request: Request, user, *, message: str = "", status_code: int = 200) -> HTMLResponse:
+    state = request.app.state
+    overrides = load_overrides(state.session_factory, state.settings)
+    return state.templates.TemplateResponse(
+        request=request,
+        name="integrations.html",
+        context={
+            "current_user": user,
+            "active_nav": "settings",
+            "fields": integration_status(state.settings, overrides, state.env_integration_defaults),
+            "message": message,
+            "microsoft_configured": state.settings.microsoft_configured,
+            "public_base_url": state.settings.public_base_url.rstrip("/"),
+            "forwarding_domain": state.settings.forwarding_email_domain,
+            "smtp_listening": getattr(state, "smtp_server", None) is not None and state.smtp_server.port is not None,
+        },
+        status_code=status_code,
+    )
+
+
+@router.get("/settings/integrations", response_class=HTMLResponse)
+async def integrations_page(request: Request):
+    user, redirect = _admin_or_redirect(request)
+    if redirect is not None:
+        return redirect
+    return _render(request, user)
+
+
+@router.post("/settings/integrations", response_class=HTMLResponse)
+async def integrations_save(request: Request):
+    user, redirect = _admin_or_redirect(request)
+    if redirect is not None:
+        return redirect
+    form = await request.form()
+    updates = {key: str(form.get(key, "") or "") for key in FIELD_KEYS}
+    clear = {key for key in FIELD_KEYS if form.get(f"clear_{key}")}
+    changed = save_integrations(request.app.state.session_factory, request.app.state.settings, updates, clear)
+    await reload_integrations(request, changed)
+    logger.info("Admin %s updated integrations: %s", user.id, ", ".join(changed) or "nothing")
+    message = f"Saved: {', '.join(changed)}." if changed else "Nothing changed (blank fields keep their current value)."
+    return _render(request, user, message=message)

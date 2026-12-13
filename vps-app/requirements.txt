@@ -11,6 +11,7 @@ beautifulsoup4
 google-genai
 firebase-admin
 cryptography
+aiosmtpd
 python-dotenv
 pytest
 pytest-asyncio

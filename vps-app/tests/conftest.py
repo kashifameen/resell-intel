@@ -57,6 +57,7 @@ def test_settings(tmp_path: Path) -> Settings:
         ms_redirect_uri="https://deals.kashjelly.vip/auth/microsoft/callback",
         token_encryption_key="",
         mail_poll_minutes=0,
+        smtp_inbound_enabled=False,
     )
 
 

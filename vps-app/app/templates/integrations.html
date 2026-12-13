@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Integrations — Resell Intel UK{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-3xl space-y-6">
+  <div class="flex items-center justify-between">
+    <h1 class="text-lg font-bold text-white">Integrations <span class="ml-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-300">Admin</span></h1>
+    <a href="/settings" class="text-xs text-slate-400 hover:text-white">← Settings</a>
+  </div>
+  <p class="text-xs text-slate-400">Keys are encrypted in the app database and apply straight away, with no redeploy. They override values in the VPS <code>.env</code>. Saved secrets are never displayed again. Leave a field blank to keep the current value.</p>
+  {% if message %}<div class="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-200">{{ message }}</div>{% endif %}
+
+  <form method="post" action="/settings/integrations" class="glass-card space-y-4 rounded-2xl border border-slate-800/90 p-5" autocomplete="off">
+    {% for f in fields %}
+    <div>
+      <div class="flex items-center justify-between gap-2">
+        <label for="{{ f.key }}" class="text-xs font-semibold uppercase tracking-wider text-slate-300">{{ f.label }}</label>
+        <span class="text-[11px] {% if f.is_set %}text-emerald-300{% else %}text-slate-500{% endif %}">
+          {% if f.is_set %}✓ set{% if f.source == 'site' %} here{% elif f.source == 'env' %} in .env{% endif %}{% else %}not set{% endif %}
+        </span>
+      </div>
+      <input id="{{ f.key }}" name="{{ f.key }}" type="{{ 'password' if f.secret else 'text' }}" value=""
+        placeholder="{{ '••••••••  (unchanged)' if f.secret and f.is_set else (f.display or (public_base_url ~ '/auth/microsoft/callback' if f.key == 'ms_redirect_uri' else '')) }}"
+        class="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none" />
+      <div class="mt-1 flex items-center justify-between gap-2">
+        <p class="text-[11px] text-slate-500">{{ f.help }}</p>
+        {% if f.source == 'site' %}<label class="flex shrink-0 items-center gap-1 text-[11px] text-slate-400"><input type="checkbox" name="clear_{{ f.key }}" value="1" /> clear</label>{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+    <button type="submit" class="rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400">Save integrations</button>
+  </form>
+
+  <section class="glass-card rounded-2xl border border-slate-800/90 p-5 text-xs text-slate-300 space-y-2">
+    <h2 class="font-bold uppercase tracking-wider text-slate-300">Order emails: forwarding inbox (all providers, no keys)</h2>
+    <p>Receiver: {% if smtp_listening %}<span class="text-emerald-300">listening</span>{% else %}<span class="text-amber-300">not listening</span>{% endif %} for <code>*@{{ forwarding_domain }}</code>.</p>
+    <ol class="list-decimal space-y-1 pl-5 text-slate-400">
+      <li>In <code>vps-app/.env</code> set <code>COMPOSE_PROFILES=mail</code>. The next auto-update publishes port 25.</li>
+      <li>DNS: <code>A mx.kashjelly.vip → 192.255.232.91</code> (DNS-only, not proxied) and <code>MX {{ forwarding_domain }} → mx.kashjelly.vip</code> (priority 10).</li>
+      <li>Users copy their address from Settings → Order Email Sync and add a Gmail filter or Outlook rule to forward receipts there.</li>
+    </ol>
+  </section>
+
+  <section class="glass-card rounded-2xl border border-slate-800/90 p-5 text-xs text-slate-300 space-y-2">
+    <h2 class="font-bold uppercase tracking-wider text-slate-300">Optional: one-click Outlook sync (Microsoft {{ '✓ configured' if microsoft_configured else 'not configured' }})</h2>
+    <ol class="list-decimal space-y-1 pl-5 text-slate-400">
+      <li>Go to entra.microsoft.com → App registrations → New registration (any Microsoft account works, and it's free).</li>
+      <li>Supported accounts: <em>Accounts in any organizational directory and personal Microsoft accounts</em>.</li>
+      <li>Redirect URI: platform <em>Web</em>, <code>{{ public_base_url }}/auth/microsoft/callback</code>.</li>
+      <li>API permissions → Microsoft Graph → Delegated: <code>Mail.Read</code>, <code>offline_access</code>, <code>openid</code>, <code>profile</code>, <code>email</code>.</li>
+      <li>Certificates &amp; secrets → New client secret. Paste the client ID and the secret <em>Value</em> above.</li>
+    </ol>
+    <p class="text-slate-500">Gmail can't do this: Google requires a paid security audit before a public site may read Gmail. Gmail users use the forwarding inbox instead.</p>
+  </section>
+</div>
+{% endblock %}

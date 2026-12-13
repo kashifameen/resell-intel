@@ -12,7 +12,9 @@ from fastapi.templating import Jinja2Templates
 
 from app.config import Settings, get_settings
 from app.database import build_session_factory, create_app_engine, init_db
-from app.routers import auth_routes, dashboard, devices, ingest, ledger, oauth_mail, scan, settings as settings_router
+from app.routers import auth_routes, dashboard, devices, ingest, integrations as integrations_router, ledger, oauth_mail, scan, settings as settings_router
+from app.services.inbound_mail import InboundSMTPServer
+from app.services.integrations import apply_overrides, capture_env_defaults
 from app.services.research import MarketResearchEngine
 from app.services.order_importer import MailSyncScheduler, OrderEmailExtractor
 from app.services.worker import DealWorkerPool, get_or_create_runtime_settings
@@ -38,6 +40,8 @@ def create_app(
     init_db(engine, app_settings)  # additive migrations + admin bootstrap; existing deals preserved
     with session_factory() as db:
         get_or_create_runtime_settings(db, app_settings)
+    env_integration_defaults = capture_env_defaults(app_settings)
+    apply_overrides(session_factory, app_settings, env_integration_defaults)  # admin-set keys beat .env
 
     research_engine = custom_research_engine or MarketResearchEngine(app_settings)
     worker_pool = DealWorkerPool(
@@ -48,14 +52,17 @@ def create_app(
     )
     order_extractor = custom_order_extractor or OrderEmailExtractor(app_settings)
     mail_scheduler = MailSyncScheduler(session_factory, app_settings, order_extractor)
+    smtp_server = InboundSMTPServer(session_factory, app_settings, order_extractor)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         await worker_pool.start()
         await mail_scheduler.start()
+        await smtp_server.start()
         try:
             yield
         finally:
+            await smtp_server.stop()
             await mail_scheduler.stop()
             await worker_pool.stop()
             engine.dispose()
@@ -73,6 +80,8 @@ def create_app(
     application.state.research_engine = research_engine
     application.state.order_extractor = order_extractor
     application.state.mail_scheduler = mail_scheduler
+    application.state.smtp_server = smtp_server
+    application.state.env_integration_defaults = env_integration_defaults
     application.state.oauth_http_client = None  # tests inject an httpx.AsyncClient(MockTransport)
     application.state.templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
@@ -93,6 +102,7 @@ def create_app(
             "gemini_model": app_settings.gemini_model,
             "gemini_report_model": app_settings.gemini_report_model,
             "microsoft_oauth_configured": app_settings.microsoft_configured,
+            "inbound_smtp_listening": smtp_server.port is not None,
             "version": "2.2.0",
         }
 
@@ -104,6 +114,7 @@ def create_app(
     application.include_router(ledger.router)
     application.include_router(oauth_mail.router)
     application.include_router(scan.router)
+    application.include_router(integrations_router.router)
 
     return application
 

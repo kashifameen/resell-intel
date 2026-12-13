@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import json
+from datetime import datetime, timedelta, timezone
+
 from pathlib import Path
 
 from fastapi import APIRouter, Form, Request
@@ -53,6 +55,16 @@ def _render_settings(
     ntfy_topic = runtime_settings.ntfy_topic or (settings.ntfy_topic if user.is_admin else "")
     ntfy_subscribe_url = f"{settings.ntfy_public_url.rstrip('/')}/{ntfy_topic.lstrip('/')}" if ntfy_topic else ""
     mail_status = request.query_params.get("mail", "")
+    forwarding_verification = None
+    if user.forwarding_verification and user.forwarding_verification_at:
+        verified_at = user.forwarding_verification_at
+        if verified_at.tzinfo is None:
+            verified_at = verified_at.replace(tzinfo=timezone.utc)
+        if datetime.now(timezone.utc) - verified_at < timedelta(days=2):
+            try:
+                forwarding_verification = json.loads(user.forwarding_verification)
+            except ValueError:
+                forwarding_verification = None
 
     templates = request.app.state.templates
     return templates.TemplateResponse(
@@ -76,6 +88,7 @@ def _render_settings(
             "mail_account": mail_account,
             "mail_status": mail_status,
             "forwarding_address": f"{user.forwarding_token}@{settings.forwarding_email_domain}",
+            "forwarding_verification": forwarding_verification,
             "global_ignored_channels": global_settings.ignored_channels,
             "ntfy_topic": ntfy_topic,
             "ntfy_subscribe_url": ntfy_subscribe_url,

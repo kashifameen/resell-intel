@@ -84,6 +84,11 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
         "device_tokens": [
             ("user_id", "INTEGER REFERENCES users(id) ON DELETE CASCADE"),
         ],
+        "users": [
+            ("forwarding_verification", "TEXT NOT NULL DEFAULT ''"),
+            ("forwarding_verification_at", "DATETIME"),
+            ("last_inbound_at", "DATETIME"),
+        ],
     }
     indexes = [
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_app_settings_user_id ON app_settings(user_id)",

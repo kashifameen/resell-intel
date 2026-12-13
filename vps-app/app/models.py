@@ -39,6 +39,10 @@ class User(Base):
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     ms_oid: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    # Forwarding inbox: latest Gmail "confirm forwarding" code/link, and when a receipt last arrived
+    forwarding_verification: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    forwarding_verification_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_inbound_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class AppSettings(Base):
@@ -296,3 +300,13 @@ class ProcessedEmail(Base):
     is_purchase: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     subject: Mapped[str] = mapped_column(String(300), default="", nullable=False)
     processed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class IntegrationSecret(Base):
+    """Admin-set integration keys (Gemini, Microsoft OAuth, ...), Fernet-encrypted; override .env values."""
+
+    __tablename__ = "integration_secrets"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value_encrypted: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
