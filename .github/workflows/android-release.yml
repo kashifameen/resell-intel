@@ -71,13 +71,21 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # The default list includes the retired "tools" package, which makes sdkmanager exit 1
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
 
       - name: Install Android platform and build-tools
         # compileSdk comes from android/variables.gradle; Gradle also auto-installs a missing platform.
         run: |
           COMPILE_SDK="$(sed -n 's/.*compileSdkVersion *= *\([0-9]*\).*/\1/p' android/variables.gradle)"
-          sdkmanager --install "build-tools;36.0.0" >/dev/null
-          sdkmanager --install "platforms;android-${COMPILE_SDK}" >/dev/null || echo "::notice::Platform android-${COMPILE_SDK} will be fetched by Gradle"
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "build-tools;37.0.0" >/dev/null
+          # Newer SDK repos name platforms "android-37.0"; older ones "android-37"
+          sdkmanager --install "platforms;android-${COMPILE_SDK}.0" >/dev/null \
+            || sdkmanager --install "platforms;android-${COMPILE_SDK}" >/dev/null \
+            || echo "::notice::Platform android-${COMPILE_SDK} will be fetched by Gradle"
 
       - name: Restore release keystore and Firebase config
         env:
