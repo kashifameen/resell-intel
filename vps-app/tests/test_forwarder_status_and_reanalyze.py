@@ -138,3 +138,25 @@ def test_reanalyze_is_admin_or_owner_only(app):
     assert other.post("/reports/old-1/reanalyze", follow_redirects=False).status_code == 403
     guest = TestClient(app)
     assert guest.post("/reports/old-1/reanalyze", follow_redirects=False).status_code == 303  # to login
+
+
+def test_bulk_rerun_of_ai_estimated_deals(client: TestClient, app):
+    _seed_deal(app)  # an AI-estimate deal (comp without a link)
+
+    async def fake_analyze(lead, runtime):
+        analysis = _fake_analysis(runtime)
+        analysis.research.price_basis = "verified"
+        analysis.research.price_basis_note = "Median of 2 sold listings"
+        return analysis
+
+    app.state.research_engine.analyze_lead = fake_analyze
+    page = client.post("/admin/reanalyze-ai").text
+    assert "Re-run research on AI-estimated deals" in page
+    deadline = time.time() + 5
+    while time.time() < deadline and app.state.bulk_reanalyze.get("running"):
+        client.get("/health")
+        time.sleep(0.05)
+    assert app.state.bulk_reanalyze["total"] == 1 and app.state.bulk_reanalyze["now_verified"] == 1
+    assert "1 now priced from real sales" in client.get("/settings").text
+    with app.state.session_factory() as db:
+        assert db.get(Deal, "old-1").price_basis == "verified"

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import hmac
+import json
 import logging
+import time
+import zlib
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
 
@@ -39,8 +42,60 @@ async def forwarder_heartbeat(
     _require_api_key(request, x_api_key)
     monitor = request.app.state.forwarder_monitor
     monitor.record_heartbeat(payload.model_dump())
+    broker = request.app.state.remote_fetch
+    broker.paused_until = time.monotonic() + max(0, min(payload.ebay_paused_seconds, 3600))
     await monitor.check()  # sends the "back online" alert straight away
     return {"status": "ok"}
+
+
+MAX_RESULT_BYTES = 4 * 1024 * 1024
+
+
+@router.get("/forwarder/jobs")
+async def forwarder_jobs(
+    request: Request,
+    wait: float = 25.0,
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+) -> dict:
+    """Long-poll: the LXC asks for eBay pages to fetch from the home connection."""
+    _require_api_key(request, x_api_key)
+    jobs = await request.app.state.remote_fetch.next_jobs(max_jobs=3, wait=min(max(wait, 0.0), 30.0))
+    return {"jobs": jobs}
+
+
+def _decode_result_body(raw: bytes, encoding: str) -> dict:
+    if "gzip" in (encoding or "").lower():
+        decomp = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        raw = decomp.decompress(raw, MAX_RESULT_BYTES + 1)
+        if len(raw) > MAX_RESULT_BYTES or decomp.unconsumed_tail:
+            raise HTTPException(status_code=413, detail="Result too large.")
+    elif len(raw) > MAX_RESULT_BYTES:
+        raise HTTPException(status_code=413, detail="Result too large.")
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Body must be JSON.") from None
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail="Body must be a JSON object.")
+    return data
+
+
+@router.post("/forwarder/jobs/{job_id}/result", status_code=status.HTTP_202_ACCEPTED)
+async def forwarder_job_result(
+    job_id: str,
+    request: Request,
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+) -> dict:
+    _require_api_key(request, x_api_key)
+    data = _decode_result_body(await request.body(), request.headers.get("content-encoding", ""))
+    try:
+        code = int(data.get("status") or 0)
+    except (TypeError, ValueError):
+        code = 0
+    accepted = request.app.state.remote_fetch.complete(
+        job_id[:32], status=code, final_url=str(data.get("final_url") or "")[:2000], html=str(data.get("html") or "")
+    )
+    return {"status": "ok" if accepted else "expired"}
 
 
 @router.post("/ingest", status_code=status.HTTP_202_ACCEPTED)

@@ -380,6 +380,27 @@
         {% if fs.last_catch_up and fs.last_catch_up.forwarded %}Caught up on {{ fs.last_catch_up.forwarded }} missed after its last reconnect.{% endif %}
         {% if not fs.heartbeat_seen %}Heartbeats start once the updated forwarder is running on the Proxmox LXC.{% endif %}
       </p>
+      {% if ebay_fetch %}
+      {% set es = ebay_fetch.stats %}
+      <p class="mt-1.5 text-slate-400">
+        <span class="font-semibold text-slate-300">eBay sold searches:</span>
+        {% if ebay_fetch.online %}going via your home connection (Proxmox).{% elif fs.ebay_paused_seconds %}<span class="text-amber-200">paused for {{ (fs.ebay_paused_seconds / 60)|round|int }} min after eBay showed a captcha at home; using the VPS meanwhile.</span>{% else %}from the VPS directly (home connection not polling).{% endif %}
+        Last hour: {{ es.get('home_ok', 0) }} via home{% if es.get('home_bot_check') %} ({{ es.home_bot_check }} blocked){% endif %},
+        {{ es.get('direct_ok', 0) }} direct{% if es.get('direct_bot_check') or es.get('direct_http_error') %} ({{ es.get('direct_bot_check', 0) + es.get('direct_http_error', 0) }} blocked){% endif %}{% if es.get('home_timeout') %}, {{ es.home_timeout }} timed out{% endif %}.
+      </p>
+      {% endif %}
+      {% if bulk_reanalyze %}
+      <p class="mt-1.5 text-cyan-200">
+        {% if bulk_reanalyze.running %}Re-running research on AI-estimated deals: {{ bulk_reanalyze.done }} of {{ bulk_reanalyze.total }} done, {{ bulk_reanalyze.now_verified }} now priced from real sales. Refresh to update.
+        {% elif bulk_reanalyze.total %}Re-ran {{ bulk_reanalyze.total }} AI-estimated deals: {{ bulk_reanalyze.now_verified }} now priced from real sales.
+        {% else %}No recent AI-estimated deals to re-run.{% endif %}
+      </p>
+      {% endif %}
+      <form method="post" action="/admin/reanalyze-ai" class="mt-2">
+        <button type="submit" {% if bulk_reanalyze and bulk_reanalyze.running %}disabled{% endif %} class="rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-semibold text-white hover:border-emerald-500/50 hover:bg-slate-700 transition disabled:opacity-50">
+          ↻ Re-run research on AI-estimated deals (last 7 days, up to 30)
+        </button>
+      </form>
     </div>
     {% endif %}
     {% if current_user.is_admin and link_check_status %}

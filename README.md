@@ -189,6 +189,13 @@ The forwarder doesn't poll: it holds a live Discord connection and forwards each
 - The forwarder runs on the Proxmox LXC and is not auto-updated. After changing `lxc-forwarder/forwarder.py`, copy it in and restart:
   `pct push <ctid> lxc-forwarder/forwarder.py /opt/discord-forwarder/forwarder.py && pct exec <ctid> -- systemctl restart discord-forwarder`
 
+### eBay sold searches run from the Proxmox LXC (home connection)
+eBay blocks or empties searches from the VPS's datacenter IP, which left every price as an AI estimate. The forwarder now long-polls `/api/forwarder/jobs` (outbound only, same API key), fetches the eBay sold/count pages from home and posts the HTML back gzip-compressed. The VPS parses it.
+- Only `https://www.ebay.co.uk` URLs are ever handed out or fetched; both ends enforce it.
+- Home IP protection: one eBay request at a time, 2 s apart, at most `EBAY_FETCH_PER_HOUR` (150). If eBay shows a captcha, lookups pause for 15 min and the VPS fetches directly meanwhile. Turn it off with `EBAY_VIA_HOME=false` in the LXC `.env`.
+- If the LXC isn't polling, or a home fetch fails or times out (15 s), the VPS falls back to fetching directly.
+- `/health` → `ebay` and Settings show how many searches went via home vs direct in the last hour, and how many were blocked. Settings also has **Re-run research on AI-estimated deals** (last 7 days, up to 30) so existing deals can pick up real sales.
+
 ### Re-run research
 Report pages have a **↻ Re-run research** button (admin, or the owner of a private scan). It runs today's pipeline again (photo identification, bundle split, comps) and updates the deal in place. Watching/Bought state, the ledger and link-check status stay attached.
 

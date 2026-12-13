@@ -97,6 +97,8 @@ def _render_settings(
             "link_check_message": link_check_message,
             "link_check_status": request.app.state.link_checker.status() if hasattr(request.app.state, "link_checker") else None,
             "forwarder_status": request.app.state.forwarder_monitor.status() if hasattr(request.app.state, "forwarder_monitor") else None,
+            "ebay_fetch": {"online": request.app.state.remote_fetch.online, "stats": request.app.state.remote_fetch.stats()} if hasattr(request.app.state, "remote_fetch") else None,
+            "bulk_reanalyze": getattr(request.app.state, "bulk_reanalyze", None),
         },
         status_code=status_code,
     )
@@ -299,3 +301,64 @@ async def admin_link_check(request: Request):
         return _render_settings(request, link_check_message="Only the admin can run the link check.", status_code=403)
     counts = await request.app.state.link_checker.run_once()
     return _render_settings(request, link_check_message=describe_link_counts(counts))
+
+
+BULK_REANALYZE_LIMIT = 30
+
+
+def _ai_estimate_deal_ids(session_factory, limit: int = BULK_REANALYZE_LIMIT) -> list[str]:
+    """Recent shared deals whose sold price isn't backed by real sales (stored or derived for older deals)."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.models import Deal
+    from app.services.price_basis import VERIFIED, price_basis
+
+    cutoff = datetime.now(timezone.utc) - timedelta(days=7)
+    with session_factory() as db:
+        rows = db.execute(
+            select(Deal).where(Deal.owner_user_id.is_(None), Deal.ingested_at >= cutoff, Deal.price_basis != VERIFIED)
+            .order_by(Deal.ingested_at.desc()).limit(limit * 3)
+        ).scalars().all()
+        return [d.id for d in rows if (d.raw_text or d.buy_url) and price_basis(d)["basis"] != VERIFIED][:limit]
+
+
+@router.post("/admin/reanalyze-ai", response_class=HTMLResponse)
+async def admin_reanalyze_ai(request: Request):
+    """Re-run research, one at a time, on recent deals still priced by AI (now that eBay goes via home)."""
+    import asyncio
+
+    from app.services.price_basis import VERIFIED
+    from app.services.worker import reanalyze_deal
+
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    if not user.is_admin:
+        return _render_settings(request, link_check_message="Only the admin can do that.", status_code=403)
+    state = getattr(request.app.state, "bulk_reanalyze", None)
+    if state and state.get("running"):
+        return _render_settings(request)
+
+    ids = _ai_estimate_deal_ids(request.app.state.session_factory)
+    state = {"running": bool(ids), "total": len(ids), "done": 0, "now_verified": 0}
+    request.app.state.bulk_reanalyze = state
+
+    async def _run() -> None:
+        from app.models import Deal
+
+        for deal_id in ids:
+            try:
+                await reanalyze_deal(request.app.state.research_engine, request.app.state.session_factory,
+                                     request.app.state.settings, deal_id)
+                with request.app.state.session_factory() as db:
+                    deal = db.get(Deal, deal_id)
+                    if deal is not None and deal.price_basis == VERIFIED:
+                        state["now_verified"] += 1
+            except Exception:  # keep going; one bad listing shouldn't stop the batch
+                pass
+            state["done"] += 1
+        state["running"] = False
+
+    if ids:
+        state["task"] = asyncio.create_task(_run())
+    return _render_settings(request)

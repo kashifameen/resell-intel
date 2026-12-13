@@ -11,6 +11,7 @@ NEVER sends messages, adds reactions, or modifies presence.
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 import logging
 import os
@@ -140,6 +141,27 @@ CATCH_UP_MAX_AGE = timedelta(hours=6)  # older than this is stale for a deal fee
 CATCH_UP_PACE_SECONDS = 1.0
 EDIT_WINDOW = timedelta(minutes=15)  # monitors fill in price / photo shortly after posting
 HEARTBEAT_SECONDS = 60
+
+# eBay sold searches done from this (home) connection for the VPS, which eBay blocks as a datacenter
+EBAY_ALLOWED_HOSTS = ("www.ebay.co.uk",)
+EBAY_MIN_GAP_SECONDS = 2.0
+EBAY_CAPTCHA_PAUSE_SECONDS = 15 * 60
+EBAY_BOT_MARKERS = ("pardon our interruption", "checking your browser", "verify you are a human", "captcha", "splashui/challenge")
+EBAY_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-GB,en;q=0.9",
+}
+
+
+def is_allowed_ebay_url(url: str) -> bool:
+    from urllib.parse import urlparse
+
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    return parsed.scheme == "https" and (parsed.hostname or "").lower() in EBAY_ALLOWED_HOSTS
 PRICE_RE = re.compile(r"£\s?\d")
 URL_RE = re.compile(r"https?://\S+")
 
@@ -234,9 +256,22 @@ class ReadOnlyForwarderClient(discord.Client):
         state_path: Path | None = None,
         heartbeat_url: str = "",
         catch_up_pace: float = CATCH_UP_PACE_SECONDS,
+        jobs_url: str = "",
+        ebay_per_hour: int = 150,
+        ebay_http_client: httpx.AsyncClient | None = None,
+        ebay_min_gap: float = EBAY_MIN_GAP_SECONDS,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
+        self.jobs_url = jobs_url
+        self.ebay_per_hour = max(0, ebay_per_hour)
+        self.ebay_min_gap = ebay_min_gap
+        self._ebay: httpx.AsyncClient | None = ebay_http_client
+        self._owns_ebay_client = ebay_http_client is None
+        self._ebay_times: deque[float] = deque()
+        self._ebay_last: float = 0.0
+        self.ebay_paused_until: float = 0.0
+        self._jobs_task: asyncio.Task | None = None
         self.state = ForwarderState(state_path)
         self.heartbeat_url = heartbeat_url
         self.catch_up_pace = catch_up_pace
@@ -266,11 +301,18 @@ class ReadOnlyForwarderClient(discord.Client):
             )
         if self.heartbeat_url and self._heartbeat_task is None:
             self._heartbeat_task = asyncio.create_task(self._heartbeat_loop(), name="vps-heartbeat")
+        if self.jobs_url and self.ebay_per_hour and self._jobs_task is None:
+            self._jobs_task = asyncio.create_task(self._jobs_loop(), name="ebay-jobs")
 
     async def close(self) -> None:
-        if self._heartbeat_task is not None:
-            self._heartbeat_task.cancel()
-            self._heartbeat_task = None
+        for attr in ("_heartbeat_task", "_jobs_task"):
+            task = getattr(self, attr)
+            if task is not None:
+                task.cancel()
+                setattr(self, attr, None)
+        if self._owns_ebay_client and self._ebay is not None:
+            await self._ebay.aclose()
+            self._ebay = None
         self.state.save()
         if self._owns_http_client and self._http is not None:
             await self._http.aclose()
@@ -377,7 +419,91 @@ class ReadOnlyForwarderClient(discord.Client):
             "last_message_at": self.last_message_at.isoformat() if self.last_message_at else None,
             "forwarded_1h": len(self._forward_times),
             "last_catch_up": self.last_catch_up,
+            "ebay_fetches_1h": self._ebay_count_1h(),
+            "ebay_paused_seconds": max(0, int(self.ebay_paused_until - time.monotonic())),
         }
+
+    # ---------------------------------------------------------------- eBay jobs for the VPS
+    def _ebay_count_1h(self) -> int:
+        cutoff = time.monotonic() - 3600
+        while self._ebay_times and self._ebay_times[0] < cutoff:
+            self._ebay_times.popleft()
+        return len(self._ebay_times)
+
+    async def run_ebay_job(self, job: dict[str, Any]) -> dict[str, Any]:
+        """Fetch one allowlisted eBay page politely. Returns the result body to post back."""
+        url = str(job.get("url") or "")
+        if not is_allowed_ebay_url(url):
+            logger.warning("Refused non-eBay fetch job: %s", url[:80])
+            return {"status": 403, "final_url": "", "html": ""}
+        if time.monotonic() < self.ebay_paused_until or self._ebay_count_1h() >= self.ebay_per_hour:
+            return {"status": 429, "final_url": "", "html": ""}  # the VPS falls back to fetching directly
+        wait = self._ebay_last + self.ebay_min_gap - time.monotonic()
+        if wait > 0:
+            await asyncio.sleep(wait)
+        if self._ebay is None:
+            # Own client so eBay's session cookies persist between searches, like a normal browser
+            self._ebay = httpx.AsyncClient(timeout=12.0, follow_redirects=True, headers=EBAY_HEADERS)
+        self._ebay_last = time.monotonic()
+        self._ebay_times.append(self._ebay_last)
+        try:
+            resp = await self._ebay.get(url)
+        except httpx.HTTPError as exc:
+            logger.info("eBay fetch failed: %s", exc)
+            return {"status": 0, "final_url": "", "html": ""}
+        html = resp.text
+        if any(marker in html[:200_000].lower() for marker in EBAY_BOT_MARKERS):
+            self.ebay_paused_until = time.monotonic() + EBAY_CAPTCHA_PAUSE_SECONDS
+            logger.warning("eBay showed a captcha to the home connection; pausing eBay lookups for 15 min")
+        return {"status": resp.status_code, "final_url": str(resp.url), "html": html}
+
+    async def post_job_result(self, job_id: str, result: dict[str, Any]) -> bool:
+        assert self._http is not None
+        body = gzip.compress(json.dumps(result).encode("utf-8"))
+        try:
+            resp = await self._http.post(
+                f"{self.jobs_url}/{job_id}/result", content=body,
+                headers={"X-API-Key": self.ingest_secret, "Content-Type": "application/json", "Content-Encoding": "gzip"},
+            )
+            return 200 <= resp.status_code < 300
+        except httpx.HTTPError as exc:
+            logger.debug("Posting eBay job result failed: %s", exc)
+            return False
+
+    async def poll_jobs_once(self, wait: float = 25.0) -> int:
+        """One long-poll round: fetch the VPS's queued eBay pages and post them back. Returns jobs handled."""
+        if self._http is None:
+            await self.setup_hook()
+        assert self._http is not None
+        resp = await self._http.get(
+            self.jobs_url, params={"wait": wait}, headers={"X-API-Key": self.ingest_secret},
+            timeout=httpx.Timeout(wait + 10, connect=5.0),
+        )
+        if resp.status_code != 200:
+            raise httpx.HTTPStatusError(f"jobs HTTP {resp.status_code}", request=resp.request, response=resp)
+        jobs = (resp.json() or {}).get("jobs") or []
+        for job in jobs:
+            result = await self.run_ebay_job(job)
+            await self.post_job_result(str(job.get("id") or ""), result)
+        return len(jobs)
+
+    async def _jobs_loop(self) -> None:
+        failures = 0
+        while True:
+            paused = self.ebay_paused_until - time.monotonic()
+            if paused > 0:
+                await asyncio.sleep(min(paused, 60))  # not polling = the VPS fetches directly meanwhile
+                continue
+            try:
+                await self.poll_jobs_once()
+                failures = 0
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                failures += 1
+                delay = min(5 * failures, 30)
+                logger.debug("eBay job poll failed (%s); retrying in %ds", exc, delay)
+                await asyncio.sleep(delay)
 
     async def send_heartbeat(self) -> bool:
         if self._http is None or not self.heartbeat_url:
@@ -467,6 +593,12 @@ def default_heartbeat_url(ingest_url: str) -> str:
     return base[: -len("/ingest")] + "/forwarder/heartbeat" if base.endswith("/ingest") else ""
 
 
+def default_jobs_url(ingest_url: str) -> str:
+    """https://deals.example/api/ingest -> https://deals.example/api/forwarder/jobs"""
+    base = ingest_url.rstrip("/")
+    return base[: -len("/ingest")] + "/forwarder/jobs" if base.endswith("/ingest") else ""
+
+
 def _require_env(name: str) -> str:
     value = os.getenv(name, "").strip()
     if not value:
@@ -490,6 +622,8 @@ def main() -> None:
         ingest_secret=ingest_secret,
         state_path=state_path,
         heartbeat_url=os.getenv("VPS_HEARTBEAT_URL", "").strip() or default_heartbeat_url(vps_ingest_url),
+        jobs_url=default_jobs_url(vps_ingest_url) if os.getenv("EBAY_VIA_HOME", "true").strip().lower() not in ("0", "false", "no") else "",
+        ebay_per_hour=int(os.getenv("EBAY_FETCH_PER_HOUR", "150") or 150),
     )
 
     loop = asyncio.new_event_loop()

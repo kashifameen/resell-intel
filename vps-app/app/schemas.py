@@ -43,6 +43,8 @@ class ForwarderHeartbeat(BaseModel):
     last_message_at: str | None = Field(default=None, max_length=64)
     forwarded_1h: int = 0
     last_catch_up: dict[str, Any] = Field(default_factory=dict)
+    ebay_fetches_1h: int = 0
+    ebay_paused_seconds: int = 0  # >0 while eBay served the home connection a captcha
 
 
 class NormalizedLead(BaseModel):

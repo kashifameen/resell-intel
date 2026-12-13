@@ -19,6 +19,7 @@ from app.services.integrations import apply_overrides, capture_env_defaults
 from app.services.forwarder_status import ForwarderMonitor
 from app.services.link_checker import LinkCheckScheduler, link_badge
 from app.services.price_basis import price_basis
+from app.services.remote_fetch import RemoteFetchBroker, set_remote_fetcher
 from app.services.notifier import send_admin_alert
 from app.services.research import MarketResearchEngine
 from app.services.order_importer import MailSyncScheduler, OrderEmailExtractor
@@ -64,6 +65,8 @@ def create_app(
         await send_admin_alert(app_settings, session_factory, title=title, body=body)
 
     forwarder_monitor = ForwarderMonitor(alert=_forwarder_alert)
+    remote_fetch = RemoteFetchBroker()
+    set_remote_fetcher(remote_fetch)  # eBay lookups go via the Proxmox LXC's home connection when it's polling
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -98,6 +101,7 @@ def create_app(
     application.state.smtp_server = smtp_server
     application.state.link_checker = link_checker
     application.state.forwarder_monitor = forwarder_monitor
+    application.state.remote_fetch = remote_fetch
     application.state.reanalyzing = {}  # deal id -> {done, ok, message} for the report page
     application.state.env_integration_defaults = env_integration_defaults
     application.state.oauth_http_client = None  # tests inject an httpx.AsyncClient(MockTransport)
@@ -127,6 +131,7 @@ def create_app(
             "inbound_smtp_listening": smtp_server.port is not None,
             "link_checker": link_checker.status(),
             "discord": {k: v for k, v in forwarder_monitor.status().items() if k not in ("guild",)},
+            "ebay": {"via_home_online": remote_fetch.online, "last_hour": remote_fetch.stats()},
             "version": "2.2.0",
         }
 

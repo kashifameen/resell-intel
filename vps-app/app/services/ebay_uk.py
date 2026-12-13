@@ -10,6 +10,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from app.schemas import SoldCompItem
+from app.services.remote_fetch import get_remote_fetcher
 
 logger = logging.getLogger("resell-intel.ebay-uk")
 
@@ -107,6 +108,41 @@ def parse_ebay_uk_sold_html(html: str, max_items: int = 8) -> list[SoldCompItem]
     return results
 
 
+def _looks_blocked(html: str) -> bool:
+    lower = (html or "")[:200_000].lower()
+    return any(marker in lower for marker in BOT_CHECK_MARKERS)
+
+
+def _record(event: str) -> None:
+    broker = get_remote_fetcher()
+    if broker is not None:
+        broker.record(event)
+
+
+async def _get_ebay_html(url: str, client: httpx.AsyncClient, headers: dict[str, str]) -> tuple[int, str, str]:
+    """(status, html, via). Tries the Proxmox LXC's home connection first, then the VPS directly."""
+    broker = get_remote_fetcher()
+    if broker is not None and broker.online:
+        result = await broker.fetch(url)
+        if result is not None and result.status == 200 and result.html and not _looks_blocked(result.html):
+            _record("home_ok")
+            return 200, result.html, "home"
+        if result is not None:
+            _record("home_bot_check" if _looks_blocked(result.html) else "home_failed")
+    try:
+        resp = await client.get(url, headers=headers)
+    except httpx.HTTPError:
+        _record("direct_error")
+        raise
+    if resp.status_code != 200:
+        _record("direct_http_error")
+    elif _looks_blocked(resp.text):
+        _record("direct_bot_check")
+    else:
+        _record("direct_ok")
+    return resp.status_code, resp.text, "direct"
+
+
 async def fetch_ebay_uk_sold_comps(
     query: str,
     *,
@@ -138,11 +174,14 @@ async def fetch_ebay_uk_sold_comps(
     owns_client = http_client is None
     client = http_client or httpx.AsyncClient(timeout=4.0, follow_redirects=True)
     try:
-        response = await client.get(url, headers=headers)
-        if response.status_code != 200:
-            logger.info("eBay UK returned HTTP %d for query %r", response.status_code, cleaned_query)
+        status, html, via = await _get_ebay_html(url, client, headers)
+        if status != 200:
+            logger.info("eBay UK returned HTTP %d for query %r (%s)", status, cleaned_query, via)
             return []
-        return parse_ebay_uk_sold_html(response.text, max_items=max_items)
+        comps = parse_ebay_uk_sold_html(html, max_items=max_items)
+        if not comps and not _looks_blocked(html):
+            _record(f"{via}_no_results")
+        return comps
     except httpx.HTTPError as exc:
         logger.warning("eBay UK lookup failed for %r: %s", cleaned_query, exc)
         return []
@@ -302,14 +341,14 @@ async def fetch_ebay_uk_listing_counts(
 
     async def _count(url: str) -> int | None:
         try:
-            resp = await client.get(url, headers=headers)
+            status, html, via = await _get_ebay_html(url, client, headers)
         except httpx.HTTPError as exc:
             logger.info("eBay UK count lookup failed for %r: %s", cleaned_query, exc)
             return None
-        if resp.status_code != 200:
-            logger.info("eBay UK count lookup HTTP %d (rate-limited?) for %r", resp.status_code, cleaned_query)
+        if status != 200:
+            logger.info("eBay UK count lookup HTTP %d (%s) for %r", status, via, cleaned_query)
             return None
-        return parse_ebay_result_count(resp.text)
+        return parse_ebay_result_count(html)
 
     try:
         active = await _count(active_url)
