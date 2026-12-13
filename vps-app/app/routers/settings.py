@@ -40,6 +40,7 @@ def _render_settings(
     update_message: str | None = None,
     error: str | None = None,
     account_message: str | None = None,
+    link_check_message: str | None = None,
     status_code: int = 200,
 ):
     settings = request.app.state.settings
@@ -93,6 +94,8 @@ def _render_settings(
             "ntfy_topic": ntfy_topic,
             "ntfy_subscribe_url": ntfy_subscribe_url,
             "account_message": account_message,
+            "link_check_message": link_check_message,
+            "link_check_status": request.app.state.link_checker.status() if hasattr(request.app.state, "link_checker") else None,
         },
         status_code=status_code,
     )
@@ -271,3 +274,27 @@ async def settings_check_update(request: Request):
         msg = f"Could not write update trigger file: {exc}"
 
     return _render_settings(request, update_message=msg)
+
+
+def describe_link_counts(counts: dict[str, int]) -> str:
+    if not counts.get("checked"):
+        return "No buy links were due for a check."
+    parts = [f"{counts.get(k, 0)} {k}" for k in ("live", "sold", "expired", "unknown") if counts.get(k)]
+    extra = []
+    if counts.get("hidden"):
+        extra.append(f"{counts['hidden']} hidden from the feed")
+    if counts.get("restored"):
+        extra.append(f"{counts['restored']} back in stock")
+    text = f"Checked {counts['checked']}: " + ", ".join(parts or ["no result"])
+    return text + (f" ({'; '.join(extra)})" if extra else "") + "."
+
+
+@router.post("/admin/link-check", response_class=HTMLResponse)
+async def admin_link_check(request: Request):
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    if not user.is_admin:
+        return _render_settings(request, link_check_message="Only the admin can run the link check.", status_code=403)
+    counts = await request.app.state.link_checker.run_once()
+    return _render_settings(request, link_check_message=describe_link_counts(counts))

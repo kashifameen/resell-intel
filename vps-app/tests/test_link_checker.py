@@ -1,0 +1,186 @@
+"""Buy-link checker: page classification, the 2-strike hide rule, feed filtering and the batch runner."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+
+import httpx
+from fastapi.testclient import TestClient
+
+from app.models import Deal, User, UserDealState
+from app.services.link_checker import LinkCheck, apply_check, classify_page, run_link_check
+
+from conftest import login
+
+NOW = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+
+
+def _deal(deal_id: str, *, title: str = "Pokemon 151 Booster Bundle", buy_url: str = "https://shop.example.com/p/151",
+          link_status: str = "unchecked", ingested_at: datetime | None = None, **extra) -> Deal:
+    return Deal(
+        id=deal_id, guild_name="UK Cooks", channel_name="tcg", channel_id="1", raw_text=title, title=title,
+        retailer="Smyths", buy_url=buy_url, buy_price_gbp=30.0, avg_sold_price_gbp=55.0,
+        fee_pct_used=13.0, fee_amount_gbp=7.15, shipping_gbp=3.0, net_profit_gbp=14.85, net_roi_pct=49.5,
+        qualified=True, link_status=link_status, ingested_at=ingested_at or datetime.now(timezone.utc), **extra,
+    )
+
+
+# ---------------------------------------------------------------- classification
+
+def test_http_404_and_410_are_expired():
+    assert classify_page("https://shop.example.com/p/1", "https://shop.example.com/p/1", 404, "").status == "expired"
+    assert classify_page("https://shop.example.com/p/1", "https://shop.example.com/p/1", 410, "").status == "expired"
+
+
+def test_redirect_to_homepage_or_search_is_expired():
+    assert classify_page("https://shop.example.com/p/1", "https://shop.example.com/", 200, "<html>home</html>").status == "expired"
+    assert classify_page("https://shop.example.com/p/1", "https://shop.example.com/search?q=x", 200, "<html></html>").status == "expired"
+
+
+def test_blocked_or_errors_are_unknown_never_dead():
+    assert classify_page("https://shop.example.com/p/1", "https://shop.example.com/p/1", 429, "").status == "unknown"
+    assert classify_page("https://shop.example.com/p/1", "https://shop.example.com/p/1", 403, "").status == "unknown"
+    assert classify_page("https://shop.example.com/p/1", "https://shop.example.com/p/1", 503, "").status == "unknown"
+
+
+def test_captcha_page_is_unknown():
+    body = "<html><title>Pardon Our Interruption</title> please verify you are a human captcha</html>"
+    result = classify_page("https://www.ebay.co.uk/itm/123", "https://www.ebay.co.uk/itm/123", 200, body)
+    assert result.status == "unknown"
+
+
+def test_ebay_ended_listing_is_expired():
+    body = "<html><div>This listing was ended by the seller because the item is no longer available.</div></html>"
+    result = classify_page("https://www.ebay.co.uk/itm/123", "https://www.ebay.co.uk/itm/123", 200, body)
+    assert result.status == "expired"
+
+
+def test_vinted_closed_item_is_sold():
+    body = '<script>{"item":{"id":5,"is_closed":true,"title":"Jacket"}}</script>'
+    result = classify_page("https://www.vinted.co.uk/items/5-jacket", "https://www.vinted.co.uk/items/5-jacket", 200, body)
+    assert result.status == "sold"
+
+
+def test_json_ld_availability():
+    out = '<script type="application/ld+json">{"@type":"Product","offers":{"availability":"https://schema.org/OutOfStock"}}</script>'
+    live = '<script type="application/ld+json">{"@type":"Product","offers":{"availability":"https://schema.org/InStock"}}</script>'
+    url = "https://shop.example.com/p/1"
+    assert classify_page(url, url, 200, out).status == "sold"
+    assert classify_page(url, url, 200, live).status == "live"
+
+
+def test_plain_product_page_is_live():
+    url = "https://shop.example.com/p/1"
+    assert classify_page(url, url, 200, "<html><h1>Booster</h1><button>Add to basket</button></html>").status == "live"
+
+
+# ---------------------------------------------------------------- strike rule
+
+def test_two_dead_results_hide_and_live_restores():
+    deal = _deal("d1")
+    apply_check(deal, LinkCheck("sold", "out of stock"), NOW)
+    assert deal.link_status != "sold" and deal.link_dead_strikes == 1  # one blip never hides
+    apply_check(deal, LinkCheck("unknown", "HTTP 429"), NOW + timedelta(minutes=20))
+    assert deal.link_dead_strikes == 1  # unknown neither adds nor clears a strike
+    apply_check(deal, LinkCheck("sold", "out of stock"), NOW + timedelta(minutes=40))
+    assert deal.link_status == "sold" and deal.link_dead_since is not None
+    apply_check(deal, LinkCheck("live", "in stock"), NOW + timedelta(days=1))
+    assert deal.link_status == "live" and deal.link_dead_strikes == 0 and deal.link_dead_since is None
+
+
+# ---------------------------------------------------------------- feed
+
+def test_feed_hides_dead_deals_but_personal_tabs_keep_them(client: TestClient, app):
+    with app.state.session_factory() as db:
+        admin = db.query(User).filter(User.is_admin.is_(True)).one()
+        db.add(_deal("live-1", title="Still Selling Booster Box"))
+        db.add(_deal("dead-1", title="Sold Out Elite Trainer Box", link_status="sold", link_status_detail="Out of stock",
+                     link_checked_at=NOW))
+        db.add(UserDealState(user_id=admin.id, deal_id="dead-1", status="bought"))
+        db.commit()
+
+    feed = client.get("/")
+    assert "Still Selling Booster Box" in feed.text
+    assert "Sold Out Elite Trainer Box" not in feed.text
+    assert "Sold / expired" in feed.text  # admin audit tab
+
+    bought = client.get("/?filter=bought")
+    assert "Sold Out Elite Trainer Box" in bought.text
+    assert "Sold out" in bought.text and "(may be gone)" in bought.text
+
+    gone = client.get("/?filter=gone")
+    assert "Sold Out Elite Trainer Box" in gone.text
+    assert "Still Selling Booster Box" not in gone.text
+
+    report = client.get("/reports/dead-1")
+    assert report.status_code == 200 and "Sold out" in report.text
+
+
+def test_gone_tab_is_admin_only(app):
+    with app.state.session_factory() as db:
+        db.add(_deal("dead-2", title="Ended Listing Hoodie", link_status="expired"))
+        db.commit()
+    guest = TestClient(app)
+    page = guest.get("/?filter=gone")
+    assert page.status_code == 200
+    assert "Ended Listing Hoodie" not in page.text
+    assert "Sold / expired" not in page.text
+
+
+# ---------------------------------------------------------------- batch runner
+
+def _mock_client(routes: dict[str, tuple[int, str]], hits: list[str]) -> httpx.AsyncClient:
+    def handler(request: httpx.Request) -> httpx.Response:
+        hits.append(str(request.url))
+        status, body = routes.get(str(request.url), (200, "<button>Add to basket</button>"))
+        return httpx.Response(status, text=body)
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True)
+
+
+def test_run_link_check_respects_due_age_and_batch(app, test_settings):
+    test_settings.link_check_batch = 2
+    old = NOW - timedelta(days=test_settings.link_check_max_age_days + 5)
+    with app.state.session_factory() as db:
+        db.add(_deal("a", buy_url="https://a.example.com/p/1", ingested_at=NOW - timedelta(hours=3)))
+        db.add(_deal("b", buy_url="https://b.example.com/p/1", ingested_at=NOW - timedelta(hours=2)))
+        db.add(_deal("c", buy_url="https://c.example.com/p/1", ingested_at=NOW - timedelta(hours=1)))
+        db.add(_deal("too-old", buy_url="https://old.example.com/p/1", ingested_at=old))
+        db.add(_deal("fresh-check", buy_url="https://f.example.com/p/1", ingested_at=NOW - timedelta(hours=1),
+                     link_status="live", link_checked_at=NOW - timedelta(minutes=10)))
+        db.add(_deal("no-url", buy_url="", ingested_at=NOW - timedelta(hours=1)))
+        db.commit()
+
+    hits: list[str] = []
+    routes = {"https://a.example.com/p/1": (404, ""), "https://b.example.com/p/1": (404, ""), "https://c.example.com/p/1": (404, "")}
+
+    async def go(now):
+        async with _mock_client(routes, hits) as http:
+            return await run_link_check(app.state.session_factory, test_settings, http_client=http, now=now, gap_seconds=0)
+
+    counts = asyncio.run(go(NOW))
+    assert counts["checked"] == 2 and counts["expired"] == 2 and counts.get("hidden", 0) == 0
+    assert not any("old.example.com" in h or "f.example.com" in h for h in hits)
+
+    # second pass 25 min later: c (never checked) first, then a struck deal is due again
+    counts = asyncio.run(go(NOW + timedelta(minutes=25)))
+    assert counts["checked"] == 2
+    counts = asyncio.run(go(NOW + timedelta(minutes=50)))
+    with app.state.session_factory() as db:
+        statuses = {d.id: d.link_status for d in db.query(Deal).all()}
+    assert sum(1 for k in ("a", "b", "c") if statuses[k] == "expired") >= 2
+    assert statuses["too-old"] == "unchecked" and statuses["fresh-check"] == "live"
+
+
+def test_admin_link_check_button(client: TestClient, app):
+    with app.state.session_factory() as db:
+        db.add(_deal("btn-1", buy_url="https://btn.example.com/p/1"))
+        db.commit()
+    hits: list[str] = []
+    app.state.link_checker.http_client = _mock_client({}, hits)
+    resp = client.post("/admin/link-check")
+    assert resp.status_code == 200
+    assert "Checked 1: 1 live" in resp.text
+    assert hits == ["https://btn.example.com/p/1"]
+    assert client.get("/health").json()["link_checker"]["last_counts"]["checked"] == 1

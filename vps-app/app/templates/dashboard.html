@@ -104,8 +104,17 @@
         {{ label }}
       </a>
       {% endfor %}
+      {% if current_user and current_user.is_admin %}
       <a
-        href="/?category={{ active_category }}&filter={{ 'all' if active_filter == 'disqualified' else active_filter }}&sort={{ active_sort }}{% if search_q %}&q={{ search_q }}{% endif %}&hide_dq={{ '0' if hide_disqualified else '1' }}"
+        href="/?category={{ active_category }}&filter=gone&sort={{ active_sort }}{% if search_q %}&q={{ search_q }}{% endif %}"
+        title="Deals hidden because the buy link sold out or the listing ended"
+        class="rounded-xl px-3 py-1.5 font-semibold transition {% if active_filter == 'gone' %}bg-slate-200 text-slate-950{% else %}border border-dashed border-slate-700 bg-slate-950/60 text-slate-400 hover:text-white{% endif %}"
+      >
+        Sold / expired{% if gone_count %} <span class="opacity-70">({{ gone_count }})</span>{% endif %}
+      </a>
+      {% endif %}
+      <a
+        href="/?category={{ active_category }}&filter={{ 'all' if active_filter in ('disqualified', 'gone') else active_filter }}&sort={{ active_sort }}{% if search_q %}&q={{ search_q }}{% endif %}&hide_dq={{ '0' if hide_disqualified else '1' }}"
         title="Remembered on this device"
         class="ml-auto inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-semibold transition {% if hide_disqualified %}border-emerald-500/50 bg-emerald-500/15 text-emerald-200{% else %}border-slate-800 bg-slate-950/60 text-slate-300 hover:text-white{% endif %}"
       >

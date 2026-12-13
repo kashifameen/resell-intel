@@ -60,16 +60,21 @@
       </div>
     </div>
 
+    {% set lb = link_badge(deal) %}
+    {% set link_dead = lb and lb.tone == 'dead' %}
+    <div class="flex flex-col items-stretch gap-2 sm:items-end">
     {% if deal.buy_url %}
     <a
       href="{{ deal.buy_url }}"
       target="_blank"
       rel="noopener noreferrer"
-      class="inline-flex items-center justify-center rounded-xl bg-emerald-500 px-6 py-3.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 transition shadow-lg shadow-emerald-500/25"
+      class="inline-flex items-center justify-center rounded-xl px-6 py-3.5 text-sm font-bold transition {% if link_dead %}border border-slate-700 bg-slate-800 text-slate-400{% else %}bg-emerald-500 text-slate-950 hover:bg-emerald-400 shadow-lg shadow-emerald-500/25{% endif %}"
     >
-      Buy Now at {{ deal.retailer }} ↗
+      Buy Now at {{ deal.retailer }} ↗{% if link_dead %} (may be gone){% endif %}
     </a>
     {% endif %}
+    {% include "partials/link_badge.html" %}
+    </div>
   </div>
 </section>
 
@@ -316,7 +321,7 @@
   <div class="mx-auto flex max-w-6xl flex-col gap-2">
     <div class="flex gap-2">
       {% if deal.buy_url %}
-      <a href="{{ deal.buy_url }}" target="_blank" rel="noopener noreferrer" class="flex-1 rounded-xl bg-emerald-500 px-3 py-2.5 text-center text-sm font-extrabold text-slate-950 hover:bg-emerald-400 whitespace-nowrap">Buy Now ↗</a>
+      <a href="{{ deal.buy_url }}" target="_blank" rel="noopener noreferrer" class="flex-1 rounded-xl px-3 py-2.5 text-center text-sm font-extrabold whitespace-nowrap {% if link_dead %}border border-slate-700 bg-slate-800 text-slate-400{% else %}bg-emerald-500 text-slate-950 hover:bg-emerald-400{% endif %}">Buy Now ↗{% if link_dead %} <span class="text-xs font-semibold">(gone?)</span>{% endif %}</a>
       {% endif %}
       <button type="button" onclick="copySkuModel(this)" data-copy="{{ deal.sku if deal.sku and deal.sku != 'N/A' else deal.title }}"
         class="shrink-0 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2.5 text-sm font-semibold text-white hover:border-emerald-500/50">⧉ <span class="hidden min-[400px]:inline">Copy </span>SKU</button>

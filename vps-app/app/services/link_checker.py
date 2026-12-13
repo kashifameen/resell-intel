@@ -1,0 +1,344 @@
+"""Periodic buy-link checker: sold / expired deals drop out of the feed.
+
+The rules are conservative. Anything that might be a bot wall, rate limit or network blip counts as "unknown"
+and changes nothing. A deal is hidden only after two dead results in a row, and a later "live" result
+(e.g. a restock) brings it back.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.config import Settings
+from app.models import Deal
+from app.services.ebay_uk import BOT_CHECK_MARKERS, DEAD_PAGE_MARKERS
+
+logger = logging.getLogger("resell-intel.link-checker")
+
+DEAD_STATUSES = ("sold", "expired")
+STRIKES_TO_HIDE = 2
+RECHECK_LIVE = timedelta(hours=2)
+RECHECK_STRUCK = timedelta(minutes=20)
+RECHECK_DEAD = timedelta(hours=24)
+PER_DOMAIN_GAP_SECONDS = 1.5
+MAX_PARALLEL_DOMAINS = 4
+
+SKIP_HOSTS = ("discord.com", "discord.gg", "discordapp.com", "discordapp.net", "t.co")
+REDIRECTOR_HOSTS = ("go.skimresources.com", "awin1.com", "rover.ebay.com", "click.linksynergy.com", "redirect.viglink.com", "prf.hn")
+REDIRECTOR_PARAMS = ("url", "u", "murl", "ued", "mpre", "destination", "dl")
+
+USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+EBAY_ENDED = DEAD_PAGE_MARKERS + (
+    "bidding has ended",
+    "this listing has ended",
+    "the item you selected is no longer available",
+    "this item is no longer available",
+)
+EBAY_SOLD_OUT = ("this item is out of stock", "the seller has run out of stock")
+VINTED_SOLD = ('"is_closed":true', '"item_closing_action":"sold"', "this item is sold", 'data-testid="item-status--sold"')
+AMAZON_UNAVAILABLE = ("currently unavailable.", "we don't know when or if this item will be back in stock")
+GENERIC_GONE = (
+    "this item is no longer available",
+    "this product is no longer available",
+    "this product has been discontinued",
+    "this item has been discontinued",
+    "this item is sold out",
+    "this product is sold out",
+    "product is currently unavailable",
+)
+GENERIC_BUY_BUTTONS = ("add to basket", "add to cart", "add to bag", "add to trolley", "buy it now", "buy now")
+
+AVAILABILITY_RE = re.compile(r'"availability"\s*:\s*"(?:https?://schema\.org/)?([A-Za-z]+)"')
+ITEMPROP_AVAIL_RE = re.compile(r'itemprop=["\']availability["\'][^>]*(?:href|content)=["\'](?:https?://schema\.org/)?([A-Za-z]+)', re.I)
+META_AVAIL_RE = re.compile(r'<meta[^>]+(?:property|name)=["\'](?:og|product):availability["\'][^>]*content=["\']([^"\']+)', re.I)
+LIVE_AVAILABILITY = {"instock", "preorder", "presale", "limitedavailability", "onlineonly", "backorder"}
+DEAD_AVAILABILITY = {"outofstock", "soldout", "discontinued"}
+
+
+@dataclass(frozen=True)
+class LinkCheck:
+    status: str  # live | sold | expired | unknown | skip
+    detail: str = ""
+
+
+def _host(url: str) -> str:
+    return (urlsplit(url).hostname or "").lower()
+
+
+def _host_is(host: str, *domains: str) -> bool:
+    return any(host == d or host.endswith("." + d) for d in domains)
+
+
+def unwrap_affiliate(url: str) -> str:
+    """Follow common affiliate redirectors to the real product URL (no request needed)."""
+    parts = urlsplit(url)
+    if _host_is((parts.hostname or "").lower(), *REDIRECTOR_HOSTS):
+        query = parse_qs(parts.query)
+        for key in REDIRECTOR_PARAMS:
+            for value in query.get(key, []):
+                if value.startswith("http"):
+                    return value
+    return url
+
+
+def _availability_signals(body: str) -> set[str]:
+    found = {m.lower() for m in AVAILABILITY_RE.findall(body)}
+    found |= {m.lower() for m in ITEMPROP_AVAIL_RE.findall(body)}
+    for value in META_AVAIL_RE.findall(body):
+        v = value.lower().replace(" ", "").replace("_", "")
+        found.add("outofstock" if v in {"oos", "outofstock", "soldout"} else v)
+    return found
+
+
+def classify_page(original_url: str, final_url: str, status_code: int, body: str) -> LinkCheck:
+    """Pure classification of a fetched page (kept separate so it can be unit-tested without HTTP)."""
+    if status_code in (404, 410):
+        return LinkCheck("expired", f"HTTP {status_code}")
+    if status_code in (401, 403, 429) or status_code >= 500:
+        return LinkCheck("unknown", f"HTTP {status_code}")
+    if status_code != 200:
+        return LinkCheck("unknown", f"HTTP {status_code}")
+
+    lower = body.lower()
+    if any(marker in lower for marker in BOT_CHECK_MARKERS):
+        return LinkCheck("unknown", "bot check / captcha")
+
+    orig, final = urlsplit(original_url), urlsplit(final_url)
+    orig_path = orig.path.rstrip("/")
+    final_path = final.path.rstrip("/")
+    if orig_path and not final_path:
+        return LinkCheck("expired", "redirected to homepage")
+    fl = final_path.lower()
+    if orig_path and fl != orig_path.lower() and (fl == "/s" or "/search" in fl or "/sch/" in fl):
+        return LinkCheck("expired", "redirected to search results")
+
+    host = (final.hostname or orig.hostname or "").lower()
+    if _host_is(host, "ebay.co.uk", "ebay.com", "ebay.ie", "ebay.de", "ebay.fr"):
+        if any(m in lower for m in EBAY_ENDED):
+            return LinkCheck("expired", "eBay: listing ended")
+        if any(m in lower for m in EBAY_SOLD_OUT):
+            return LinkCheck("sold", "eBay: out of stock")
+    if _host_is(host, "vinted.co.uk", "vinted.com", "vinted.fr", "vinted.de", "vinted.ie"):
+        if any(m in lower for m in VINTED_SOLD):
+            return LinkCheck("sold", "Vinted: item sold")
+    if _host_is(host, "amazon.co.uk", "amazon.com", "amazon.de"):
+        idx = lower.find('id="availability"')
+        window = lower[idx: idx + 1500] if idx >= 0 else ""
+        if any(m in window for m in AMAZON_UNAVAILABLE):
+            return LinkCheck("sold", "Amazon: currently unavailable")
+
+    signals = _availability_signals(body)
+    if signals & LIVE_AVAILABILITY:
+        return LinkCheck("live", "in stock")
+    if signals & DEAD_AVAILABILITY:
+        return LinkCheck("sold", "out of stock")
+
+    if any(p in lower for p in GENERIC_GONE) and not any(b in lower for b in GENERIC_BUY_BUTTONS):
+        return LinkCheck("sold", "no longer available")
+    return LinkCheck("live", "page reachable")
+
+
+async def classify_buy_link(url: str, client: httpx.AsyncClient) -> LinkCheck:
+    url = (url or "").strip()
+    if not url.lower().startswith(("http://", "https://")):
+        return LinkCheck("skip", "no buy link")
+    url = unwrap_affiliate(url)
+    if _host_is(_host(url), *SKIP_HOSTS):
+        return LinkCheck("skip", "not a shop link")
+    try:
+        resp = await client.get(url, headers={"User-Agent": USER_AGENT, "Accept-Language": "en-GB,en;q=0.9", "Accept": "text/html,*/*"})
+    except (httpx.HTTPError, ValueError) as exc:
+        return LinkCheck("unknown", f"network: {type(exc).__name__}")
+    body = resp.text[:400_000] if resp.status_code == 200 else ""
+    return classify_page(url, str(resp.url), resp.status_code, body)
+
+
+def apply_check(deal: Deal, result: LinkCheck, now: datetime) -> None:
+    """Update a deal's link state. Two dead results in a row hide it; a live result restores it."""
+    deal.link_checked_at = now
+    if result.status == "skip":
+        deal.link_status = "live" if deal.link_status == "unchecked" else deal.link_status
+        deal.link_status_detail = result.detail
+        return
+    if result.status == "unknown":
+        deal.link_unknown_streak = (deal.link_unknown_streak or 0) + 1
+        if deal.link_status == "unchecked":
+            deal.link_status = "unknown"
+        if deal.link_status not in DEAD_STATUSES:
+            deal.link_status_detail = result.detail
+        return
+    deal.link_unknown_streak = 0
+    if result.status == "live":
+        deal.link_status = "live"
+        deal.link_status_detail = result.detail
+        deal.link_dead_strikes = 0
+        deal.link_dead_since = None
+        return
+    # sold / expired
+    deal.link_dead_strikes = (deal.link_dead_strikes or 0) + 1
+    deal.link_status_detail = result.detail
+    if deal.link_status in DEAD_STATUSES:
+        deal.link_status = result.status
+    elif deal.link_dead_strikes >= STRIKES_TO_HIDE:
+        deal.link_status = result.status
+        deal.link_dead_since = now
+
+
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def is_due(deal: Deal, now: datetime) -> bool:
+    checked = _as_utc(deal.link_checked_at)
+    if checked is None:
+        return True
+    if deal.link_status in DEAD_STATUSES:
+        return now - checked >= RECHECK_DEAD
+    if (deal.link_dead_strikes or 0) > 0:
+        return now - checked >= RECHECK_STRUCK
+    return now - checked >= RECHECK_LIVE
+
+
+def due_deal_ids(session_factory: sessionmaker[Session], settings: Settings, now: datetime) -> list[tuple[str, str]]:
+    cutoff = now - timedelta(days=max(1, settings.link_check_max_age_days))
+    batch = max(1, settings.link_check_batch)
+    with session_factory() as db:
+        rows = db.execute(
+            select(Deal)
+            .where(Deal.buy_url != "", Deal.ingested_at >= cutoff)
+            .order_by(Deal.link_checked_at.is_(None).desc(), Deal.link_checked_at.asc())
+            .limit(batch * 4)
+        ).scalars().all()
+        due = [(d.id, d.buy_url) for d in rows if is_due(d, now)]
+    return due[:batch]
+
+
+async def run_link_check(
+    session_factory: sessionmaker[Session],
+    settings: Settings,
+    *,
+    http_client: httpx.AsyncClient | None = None,
+    now: datetime | None = None,
+    gap_seconds: float = PER_DOMAIN_GAP_SECONDS,
+) -> Counter:
+    """Check one batch of due deals. Same-domain requests run one at a time with a polite gap."""
+    started = now or datetime.now(timezone.utc)
+    todo = due_deal_ids(session_factory, settings, started)
+    counts: Counter = Counter()
+    if not todo:
+        return counts
+
+    by_domain: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for deal_id, url in todo:
+        by_domain[_host(unwrap_affiliate(url))].append((deal_id, url))
+
+    owns_client = http_client is None
+    client = http_client or httpx.AsyncClient(timeout=8.0, follow_redirects=True)
+    sem = asyncio.Semaphore(MAX_PARALLEL_DOMAINS)
+
+    async def _domain_worker(items: list[tuple[str, str]]) -> None:
+        async with sem:
+            for i, (deal_id, url) in enumerate(items):
+                if i and gap_seconds:
+                    await asyncio.sleep(gap_seconds)
+                result = await classify_buy_link(url, client)
+                with session_factory() as db:
+                    deal = db.get(Deal, deal_id)
+                    if deal is None:
+                        continue
+                    before = deal.link_status
+                    apply_check(deal, result, now or datetime.now(timezone.utc))
+                    after = deal.link_status
+                    db.commit()
+                counts[result.status] += 1
+                if after in DEAD_STATUSES and before not in DEAD_STATUSES:
+                    counts["hidden"] += 1
+                    logger.info("Hid deal %s: %s (%s)", deal_id, after, result.detail)
+                elif before in DEAD_STATUSES and after not in DEAD_STATUSES:
+                    counts["restored"] += 1
+                    logger.info("Restored deal %s: link live again", deal_id)
+
+    try:
+        await asyncio.gather(*(_domain_worker(items) for items in by_domain.values()))
+    finally:
+        if owns_client:
+            await client.aclose()
+    counts["checked"] = len(todo)
+    return counts
+
+
+class LinkCheckScheduler:
+    """Background task: check a batch of buy links every LINK_CHECK_MINUTES."""
+
+    def __init__(self, session_factory: sessionmaker[Session], settings: Settings) -> None:
+        self.session_factory = session_factory
+        self.settings = settings
+        self.http_client: httpx.AsyncClient | None = None  # tests inject a MockTransport client
+        self.last_run_at: datetime | None = None
+        self.last_counts: dict[str, int] = {}
+        self._task: asyncio.Task | None = None
+        self._lock = asyncio.Lock()
+
+    async def start(self) -> None:
+        if self._task is None and self.settings.link_check_enabled and self.settings.link_check_minutes > 0:
+            self._task = asyncio.create_task(self._loop(), name="link-check")
+
+    async def stop(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+            self._task = None
+
+    async def run_once(self, **kwargs) -> dict[str, int]:
+        async with self._lock:  # the admin button and the timer never overlap
+            counts = await run_link_check(self.session_factory, self.settings, http_client=self.http_client, **kwargs)
+            self.last_run_at = datetime.now(timezone.utc)
+            self.last_counts = dict(counts)
+            if counts:
+                logger.info("Link check: %s", ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))
+            return self.last_counts
+
+    def status(self) -> dict:
+        return {
+            "enabled": bool(self.settings.link_check_enabled and self.settings.link_check_minutes > 0),
+            "last_run_at": self.last_run_at.isoformat() if self.last_run_at else None,
+            "last_counts": self.last_counts,
+        }
+
+    async def _loop(self) -> None:
+        await asyncio.sleep(90)  # let the app settle after boot / deploy
+        while True:
+            try:
+                await self.run_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # pragma: no cover - defensive
+                logger.exception("Link check loop error")
+            await asyncio.sleep(self.settings.link_check_minutes * 60)
+
+
+def link_badge(deal: Deal) -> dict | None:
+    """Template helper: what (if anything) to show about a deal's buy link."""
+    status = getattr(deal, "link_status", "") or ""
+    checked = _as_utc(getattr(deal, "link_checked_at", None))
+    when = checked.strftime("%d %b %H:%M") if checked else ""
+    if status == "sold":
+        return {"tone": "dead", "label": "Sold out", "detail": deal.link_status_detail, "when": when}
+    if status == "expired":
+        return {"tone": "dead", "label": "Listing ended", "detail": deal.link_status_detail, "when": when}
+    if status in ("unknown", "live") and (getattr(deal, "link_unknown_streak", 0) or 0) >= 3:
+        return {"tone": "warn", "label": "Link check blocked", "detail": deal.link_status_detail, "when": when}
+    return None

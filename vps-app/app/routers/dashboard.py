@@ -16,11 +16,15 @@ from app.services.links import uk_deep_links
 from app.services.normalizer import CATEGORY_LABELS
 from app.services.payouts import PLATFORMS, FeeConfig, compute_payout_matrix, net_profit_for_platform
 from app.services.user_state import attach_user_state, get_state, get_visible_deal, utcnow, visible_to
+from app.services.link_checker import DEAD_STATUSES
 from app.services.worker import _new_settings_row, get_or_create_runtime_settings
 
 router = APIRouter(tags=["dashboard"])
 
-VALID_FILTERS = {"all", "high_roi", "disqualified", "bought", "passed", "watching", "scans"}
+VALID_FILTERS = {"all", "high_roi", "disqualified", "bought", "passed", "watching", "scans", "gone"}
+# Your own lists keep deals even after their buy link sells out or ends; the shared feed drops them
+PERSONAL_FILTERS = {"bought", "passed", "watching", "scans"}
+ADMIN_FILTERS = {"gone"}
 VALID_CATEGORIES = {"all", "trading_cards", "clothes", "lego_toys", "vinted", "retail_tech", "other"}
 VALID_SORTS = {"newest", "profit", "roi"}
 VALID_STATUSES = {"new", "watching", "bought", "passed"}
@@ -32,7 +36,11 @@ def _query_deals(
     db, user: User, *, active_filter: str, active_category: str, sort_by: str, search_q: str, hide_disqualified: bool = False
 ):
     query = select(Deal).options(selectinload(Deal.comps)).where(visible_to(user.id))
-    if hide_disqualified and active_filter != "disqualified":
+    if active_filter == "gone":
+        query = query.where(Deal.link_status.in_(DEAD_STATUSES))
+    elif active_filter not in PERSONAL_FILTERS:
+        query = query.where(Deal.link_status.notin_(DEAD_STATUSES))
+    if hide_disqualified and active_filter not in ("disqualified", "gone"):
         query = query.where(Deal.qualified.is_(True))
 
     if active_filter == "high_roi":
@@ -128,6 +136,8 @@ async def dashboard_feed(
     # "Hide disqualified" sticks between visits (cookie) until toggled back
     hide_disqualified = (hide_dq == "1") if hide_dq in ("0", "1") else request.cookies.get(HIDE_DQ_COOKIE) == "1"
     active_filter = filter if filter in VALID_FILTERS else "all"
+    if active_filter in ADMIN_FILTERS and (is_guest or not user.is_admin):
+        active_filter = "all"
     if is_guest and active_filter not in GUEST_FILTERS:
         return login_redirect(request, signup=True)
     active_category = category if category in VALID_CATEGORIES else "all"
@@ -141,7 +151,11 @@ async def dashboard_feed(
         )
         attach_user_state(db, user, deals)
 
-        vis = visible_to(user.id)
+        vis = and_(visible_to(user.id), Deal.link_status.notin_(DEAD_STATUSES))
+        gone_count = (
+            db.execute(select(func.count(Deal.id)).where(Deal.link_status.in_(DEAD_STATUSES))).scalar_one()
+            if (not is_guest and user.is_admin) else 0
+        )
         total_count = db.execute(select(func.count(Deal.id)).where(vis)).scalar_one()
         qualified_count = db.execute(select(func.count(Deal.id)).where(vis, Deal.qualified.is_(True))).scalar_one()
         bought_count = db.execute(
@@ -183,6 +197,7 @@ async def dashboard_feed(
             "current_user": None if is_guest else user,
             "is_guest": is_guest,
             "hide_disqualified": hide_disqualified,
+            "gone_count": gone_count,
             "active_nav": "feed",
         },
     )

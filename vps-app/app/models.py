@@ -166,6 +166,14 @@ class Deal(Base):
     saturation_label: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     saturation_source: Mapped[str] = mapped_column(String(32), default="", nullable=False)
 
+    # Periodic buy-link check (sold / expired deals drop out of the feed)
+    link_status: Mapped[str] = mapped_column(String(16), default="unchecked", nullable=False, index=True)
+    link_status_detail: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    link_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    link_dead_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    link_dead_strikes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    link_unknown_streak: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
     # Legacy single-user workflow columns (kept for data preservation; per-user state lives in UserDealState) & manual profit tracking
     status: Mapped[str] = mapped_column(String(32), default="new", nullable=False, index=True)
     actual_buy_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)

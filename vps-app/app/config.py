@@ -80,6 +80,12 @@ class Settings(BaseSettings):
     smtp_inbound_port: int = 2525
     smtp_inbound_max_mb: int = 2
 
+    # Periodic buy-link checker: sold / expired deals drop out of the feed
+    link_check_enabled: bool = True
+    link_check_minutes: int = 30
+    link_check_batch: int = 60
+    link_check_max_age_days: int = 21
+
     # UK exit-platform fee defaults for the 4-platform Payout Matrix
     default_ebay_business_fee_pct: float = 12.8
     default_ebay_business_order_fee_gbp: float = 0.30

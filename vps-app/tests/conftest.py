@@ -58,6 +58,7 @@ def test_settings(tmp_path: Path) -> Settings:
         token_encryption_key="",
         mail_poll_minutes=0,
         smtp_inbound_enabled=False,
+        link_check_enabled=False,
     )
 
 

@@ -67,6 +67,12 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("sold_90d_count", "INTEGER"),
             ("saturation_label", "VARCHAR(64) NOT NULL DEFAULT ''"),
             ("saturation_source", "VARCHAR(32) NOT NULL DEFAULT ''"),
+            ("link_status", "VARCHAR(16) NOT NULL DEFAULT 'unchecked'"),
+            ("link_status_detail", "VARCHAR(160) NOT NULL DEFAULT ''"),
+            ("link_checked_at", "DATETIME"),
+            ("link_dead_since", "DATETIME"),
+            ("link_dead_strikes", "INTEGER NOT NULL DEFAULT 0"),
+            ("link_unknown_streak", "INTEGER NOT NULL DEFAULT 0"),
         ],
         "app_settings": [
             ("notify_high_roi", "BOOLEAN NOT NULL DEFAULT 1"),
@@ -94,6 +100,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_app_settings_user_id ON app_settings(user_id)",
         "CREATE INDEX IF NOT EXISTS ix_deals_owner_user_id ON deals(owner_user_id)",
         "CREATE INDEX IF NOT EXISTS ix_device_tokens_user_id ON device_tokens(user_id)",
+        "CREATE INDEX IF NOT EXISTS ix_deals_link_status ON deals(link_status)",
     ]
 
     with engine.begin() as conn:

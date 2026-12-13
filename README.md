@@ -181,6 +181,13 @@ Turn it on (one time):
 ### Integrations page (admin)
 Settings → **Integrations** (`/settings/integrations`): set the Gemini API key, Microsoft client ID/secret/redirect URI, and the inbound webhook secret from the browser. Values are Fernet-encrypted in SQLite (keyed by `TOKEN_ENCRYPTION_KEY`, or derived from `SESSION_SECRET`). They override `.env`, apply immediately with no restart, and are never shown again after saving. Optional one-click Outlook sync: register a free app at entra.microsoft.com (personal + work accounts, Web redirect `https://deals.kashjelly.vip/auth/microsoft/callback`, delegated `Mail.Read offline_access openid profile email`) and paste its ID and secret there.
 
+### Sold / expired buy links are hidden automatically
+Every `LINK_CHECK_MINUTES` (default 30) the app opens up to `LINK_CHECK_BATCH` deal buy links from the last `LINK_CHECK_MAX_AGE_DAYS` days, one request at a time per site with a short gap. A link is marked **expired** on a 404/410 or a redirect to the homepage or a search page, or when eBay says the listing ended. It is marked **sold** when Vinted shows the item as sold, Amazon shows "Currently unavailable", or the page's schema.org availability says OutOfStock/SoldOut.
+- A deal leaves the feed (and the counts) only after **2 dead results in a row**, at least 20 minutes apart. Bot walls, 403/429/5xx and timeouts count as *unknown* and never hide anything.
+- Nothing is deleted: your Bought / Watching / Passed tabs and the ledger still show the deal, with a "Sold out" or "Listing ended" badge. Out-of-stock deals are re-checked daily and come back if they restock.
+- Admins get a **Sold / expired** feed tab to audit what was hidden, and a **Check buy links now** button under Settings → App Version. `/health` reports `link_checker.last_run_at` and the last counts.
+- Some retailers block datacenter IPs. Their links stay "unknown" (and visible); after 3 blocked tries the card shows a "Link check blocked" note.
+
 ### Public browsing and sign-up
 Anyone can open the live feed and `/reports/<id>` without an account. Guests see only the shared Discord feed (never other people's scans) and can try the cashback calculator. Nothing they do is saved. Watch/Bought/Pass, the ledger, `/scan`, alerts and settings send them to **Sign up**, and they return to the page they were on afterwards. Sign-up is open by default (`OPEN_REGISTRATION=true`) and has a hidden honeypot field to catch bots. Set `OPEN_REGISTRATION=false` to require `REGISTRATION_INVITE_CODE` again. `/health` reports `gemini_configured` (true/false only), so you can confirm the Gemini key is loaded without exposing it.
 

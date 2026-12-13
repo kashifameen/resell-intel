@@ -136,16 +136,18 @@
         >
           Full Report →
         </a>
+        {% set lb = link_badge(deal) %}
         {% if deal.buy_url %}
         <a
           href="{{ deal.buy_url }}"
           target="_blank"
           rel="noopener noreferrer"
-          class="rounded-xl border border-slate-700 bg-slate-800/90 px-3.5 py-2 text-xs font-semibold text-slate-100 hover:border-emerald-500/50 hover:text-white transition"
+          class="rounded-xl border border-slate-700 bg-slate-800/90 px-3.5 py-2 text-xs font-semibold text-slate-100 hover:border-emerald-500/50 hover:text-white transition {% if lb and lb.tone == 'dead' %}opacity-50 line-through{% endif %}"
         >
-          Buy Link ↗
+          Buy Link ↗{% if lb and lb.tone == 'dead' %} (may be gone){% endif %}
         </a>
         {% endif %}
+        {% include "partials/link_badge.html" %}
       </div>
 
       {% if is_guest is defined and is_guest %}
