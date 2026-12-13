@@ -29,8 +29,10 @@ class IngestPayload(BaseModel):
     guild_name: str = "unknown"
     channel_name: str = "unknown"
     channel_id: str = ""
+    message_id: str = ""
     content: str = ""
     embeds: list[EmbedPayload] = Field(default_factory=list)
+    attachments: list[str] = Field(default_factory=list)
     timestamp: str = ""
 
 

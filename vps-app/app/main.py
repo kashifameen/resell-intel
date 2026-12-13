@@ -12,8 +12,9 @@ from fastapi.templating import Jinja2Templates
 
 from app.config import Settings, get_settings
 from app.database import build_session_factory, create_app_engine, init_db
-from app.routers import auth_routes, dashboard, devices, ingest, settings as settings_router
+from app.routers import auth_routes, dashboard, devices, ingest, ledger, oauth_mail, scan, settings as settings_router
 from app.services.research import MarketResearchEngine
+from app.services.order_importer import MailSyncScheduler, OrderEmailExtractor
 from app.services.worker import DealWorkerPool, get_or_create_runtime_settings
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
@@ -22,6 +23,7 @@ TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 def create_app(
     custom_settings: Settings | None = None,
     custom_research_engine: MarketResearchEngine | None = None,
+    custom_order_extractor: OrderEmailExtractor | None = None,
 ) -> FastAPI:
     app_settings = custom_settings or get_settings()
 
@@ -33,7 +35,7 @@ def create_app(
 
     engine = create_app_engine(app_settings.database_url)
     session_factory = build_session_factory(engine)
-    init_db(engine)
+    init_db(engine, app_settings)  # additive migrations + admin bootstrap; existing deals preserved
     with session_factory() as db:
         get_or_create_runtime_settings(db, app_settings)
 
@@ -44,19 +46,23 @@ def create_app(
         research_engine=research_engine,
         concurrency=app_settings.worker_concurrency,
     )
+    order_extractor = custom_order_extractor or OrderEmailExtractor(app_settings)
+    mail_scheduler = MailSyncScheduler(session_factory, app_settings, order_extractor)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         await worker_pool.start()
+        await mail_scheduler.start()
         try:
             yield
         finally:
+            await mail_scheduler.stop()
             await worker_pool.stop()
             engine.dispose()
 
     application = FastAPI(
         title="UK Reselling & Retail Arbitrage Intelligence",
-        version="2.0.0",
+        version="2.2.0",
         lifespan=lifespan,
     )
 
@@ -64,6 +70,10 @@ def create_app(
     application.state.engine = engine
     application.state.session_factory = session_factory
     application.state.worker_pool = worker_pool
+    application.state.research_engine = research_engine
+    application.state.order_extractor = order_extractor
+    application.state.mail_scheduler = mail_scheduler
+    application.state.oauth_http_client = None  # tests inject an httpx.AsyncClient(MockTransport)
     application.state.templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
     @application.head("/health")
@@ -81,6 +91,8 @@ def create_app(
             "firebase_configured": app_settings.firebase_configured,
             "gemini_model": app_settings.gemini_model,
             "gemini_report_model": app_settings.gemini_report_model,
+            "microsoft_oauth_configured": app_settings.microsoft_configured,
+            "version": "2.2.0",
         }
 
     application.include_router(ingest.router)
@@ -88,6 +100,9 @@ def create_app(
     application.include_router(auth_routes.router)
     application.include_router(dashboard.router)
     application.include_router(settings_router.router)
+    application.include_router(ledger.router)
+    application.include_router(oauth_mail.router)
+    application.include_router(scan.router)
 
     return application
 

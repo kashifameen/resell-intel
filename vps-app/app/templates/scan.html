@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Shelf Scanner — Resell Intel UK{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-md">
+  <h1 class="text-xl sm:text-2xl font-extrabold text-white tracking-tight">📷 Shelf Scanner</h1>
+  <p class="mt-1 text-sm text-slate-400">Snap a shelf label, clearance sticker or product box. We identify it, pull UK sold comps and show your 4-platform net payout.</p>
+
+  {% if error %}
+  <div class="mt-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{{ error }}</div>
+  {% endif %}
+
+  <form id="scanForm" method="post" action="/api/scan" enctype="multipart/form-data" class="glass-card mt-5 space-y-4 rounded-2xl border border-slate-800/90 p-5">
+    <button type="button" id="nativeCameraBtn" class="hidden w-full rounded-2xl bg-emerald-500 px-4 py-5 text-base font-extrabold text-slate-950 hover:bg-emerald-400">📷 Open Camera</button>
+    <label id="webPicker" class="block cursor-pointer rounded-2xl border-2 border-dashed border-emerald-500/40 bg-emerald-500/5 px-4 py-8 text-center hover:bg-emerald-500/10">
+      <span class="block text-3xl">📷</span>
+      <span class="mt-2 block text-sm font-bold text-emerald-300">Take Photo / Choose Image</span>
+      <span class="mt-1 block text-[11px] text-slate-500">JPEG, PNG, WEBP or HEIC · max {{ max_mb }} MB</span>
+      <input id="imageInput" type="file" name="image" accept="image/*" capture="environment" class="hidden" />
+    </label>
+    <img id="preview" class="hidden max-h-72 w-full rounded-xl border border-slate-800 object-contain" alt="Scan preview" />
+    <button type="submit" id="scanSubmit" disabled class="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-slate-950 disabled:opacity-40">Analyse Deal →</button>
+    <div id="scanBusy" class="hidden text-center text-xs text-slate-400">Identifying product &amp; researching UK sold prices… (15–40s)</div>
+  </form>
+</div>
+
+<script>
+  (function () {
+    const input = document.getElementById('imageInput');
+    const preview = document.getElementById('preview');
+    const submit = document.getElementById('scanSubmit');
+    const form = document.getElementById('scanForm');
+    const busy = document.getElementById('scanBusy');
+    let nativeBlob = null;
+
+    function showPreview(src) { preview.src = src; preview.classList.remove('hidden'); submit.disabled = false; }
+
+    input.addEventListener('change', () => {
+      if (input.files && input.files[0]) { nativeBlob = null; showPreview(URL.createObjectURL(input.files[0])); }
+    });
+
+    // Native Capacitor camera inside the Android APK (@capacitor/camera); web file input fallback otherwise
+    const Cap = window.Capacitor;
+    const Camera = Cap && Cap.isNativePlatform && Cap.isNativePlatform() && Cap.Plugins && Cap.Plugins.Camera;
+    if (Camera) {
+      const btn = document.getElementById('nativeCameraBtn');
+      btn.classList.remove('hidden');
+      btn.addEventListener('click', async () => {
+        try {
+          const photo = await Camera.getPhoto({ quality: 80, resultType: 'base64', source: 'CAMERA', width: 1600, correctOrientation: true });
+          const bytes = Uint8Array.from(atob(photo.base64String), c => c.charCodeAt(0));
+          nativeBlob = new Blob([bytes], { type: 'image/' + (photo.format === 'png' ? 'png' : 'jpeg') });
+          showPreview('data:' + nativeBlob.type + ';base64,' + photo.base64String);
+        } catch (e) { console.warn('Camera cancelled', e); }
+      });
+    }
+
+    form.addEventListener('submit', async (ev) => {
+      if (!nativeBlob) { busy.classList.remove('hidden'); submit.disabled = true; return; }  // normal multipart POST
+      ev.preventDefault();
+      busy.classList.remove('hidden'); submit.disabled = true;
+      const fd = new FormData();
+      fd.append('image', nativeBlob, 'scan.' + (nativeBlob.type === 'image/png' ? 'png' : 'jpg'));
+      try {
+        const resp = await fetch('/api/scan', { method: 'POST', body: fd, headers: { 'Accept': 'application/json' }, credentials: 'same-origin' });
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && data.report_url) { window.location.href = data.report_url; return; }
+        window.location.href = '/scan?error=' + encodeURIComponent(data.detail || 'Scan failed, please try again.');
+      } catch (e) { window.location.href = '/scan?error=' + encodeURIComponent('Network error during scan.'); }
+    });
+  })();
+</script>
+{% endblock %}

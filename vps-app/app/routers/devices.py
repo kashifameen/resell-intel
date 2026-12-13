@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Request, status
 from sqlalchemy import select
 
-from app.auth import is_authenticated
+from app.auth import get_current_user
 from app.models import DeviceToken
 from app.schemas import DeviceRegisterRequest
 
@@ -19,8 +19,8 @@ router = APIRouter(prefix="/api", tags=["devices"])
 
 @router.post("/devices", status_code=status.HTTP_200_OK)
 async def register_device(payload: DeviceRegisterRequest, request: Request) -> dict:
-    settings = request.app.state.settings
-    if not is_authenticated(request, settings.session_secret):
+    user = get_current_user(request)
+    if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required to register push device.",
@@ -33,12 +33,13 @@ async def register_device(payload: DeviceRegisterRequest, request: Request) -> d
     with session_factory() as db:
         existing = db.execute(select(DeviceToken).where(DeviceToken.token == token)).scalar_one_or_none()
         if existing is not None:
+            existing.user_id = user.id  # a phone re-registering after a different sign-in moves to that user
             existing.platform = platform
             existing.last_seen_at = datetime.now(timezone.utc)
             db.commit()
             return {"status": "updated", "platform": platform}
 
-        db.add(DeviceToken(token=token, platform=platform))
+        db.add(DeviceToken(token=token, platform=platform, user_id=user.id))
         db.commit()
 
     logger.info("Registered new %s FCM device token (prefix=%s...)", platform, token[:12])

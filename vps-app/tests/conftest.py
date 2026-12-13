@@ -47,11 +47,64 @@ def test_settings(tmp_path: Path) -> Settings:
         update_trigger_path=str(tmp_path / ".update-requested"),
         database_url=f"sqlite:///{db_file}",
         worker_concurrency=1,
+        admin_email="admin@kashjelly.vip",
+        admin_password="admin-pass-123",
+        registration_invite_code="INVITE-2026",
+        inbound_email_secret="inbound-webhook-secret",
+        ms_client_id="ms-client-id",
+        ms_client_secret="ms-client-secret",
+        ms_redirect_uri="https://deals.kashjelly.vip/auth/microsoft/callback",
+        token_encryption_key="",
+        mail_poll_minutes=0,
     )
 
 
+ADMIN_EMAIL = "admin@kashjelly.vip"
+ADMIN_PASSWORD = "admin-pass-123"
+
+
+@pytest.fixture(autouse=True)
+def _no_live_ebay_counts(monkeypatch):
+    """Never hit live eBay for saturation counts in tests (simulates a rate-limited/blocked eBay)."""
+
+    async def _blocked(query, **kwargs):
+        return None, None
+
+    monkeypatch.setattr("app.services.research.fetch_ebay_uk_listing_counts", _blocked)
+
+
+def login(test_client: TestClient, email: str = ADMIN_EMAIL, password: str = ADMIN_PASSWORD) -> TestClient:
+    resp = test_client.post("/login", data={"email": email, "password": password, "next_url": "/"}, follow_redirects=False)
+    assert resp.status_code == 303, resp.text
+    return test_client
+
+
+def register_user(app, email: str, password: str = "second-pass-123") -> TestClient:
+    """Register a second user (invite code) on the same app and return a logged-in client for them."""
+    other = TestClient(app)
+    resp = other.post(
+        "/register",
+        data={"email": email, "password": password, "display_name": email.split("@")[0], "invite_code": "INVITE-2026"},
+        follow_redirects=False,
+    )
+    assert resp.status_code == 303, resp.text
+    return other
+
+
 @pytest.fixture()
-def client(test_settings: Settings):
-    app = create_app(custom_settings=test_settings)
+def app(test_settings: Settings):
+    return create_app(custom_settings=test_settings)
+
+
+@pytest.fixture()
+def anon_client(app):
+    # No lifespan context: avoids starting a second worker pool on another event loop when used beside `client`
+    return TestClient(app)
+
+
+@pytest.fixture()
+def client(app):
+    """Logged-in admin client (admin is bootstrapped from ADMIN_EMAIL/ADMIN_PASSWORD)."""
     with TestClient(app) as test_client:
+        login(test_client)
         yield test_client

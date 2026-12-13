@@ -1,4 +1,4 @@
-"""Web Dashboard (/), separated Flip Type Sections, Sold Comps modal data, and Deal Reports (/reports/{id})."""
+"""Web Dashboard (/), Flip Type Sections, per-user workflow, Deal Reports (/reports/{id}) and the HTMX Payout Matrix."""
 
 from __future__ import annotations
 
@@ -7,17 +7,20 @@ from collections import OrderedDict
 
 from fastapi import APIRouter, Form, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
-from sqlalchemy import desc, func, or_, select
+from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.orm import selectinload
 
-from app.auth import is_authenticated, login_redirect
-from app.models import Deal
+from app.auth import get_current_user, login_redirect
+from app.models import Deal, LedgerEntry, User, UserDealState
+from app.services.links import uk_deep_links
 from app.services.normalizer import CATEGORY_LABELS
+from app.services.payouts import PLATFORMS, FeeConfig, compute_payout_matrix, net_profit_for_platform
+from app.services.user_state import attach_user_state, get_state, get_visible_deal, utcnow, visible_to
 from app.services.worker import get_or_create_runtime_settings
 
 router = APIRouter(tags=["dashboard"])
 
-VALID_FILTERS = {"all", "high_roi", "disqualified", "bought", "passed", "watching"}
+VALID_FILTERS = {"all", "high_roi", "disqualified", "bought", "passed", "watching", "scans"}
 VALID_CATEGORIES = {"all", "trading_cards", "clothes", "lego_toys", "vinted", "retail_tech", "other"}
 VALID_SORTS = {"newest", "profit", "roi"}
 VALID_STATUSES = {"new", "watching", "bought", "passed"}
@@ -25,15 +28,20 @@ VALID_STATUSES = {"new", "watching", "bought", "passed"}
 SECTION_ORDER = ["trading_cards", "clothes", "lego_toys", "retail_tech", "other"]
 
 
-def _query_deals(db, *, active_filter: str, active_category: str, sort_by: str, search_q: str):
-    query = select(Deal).options(selectinload(Deal.comps))
+def _query_deals(db, user: User, *, active_filter: str, active_category: str, sort_by: str, search_q: str):
+    query = select(Deal).options(selectinload(Deal.comps)).where(visible_to(user.id))
 
     if active_filter == "high_roi":
         query = query.where(Deal.qualified.is_(True))
     elif active_filter == "disqualified":
         query = query.where(Deal.qualified.is_(False))
+    elif active_filter == "scans":
+        query = query.where(Deal.owner_user_id == user.id)
     elif active_filter in {"bought", "passed", "watching"}:
-        query = query.where(Deal.status == active_filter)
+        query = query.join(
+            UserDealState,
+            and_(UserDealState.deal_id == Deal.id, UserDealState.user_id == user.id),
+        ).where(UserDealState.status == active_filter)
 
     if active_category == "vinted":
         query = query.where(Deal.source_platform == "vinted")
@@ -74,16 +82,12 @@ def _group_deals_into_sections(deals: list[Deal]) -> list[dict]:
         if not items:
             continue
         icon, label = CATEGORY_LABELS.get(key, ("📦", "Other Flips"))
-        sections.append(
-            {
-                "key": key,
-                "icon": icon,
-                "label": label,
-                "count": len(items),
-                "deals": items,
-            }
-        )
+        sections.append({"key": key, "icon": icon, "label": label, "count": len(items), "deals": items})
     return sections
+
+
+def _card_context(user: User, deal: Deal) -> dict:
+    return {"deal": deal, "category_labels": CATEGORY_LABELS, "exit_platforms": PLATFORMS, "current_user": user}
 
 
 @router.head("/")
@@ -99,42 +103,42 @@ async def dashboard_feed(
     sort: str = "newest",
     q: str = "",
 ):
-    settings = request.app.state.settings
-    if not is_authenticated(request, settings.session_secret):
+    user = get_current_user(request)
+    if user is None:
         return login_redirect(request)
 
+    settings = request.app.state.settings
     active_filter = filter if filter in VALID_FILTERS else "all"
     active_category = category if category in VALID_CATEGORIES else "all"
     active_sort = sort if sort in VALID_SORTS else "newest"
-    session_factory = request.app.state.session_factory
 
-    with session_factory() as db:
-        runtime_settings = get_or_create_runtime_settings(db, settings)
-        deals = _query_deals(
-            db,
-            active_filter=active_filter,
-            active_category=active_category,
-            sort_by=active_sort,
-            search_q=q,
+    with request.app.state.session_factory() as db:
+        runtime_settings = get_or_create_runtime_settings(db, settings, user.id)
+        deals = list(
+            _query_deals(db, user, active_filter=active_filter, active_category=active_category, sort_by=active_sort, search_q=q)
         )
+        attach_user_state(db, user, deals)
 
-        total_count = db.execute(select(func.count(Deal.id))).scalar_one()
-        qualified_count = db.execute(select(func.count(Deal.id)).where(Deal.qualified.is_(True))).scalar_one()
-        bought_count = db.execute(select(func.count(Deal.id)).where(Deal.status == "bought")).scalar_one()
-        realized_total = (
-            db.execute(select(func.coalesce(func.sum(Deal.realized_profit_gbp), 0.0))).scalar_one() or 0.0
-        )
+        vis = visible_to(user.id)
+        total_count = db.execute(select(func.count(Deal.id)).where(vis)).scalar_one()
+        qualified_count = db.execute(select(func.count(Deal.id)).where(vis, Deal.qualified.is_(True))).scalar_one()
+        bought_count = db.execute(
+            select(func.count(UserDealState.id)).where(UserDealState.user_id == user.id, UserDealState.status == "bought")
+        ).scalar_one()
+        realized_total = db.execute(
+            select(func.coalesce(func.sum(LedgerEntry.realized_profit_gbp), 0.0)).where(LedgerEntry.user_id == user.id)
+        ).scalar_one() or 0.0
 
-        cat_rows = db.execute(select(Deal.category, func.count(Deal.id)).group_by(Deal.category)).all()
+        cat_rows = db.execute(select(Deal.category, func.count(Deal.id)).where(vis).group_by(Deal.category)).all()
         cat_counts = {row[0]: int(row[1]) for row in cat_rows}
-        vinted_count = db.execute(select(func.count(Deal.id)).where(Deal.source_platform == "vinted")).scalar_one()
-        cat_counts["vinted"] = int(vinted_count)
+        cat_counts["vinted"] = int(
+            db.execute(select(func.count(Deal.id)).where(vis, Deal.source_platform == "vinted")).scalar_one()
+        )
         cat_counts["all"] = int(total_count)
 
     sections = _group_deals_into_sections(deals) if active_category == "all" else []
 
-    templates = request.app.state.templates
-    return templates.TemplateResponse(
+    return request.app.state.templates.TemplateResponse(
         request=request,
         name="dashboard.html",
         context={
@@ -146,6 +150,7 @@ async def dashboard_feed(
             "search_q": q.strip(),
             "cat_counts": cat_counts,
             "category_labels": CATEGORY_LABELS,
+            "exit_platforms": PLATFORMS,
             "stats": {
                 "total": total_count,
                 "qualified": qualified_count,
@@ -153,42 +158,93 @@ async def dashboard_feed(
                 "realized_total": round(float(realized_total), 2),
             },
             "runtime_settings": runtime_settings,
+            "current_user": user,
             "active_nav": "feed",
         },
     )
 
 
+def _render_card(request: Request, user: User, deal_id: str) -> HTMLResponse:
+    with request.app.state.session_factory() as db:
+        deal = get_visible_deal(db, user, deal_id)
+        attach_user_state(db, user, [deal])
+    return request.app.state.templates.TemplateResponse(
+        request=request, name="partials/deal_card.html", context=_card_context(user, deal)
+    )
+
+
+def _opt_float(raw: str, *, field: str = "value") -> float | None:
+    cleaned = (raw or "").strip().replace("£", "").replace(",", "")
+    if not cleaned:
+        return None
+    try:
+        return round(float(cleaned), 2)
+    except ValueError:
+        raise HTTPException(status_code=400, detail=f"Invalid numeric {field}: {cleaned}")
+
+
 @router.post("/deals/{deal_id}/status", response_class=HTMLResponse)
-async def update_deal_status(
-    deal_id: str,
-    request: Request,
-    status_value: str = Form(..., alias="status"),
-):
-    settings = request.app.state.settings
-    if not is_authenticated(request, settings.session_secret):
+async def update_deal_status(deal_id: str, request: Request, status_value: str = Form(..., alias="status")):
+    user = get_current_user(request)
+    if user is None:
         return login_redirect(request)
 
     cleaned = status_value.strip().lower()
     if cleaned not in VALID_STATUSES:
         raise HTTPException(status_code=400, detail="Invalid deal status.")
 
-    session_factory = request.app.state.session_factory
-    with session_factory() as db:
-        deal = db.execute(
-            select(Deal).options(selectinload(Deal.comps)).where(Deal.id == deal_id)
-        ).scalar_one_or_none()
-        if deal is None:
-            raise HTTPException(status_code=404, detail="Deal not found.")
-        deal.status = cleaned
+    with request.app.state.session_factory() as db:
+        deal = get_visible_deal(db, user, deal_id)
+        state = get_state(db, user.id, deal.id, create=True)
+        state.status = cleaned
         db.commit()
-        db.refresh(deal)
+    return _render_card(request, user, deal_id)
 
-    templates = request.app.state.templates
-    return templates.TemplateResponse(
-        request=request,
-        name="partials/deal_card.html",
-        context={"deal": deal, "category_labels": CATEGORY_LABELS},
-    )
+
+@router.post("/deals/{deal_id}/bought", response_class=HTMLResponse)
+async def log_deal_bought(
+    deal_id: str,
+    request: Request,
+    quantity_bought: str = Form(default="1"),
+    actual_buy_gbp: str = Form(default=""),
+    cashback_earned_gbp: str = Form(default=""),
+    target_exit_platform: str = Form(default=""),
+    order_number: str = Form(default=""),
+):
+    """Bought workflow: log a purchase into the user's HMRC ledger and mark the deal bought."""
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    try:
+        qty = max(int((quantity_bought or "1").strip() or 1), 1)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Quantity must be a whole number.")
+    platform = target_exit_platform.strip()
+    if platform and platform not in PLATFORMS:
+        raise HTTPException(status_code=400, detail="Unknown exit platform.")
+
+    with request.app.state.session_factory() as db:
+        deal = get_visible_deal(db, user, deal_id)
+        buy = _opt_float(actual_buy_gbp, field="buy price")
+        db.add(
+            LedgerEntry(
+                user_id=user.id,
+                deal_id=deal.id,
+                title=deal.title,
+                retailer=deal.retailer,
+                sku=deal.sku if deal.sku != "N/A" else "",
+                quantity_bought=qty,
+                actual_buy_gbp=buy if buy is not None else deal.buy_price_gbp,
+                cashback_earned_gbp=_opt_float(cashback_earned_gbp, field="cashback") or 0.0,
+                target_exit_platform=platform or (deal.best_exit_platform or ""),
+                order_number=order_number.strip()[:120],
+                source="scan" if deal.owner_user_id == user.id else "manual",
+            )
+        )
+        state = get_state(db, user.id, deal.id, create=True)
+        state.status = "bought"
+        db.commit()
+    return _render_card(request, user, deal_id)
 
 
 @router.post("/deals/{deal_id}/profit", response_class=HTMLResponse)
@@ -199,69 +255,80 @@ async def update_deal_profit(
     actual_sell_gbp: str = Form(default=""),
     realized_profit_gbp: str = Form(default=""),
 ):
-    settings = request.app.state.settings
-    if not is_authenticated(request, settings.session_secret):
+    """Quick-log realized profit (or buy/sell) onto the user's latest ledger entry for this deal."""
+    user = get_current_user(request)
+    if user is None:
         return login_redirect(request)
-
-    def _opt_float(raw: str) -> float | None:
-        cleaned = (raw or "").strip()
-        if not cleaned:
-            return None
-        try:
-            return round(float(cleaned), 2)
-        except ValueError:
-            raise HTTPException(status_code=400, detail=f"Invalid numeric value: {cleaned}")
 
     buy_val = _opt_float(actual_buy_gbp)
     sell_val = _opt_float(actual_sell_gbp)
     profit_val = _opt_float(realized_profit_gbp)
 
-    session_factory = request.app.state.session_factory
-    with session_factory() as db:
-        deal = db.execute(
-            select(Deal).options(selectinload(Deal.comps)).where(Deal.id == deal_id)
+    with request.app.state.session_factory() as db:
+        deal = get_visible_deal(db, user, deal_id)
+        entry = db.execute(
+            select(LedgerEntry)
+            .where(LedgerEntry.user_id == user.id, LedgerEntry.deal_id == deal.id)
+            .order_by(LedgerEntry.id.desc())
+            .limit(1)
         ).scalar_one_or_none()
-        if deal is None:
-            raise HTTPException(status_code=404, detail="Deal not found.")
+        if entry is None:
+            entry = LedgerEntry(
+                user_id=user.id,
+                deal_id=deal.id,
+                title=deal.title,
+                retailer=deal.retailer,
+                sku=deal.sku if deal.sku != "N/A" else "",
+                actual_buy_gbp=buy_val if buy_val is not None else deal.buy_price_gbp,
+                target_exit_platform=deal.best_exit_platform or "",
+            )
+            db.add(entry)
+        elif buy_val is not None:
+            entry.actual_buy_gbp = buy_val
 
-        deal.actual_buy_gbp = buy_val
-        deal.actual_sell_gbp = sell_val
+        if sell_val is not None:
+            entry.actual_sell_gbp = sell_val
+            entry.sold_at = entry.sold_at or utcnow()
         if profit_val is not None:
-            deal.realized_profit_gbp = profit_val
-        elif buy_val is not None and sell_val is not None:
-            est_fee = round(sell_val * (deal.fee_pct_used / 100.0), 2)
-            deal.realized_profit_gbp = round(sell_val - buy_val - est_fee - deal.shipping_gbp, 2)
-        else:
-            deal.realized_profit_gbp = None
+            entry.realized_profit_gbp = profit_val
+        elif sell_val is not None:
+            entry.realized_profit_gbp = _realized_for_entry(entry, get_or_create_runtime_settings(db, request.app.state.settings, user.id))
 
-        if deal.realized_profit_gbp is not None and deal.status == "new":
-            deal.status = "bought"
-
+        state = get_state(db, user.id, deal.id, create=True)
+        if state.status in ("new", "watching"):
+            state.status = "bought"
         db.commit()
-        db.refresh(deal)
+    return _render_card(request, user, deal_id)
 
-    templates = request.app.state.templates
-    return templates.TemplateResponse(
-        request=request,
-        name="partials/deal_card.html",
-        context={"deal": deal, "category_labels": CATEGORY_LABELS},
+
+def _realized_for_entry(entry: LedgerEntry, runtime_settings) -> float:
+    platform = entry.target_exit_platform if entry.target_exit_platform in PLATFORMS else PLATFORMS[0]
+    per_unit = net_profit_for_platform(
+        platform,
+        buy_gbp=entry.actual_buy_gbp,
+        sell_gbp=entry.actual_sell_gbp or 0.0,
+        cfg=FeeConfig.from_settings(runtime_settings),
     )
+    return round(per_unit * entry.quantity_bought + entry.cashback_earned_gbp, 2)
+
+
+def _payout_context(deal: Deal, runtime_settings, cashback_pct: float) -> dict:
+    matrix = compute_payout_matrix(
+        deal.buy_price_gbp, deal.avg_sold_price_gbp, FeeConfig.from_settings(runtime_settings), cashback_pct
+    )
+    return {"deal": deal, "matrix": matrix}
 
 
 @router.get("/reports/{report_id}", response_class=HTMLResponse)
 async def deal_report_page(report_id: str, request: Request):
-    settings = request.app.state.settings
-    if not is_authenticated(request, settings.session_secret):
+    user = get_current_user(request)
+    if user is None:
         return login_redirect(request)
 
-    session_factory = request.app.state.session_factory
-    with session_factory() as db:
-        deal = db.execute(
-            select(Deal).options(selectinload(Deal.comps)).where(Deal.id == report_id)
-        ).scalar_one_or_none()
-
-    if deal is None:
-        raise HTTPException(status_code=404, detail="Deal report not found.")
+    with request.app.state.session_factory() as db:
+        deal = get_visible_deal(db, user, report_id)
+        attach_user_state(db, user, [deal])
+        runtime_settings = get_or_create_runtime_settings(db, request.app.state.settings, user.id)
 
     try:
         sources = json.loads(deal.sources_json or "[]")
@@ -275,9 +342,9 @@ async def deal_report_page(report_id: str, request: Request):
         "ship_pct": min(100.0, round((deal.shipping_gbp / total_rev) * 100.0, 1)),
         "profit_pct": max(0.0, min(100.0, round((max(deal.net_profit_gbp, 0.0) / total_rev) * 100.0, 1))),
     }
+    cashback_pct = deal.user_cashback_pct if deal.user_cashback_pct is not None else runtime_settings.default_cashback_pct
 
-    templates = request.app.state.templates
-    return templates.TemplateResponse(
+    return request.app.state.templates.TemplateResponse(
         request=request,
         name="report.html",
         context={
@@ -285,6 +352,37 @@ async def deal_report_page(report_id: str, request: Request):
             "sources": sources,
             "margin_bar": bar,
             "category_labels": CATEGORY_LABELS,
+            "exit_platforms": PLATFORMS,
+            "deep_links": uk_deep_links(deal),
+            "cashback_pct": cashback_pct or 0.0,
+            "current_user": user,
             "active_nav": "feed",
+            **_payout_context(deal, runtime_settings, cashback_pct or 0.0),
         },
+    )
+
+
+@router.post("/reports/{report_id}/payout", response_class=HTMLResponse)
+async def recalc_payout_matrix(report_id: str, request: Request, cashback_pct: str = Form(default="0")):
+    """HTMX: recalculate the 4-platform matrix with a Cashback / Voucher % boost and remember it for this user."""
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    try:
+        pct = float((cashback_pct or "0").strip().rstrip("%") or 0)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Cashback % must be a number.")
+    pct = min(max(pct, 0.0), 100.0)
+
+    with request.app.state.session_factory() as db:
+        deal = get_visible_deal(db, user, report_id)
+        runtime_settings = get_or_create_runtime_settings(db, request.app.state.settings, user.id)
+        state = get_state(db, user.id, deal.id, create=True)
+        state.cashback_pct = pct
+        db.commit()
+
+    return request.app.state.templates.TemplateResponse(
+        request=request,
+        name="partials/payout_matrix.html",
+        context=_payout_context(deal, runtime_settings, pct),
     )

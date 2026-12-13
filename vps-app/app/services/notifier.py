@@ -13,7 +13,8 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
-from app.models import Deal, DeviceToken
+from app.models import AppSettings, Deal, DeviceToken, User
+from app.services.payouts import best_exit_summary
 
 logger = logging.getLogger("resell-intel.notifier")
 
@@ -53,22 +54,36 @@ async def send_deal_notifications(
     session_factory: sessionmaker[Session] | None = None,
     http_client: httpx.AsyncClient | None = None,
     alert_reason: str = "High ROI Flip",
+    user: User | None = None,
+    user_settings: AppSettings | None = None,
 ) -> dict[str, bool]:
-    """Send high-priority FCM (non-collapsible), free VPS ntfy, and optional Telegram alerts."""
+    """Send high-priority FCM (non-collapsible), free VPS ntfy, and optional Telegram alerts.
+
+    With `user`, FCM goes only to that user's devices and ntfy to that user's topic (admin falls back to the
+    env NTFY_TOPIC). Telegram is admin/global only.
+    """
     report_url = f"{settings.normalized_base_url}/reports/{deal.id}"
     results: dict[str, bool] = {}
+    is_global = user is None or user.is_admin
+    user_id = user.id if user is not None else None
 
     if session_factory is not None and settings.firebase_configured:
-        results["fcm"] = await _send_fcm(deal, report_url, settings, session_factory, alert_reason=alert_reason)
+        results["fcm"] = await _send_fcm(
+            deal, report_url, settings, session_factory, alert_reason=alert_reason, user_id=user_id
+        )
+
+    topic = (getattr(user_settings, "ntfy_topic", "") or "").strip()
+    if not topic and is_global:
+        topic = settings.ntfy_topic
 
     owns_client = http_client is None
     client = http_client or httpx.AsyncClient(timeout=12.0)
 
     try:
-        if settings.ntfy_base_url and settings.ntfy_topic:
-            results["ntfy"] = await _send_ntfy(client, deal, report_url, settings, alert_reason=alert_reason)
+        if settings.ntfy_base_url and topic:
+            results["ntfy"] = await _send_ntfy(client, deal, report_url, settings, alert_reason=alert_reason, topic=topic)
 
-        if settings.telegram_bot_token and settings.telegram_chat_id:
+        if is_global and settings.telegram_bot_token and settings.telegram_chat_id:
             results["telegram"] = await _send_telegram(client, deal, report_url, settings)
     finally:
         if owns_client:
@@ -84,14 +99,18 @@ async def _send_fcm(
     session_factory: sessionmaker[Session],
     *,
     alert_reason: str = "High ROI Flip",
+    user_id: int | None = None,
 ) -> bool:
-    """Send high-priority, non-collapsible FCM push alerts to all registered Android devices."""
+    """Send high-priority, non-collapsible FCM push alerts to a user's (or all) registered Android devices."""
     app = _ensure_firebase_app(settings.firebase_service_account_path)
     if app is None:
         return False
 
     with session_factory() as db:
-        tokens = list(db.execute(select(DeviceToken.token)).scalars().all())
+        query = select(DeviceToken.token)
+        if user_id is not None:
+            query = query.where(DeviceToken.user_id == user_id)
+        tokens = list(db.execute(query).scalars().all())
 
     if not tokens:
         logger.debug("Skipping FCM for deal %s: no registered Android device tokens yet.", deal.id)
@@ -103,9 +122,13 @@ async def _send_fcm(
         title = f"+{deal.net_roi_pct:.0f}% ROI (£{deal.net_profit_gbp:.2f} Net) — {deal.retailer}"
     else:
         title = f"{alert_reason}: £{deal.buy_price_gbp:.2f} at {deal.retailer}"
+    best_line = best_exit_summary(deal.best_exit_platform, deal.best_exit_net_gbp, deal.best_exit_roi_pct)
     body = (
-        f"{deal.title} | Buy £{deal.buy_price_gbp:.2f} → Avg Sold £{deal.avg_sold_price_gbp:.2f} (Est. £{deal.net_profit_gbp:.2f})"
+        f"{best_line + ' | ' if best_line else ''}{deal.title} | Buy £{deal.buy_price_gbp:.2f} → "
+        f"Avg Sold £{deal.avg_sold_price_gbp:.2f}"
     )
+    if deal.saturation_label:
+        body += f" | {deal.saturation_label}"
 
     data_payload = {
         "type": "deal_alert",
@@ -117,6 +140,11 @@ async def _send_fcm(
         "retailer": str(deal.retailer),
         "net_profit_gbp": f"{deal.net_profit_gbp:.2f}",
         "net_roi_pct": f"{deal.net_roi_pct:.1f}",
+        "best_exit_platform": str(deal.best_exit_platform or ""),
+        "best_exit_net_gbp": f"{deal.best_exit_net_gbp:.2f}" if deal.best_exit_net_gbp is not None else "",
+        "best_exit_roi_pct": f"{deal.best_exit_roi_pct:.1f}" if deal.best_exit_roi_pct is not None else "",
+        "best_exit_summary": best_line,
+        "saturation": str(deal.saturation_label or ""),
     }
 
     # IMPORTANT: No collapse_key on AndroidConfig so rapid deal bursts are never collapsed/throttled
@@ -167,14 +195,18 @@ async def _send_fcm(
 async def send_test_fcm(
     settings: Settings,
     session_factory: sessionmaker[Session],
+    user_id: int | None = None,
 ) -> tuple[bool, str]:
-    """Send a test FCM push notification to all registered Android devices."""
+    """Send a test FCM push notification to a user's (or all) registered Android devices."""
     app = _ensure_firebase_app(settings.firebase_service_account_path)
     if app is None:
         return False, "Firebase Admin SDK is not configured (missing firebase-service-account.json)."
 
     with session_factory() as db:
-        tokens = list(db.execute(select(DeviceToken.token)).scalars().all())
+        query = select(DeviceToken.token)
+        if user_id is not None:
+            query = query.where(DeviceToken.user_id == user_id)
+        tokens = list(db.execute(query).scalars().all())
 
     if not tokens:
         return False, "No Android devices registered yet. Open the Resell Intel APK on your phone first."
@@ -210,12 +242,14 @@ async def send_test_ntfy(
     settings: Settings,
     *,
     http_client: httpx.AsyncClient | None = None,
+    topic: str = "",
 ) -> bool:
-    """Send a test notification to the configured self-hosted ntfy topic."""
-    if not settings.ntfy_base_url or not settings.ntfy_topic:
+    """Send a test notification to the given (or configured) self-hosted ntfy topic."""
+    topic = topic or settings.ntfy_topic
+    if not settings.ntfy_base_url or not topic:
         return False
 
-    url = f"{settings.ntfy_base_url.rstrip('/')}/{settings.ntfy_topic.lstrip('/')}"
+    url = f"{settings.ntfy_base_url.rstrip('/')}/{topic.lstrip('/')}"
     headers = {
         "Title": "Resell Intel UK - Test Alert",
         "Priority": "3",
@@ -250,17 +284,22 @@ async def _send_ntfy(
     settings: Settings,
     *,
     alert_reason: str = "High ROI Flip",
+    topic: str = "",
 ) -> bool:
-    url = f"{settings.ntfy_base_url.rstrip('/')}/{settings.ntfy_topic.lstrip('/')}"
+    topic = topic or settings.ntfy_topic
+    url = f"{settings.ntfy_base_url.rstrip('/')}/{topic.lstrip('/')}"
     if alert_reason == "High ROI Flip":
         title = f"+{deal.net_roi_pct:.0f}% ROI (GBP {deal.net_profit_gbp:.2f} Net) - {deal.retailer}"
     else:
         title = f"{alert_reason}: GBP {deal.buy_price_gbp:.2f} at {deal.retailer}"
+    best_line = best_exit_summary(deal.best_exit_platform, deal.best_exit_net_gbp, deal.best_exit_roi_pct)
     body = (
         f"{deal.title}\n"
-        f"Buy: £{deal.buy_price_gbp:.2f} -> Avg Sold: £{deal.avg_sold_price_gbp:.2f}\n"
-        f"Net Profit: £{deal.net_profit_gbp:.2f} ({deal.net_roi_pct:.1f}% ROI)\n"
-        f"Report: {report_url}"
+        + (f"{best_line}\n" if best_line else "")
+        + f"Buy: £{deal.buy_price_gbp:.2f} -> Avg Sold: £{deal.avg_sold_price_gbp:.2f}\n"
+        + f"Net Profit (eBay est.): £{deal.net_profit_gbp:.2f} ({deal.net_roi_pct:.1f}% ROI)\n"
+        + (f"Market: {deal.saturation_label}\n" if deal.saturation_label else "")
+        + f"Report: {report_url}"
     )
 
     actions = [f"view, Open Deal Report, {report_url}"]
@@ -280,7 +319,7 @@ async def _send_ntfy(
     try:
         resp = await client.post(url, content=body.encode("utf-8"), headers=headers)
         if 200 <= resp.status_code < 300:
-            logger.info("ntfy alert sent for deal %s to topic %s", deal.id, settings.ntfy_topic)
+            logger.info("ntfy alert sent for deal %s to topic %s", deal.id, topic)
             return True
         logger.error("ntfy returned HTTP %d: %s", resp.status_code, resp.text[:200])
         return False

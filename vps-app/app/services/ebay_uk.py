@@ -226,3 +226,75 @@ async def verify_listing_url(
         if owns_client:
             await client.aclose()
 
+
+
+RESULT_COUNT_RE = re.compile(r"([\d,]+)\+?\s+results?", re.IGNORECASE)
+
+
+def parse_ebay_result_count(html: str) -> int | None:
+    """Parse the total results count from an eBay UK search page heading. None on bot walls/unknown."""
+    lower_html = (html or "").lower()
+    if not html or any(marker in lower_html for marker in BOT_CHECK_MARKERS):
+        return None
+    soup = BeautifulSoup(html, "html.parser")
+    heading = soup.select_one(".srp-controls__count-heading, h1.srp-controls__count-heading")
+    if heading is not None:
+        bold = heading.select_one(".BOLD")
+        raw = (bold.get_text(" ", strip=True) if bold else heading.get_text(" ", strip=True))
+        digits = re.search(r"[\d,]+", raw)
+        if digits:
+            try:
+                return int(digits.group(0).replace(",", ""))
+            except ValueError:
+                return None
+    if "no exact matches found" in lower_html or "0 results" in lower_html:
+        return 0
+    match = RESULT_COUNT_RE.search(soup.get_text(" ", strip=True)[:5000])
+    if match:
+        return int(match.group(1).replace(",", ""))
+    return None
+
+
+async def fetch_ebay_uk_listing_counts(
+    query: str,
+    *,
+    http_client: httpx.AsyncClient | None = None,
+) -> tuple[int | None, int | None]:
+    """Return (active_listings_count, sold_90d_count) for a UK-located eBay search; None where blocked."""
+    cleaned_query = (query or "").strip()
+    if not cleaned_query:
+        return None, None
+
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept-Language": "en-GB,en;q=0.9",
+        "Accept": "text/html,application/xhtml+xml",
+    }
+    active_url = f"{EBAY_UK_SEARCH_URL}?{urlencode({'_nkw': cleaned_query, 'LH_PrefLoc': '1', 'LH_BIN': '1'})}"
+    # eBay only exposes ~90 days of completed listings, so the sold search count approximates 90-day sales
+    sold_url = f"{EBAY_UK_SEARCH_URL}?{urlencode({'_nkw': cleaned_query, 'LH_PrefLoc': '1', 'LH_Sold': '1', 'LH_Complete': '1'})}"
+
+    owns_client = http_client is None
+    client = http_client or httpx.AsyncClient(timeout=4.0, follow_redirects=True)
+
+    async def _count(url: str) -> int | None:
+        try:
+            resp = await client.get(url, headers=headers)
+        except httpx.HTTPError as exc:
+            logger.info("eBay UK count lookup failed for %r: %s", cleaned_query, exc)
+            return None
+        if resp.status_code != 200:
+            logger.info("eBay UK count lookup HTTP %d (rate-limited?) for %r", resp.status_code, cleaned_query)
+            return None
+        return parse_ebay_result_count(resp.text)
+
+    try:
+        active = await _count(active_url)
+        sold = await _count(sold_url)
+        return active, sold
+    finally:
+        if owns_client:
+            await client.aclose()

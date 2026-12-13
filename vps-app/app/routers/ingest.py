@@ -9,9 +9,9 @@ from fastapi import APIRouter, Header, HTTPException, Request, status
 
 from app.schemas import IngestPayload
 from app.services.normalizer import (
-    is_duplicate_within_24h,
+    claim_lead_if_new,
+    is_ignored_channel,
     normalize_ingest_payload,
-    record_seen_lead,
 )
 from app.services.worker import get_or_create_runtime_settings
 
@@ -38,18 +38,15 @@ async def ingest_discord_message(
 
     with session_factory() as db:
         runtime_settings = get_or_create_runtime_settings(db, settings)
-        channel_key = (payload.channel_name or "").strip().lower().lstrip("#")
-        if channel_key and any(ign in channel_key for ign in runtime_settings.ignored_channel_set):
+        if is_ignored_channel(payload.channel_name, runtime_settings.ignored_channel_set):
             return {"status": "ignored", "reason": "ignored_channel"}
 
         lead, ignore_reason = normalize_ingest_payload(payload)
         if lead is None:
             return {"status": "ignored", "reason": ignore_reason or "filtered"}
 
-        if is_duplicate_within_24h(db, lead.dedup_hash):
+        if not claim_lead_if_new(db, lead):
             return {"status": "ignored", "reason": "duplicate_24h"}
-
-        record_seen_lead(db, lead)
 
     queued = worker_pool.enqueue_nowait(lead)
     if not queued:

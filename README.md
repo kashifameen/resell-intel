@@ -127,9 +127,42 @@ journalctl -u discord-forwarder -f
 ## Local Development & Automated Tests
 
 ```bash
-cd /home/antigravity/resell-intel/vps-app
+cd vps-app
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 pytest tests -v
+```
+
+---
+
+## V2.2: Multi-User, Payout Matrix, HMRC Ledger, Order Sync & Shelf Scanner
+
+### Upgrade checklist (before pushing to `main`)
+Add to the VPS `vps-app/.env` (see `.env.example`):
+
+| Variable | Purpose |
+|---|---|
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Primary admin, created on first V2 boot. All existing deals, statuses, realized profits, settings and FCM devices are moved onto this account (one-time, idempotent `schema_migrations` marker; no columns dropped). `ADMIN_PASSWORD` is authoritative: change it and restart to recover access. If blank, the legacy `DASHBOARD_PASSWORD` is used. |
+| `REGISTRATION_INVITE_CODE` | Required on `/register` (blank = registration closed). |
+| `MS_CLIENT_ID` / `MS_CLIENT_SECRET` / `MS_REDIRECT_URI` | Azure App Registration (personal + work accounts), Web redirect `https://deals.kashjelly.vip/auth/microsoft/callback`, delegated `Mail.Read`. Powers **Sign in with Microsoft** and Outlook/Hotmail/Live order sync (15-min Graph polling + "Sync Orders Now"). |
+| `TOKEN_ENCRYPTION_KEY` | Fernet key for OAuth tokens at rest (falls back to an HKDF of `SESSION_SECRET`). |
+| `INBOUND_EMAIL_SECRET` / `FORWARDING_EMAIL_DOMAIN` | Per-user `<token>@orders.kashjelly.vip` → `POST /api/inbound-email/{token}` with `X-Webhook-Secret`. Needs MX + email routing (e.g. Cloudflare Email Routing → Email Worker POSTing JSON `{message_id, from, subject, text, html}`). |
+
+Login is now always required (the old passwordless mode is gone). The Android APK keeps its session for 30 days.
+
+### Features
+- **4-platform UK Net Payout Matrix** on every report: eBay Private (0% FVF + postage), eBay Business (12.8% + £0.30 + 0.35% + postage), Vinted UK (0%/£0), StockX/Alias (9.5% + 3% + £4). Fees are configurable per user in `/settings`. The **Cashback / Voucher %** box recalculates live over HTMX.
+- **Saturation / Discord Dump Risk**: eBay UK active vs 90-day sold counts, with `gemini-4-neon` Search Grounding fallback when eBay blocks. Shows a badge: Low Competition / Moderate / High Dump Risk — Fast Flip Only.
+- **Speed-to-Checkout bar** (sticky on mobile): Buy Now, Copy SKU/Model, eBay Sold/Active, Vinted UK and TopCashback deep links.
+- **Best-exit push alerts**: FCM (non-collapsible) and ntfy include e.g. `Best on Vinted UK: +£28.50 / 63% ROI`. Alerts are routed per user, using each user's own ROI/profit gate, devices and ntfy topic.
+- **HMRC ledger** `/ledger`: shows Capital Tied Up, Realized Net Profit, and UK tax-year gross sales against the Trading Allowance (£1,000 through 2026/27, £3,000 from 6 April 2027). `/ledger/export.csv` exports your own entries only.
+- **Shelf Scanner** `/scan`: native camera in the APK (`@capacitor/camera`), with a `capture="environment"` file-input fallback on the web. It runs `POST /api/scan` and then redirects to the report.
+- **Whole-word channel exclusions**: `#boots-deals` (Boots the retailer) is no longer dropped by a `boots` substring. The default list now uses `football-boots`. If your live `/settings` list still contains `boots`, consider replacing it.
+
+### Android APK v2.2.0 (versionCode 3)
+Build on the machine that holds `android-app/release-keystore.jks` + `android/keystore.properties`. This keeps the same signature, so v2.1.0 upgrades in place. Requires Node ≥ 24, JDK 21 and the Android SDK:
+
+```bash
+./android-app/build_apk.sh   # npm install, cap sync, assembleRelease, apksigner verify, copies to releases/
 ```

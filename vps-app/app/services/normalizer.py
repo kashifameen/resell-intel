@@ -190,10 +190,46 @@ EXCLUDED_DOMAINS = {
     "kickgame.co.uk",
 }
 
+# Whole-word/phrase exclusions only: a bare "boot"/"boots" (e.g. Boots the UK retailer, "car boot", "boot camp")
+# is NOT excluded; only explicit footwear phrases are.
 EXCLUDED_TEXT_REGEX = re.compile(
-    r"\b(presale\s+code|ticketmaster|seetickets|tour\s+tickets|concert\s+tickets|show\s+tickets|air\s+jordan\s+\d|nike\s+dunk|air\s+max|vapormax|yeezy|snkrs\s+drop|hoka\s+|saucony\s+|football\s+boots|running\s+shoes|used\s+shoes|trainers\s+size|footwear)\b",
+    r"\b(?:presale\s+code|ticketmaster|seetickets|tour\s+tickets|concert\s+tickets|show\s+tickets"
+    r"|air\s+jordan\s+\d+|nike\s+dunks?|air\s+max|vapormax|yeezys?|snkrs\s+drop|hoka|saucony|new\s+balance\s+\d{3,4}"
+    r"|(?:football|rugby|hiking|walking|chelsea|ugg|work|safety|ankle|wellington|timberland|dr\.?\s*martens?)\s+boots?"
+    r"|running\s+shoes|used\s+shoes|trainers\s+size|sneakers?|footwear)\b",
     re.IGNORECASE,
 )
+
+CHANNEL_TOKEN_SPLIT_RE = re.compile(r"[^a-z0-9]+")
+
+
+def channel_tokens(name: str) -> list[str]:
+    """Split a Discord channel name like '👟│sneaker-drops' into ['sneaker', 'drops'] (emoji/separators stripped)."""
+    return [t for t in CHANNEL_TOKEN_SPLIT_RE.split((name or "").lower()) if t]
+
+
+def is_ignored_channel(channel_name: str, ignored: set[str]) -> bool:
+    """Whole-token channel exclusion (never substring): an entry matches when it equals the full normalized
+    channel name or appears in it as a contiguous sequence of whole tokens.
+
+    Examples with ignored={'general', 'shows', 'football-boots'}: '#general' -> True, '#general-chat' -> True,
+    '#tv-shows' -> True, '#showstoppers' -> False, '#football-boots' -> True, '#boots-deals' -> False.
+    """
+    tokens = channel_tokens(channel_name)
+    if not tokens:
+        return False
+    joined = "-".join(tokens)
+    for entry in ignored:
+        entry_tokens = channel_tokens(entry)
+        if not entry_tokens:
+            continue
+        if "-".join(entry_tokens) == joined:
+            return True
+        n = len(entry_tokens)
+        for i in range(len(tokens) - n + 1):
+            if tokens[i : i + n] == entry_tokens:
+                return True
+    return False
 
 CATEGORY_LABELS: dict[str, tuple[str, str]] = {
     "trading_cards": ("🃏", "Trading Cards"),
@@ -204,6 +240,16 @@ CATEGORY_LABELS: dict[str, tuple[str, str]] = {
 }
 
 
+def _kw_regex(words: tuple[str, ...]) -> re.Pattern[str]:
+    return re.compile(r"\b(?:" + "|".join(re.escape(w) for w in words) + r")s?\b", re.IGNORECASE)
+
+
+_CARDS_RE = _kw_regex(("tcg", "pokemon", "pokémon", "yu-gi-oh", "yugioh", "magic the gathering", "psa 10", "psa 9", "holo", "booster", "trading card", "topps", "panini"))
+_TOYS_RE = _kw_regex(("lego", "minifig", "playmobil", "funko", "hot wheels", "smyths", "squishmallow", "jellycat"))
+_CLOTHES_RE = _kw_regex(("outerwear", "ralph lauren", "jacket", "coat", "hoodie", "fleece", "jumper", "polo shirt", "polo", "north face", "patagonia", "arcteryx", "arc'teryx", "carhartt", "stone island", "pyjamas", "clothing", "vest", "gilet"))
+_RETAIL_RE = _kw_regex(("discount", "argos", "currys", "john lewis", "amazon", "asda", "sony", "nintendo", "playstation", "xbox", "dyson", "ninja", "apple", "samsung", "tech"))
+
+
 def classify_deal_category(
     channel_name: str,
     title: str = "",
@@ -211,21 +257,21 @@ def classify_deal_category(
     llm_category: str = "",
 ) -> tuple[str, str]:
     """Return (category, source_platform) for a deal."""
-    ch = (channel_name or "").lower()
+    ch = " ".join(channel_tokens(channel_name))
     txt = f"{ch} {(title or '').lower()}"
     url_l = (buy_url or "").lower()
 
     source_platform = "vinted" if ("vinted.co.uk" in url_l or "vinted.com" in url_l or "vinted" in ch) else "retail"
 
-    if any(k in txt for k in ("tcg", "pokemon", "pokémon", "yu-gi-oh", "yugioh", "magic the gathering", "psa 10", "psa 9", "holo", "booster", "trading card", "topps", "panini")):
+    if _CARDS_RE.search(txt):
         return "trading_cards", source_platform
-    if any(k in txt for k in ("lego", "minifig", "playmobil", "funko", "hot wheels", "smyths", "squishmallow", "jellycat")):
+    if _TOYS_RE.search(txt):
         return "lego_toys", source_platform
-    if any(k in txt for k in ("outerwear", "ralph lauren", "jacket", "coat", "hoodie", "fleece", "jumper", "polo", "north face", "patagonia", "arcteryx", "arc'teryx", "carhartt", "stone island", "pyjamas", "clothing", "vest", "gilet")):
+    if _CLOTHES_RE.search(txt):
         return "clothes", source_platform
     if llm_category in CATEGORY_LABELS:
         return llm_category, source_platform
-    if any(k in txt for k in ("discount", "argos", "currys", "john lewis", "amazon", "asda", "sony", "nintendo", "playstation", "xbox", "dyson", "ninja", "apple", "samsung", "lego", "tech")):
+    if _RETAIL_RE.search(txt):
         return "retail_tech", source_platform
     return "retail_tech" if source_platform == "retail" else "other", source_platform
 
@@ -283,6 +329,19 @@ def is_duplicate_within_24h(db: Session, dedup_hash: str) -> bool:
         ).limit(1)
     ).scalar_one_or_none()
     return existing is not None
+
+
+def claim_lead_if_new(db: Session, lead: NormalizedLead) -> bool:
+    """Atomically check-and-record a lead for 24h dedup. Returns False if it was already seen.
+
+    The check and insert run synchronously with no await in between, so on the single-process asyncio server two
+    concurrent identical posts cannot interleave between them.
+    """
+    if is_duplicate_within_24h(db, lead.dedup_hash):
+        db.rollback()
+        return False
+    record_seen_lead(db, lead)
+    return True
 
 
 def record_seen_lead(db: Session, lead: NormalizedLead) -> SeenLead:

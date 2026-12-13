@@ -71,6 +71,12 @@
           <a href="/" class="rounded-xl px-2.5 sm:px-3 py-1.5 font-medium transition {% if active_nav == 'feed' %}bg-emerald-500/15 text-emerald-300 border border-emerald-500/30{% else %}text-slate-400 hover:text-white hover:bg-slate-800/70{% endif %}">
             Feed
           </a>
+          <a href="/scan" class="rounded-xl px-2 sm:px-3 py-1.5 font-medium transition {% if active_nav == 'scan' %}bg-emerald-500/15 text-emerald-300 border border-emerald-500/30{% else %}text-slate-400 hover:text-white hover:bg-slate-800/70{% endif %}">
+            📷<span class="hidden sm:inline"> Scan</span>
+          </a>
+          <a href="/ledger" class="rounded-xl px-2 sm:px-3 py-1.5 font-medium transition {% if active_nav == 'ledger' %}bg-emerald-500/15 text-emerald-300 border border-emerald-500/30{% else %}text-slate-400 hover:text-white hover:bg-slate-800/70{% endif %}">
+            Ledger
+          </a>
           <a href="/alerts" class="rounded-xl px-2.5 sm:px-3 py-1.5 font-medium transition {% if active_nav == 'alerts' %}bg-emerald-500/15 text-emerald-300 border border-emerald-500/30{% else %}text-slate-400 hover:text-white hover:bg-slate-800/70{% endif %}">
             Alerts
           </a>
@@ -85,10 +91,10 @@
           >
             ?
           </button>
-          {% if request.app.state.settings.dashboard_auth_enabled and request.app.state.settings.dashboard_password %}
+          {% if current_user is defined and current_user %}
           <form method="post" action="/logout" class="inline">
             <button type="submit" class="rounded-xl px-2.5 py-1.5 text-slate-400 hover:text-rose-300 hover:bg-slate-800/70 transition">
-              Sign out
+              <span class="hidden sm:inline">Sign out</span><span class="sm:hidden">⎋</span>
             </button>
           </form>
           {% endif %}

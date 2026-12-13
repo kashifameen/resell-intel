@@ -10,6 +10,7 @@ httpx
 beautifulsoup4
 google-genai
 firebase-admin
+cryptography
 python-dotenv
 pytest
 pytest-asyncio

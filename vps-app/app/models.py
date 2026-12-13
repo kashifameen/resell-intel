@@ -5,7 +5,7 @@ from __future__ import annotations
 import secrets
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -19,12 +19,35 @@ def generate_report_id() -> str:
     return secrets.token_urlsafe(8)
 
 
+def generate_forwarding_token() -> str:
+    # Lowercase alphanumeric so it is a valid email local-part (<token>@orders.kashjelly.vip)
+    return secrets.token_hex(10)
+
+
+class User(Base):
+    """Dashboard account. Discord deals are shared; ledger, settings, devices and mail are per-user."""
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    email: Mapped[str] = mapped_column(String(320), unique=True, index=True, nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    display_name: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    forwarding_token: Mapped[str] = mapped_column(
+        String(64), unique=True, index=True, default=generate_forwarding_token, nullable=False
+    )
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    ms_oid: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class AppSettings(Base):
     """Singleton runtime configuration editable from /settings & /alerts without restarts."""
 
     __tablename__ = "app_settings"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=True)
     min_roi_pct: Mapped[float] = mapped_column(Float, default=25.0, nullable=False)
     min_net_profit_gbp: Mapped[float] = mapped_column(Float, default=15.0, nullable=False)
     platform_fee_pct: Mapped[float] = mapped_column(Float, default=13.0, nullable=False)
@@ -34,6 +57,16 @@ class AppSettings(Base):
     # Notification Preferences (mobile app /settings & /alerts)
     notify_high_roi: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     notify_categories: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    ntfy_topic: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+
+    # 4-platform UK Payout Matrix fee configuration
+    ebay_business_fee_pct: Mapped[float] = mapped_column(Float, default=12.8, nullable=False)
+    ebay_business_order_fee_gbp: Mapped[float] = mapped_column(Float, default=0.30, nullable=False)
+    ebay_regulatory_fee_pct: Mapped[float] = mapped_column(Float, default=0.35, nullable=False)
+    stockx_fee_pct: Mapped[float] = mapped_column(Float, default=9.5, nullable=False)
+    stockx_processing_pct: Mapped[float] = mapped_column(Float, default=3.0, nullable=False)
+    stockx_shipping_gbp: Mapped[float] = mapped_column(Float, default=4.00, nullable=False)
+    default_cashback_pct: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
 
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -74,6 +107,11 @@ class Deal(Base):
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=generate_report_id)
 
+    # NULL = shared Discord feed; set = private deal (e.g. shelf scan) visible only to its owner
+    owner_user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+
     # Discord source metadata
     guild_name: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     channel_name: Mapped[str] = mapped_column(String(160), default="", nullable=False)
@@ -112,7 +150,19 @@ class Deal(Base):
     model_used: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     sources_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
 
-    # User workflow & manual profit tracking
+    # 4-platform UK Payout Matrix (computed with default fees at analysis time)
+    payout_matrix_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    best_exit_platform: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    best_exit_net_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    best_exit_roi_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    # Market saturation / Discord dump risk
+    active_listings_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    sold_90d_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    saturation_label: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    saturation_source: Mapped[str] = mapped_column(String(32), default="", nullable=False)
+
+    # Legacy single-user workflow columns (kept for data preservation; per-user state lives in UserDealState) & manual profit tracking
     status: Mapped[str] = mapped_column(String(32), default="new", nullable=False, index=True)
     actual_buy_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
     actual_sell_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -156,6 +206,93 @@ class DeviceToken(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     token: Mapped[str] = mapped_column(String(512), unique=True, index=True, nullable=False)
+    user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=True
+    )
     platform: Mapped[str] = mapped_column(String(32), default="android", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class UserDealState(Base):
+    """Per-user workflow state for a shared deal (status + cashback booster)."""
+
+    __tablename__ = "user_deal_states"
+    __table_args__ = (UniqueConstraint("user_id", "deal_id", name="uq_user_deal_state"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    deal_id: Mapped[str] = mapped_column(String(32), ForeignKey("deals.id", ondelete="CASCADE"), index=True, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="new", nullable=False)
+    cashback_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class LedgerEntry(Base):
+    """A purchase in a user's HMRC-aware ledger (manual Bought, email import, or scan)."""
+
+    __tablename__ = "ledger_entries"
+    __table_args__ = (UniqueConstraint("user_id", "internet_message_id", name="uq_ledger_user_message"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    deal_id: Mapped[str | None] = mapped_column(String(32), ForeignKey("deals.id", ondelete="SET NULL"), index=True, nullable=True)
+    title: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    retailer: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    sku: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    quantity_bought: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    actual_buy_gbp: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)  # per unit
+    cashback_earned_gbp: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)  # total
+    target_exit_platform: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    order_number: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    bought_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    actual_sell_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # per unit
+    sold_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    realized_profit_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    source: Mapped[str] = mapped_column(String(16), default="manual", nullable=False)
+    internet_message_id: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    @property
+    def is_sold(self) -> bool:
+        return self.sold_at is not None and self.actual_sell_gbp is not None
+
+    @property
+    def capital_gbp(self) -> float:
+        return round(self.actual_buy_gbp * self.quantity_bought - self.cashback_earned_gbp, 2)
+
+    @property
+    def gross_sales_gbp(self) -> float:
+        return round((self.actual_sell_gbp or 0.0) * self.quantity_bought, 2) if self.is_sold else 0.0
+
+
+class OAuthMailAccount(Base):
+    """Encrypted OAuth2 tokens for a user's connected mailbox (Microsoft Graph)."""
+
+    __tablename__ = "oauth_mail_accounts"
+    __table_args__ = (UniqueConstraint("user_id", "provider", name="uq_mail_user_provider"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    provider: Mapped[str] = mapped_column(String(32), default="microsoft", nullable=False)
+    email: Mapped[str] = mapped_column(String(320), default="", nullable=False)
+    encrypted_access_token: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    encrypted_refresh_token: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class ProcessedEmail(Base):
+    """Per-user dedup ledger of order emails already examined (by internetMessageId)."""
+
+    __tablename__ = "processed_emails"
+    __table_args__ = (UniqueConstraint("user_id", "internet_message_id", name="uq_processed_email"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    internet_message_id: Mapped[str] = mapped_column(String(512), nullable=False)
+    is_purchase: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    subject: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    processed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

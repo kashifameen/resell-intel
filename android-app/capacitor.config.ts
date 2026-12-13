@@ -28,6 +28,9 @@ const config: CapacitorConfig = {
       style: 'DARK',
       overlaysWebView: false,
     },
+    Camera: {
+      // Shelf Scanner on /scan uses Camera.getPhoto({ source: 'CAMERA' }) via the native bridge
+    },
     PushNotifications: {
       presentationOptions: ['badge', 'sound', 'alert'],
     },

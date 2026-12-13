@@ -9,8 +9,9 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy import func, select
 
-from app.auth import is_authenticated, login_redirect
-from app.models import DeviceToken
+from app.auth import get_current_user, login_redirect
+from app.models import DeviceToken, OAuthMailAccount, User
+from app.security import hash_password, verify_password_hash
 from app.services.notifier import send_test_fcm, send_test_ntfy
 from app.services.worker import get_or_create_runtime_settings
 
@@ -36,13 +37,22 @@ def _render_settings(
     test_fcm_ok: bool | None = None,
     update_message: str | None = None,
     error: str | None = None,
+    account_message: str | None = None,
     status_code: int = 200,
 ):
     settings = request.app.state.settings
+    user = get_current_user(request)
     session_factory = request.app.state.session_factory
     with session_factory() as db:
-        runtime_settings = get_or_create_runtime_settings(db, settings)
-        device_count = db.execute(select(func.count(DeviceToken.id))).scalar_one()
+        runtime_settings = get_or_create_runtime_settings(db, settings, user.id)
+        device_count = db.execute(select(func.count(DeviceToken.id)).where(DeviceToken.user_id == user.id)).scalar_one()
+        mail_account = db.execute(
+            select(OAuthMailAccount).where(OAuthMailAccount.user_id == user.id, OAuthMailAccount.provider == "microsoft")
+        ).scalar_one_or_none()
+        global_settings = get_or_create_runtime_settings(db, settings)
+    ntfy_topic = runtime_settings.ntfy_topic or (settings.ntfy_topic if user.is_admin else "")
+    ntfy_subscribe_url = f"{settings.ntfy_public_url.rstrip('/')}/{ntfy_topic.lstrip('/')}" if ntfy_topic else ""
+    mail_status = request.query_params.get("mail", "")
 
     templates = request.app.state.templates
     return templates.TemplateResponse(
@@ -62,6 +72,14 @@ def _render_settings(
             "update_message": update_message,
             "error": error,
             "active_nav": active_nav,
+            "current_user": user,
+            "mail_account": mail_account,
+            "mail_status": mail_status,
+            "forwarding_address": f"{user.forwarding_token}@{settings.forwarding_email_domain}",
+            "global_ignored_channels": global_settings.ignored_channels,
+            "ntfy_topic": ntfy_topic,
+            "ntfy_subscribe_url": ntfy_subscribe_url,
+            "account_message": account_message,
         },
         status_code=status_code,
     )
@@ -70,7 +88,8 @@ def _render_settings(
 @router.get("/alerts", response_class=HTMLResponse)
 async def alerts_page(request: Request):
     settings = request.app.state.settings
-    if not is_authenticated(request, settings.session_secret):
+    user = get_current_user(request)
+    if user is None:
         return login_redirect(request)
     return _render_settings(request, template_name="alerts.html", active_nav="alerts")
 
@@ -78,7 +97,8 @@ async def alerts_page(request: Request):
 @router.post("/alerts", response_class=HTMLResponse)
 async def alerts_update(request: Request):
     settings = request.app.state.settings
-    if not is_authenticated(request, settings.session_secret):
+    user = get_current_user(request)
+    if user is None:
         return login_redirect(request)
 
     form = await request.form()
@@ -88,7 +108,7 @@ async def alerts_update(request: Request):
 
     session_factory = request.app.state.session_factory
     with session_factory() as db:
-        runtime_settings = get_or_create_runtime_settings(db, settings)
+        runtime_settings = get_or_create_runtime_settings(db, settings, user.id)
         runtime_settings.notify_high_roi = notify_high_roi
         runtime_settings.notify_categories = ",".join(sorted(set(selected)))
         db.commit()
@@ -99,7 +119,8 @@ async def alerts_update(request: Request):
 @router.get("/settings", response_class=HTMLResponse)
 async def settings_page(request: Request):
     settings = request.app.state.settings
-    if not is_authenticated(request, settings.session_secret):
+    user = get_current_user(request)
+    if user is None:
         return login_redirect(request)
     return _render_settings(request)
 
@@ -111,30 +132,56 @@ async def settings_update(
     min_net_profit_gbp: float = Form(...),
     platform_fee_pct: float = Form(...),
     default_shipping_gbp: float = Form(...),
-    ignored_channels: str = Form(default=""),
+    ignored_channels: str | None = Form(default=None),
+    ntfy_topic: str | None = Form(default=None),
+    ebay_business_fee_pct: float | None = Form(default=None),
+    ebay_business_order_fee_gbp: float | None = Form(default=None),
+    ebay_regulatory_fee_pct: float | None = Form(default=None),
+    stockx_fee_pct: float | None = Form(default=None),
+    stockx_processing_pct: float | None = Form(default=None),
+    stockx_shipping_gbp: float | None = Form(default=None),
+    default_cashback_pct: float | None = Form(default=None),
 ):
     settings = request.app.state.settings
-    if not is_authenticated(request, settings.session_secret):
+    user = get_current_user(request)
+    if user is None:
         return login_redirect(request)
 
+    fee_values = [v for v in (ebay_business_fee_pct, ebay_regulatory_fee_pct, stockx_fee_pct, stockx_processing_pct, default_cashback_pct) if v is not None]
+    gbp_values = [v for v in (ebay_business_order_fee_gbp, stockx_shipping_gbp) if v is not None]
     error_msg: str | None = None
-    if min_roi_pct < 0 or min_net_profit_gbp < 0 or platform_fee_pct < 0 or platform_fee_pct > 50 or default_shipping_gbp < 0:
+    if (
+        min_roi_pct < 0 or min_net_profit_gbp < 0 or platform_fee_pct < 0 or platform_fee_pct > 50 or default_shipping_gbp < 0
+        or any(v < 0 or v > 50 for v in fee_values) or any(v < 0 for v in gbp_values)
+    ):
         error_msg = "Please enter valid non-negative numbers (fee % must be between 0 and 50)."
 
     if not error_msg:
         session_factory = request.app.state.session_factory
         with session_factory() as db:
-            runtime_settings = get_or_create_runtime_settings(db, settings)
+            runtime_settings = get_or_create_runtime_settings(db, settings, user.id)
             runtime_settings.min_roi_pct = round(min_roi_pct, 1)
             runtime_settings.min_net_profit_gbp = round(min_net_profit_gbp, 2)
             runtime_settings.platform_fee_pct = round(platform_fee_pct, 2)
             runtime_settings.default_shipping_gbp = round(default_shipping_gbp, 2)
-            cleaned_channels = ", ".join(
-                ch.strip().lower().lstrip("#")
-                for ch in ignored_channels.split(",")
-                if ch.strip()
-            )
-            runtime_settings.ignored_channels = cleaned_channels
+            for field, value in (
+                ("ebay_business_fee_pct", ebay_business_fee_pct),
+                ("ebay_business_order_fee_gbp", ebay_business_order_fee_gbp),
+                ("ebay_regulatory_fee_pct", ebay_regulatory_fee_pct),
+                ("stockx_fee_pct", stockx_fee_pct),
+                ("stockx_processing_pct", stockx_processing_pct),
+                ("stockx_shipping_gbp", stockx_shipping_gbp),
+                ("default_cashback_pct", default_cashback_pct),
+            ):
+                if value is not None:
+                    setattr(runtime_settings, field, round(value, 2))
+            if ntfy_topic is not None:
+                runtime_settings.ntfy_topic = ntfy_topic.strip().strip("/")[:160]
+            # Ignored channels filter the SHARED Discord feed, so only the admin may change them
+            if ignored_channels is not None and user.is_admin:
+                runtime_settings.ignored_channels = ", ".join(
+                    ch.strip().lower().lstrip("#") for ch in ignored_channels.split(",") if ch.strip()
+                )
             db.commit()
 
     return _render_settings(
@@ -145,13 +192,36 @@ async def settings_update(
     )
 
 
+@router.post("/settings/password", response_class=HTMLResponse)
+async def settings_change_password(
+    request: Request,
+    current_password: str = Form(default=""),
+    new_password: str = Form(...),
+):
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    if len(new_password) < 8:
+        return _render_settings(request, account_message="New password must be at least 8 characters.", status_code=400)
+    with request.app.state.session_factory() as db:
+        db_user = db.get(User, user.id)
+        if db_user.password_hash and not verify_password_hash(current_password, db_user.password_hash):
+            return _render_settings(request, account_message="Current password is incorrect.", status_code=400)
+        db_user.password_hash = hash_password(new_password)
+        db.commit()
+    return _render_settings(request, account_message="Password updated.")
+
+
 @router.post("/settings/test-notify", response_class=HTMLResponse)
 async def settings_test_notify(request: Request, source: str = Form(default="settings")):
     settings = request.app.state.settings
-    if not is_authenticated(request, settings.session_secret):
+    user = get_current_user(request)
+    if user is None:
         return login_redirect(request)
 
-    ok = await send_test_ntfy(settings)
+    with request.app.state.session_factory() as db:
+        topic = get_or_create_runtime_settings(db, settings, user.id).ntfy_topic
+    ok = await send_test_ntfy(settings, topic=topic or (settings.ntfy_topic if user.is_admin else ""))
     if source == "alerts":
         return _render_settings(request, template_name="alerts.html", active_nav="alerts", test_notify_status="sent" if ok else "failed")
     return _render_settings(request, test_notify_status="sent" if ok else "failed")
@@ -160,10 +230,11 @@ async def settings_test_notify(request: Request, source: str = Form(default="set
 @router.post("/settings/test-fcm", response_class=HTMLResponse)
 async def settings_test_fcm(request: Request, source: str = Form(default="settings")):
     settings = request.app.state.settings
-    if not is_authenticated(request, settings.session_secret):
+    user = get_current_user(request)
+    if user is None:
         return login_redirect(request)
 
-    ok, message = await send_test_fcm(settings, request.app.state.session_factory)
+    ok, message = await send_test_fcm(settings, request.app.state.session_factory, user_id=user.id)
     if source == "alerts":
         return _render_settings(request, template_name="alerts.html", active_nav="alerts", test_fcm_ok=ok, test_fcm_message=message)
     return _render_settings(request, test_fcm_ok=ok, test_fcm_message=message)
@@ -172,8 +243,11 @@ async def settings_test_fcm(request: Request, source: str = Form(default="settin
 @router.post("/settings/check-update", response_class=HTMLResponse)
 async def settings_check_update(request: Request):
     settings = request.app.state.settings
-    if not is_authenticated(request, settings.session_secret):
+    user = get_current_user(request)
+    if user is None:
         return login_redirect(request)
+    if not user.is_admin:
+        return _render_settings(request, update_message="Only the admin can trigger server updates.", status_code=403)
 
     trigger_path = Path(settings.update_trigger_path)
     try:

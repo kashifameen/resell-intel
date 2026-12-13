@@ -7,10 +7,11 @@ import json
 import logging
 from datetime import datetime, timezone
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
-from app.models import AppSettings, Deal, SoldComp
+from app.models import AppSettings, Deal, SoldComp, User
 from app.schemas import NormalizedLead
 from app.services.normalizer import CATEGORY_LABELS, classify_deal_category
 from app.services.notifier import send_deal_notifications
@@ -19,29 +20,80 @@ from app.services.research import MarketResearchEngine
 logger = logging.getLogger("resell-intel.worker")
 
 
-def get_or_create_runtime_settings(db: Session, env_settings: Settings) -> AppSettings:
-    row = db.get(AppSettings, 1)
+def _new_settings_row(env_settings: Settings, user_id: int | None) -> AppSettings:
+    return AppSettings(
+        user_id=user_id,
+        min_roi_pct=env_settings.default_min_roi_pct,
+        min_net_profit_gbp=env_settings.default_min_net_profit_gbp,
+        platform_fee_pct=env_settings.default_platform_fee_pct,
+        default_shipping_gbp=env_settings.default_shipping_gbp,
+        ignored_channels=env_settings.default_ignored_channels,
+        notify_high_roi=True,
+        notify_categories="",
+        ebay_business_fee_pct=env_settings.default_ebay_business_fee_pct,
+        ebay_business_order_fee_gbp=env_settings.default_ebay_business_order_fee_gbp,
+        ebay_regulatory_fee_pct=env_settings.default_ebay_regulatory_fee_pct,
+        stockx_fee_pct=env_settings.default_stockx_fee_pct,
+        stockx_processing_pct=env_settings.default_stockx_processing_pct,
+        stockx_shipping_gbp=env_settings.default_stockx_shipping_gbp,
+        default_cashback_pct=0.0,
+    )
+
+
+def get_admin_user_id(db: Session) -> int | None:
+    return db.execute(
+        select(User.id).where(User.is_admin.is_(True)).order_by(User.id.asc()).limit(1)
+    ).scalar_one_or_none()
+
+
+def get_or_create_runtime_settings(db: Session, env_settings: Settings, user_id: int | None = None) -> AppSettings:
+    """Return a user's AppSettings (creating defaults). With no user_id, returns the admin's (global feed) settings."""
+    if user_id is None:
+        user_id = get_admin_user_id(db)
+    row = None
+    if user_id is not None:
+        row = db.execute(select(AppSettings).where(AppSettings.user_id == user_id)).scalar_one_or_none()
+    else:
+        row = db.execute(
+            select(AppSettings).where(AppSettings.user_id.is_(None)).order_by(AppSettings.id.asc()).limit(1)
+        ).scalar_one_or_none()
     if row is None:
-        row = AppSettings(
-            id=1,
-            min_roi_pct=env_settings.default_min_roi_pct,
-            min_net_profit_gbp=env_settings.default_min_net_profit_gbp,
-            platform_fee_pct=env_settings.default_platform_fee_pct,
-            default_shipping_gbp=env_settings.default_shipping_gbp,
-            ignored_channels=env_settings.default_ignored_channels,
-            notify_high_roi=True,
-            notify_categories="",
-        )
+        row = _new_settings_row(env_settings, user_id)
+        if user_id is not None:
+            admin_row = db.execute(
+                select(AppSettings).join(User, User.id == AppSettings.user_id).where(User.is_admin.is_(True)).limit(1)
+            ).scalar_one_or_none()
+            if admin_row is not None:
+                # New users inherit the global ignored-channel list for display only
+                row.ignored_channels = admin_row.ignored_channels
         db.add(row)
         db.commit()
         db.refresh(row)
     return row
 
 
+def snapshot_settings(row: AppSettings) -> AppSettings:
+    """Detached copy so long-running async research never holds a DB session."""
+    cols = [c.key for c in AppSettings.__table__.columns]
+    return AppSettings(**{k: getattr(row, k) for k in cols})
+
+
 def should_notify_deal(deal: Deal, runtime_settings: AppSettings) -> tuple[bool, str]:
-    """Determine if a deal triggers an instant push alert based on user notification preferences."""
-    if runtime_settings.notify_high_roi and deal.qualified:
-        return True, "High ROI Flip"
+    """Determine if a deal triggers an instant push alert based on a user's notification preferences."""
+    if runtime_settings.notify_high_roi:
+        best_net = deal.best_exit_net_gbp if deal.best_exit_net_gbp is not None else deal.net_profit_gbp
+        best_roi = deal.best_exit_roi_pct if deal.best_exit_roi_pct is not None else deal.net_roi_pct
+        min_net = runtime_settings.min_net_profit_gbp if runtime_settings.min_net_profit_gbp is not None else 15.0
+        min_roi = runtime_settings.min_roi_pct if runtime_settings.min_roi_pct is not None else 25.0
+        passes_user_gate = (
+            (deal.buy_price_gbp or 0) > 0
+            and (deal.avg_sold_price_gbp or 0) > 0
+            and (best_net or 0) >= min_net
+            and (best_roi or 0) >= min_roi
+        )
+        # Each user's own ROI/profit gate, evaluated on the best exit platform's net (not the global qualified flag)
+        if passes_user_gate:
+            return True, "High ROI Flip"
 
     wanted = runtime_settings.notify_category_set
     if not wanted:
@@ -55,6 +107,103 @@ def should_notify_deal(deal: Deal, runtime_settings: AppSettings) -> tuple[bool,
         return True, "New Vinted Alert"
 
     return False, ""
+
+
+def build_deal_from_analysis(analysis, *, lead_meta: dict, owner_user_id: int | None = None) -> Deal:
+    extracted, research, roi = analysis.extracted, analysis.research, analysis.roi
+    category, source_platform = classify_deal_category(
+        lead_meta.get("channel_name", ""),
+        title=extracted.title,
+        buy_url=extracted.buy_url,
+        llm_category=extracted.category,
+    )
+    best = analysis.payout.best
+    deal = Deal(
+        owner_user_id=owner_user_id,
+        guild_name=lead_meta.get("guild_name", ""),
+        channel_name=lead_meta.get("channel_name", ""),
+        channel_id=lead_meta.get("channel_id", ""),
+        raw_text=lead_meta.get("raw_text", ""),
+        category=category,
+        source_platform=source_platform,
+        title=extracted.title[:300],
+        brand=extracted.brand[:120],
+        sku=extracted.sku[:120],
+        retailer=extracted.retailer[:160],
+        buy_url=extracted.buy_url,
+        buy_price_gbp=roi.buy_price_gbp,
+        stock_urgency=extracted.stock_urgency[:64],
+        avg_sold_price_gbp=roi.avg_sold_price_gbp,
+        fee_pct_used=roi.fee_pct,
+        fee_amount_gbp=roi.fee_amount_gbp,
+        shipping_gbp=roi.shipping_gbp,
+        net_profit_gbp=roi.net_profit_gbp,
+        net_roi_pct=roi.net_roi_pct,
+        qualified=roi.qualified,
+        disqualification_reason=roi.disqualification_reason,
+        value_driver=research.value_driver,
+        sell_through_velocity=research.sell_through_velocity,
+        risk_liquidity_notes=research.risk_liquidity_notes,
+        retail_availability=research.retail_availability,
+        model_used=research.model_used[:120],
+        sources_json=json.dumps(research.sources),
+        payout_matrix_json=json.dumps(analysis.payout.rows_as_dicts()),
+        best_exit_platform=best.platform if best else "",
+        best_exit_net_gbp=best.net_profit_gbp if best else None,
+        best_exit_roi_pct=best.roi_pct if best else None,
+        active_listings_count=analysis.saturation.active_count,
+        sold_90d_count=analysis.saturation.sold_90d_count,
+        saturation_label=analysis.saturation.label,
+        saturation_source=analysis.saturation.source,
+        status="new",
+    )
+    for comp in research.comps:
+        deal.comps.append(
+            SoldComp(
+                marketplace=comp.marketplace,
+                sold_date=comp.sold_date,
+                condition=comp.condition,
+                price_gbp=comp.price_gbp,
+                title=comp.title,
+                url=comp.url,
+            )
+        )
+    return deal
+
+
+async def dispatch_user_notifications(
+    deal: Deal,
+    env_settings: Settings,
+    session_factory: sessionmaker[Session],
+    *,
+    only_user_id: int | None = None,
+) -> bool:
+    """Evaluate each user's alert preferences and send FCM + ntfy to matching users. Returns True if any sent."""
+    with session_factory() as db:
+        users = db.execute(select(User).order_by(User.id.asc())).scalars().all()
+        targets: list[tuple[User, AppSettings, str]] = []
+        for user in users:
+            if only_user_id is not None and user.id != only_user_id:
+                continue
+            if deal.owner_user_id is not None and deal.owner_user_id != user.id:
+                continue
+            user_settings = snapshot_settings(get_or_create_runtime_settings(db, env_settings, user.id))
+            notify_now, reason = should_notify_deal(deal, user_settings)
+            if notify_now:
+                targets.append((user, user_settings, reason))
+
+    sent_any = False
+    for user, user_settings, reason in targets:
+        results = await send_deal_notifications(
+            deal,
+            env_settings,
+            session_factory=session_factory,
+            alert_reason=reason,
+            user=user,
+            user_settings=user_settings,
+        )
+        sent_any = sent_any or any(results.values())
+    return sent_any
 
 
 class DealWorkerPool:
@@ -100,10 +249,12 @@ class DealWorkerPool:
             self.queue.put_nowait(lead)
             return True
         except asyncio.QueueFull:
-            # Drop the oldest backlog item to make room for the newest drop
+            # Drop the OLDEST backlog item to make room for the newest drop. LifoQueue.get_nowait() would pop the
+            # newest item, so remove index 0 of the underlying list directly and balance the unfinished-task count.
             try:
-                self.queue.get_nowait()
+                dropped = self.queue._queue.pop(0)  # type: ignore[attr-defined]
                 self.queue.task_done()
+                logger.warning("Queue full; dropped oldest backlog lead from #%s", getattr(dropped, "channel_name", "?"))
                 self.queue.put_nowait(lead)
                 return True
             except Exception:
@@ -111,105 +262,54 @@ class DealWorkerPool:
                 return False
 
     async def process_lead(self, lead: NormalizedLead) -> Deal | None:
-        """Analyze one lead, persist Deal + SoldComps, and dispatch instant alerts if matched."""
+        """Analyze one lead, persist Deal + SoldComps, then dispatch per-user instant alerts."""
         with self.session_factory() as db:
-            runtime_settings = get_or_create_runtime_settings(db, self.settings)
-            settings_snapshot = AppSettings(
-                id=1,
-                min_roi_pct=runtime_settings.min_roi_pct,
-                min_net_profit_gbp=runtime_settings.min_net_profit_gbp,
-                platform_fee_pct=runtime_settings.platform_fee_pct,
-                default_shipping_gbp=runtime_settings.default_shipping_gbp,
-                ignored_channels=runtime_settings.ignored_channels,
-                notify_high_roi=runtime_settings.notify_high_roi,
-                notify_categories=runtime_settings.notify_categories,
-            )
+            settings_snapshot = snapshot_settings(get_or_create_runtime_settings(db, self.settings))
 
         analysis = await self.research_engine.analyze_lead(lead, settings_snapshot)
         if analysis is None:
             return None
 
-        extracted, research, roi = analysis
-        category, source_platform = classify_deal_category(
-            lead.channel_name,
-            title=extracted.title,
-            buy_url=extracted.buy_url,
-            llm_category=extracted.category,
+        deal = build_deal_from_analysis(
+            analysis,
+            lead_meta={
+                "guild_name": lead.guild_name,
+                "channel_name": lead.channel_name,
+                "channel_id": lead.channel_id,
+                "raw_text": lead.unified_text,
+            },
         )
-
         with self.session_factory() as db:
-            deal = Deal(
-                guild_name=lead.guild_name,
-                channel_name=lead.channel_name,
-                channel_id=lead.channel_id,
-                raw_text=lead.unified_text,
-                category=category,
-                source_platform=source_platform,
-                title=extracted.title[:300],
-                brand=extracted.brand[:120],
-                sku=extracted.sku[:120],
-                retailer=extracted.retailer[:160],
-                buy_url=extracted.buy_url,
-                buy_price_gbp=roi.buy_price_gbp,
-                stock_urgency=extracted.stock_urgency[:64],
-                avg_sold_price_gbp=roi.avg_sold_price_gbp,
-                fee_pct_used=roi.fee_pct,
-                fee_amount_gbp=roi.fee_amount_gbp,
-                shipping_gbp=roi.shipping_gbp,
-                net_profit_gbp=roi.net_profit_gbp,
-                net_roi_pct=roi.net_roi_pct,
-                qualified=roi.qualified,
-                disqualification_reason=roi.disqualification_reason,
-                value_driver=research.value_driver,
-                sell_through_velocity=research.sell_through_velocity,
-                risk_liquidity_notes=research.risk_liquidity_notes,
-                retail_availability=research.retail_availability,
-                model_used=research.model_used[:120],
-                sources_json=json.dumps(research.sources),
-                status="new",
-            )
-            for comp in research.comps:
-                deal.comps.append(
-                    SoldComp(
-                        marketplace=comp.marketplace,
-                        sold_date=comp.sold_date,
-                        condition=comp.condition,
-                        price_gbp=comp.price_gbp,
-                        title=comp.title,
-                        url=comp.url,
-                    )
-                )
-
             db.add(deal)
             db.commit()
             db.refresh(deal)
+            _ = deal.comps  # eager-load before detaching
 
-            logger.info(
-                "Analyzed deal %s [%s/%s] (%s) | Buy £%.2f -> Sold £%.2f | Net £%.2f (%.1f%% ROI) | Qualified=%s",
-                deal.id,
-                deal.category,
-                deal.source_platform,
-                deal.title[:45],
-                deal.buy_price_gbp,
-                deal.avg_sold_price_gbp,
-                deal.net_profit_gbp,
-                deal.net_roi_pct,
-                deal.qualified,
-            )
+        logger.info(
+            "Analyzed deal %s [%s/%s] (%s) | Buy £%.2f -> Sold £%.2f | Net £%.2f (%.1f%% ROI) | Best %s £%s | %s | Qualified=%s",
+            deal.id,
+            deal.category,
+            deal.source_platform,
+            deal.title[:45],
+            deal.buy_price_gbp,
+            deal.avg_sold_price_gbp,
+            deal.net_profit_gbp,
+            deal.net_roi_pct,
+            deal.best_exit_platform,
+            deal.best_exit_net_gbp,
+            deal.saturation_label or "saturation n/a",
+            deal.qualified,
+        )
 
-            notify_now, alert_reason = should_notify_deal(deal, settings_snapshot)
-            if notify_now:
-                notif_results = await send_deal_notifications(
-                    deal,
-                    self.settings,
-                    session_factory=self.session_factory,
-                    alert_reason=alert_reason,
-                )
-                if any(notif_results.values()):
-                    deal.notified_at = datetime.now(timezone.utc)
+        # Row is committed (dashboard already shows it) before any push goes out
+        if await dispatch_user_notifications(deal, self.settings, self.session_factory):
+            with self.session_factory() as db:
+                stored = db.get(Deal, deal.id)
+                if stored is not None:
+                    stored.notified_at = datetime.now(timezone.utc)
                     db.commit()
-
-            return deal
+                    deal.notified_at = stored.notified_at
+        return deal
 
     async def _worker_loop(self, worker_id: int) -> None:
         while self._running:

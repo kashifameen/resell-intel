@@ -182,6 +182,8 @@ async def test_two_tier_gemini_pipeline_calls_report_model_only_when_qualified(t
                         }
                     )
                 )
+            if len(calls) == 4:
+                return SimpleNamespace(text=json.dumps({"active_count": 12, "sold_90d_count": 90}))
             # Tier 2 report model (gemini-4-neon)
             return SimpleNamespace(
                 text=json.dumps(
@@ -228,16 +230,22 @@ async def test_two_tier_gemini_pipeline_calls_report_model_only_when_qualified(t
     assert result is not None
     extracted, research, roi = result
 
-    assert len(calls) == 3
+    # 4th call: gemini-4-neon Search-Grounded saturation fallback (eBay counts blocked in tests)
+    assert len(calls) == 4
     assert calls[0]["model"] == "gemini-3.5-flash-lite"
     assert calls[1]["model"] == "gemini-3.5-flash-lite"
     assert calls[2]["model"] == "gemini-4-neon"
+    assert calls[3]["model"] == "gemini-4-neon"
     # Verify no response_mime_type was combined with google_search tool
     assert getattr(calls[1]["config"], "response_mime_type", None) is None
     assert getattr(calls[2]["config"], "response_mime_type", None) is None
     assert roi.qualified is True
     assert roi.net_profit_gbp > 70.0
     assert "collector's edition" in research.value_driver
+    assert result.saturation.label == "Low Competition"
+    assert result.saturation.source == "ai_search"
+    assert result.payout.best is not None
+    assert result.payout.best.platform == "Vinted UK"
 
 
 @pytest.mark.asyncio

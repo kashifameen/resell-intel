@@ -1,51 +1,79 @@
-"""Session-based authentication helpers (optional — disabled by default for 1-tap report access)."""
+"""Multi-user session authentication helpers (signed cookie carrying user_id)."""
 
 from __future__ import annotations
 
-import hmac
 from urllib.parse import quote
 
-from fastapi import Request, Response
+from fastapi import HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
+from app.models import User
+
 SESSION_COOKIE_NAME = "resell_intel_session"
-SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 14  # 14 days
+SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30  # 30 days (mobile APK stays signed in)
 
 
-def _get_serializer(session_secret: str) -> URLSafeTimedSerializer:
-    return URLSafeTimedSerializer(session_secret, salt="resell-intel-auth-v1")
+def _get_serializer(session_secret: str, salt: str = "resell-intel-auth-v2") -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(session_secret, salt=salt)
 
 
-def verify_password(submitted: str, expected: str) -> bool:
-    return hmac.compare_digest(submitted.encode("utf-8"), expected.encode("utf-8"))
+def sign_value(session_secret: str, data: dict, salt: str) -> str:
+    return _get_serializer(session_secret, salt).dumps(data)
 
 
-def create_session_token(session_secret: str) -> str:
-    return _get_serializer(session_secret).dumps({"authenticated": True})
+def unsign_value(session_secret: str, token: str, salt: str, max_age: int) -> dict | None:
+    try:
+        data = _get_serializer(session_secret, salt).loads(token, max_age=max_age)
+        return data if isinstance(data, dict) else None
+    except (BadSignature, SignatureExpired):
+        return None
 
 
-def is_authenticated(request: Request, session_secret: str) -> bool:
-    settings = getattr(request.app.state, "settings", None)
-    if settings is not None:
-        if not settings.dashboard_auth_enabled or not settings.dashboard_password:
-            return True
+def create_session_token(session_secret: str, user_id: int) -> str:
+    return _get_serializer(session_secret).dumps({"uid": int(user_id)})
 
+
+def get_session_user_id(request: Request) -> int | None:
+    settings = request.app.state.settings
     token = request.cookies.get(SESSION_COOKIE_NAME)
     if not token:
-        return False
+        return None
+    data = unsign_value(settings.session_secret, token, "resell-intel-auth-v2", SESSION_MAX_AGE_SECONDS)
+    if not data or "uid" not in data:
+        return None
     try:
-        data = _get_serializer(session_secret).loads(token, max_age=SESSION_MAX_AGE_SECONDS)
-        return bool(data.get("authenticated"))
-    except (BadSignature, SignatureExpired):
-        return False
+        return int(data["uid"])
+    except (TypeError, ValueError):
+        return None
 
 
-def set_session_cookie(response: Response, session_secret: str, secure: bool = True) -> None:
-    token = create_session_token(session_secret)
+def get_current_user(request: Request) -> User | None:
+    """Return the logged-in User (detached) or None. Cached per request."""
+    cached = getattr(request.state, "current_user", None)
+    if cached is not None:
+        return cached
+    uid = get_session_user_id(request)
+    if uid is None:
+        return None
+    with request.app.state.session_factory() as db:
+        user = db.get(User, uid)
+    if user is not None:
+        request.state.current_user = user
+    return user
+
+
+def require_api_user(request: Request) -> User:
+    user = get_current_user(request)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required.")
+    return user
+
+
+def set_session_cookie(response: Response, session_secret: str, user_id: int, secure: bool = True) -> None:
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
-        value=token,
+        value=create_session_token(session_secret, user_id),
         max_age=SESSION_MAX_AGE_SECONDS,
         httponly=True,
         samesite="lax",
@@ -56,6 +84,10 @@ def set_session_cookie(response: Response, session_secret: str, secure: bool = T
 
 def clear_session_cookie(response: Response) -> None:
     response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+
+
+def request_is_https(request: Request) -> bool:
+    return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
 
 
 def login_redirect(request: Request) -> RedirectResponse:

@@ -1,4 +1,6 @@
 {% set cat_meta = category_labels.get(deal.category, ("📦", "Flip")) if category_labels is defined else ("📦", "Flip") %}
+{% set ustatus = deal.user_status or "new" %}
+{% if exit_platforms is not defined %}{% set exit_platforms = ["eBay UK Private Seller", "eBay UK Business Seller", "Vinted UK", "StockX / Alias"] %}{% endif %}
 <article id="deal-{{ deal.id }}" class="rounded-2xl border transition duration-200 p-4 sm:p-5 {% if deal.qualified %}glass-qualified border-emerald-500/35 shadow-lg shadow-emerald-500/5 hover:border-emerald-400/50{% else %}glass-disqualified border-rose-500/45 shadow-lg shadow-rose-950/20 hover:border-rose-400/60{% endif %}">
   {% set comp_list = [] %}
   {% for c in deal.comps %}
@@ -46,12 +48,16 @@
         <span class="rounded-full bg-slate-900/90 border border-slate-800 px-2.5 py-0.5 text-slate-400">
           #{{ deal.channel_name }}
         </span>
+        {% include "partials/saturation_badge.html" %}
+        {% if deal.owner_user_id %}
+        <span class="rounded-full bg-fuchsia-500/15 border border-fuchsia-500/30 px-2.5 py-0.5 font-semibold text-fuchsia-300">📷 My Scan</span>
+        {% endif %}
         <span class="rounded-full px-2.5 py-0.5 font-mono font-semibold uppercase tracking-wider text-[10px]
-          {% if deal.status == 'bought' %}bg-sky-500/15 text-sky-300 border border-sky-500/30
-          {% elif deal.status == 'watching' %}bg-amber-500/15 text-amber-300 border border-amber-500/30
-          {% elif deal.status == 'passed' %}bg-slate-800/80 text-slate-500
+          {% if ustatus == 'bought' %}bg-sky-500/15 text-sky-300 border border-sky-500/30
+          {% elif ustatus == 'watching' %}bg-amber-500/15 text-amber-300 border border-amber-500/30
+          {% elif ustatus == 'passed' %}bg-slate-800/80 text-slate-500
           {% else %}bg-indigo-500/15 text-indigo-300 border border-indigo-500/30{% endif %}">
-          {{ deal.status }}
+          {{ ustatus }}
         </span>
         {% if deal.sku and deal.sku != 'N/A' %}
         <span class="rounded-md bg-slate-950/70 border border-slate-800 px-2 py-0.5 font-mono text-[10px] text-slate-400">
@@ -96,11 +102,18 @@
             <span class="text-xs font-semibold">({{ "%.1f"|format(deal.net_roi_pct) }}%)</span>
           </span>
         </div>
-        {% if deal.realized_profit_gbp is not none %}
+        {% if deal.best_exit_platform and deal.best_exit_net_gbp is not none %}
+        <span class="text-slate-700">|</span>
+        <div>
+          <span class="text-[10px] uppercase text-emerald-400/80 block">Best Exit</span>
+          <span class="font-bold text-emerald-300">{{ deal.best_exit_platform }} £{{ "%.2f"|format(deal.best_exit_net_gbp) }}</span>
+        </div>
+        {% endif %}
+        {% if deal.user_realized is not none and deal.user_realized is defined %}
         <span class="text-slate-700">|</span>
         <div>
           <span class="text-[10px] uppercase text-sky-400/80 block">Realized</span>
-          <span class="font-extrabold text-sky-300">£{{ "%.2f"|format(deal.realized_profit_gbp) }}</span>
+          <span class="font-extrabold text-sky-300">£{{ "%.2f"|format(deal.user_realized) }}</span>
         </div>
         {% endif %}
       </div>
@@ -143,7 +156,7 @@
           hx-vals='{"status": "{{ st }}"}'
           hx-target="#deal-{{ deal.id }}"
           hx-swap="outerHTML"
-          class="rounded-lg px-2.5 py-1 text-xs font-semibold transition border {% if deal.status == st %}border-emerald-500/60 bg-emerald-500/20 text-emerald-200{% else %}border-slate-800 bg-slate-950/70 text-slate-400 hover:text-white hover:border-slate-600{% endif %}"
+          class="rounded-lg px-2.5 py-1 text-xs font-semibold transition border {% if ustatus == st %}border-emerald-500/60 bg-emerald-500/20 text-emerald-200{% else %}border-slate-800 bg-slate-950/70 text-slate-400 hover:text-white hover:border-slate-600{% endif %}"
         >
           {{ label }}
         </button>
@@ -161,7 +174,7 @@
           type="number"
           step="0.01"
           name="realized_profit_gbp"
-          value="{{ '%.2f'|format(deal.realized_profit_gbp) if deal.realized_profit_gbp is not none else '' }}"
+          value="{{ '%.2f'|format(deal.user_realized) if deal.user_realized is defined and deal.user_realized is not none else '' }}"
           placeholder="Actual £"
           class="w-24 rounded-lg border border-slate-700/90 bg-slate-950/90 px-2.5 py-1 font-mono text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
         />
@@ -172,6 +185,11 @@
           Log £
         </button>
       </form>
+      {% set compact = true %}
+      {% include "partials/bought_form.html" %}
+      {% if deal.user_ledger %}
+      <a href="/ledger" class="text-[11px] text-sky-300 hover:text-sky-200">{{ deal.user_ledger|length }} ledger entr{{ 'y' if deal.user_ledger|length == 1 else 'ies' }} →</a>
+      {% endif %}
     </div>
   </div>
 </article>

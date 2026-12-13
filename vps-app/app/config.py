@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     default_platform_fee_pct: float = 13.0
     default_shipping_gbp: float = 4.50
     default_ignored_channels: str = (
-        "general,chat,off-topic,success,feedback,sneakers,trainers,footwear,shoes,boots,tickets,concerts,shows,events"
+        "general,chat,off-topic,success,feedback,sneakers,trainers,footwear,shoes,football-boots,tickets,concerts,shows,events"
     )
 
     # Native Firebase Cloud Messaging (Admin SDK)
@@ -54,6 +54,36 @@ class Settings(BaseSettings):
     version_file_path: str = "/app/data/version.json"
     update_trigger_path: str = "/app/data/.update-requested"
 
+    # V2 multi-user accounts
+    admin_email: str = "admin@kashjelly.vip"
+    admin_password: str = ""
+    admin_display_name: str = "Admin"
+    registration_invite_code: str = ""
+
+    # Microsoft OAuth2 (Sign in with Microsoft + Outlook/Hotmail order sync)
+    ms_client_id: str = ""
+    ms_client_secret: str = ""
+    ms_redirect_uri: str = "https://deals.kashjelly.vip/auth/microsoft/callback"
+    ms_authority: str = "https://login.microsoftonline.com/common/oauth2/v2.0"
+    ms_graph_base_url: str = "https://graph.microsoft.com/v1.0"
+    token_encryption_key: str = ""
+    mail_poll_minutes: int = 15
+
+    # Per-user order forwarding inbox (<token>@orders.kashjelly.vip -> POST /api/inbound-email/{token})
+    inbound_email_secret: str = ""
+    forwarding_email_domain: str = "orders.kashjelly.vip"
+
+    # UK exit-platform fee defaults for the 4-platform Payout Matrix
+    default_ebay_business_fee_pct: float = 12.8
+    default_ebay_business_order_fee_gbp: float = 0.30
+    default_ebay_regulatory_fee_pct: float = 0.35
+    default_stockx_fee_pct: float = 9.5
+    default_stockx_processing_pct: float = 3.0
+    default_stockx_shipping_gbp: float = 4.00
+
+    # Shelf scanner upload cap
+    scan_max_upload_mb: int = 8
+
     database_url: str = "sqlite:///./data/resell_intel.db"
     worker_concurrency: int = 6
     log_level: str = "INFO"
@@ -67,6 +97,10 @@ class Settings(BaseSettings):
         if not self.ntfy_topic:
             return ""
         return f"{self.ntfy_public_url.rstrip('/')}/{self.ntfy_topic.lstrip('/')}"
+
+    @property
+    def microsoft_configured(self) -> bool:
+        return bool(self.ms_client_id and self.ms_client_secret and self.ms_redirect_uri)
 
     @property
     def firebase_configured(self) -> bool:

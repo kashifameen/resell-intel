@@ -105,12 +105,12 @@
     </div>
     {% endif %}
 
-    {% if env_settings.ntfy_topic %}
+    {% if ntfy_topic %}
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
       <div>
         <div class="text-sm font-semibold text-white">Free VPS ntfy Channel</div>
-        <a href="{{ env_settings.ntfy_subscribe_url }}" target="_blank" rel="noopener noreferrer" class="mt-1 inline-block font-mono text-xs text-cyan-300 underline decoration-cyan-500/40">
-          {{ env_settings.ntfy_subscribe_url }} ↗
+        <a href="{{ ntfy_subscribe_url }}" target="_blank" rel="noopener noreferrer" class="mt-1 inline-block font-mono text-xs text-cyan-300 underline decoration-cyan-500/40">
+          {{ ntfy_subscribe_url }} ↗
         </a>
       </div>
       <form method="post" action="/settings/test-notify">

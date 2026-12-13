@@ -88,4 +88,15 @@ fi
 
 cp "${APK_SRC}" "${APK_OUT}"
 cp "${APK_SRC}" "${SCRIPT_DIR}/resell-intel.apk"
-echo "=== [6/6] Release build complete: ${APK_OUT} ($(du -h "${APK_OUT}" | cut -f1)) ==="
+mkdir -p "${SCRIPT_DIR}/../releases"
+cp "${APK_SRC}" "${SCRIPT_DIR}/../releases/resell-intel-release.apk"
+
+# Verify the v2/v3 APK signature with the newest installed build-tools apksigner
+APKSIGNER="$(command -v apksigner || ls -1d "${ANDROID_HOME}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n1 || true)"
+if [[ -n "${APKSIGNER}" && -x "${APKSIGNER}" ]]; then
+  echo "=== Verifying signature with ${APKSIGNER} ==="
+  "${APKSIGNER}" verify --verbose --print-certs "${APK_OUT}"
+else
+  echo "WARNING: apksigner not found; skipping signature verification."
+fi
+echo "=== [6/6] Release build complete: ${APK_OUT} ($(du -h "${APK_OUT}" | cut -f1)) -> releases/resell-intel-release.apk ==="

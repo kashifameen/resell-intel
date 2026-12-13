@@ -28,6 +28,7 @@
     </span>
     <span class="rounded-full bg-slate-800/90 border border-slate-700/60 px-2.5 py-0.5 font-medium text-slate-200">{{ deal.retailer }}</span>
     <span class="rounded-full bg-slate-900/90 border border-slate-800 px-2.5 py-0.5 text-slate-400">#{{ deal.channel_name }}</span>
+    {% include "partials/saturation_badge.html" %}
   </div>
 
   <h1 class="mt-3.5 text-xl sm:text-2xl font-extrabold text-white leading-tight tracking-tight">{{ deal.title }}</h1>
@@ -72,10 +73,56 @@
   </div>
 </section>
 
+
+<!-- 1b. 4-Platform UK Net Payout Matrix + HTMX Cashback Booster -->
+<section class="glass-card mt-6 rounded-2xl border border-emerald-500/25 p-5">
+  <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+    <div>
+      <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-300">UK Net Payout Matrix (4 Exit Platforms)</h2>
+      <p class="mt-1 text-xs text-slate-400">Deterministic net £ and ROI % after each platform's fees &amp; postage, sold at the verified average of £{{ "%.2f"|format(deal.avg_sold_price_gbp) }}.</p>
+    </div>
+    <label class="flex items-center gap-2 text-xs font-semibold text-slate-300">
+      Cashback / Voucher %
+      <input type="number" name="cashback_pct" id="cashback_pct" min="0" max="100" step="0.1" value="{{ '%g'|format(cashback_pct) }}"
+        hx-post="/reports/{{ deal.id }}/payout" hx-trigger="input changed delay:300ms, change" hx-target="#payout-matrix" hx-swap="outerHTML"
+        class="w-20 rounded-lg border border-emerald-500/40 bg-slate-950 px-2.5 py-1.5 font-mono text-sm text-white focus:border-emerald-400 focus:outline-none" />
+    </label>
+  </div>
+  <div class="mt-4">
+    {% include "partials/payout_matrix.html" %}
+  </div>
+</section>
+
+<!-- 1c. Market Saturation & Discord Dump Risk + Log Purchase -->
+<div class="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
+  <section class="glass-card rounded-2xl border border-slate-800/90 p-5">
+    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">Market Saturation &amp; Discord Dump Risk</h2>
+    {% if deal.saturation_label %}
+    <div class="mt-3 flex flex-wrap items-center gap-3 text-sm">
+      {% include "partials/saturation_badge.html" %}
+    </div>
+    <div class="mt-3 grid grid-cols-2 gap-3 font-mono text-sm">
+      <div class="rounded-xl border border-slate-800 bg-slate-950/70 p-3"><div class="text-[10px] uppercase text-slate-500">eBay UK Active</div><div class="text-xl font-bold text-white">{{ deal.active_listings_count if deal.active_listings_count is not none else '—' }}</div></div>
+      <div class="rounded-xl border border-slate-800 bg-slate-950/70 p-3"><div class="text-[10px] uppercase text-slate-500">Sold (90 days)</div><div class="text-xl font-bold text-white">{{ deal.sold_90d_count if deal.sold_90d_count is not none else '—' }}</div></div>
+    </div>
+    <p class="mt-2 text-[11px] text-slate-500">Source: {{ 'Google Search grounding (eBay rate-limited)' if deal.saturation_source == 'ai_search' else 'live eBay UK search counts' }}. Months of supply = active ÷ (90-day sold ÷ 3).</p>
+    {% else %}
+    <p class="mt-3 text-sm text-slate-400">Saturation data unavailable for this deal. Check the live counts with the eBay links below.</p>
+    {% endif %}
+  </section>
+
+  <section class="glass-card rounded-2xl border border-slate-800/90 p-5">
+    <h2 class="text-xs font-bold uppercase tracking-wider text-sky-300">Your Ledger</h2>
+    <p class="mt-1 text-xs text-slate-400">Status: <strong class="uppercase text-slate-200">{{ deal.user_status or 'new' }}</strong>{% if deal.user_ledger %} · {{ deal.user_ledger|length }} purchase(s) logged · <a href="/ledger" class="text-sky-300">Open ledger →</a>{% endif %}</p>
+    <div id="bought-confirm" class="hidden mt-2 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs text-sky-200">Purchase added to your ledger. <a href="/ledger" class="underline">View ledger</a></div>
+    <div class="mt-3">{% include "partials/bought_form.html" %}</div>
+  </section>
+</div>
+
 <div class="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
   <!-- 2. Visual Margin Bar + ROI Breakdown Table -->
   <section class="glass-card rounded-2xl border border-slate-800/90 p-5">
-    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">ROI Breakdown (UK)</h2>
+    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">ROI Breakdown (UK, qualification gate)</h2>
 
     <!-- Visual Cost vs. Profit Stacked Bar -->
     {% if margin_bar is defined %}
@@ -229,4 +276,32 @@
   </div>
   {% endif %}
 </section>
+
+<!-- Speed-to-Checkout Bar (sticky on mobile) -->
+<div class="h-24 sm:hidden"></div>
+<div id="checkout-bar" class="fixed inset-x-0 bottom-0 z-40 border-t border-emerald-500/30 bg-[#070b14]/95 backdrop-blur-xl px-3 pt-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] sm:static sm:mt-6 sm:rounded-2xl sm:border sm:px-5 sm:py-4">
+  <div class="mx-auto flex max-w-6xl flex-col gap-2">
+    <div class="flex gap-2">
+      {% if deal.buy_url %}
+      <a href="{{ deal.buy_url }}" target="_blank" rel="noopener noreferrer" class="flex-1 rounded-xl bg-emerald-500 px-3 py-2.5 text-center text-sm font-extrabold text-slate-950 hover:bg-emerald-400">Buy Now at Retailer ↗</a>
+      {% endif %}
+      <button type="button" onclick="copySkuModel(this)" data-copy="{{ deal.sku if deal.sku and deal.sku != 'N/A' else deal.title }}"
+        class="rounded-xl border border-slate-700 bg-slate-800 px-3 py-2.5 text-sm font-semibold text-white hover:border-emerald-500/50">⧉ Copy SKU/Model</button>
+    </div>
+    <div class="grid grid-cols-4 gap-1.5 text-[11px] sm:text-xs font-semibold">
+      <a href="{{ deep_links.ebay_sold }}" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-1 py-1.5 text-center text-cyan-200">eBay Sold</a>
+      <a href="{{ deep_links.ebay_active }}" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-1 py-1.5 text-center text-cyan-200">eBay Active</a>
+      <a href="{{ deep_links.vinted }}" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-teal-500/30 bg-teal-500/10 px-1 py-1.5 text-center text-teal-200">Vinted UK</a>
+      <a href="{{ deep_links.topcashback }}" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-amber-500/30 bg-amber-500/10 px-1 py-1.5 text-center text-amber-200">TopCashback</a>
+    </div>
+  </div>
+</div>
+<script>
+  async function copySkuModel(btn) {
+    const text = btn.dataset.copy || '';
+    try { await navigator.clipboard.writeText(text); }
+    catch (e) { const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
+    const old = btn.textContent; btn.textContent = '✓ Copied'; setTimeout(() => { btn.textContent = old; }, 1500);
+  }
+</script>
 {% endblock %}

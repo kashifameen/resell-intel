@@ -12,6 +12,7 @@ to the RackNerd VPS and Proxmox LXC 104 over SSH.
 from __future__ import annotations
 
 import argparse
+import base64
 import getpass
 import os
 import secrets
@@ -198,7 +199,7 @@ def main() -> None:
         "DEFAULT_MIN_NET_PROFIT_GBP": "15.0",
         "DEFAULT_PLATFORM_FEE_PCT": "13.0",
         "DEFAULT_SHIPPING_GBP": "4.50",
-        "DEFAULT_IGNORED_CHANNELS": "general,chat,off-topic,success,feedback,sneakers,trainers,footwear,shoes,boots,tickets,concerts,shows,events",
+        "DEFAULT_IGNORED_CHANNELS": "general,chat,off-topic,success,feedback,sneakers,trainers,footwear,shoes,football-boots,tickets,concerts,shows,events",
         "FIREBASE_SERVICE_ACCOUNT_PATH": "/app/firebase-service-account.json",
         "NTFY_BASE_URL": "http://ntfy:80",
         "NTFY_PUBLIC_URL": "https://notify.kashjelly.vip",
@@ -209,6 +210,17 @@ def main() -> None:
         "DATABASE_URL": "sqlite:////app/data/resell_intel.db",
         "WORKER_CONCURRENCY": "4",
         "LOG_LEVEL": "INFO",
+        # V2 multi-user, Microsoft OAuth & order-email sync
+        "ADMIN_EMAIL": os.getenv("ADMIN_EMAIL", f"admin@{app_domain}"),
+        "ADMIN_PASSWORD": dashboard_password or secrets.token_urlsafe(16),
+        "REGISTRATION_INVITE_CODE": secrets.token_urlsafe(9),
+        "MS_CLIENT_ID": os.getenv("MS_CLIENT_ID", ""),
+        "MS_CLIENT_SECRET": os.getenv("MS_CLIENT_SECRET", ""),
+        "MS_REDIRECT_URI": f"{public_base_url}/auth/microsoft/callback",
+        "TOKEN_ENCRYPTION_KEY": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii"),
+        "INBOUND_EMAIL_SECRET": secrets.token_urlsafe(32),
+        "FORWARDING_EMAIL_DOMAIN": os.getenv("FORWARDING_EMAIL_DOMAIN", "orders.kashjelly.vip"),
+        "MAIL_POLL_MINUTES": "15",
     }
 
     lxc_env = {

@@ -1,0 +1,10 @@
+{% if deal.saturation_label %}
+<span title="eBay UK: {{ deal.active_listings_count if deal.active_listings_count is not none else '?' }} active vs {{ deal.sold_90d_count if deal.sold_90d_count is not none else '?' }} sold (90d){% if deal.saturation_source == 'ai_search' %} · via AI search{% endif %}"
+  class="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-semibold
+  {% if deal.saturation_label == 'Low Competition' %}bg-emerald-500/15 border border-emerald-500/40 text-emerald-300
+  {% elif deal.saturation_label == 'Moderate' %}bg-amber-500/15 border border-amber-500/40 text-amber-300
+  {% else %}bg-rose-500/20 border border-rose-500/50 text-rose-300{% endif %}">
+  {% if deal.saturation_label == 'Low Competition' %}🟢{% elif deal.saturation_label == 'Moderate' %}🟡{% else %}🚨{% endif %} {{ deal.saturation_label }}
+  <span class="font-mono text-[10px] opacity-80">{{ deal.active_listings_count if deal.active_listings_count is not none else '?' }}A/{{ deal.sold_90d_count if deal.sold_90d_count is not none else '?' }}S</span>
+</span>
+{% endif %}

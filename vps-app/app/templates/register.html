@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Create Account — Resell Intel UK{% endblock %}
+{% block nav %}{% endblock %}
+
+{% block content %}
+<div class="mx-auto mt-12 max-w-sm rounded-2xl border border-slate-800 bg-slate-900/80 p-6 shadow-2xl">
+  <div class="mb-6 flex items-center gap-3">
+    <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 font-bold text-lg">£</div>
+    <div>
+      <h1 class="text-lg font-semibold text-white">Create your account</h1>
+      <p class="text-xs text-slate-400">Invite-only · shared live deal feed, private ledger</p>
+    </div>
+  </div>
+
+  {% if error %}
+  <div class="mb-4 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-sm text-rose-300">{{ error }}</div>
+  {% endif %}
+
+  {% if not registration_enabled %}
+  <p class="text-sm text-slate-400">Registration is currently closed. Ask the admin for an account.</p>
+  {% else %}
+  <form method="post" action="/register" class="space-y-3.5">
+    {% for name, label, type, val, ac in [
+      ("invite_code", "Invite Code", "text", invite, "off"),
+      ("display_name", "Display Name", "text", display_name, "nickname"),
+      ("email", "Email", "email", email, "username"),
+      ("password", "Password (8+ characters)", "password", "", "new-password")
+    ] %}
+    <div>
+      <label for="{{ name }}" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">{{ label }}</label>
+      <input id="{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ val or '' }}" autocomplete="{{ ac }}"
+        {% if name != 'display_name' %}required{% endif %} {% if name == 'password' %}minlength="8"{% endif %}
+        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none" />
+    </div>
+    {% endfor %}
+    <button type="submit" class="w-full rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 transition">Create Account</button>
+  </form>
+  {% if microsoft_enabled %}
+  <button type="button" onclick="const c=document.getElementById('invite_code').value;window.location='/auth/microsoft/login?invite='+encodeURIComponent(c)"
+    class="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-slate-600 bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 hover:bg-slate-100">
+    Register with Microsoft (uses invite code above)
+  </button>
+  {% endif %}
+  {% endif %}
+  <p class="mt-5 text-center text-xs text-slate-400">Already registered? <a href="/login" class="font-semibold text-emerald-300">Sign in</a></p>
+</div>
+{% endblock %}

@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import logging
+import secrets
 from collections.abc import Generator
 from pathlib import Path
 
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+
+
+logger = logging.getLogger("resell-intel.database")
 
 
 class Base(DeclarativeBase):
@@ -53,12 +58,38 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("category", "VARCHAR(64) NOT NULL DEFAULT 'retail_tech'"),
             ("source_platform", "VARCHAR(32) NOT NULL DEFAULT 'retail'"),
             ("disqualification_reason", "TEXT NOT NULL DEFAULT ''"),
+            ("owner_user_id", "INTEGER REFERENCES users(id) ON DELETE CASCADE"),
+            ("payout_matrix_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("best_exit_platform", "VARCHAR(64) NOT NULL DEFAULT ''"),
+            ("best_exit_net_gbp", "FLOAT"),
+            ("best_exit_roi_pct", "FLOAT"),
+            ("active_listings_count", "INTEGER"),
+            ("sold_90d_count", "INTEGER"),
+            ("saturation_label", "VARCHAR(64) NOT NULL DEFAULT ''"),
+            ("saturation_source", "VARCHAR(32) NOT NULL DEFAULT ''"),
         ],
         "app_settings": [
             ("notify_high_roi", "BOOLEAN NOT NULL DEFAULT 1"),
             ("notify_categories", "TEXT NOT NULL DEFAULT ''"),
+            ("user_id", "INTEGER REFERENCES users(id) ON DELETE CASCADE"),
+            ("ntfy_topic", "VARCHAR(160) NOT NULL DEFAULT ''"),
+            ("ebay_business_fee_pct", "FLOAT NOT NULL DEFAULT 12.8"),
+            ("ebay_business_order_fee_gbp", "FLOAT NOT NULL DEFAULT 0.30"),
+            ("ebay_regulatory_fee_pct", "FLOAT NOT NULL DEFAULT 0.35"),
+            ("stockx_fee_pct", "FLOAT NOT NULL DEFAULT 9.5"),
+            ("stockx_processing_pct", "FLOAT NOT NULL DEFAULT 3.0"),
+            ("stockx_shipping_gbp", "FLOAT NOT NULL DEFAULT 4.0"),
+            ("default_cashback_pct", "FLOAT NOT NULL DEFAULT 0.0"),
+        ],
+        "device_tokens": [
+            ("user_id", "INTEGER REFERENCES users(id) ON DELETE CASCADE"),
         ],
     }
+    indexes = [
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_app_settings_user_id ON app_settings(user_id)",
+        "CREATE INDEX IF NOT EXISTS ix_deals_owner_user_id ON deals(owner_user_id)",
+        "CREATE INDEX IF NOT EXISTS ix_device_tokens_user_id ON device_tokens(user_id)",
+    ]
 
     with engine.begin() as conn:
         for table, cols in migrations.items():
@@ -69,13 +100,132 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             for col_name, col_ddl in cols:
                 if col_name not in existing:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_ddl}"))
+        for ddl in indexes:
+            conn.execute(text(ddl))
 
 
-def init_db(engine: Engine) -> None:
+def ensure_admin_user(session_factory: sessionmaker[Session], settings) -> int:
+    """Create the primary admin account from ADMIN_EMAIL/ADMIN_PASSWORD if no admin exists. Returns admin id."""
+    from sqlalchemy import select
+
+    from app.models import User
+    from app.security import hash_password, verify_password_hash
+
+    with session_factory() as db:
+        admin = db.execute(
+            select(User).where(User.is_admin.is_(True)).order_by(User.id.asc()).limit(1)
+        ).scalar_one_or_none()
+        if admin is not None:
+            # ADMIN_PASSWORD in .env is authoritative when set (lets you recover access by editing .env + restart)
+            if settings.admin_password and not verify_password_hash(settings.admin_password, admin.password_hash):
+                admin.password_hash = hash_password(settings.admin_password)
+                db.commit()
+                logger.info("Admin password synced from ADMIN_PASSWORD.")
+            return admin.id
+
+        email = (settings.admin_email or "admin@kashjelly.vip").strip().lower()
+        existing = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
+        if existing is not None:
+            existing.is_admin = True
+            db.commit()
+            return existing.id
+
+        password = settings.admin_password or settings.dashboard_password
+        if not password:
+            password = secrets.token_urlsafe(18)
+            logger.warning(
+                "ADMIN_PASSWORD is not set: created admin %s with an unusable random password. "
+                "Set ADMIN_PASSWORD in .env and restart to sign in.",
+                email,
+            )
+        admin = User(
+            email=email,
+            password_hash=hash_password(password),
+            display_name=settings.admin_display_name or "Admin",
+            is_admin=True,
+        )
+        db.add(admin)
+        db.commit()
+        logger.info("Created primary admin account %s (id=%s).", email, admin.id)
+        return admin.id
+
+
+def _migrate_to_multi_user(engine: Engine, session_factory: sessionmaker[Session], admin_id: int) -> None:
+    """One-time, idempotent move of single-user state (settings, devices, deal status/profit) onto the admin."""
+    from sqlalchemy import select
+
+    from app.models import Deal, LedgerEntry, UserDealState
+
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE IF NOT EXISTS schema_migrations (name VARCHAR(64) PRIMARY KEY, applied_at VARCHAR(40))"))
+        done = conn.execute(text("SELECT 1 FROM schema_migrations WHERE name = 'v2_multi_user'")).first()
+        if done:
+            return
+
+        has_admin_settings = conn.execute(
+            text("SELECT 1 FROM app_settings WHERE user_id = :uid"), {"uid": admin_id}
+        ).first()
+        if not has_admin_settings:
+            conn.execute(
+                text(
+                    "UPDATE app_settings SET user_id = :uid WHERE id = "
+                    "(SELECT MIN(id) FROM app_settings WHERE user_id IS NULL)"
+                ),
+                {"uid": admin_id},
+            )
+        conn.execute(text("UPDATE device_tokens SET user_id = :uid WHERE user_id IS NULL"), {"uid": admin_id})
+
+    with session_factory() as db:
+        legacy = db.execute(
+            select(Deal).where(
+                (Deal.status != "new")
+                | Deal.realized_profit_gbp.is_not(None)
+                | Deal.actual_buy_gbp.is_not(None)
+            )
+        ).scalars().all()
+        for deal in legacy:
+            db.add(UserDealState(user_id=admin_id, deal_id=deal.id, status=deal.status or "new"))
+            if deal.status == "bought" or deal.actual_buy_gbp is not None or deal.realized_profit_gbp is not None:
+                sold = deal.actual_sell_gbp is not None
+                db.add(
+                    LedgerEntry(
+                        user_id=admin_id,
+                        deal_id=deal.id,
+                        title=deal.title,
+                        retailer=deal.retailer,
+                        sku=deal.sku,
+                        quantity_bought=1,
+                        actual_buy_gbp=deal.actual_buy_gbp if deal.actual_buy_gbp is not None else deal.buy_price_gbp,
+                        target_exit_platform="",
+                        bought_at=deal.ingested_at,
+                        actual_sell_gbp=deal.actual_sell_gbp,
+                        sold_at=deal.ingested_at if sold else None,
+                        realized_profit_gbp=deal.realized_profit_gbp,
+                        source="manual",
+                    )
+                )
+        db.commit()
+        if legacy:
+            logger.info("Migrated %d legacy deal workflow rows onto admin user %s.", len(legacy), admin_id)
+
+    with engine.begin() as conn:
+        conn.execute(
+            text("INSERT OR IGNORE INTO schema_migrations (name, applied_at) VALUES ('v2_multi_user', datetime('now'))")
+        )
+
+
+def init_db(engine: Engine, settings=None) -> int | None:
+    """Create tables, apply additive column migrations, bootstrap admin, and run one-time data moves."""
     from app import models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
     _ensure_sqlite_columns(engine)
+    if settings is None:
+        return None
+    session_factory = build_session_factory(engine)
+    admin_id = ensure_admin_user(session_factory, settings)
+    _migrate_to_multi_user(engine, session_factory, admin_id)
+    return admin_id
 
 
 def get_db_session(session_factory: sessionmaker[Session]) -> Generator[Session, None, None]:

@@ -32,7 +32,8 @@ from google.genai import types
 from app.config import Settings
 from app.models import AppSettings
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
-from app.services.ebay_uk import fetch_ebay_uk_sold_comps, verify_listing_url
+from app.services.ebay_uk import fetch_ebay_uk_listing_counts, fetch_ebay_uk_sold_comps, verify_listing_url
+from app.services.payouts import FeeConfig, PayoutMatrix, compute_payout_matrix
 
 logger = logging.getLogger("resell-intel.research")
 
@@ -50,6 +51,45 @@ class ROIMetrics:
     net_roi_pct: float
     qualified: bool
     disqualification_reason: str = ""
+
+
+SATURATION_LOW = "Low Competition"
+SATURATION_MODERATE = "Moderate"
+SATURATION_HIGH = "High Dump Risk — Fast Flip Only"
+
+
+def score_saturation(active_count: int | None, sold_90d_count: int | None) -> str:
+    """Badge market saturation from months-of-supply: active listings ÷ average monthly sold (90d/3)."""
+    if active_count is None or sold_90d_count is None:
+        return ""
+    monthly_sold = max(sold_90d_count / 3.0, 1.0)
+    months_of_supply = active_count / monthly_sold
+    if months_of_supply < 1.0:
+        return SATURATION_LOW
+    if months_of_supply <= 2.5:
+        return SATURATION_MODERATE
+    return SATURATION_HIGH
+
+
+@dataclass
+class SaturationResult:
+    active_count: int | None = None
+    sold_90d_count: int | None = None
+    label: str = ""
+    source: str = ""
+
+
+@dataclass
+class LeadAnalysis:
+    extracted: ExtractedLead
+    research: MarketResearchResult
+    roi: "ROIMetrics"
+    payout: PayoutMatrix
+    saturation: SaturationResult
+
+    def __iter__(self):
+        # Backwards compatible 3-tuple unpacking: extracted, research, roi = analysis
+        return iter((self.extracted, self.research, self.roi))
 
 
 def build_disqualification_reason(
@@ -261,19 +301,70 @@ Extracted URLs:
             use_search=False,
         )
         data = extract_json_object(text)
-        extracted = ExtractedLead(
-            is_product_lead=bool(data.get("is_product_lead", False)),
-            title=str(data.get("title") or "").strip(),
-            brand=str(data.get("brand") or "Unknown").strip(),
-            sku=str(data.get("sku") or "N/A").strip(),
-            buy_price_gbp=float(data["buy_price_gbp"]) if data.get("buy_price_gbp") not in (None, "") else None,
-            retailer=str(data.get("retailer") or "Unknown Retailer").strip(),
-            buy_url=str(data.get("buy_url") or (lead.urls[0] if lead.urls else "")).strip(),
-            stock_urgency=str(data.get("stock_urgency") or "Check Stock").strip(),
-            search_query=str(data.get("search_query") or data.get("title") or "").strip(),
-            category=str(data.get("category") or "").strip().lower(),
-        )
+        return _extracted_from_dict(data, fallback_url=lead.urls[0] if lead.urls else "")
+
+    async def extract_from_image(self, image_bytes: bytes, mime_type: str = "image/jpeg") -> ExtractedLead:
+        """Shelf scanner (gemini-3.5-flash-lite vision): identify product + shelf/clearance price from a photo."""
+        prompt = """You are a UK retail arbitrage shelf scanner. Identify the single main product in this photo
+(shelf label, clearance sticker, or product box) and read its UK shelf/clearance price in GBP.
+Set "is_product_lead": false if no purchasable product or no readable price is visible.
+Return ONLY a single raw JSON object:
+{
+  "is_product_lead": true,
+  "category": "One of: trading_cards, clothes, lego_toys, retail_tech, other",
+  "title": "Exact product name including model/edition",
+  "brand": "Brand",
+  "sku": "Model number, set number, EAN or barcode digits if visible, else N/A",
+  "buy_price_gbp": 19.99,
+  "retailer": "Store name if visible on the label (e.g. Tesco, Argos, B&M, TK Maxx), else In-Store",
+  "buy_url": "",
+  "stock_urgency": "In-Store Clearance",
+  "search_query": "Best concise query to find UK sold listings on eBay UK / Vinted UK"
+}"""
+        client = self._get_client()
+
+        def _call() -> Any:
+            return client.models.generate_content(
+                model=self.settings.gemini_model,
+                contents=[types.Part.from_bytes(data=image_bytes, mime_type=mime_type), prompt],
+                config=types.GenerateContentConfig(),
+            )
+
+        response = await asyncio.to_thread(_call)
+        data = extract_json_object(getattr(response, "text", None) or "")
+        extracted = _extracted_from_dict(data, fallback_url="")
+        if extracted.retailer == "Unknown Retailer":
+            extracted.retailer = "In-Store"
         return extracted
+
+    async def research_saturation(self, extracted: ExtractedLead, *, allow_ai_fallback: bool) -> SaturationResult:
+        """eBay UK active vs 90-day sold counts, with gemini-4-neon Search Grounding fallback when eBay blocks."""
+        query = extracted.search_query or f"{extracted.brand} {extracted.title}".strip()
+        active, sold = await fetch_ebay_uk_listing_counts(query)
+        if active is not None and sold is not None:
+            return SaturationResult(active, sold, score_saturation(active, sold), "ebay")
+        if not allow_ai_fallback:
+            return SaturationResult(active, sold, "", "")
+
+        prompt = f"""Using Google Search, estimate current eBay UK market saturation for this exact item.
+Item: {extracted.title} | Brand: {extracted.brand} | SKU: {extracted.sku}
+Search query: {query}
+Report (1) how many ACTIVE Buy-It-Now/auction listings exist right now on eBay UK (UK-located sellers), and
+(2) how many units SOLD on eBay UK in the last 90 days. Be conservative; use integers.
+Return ONLY a single raw JSON object: {{"active_count": 42, "sold_90d_count": 120}}"""
+        try:
+            text, _ = await self._generate_grounded(
+                model=self.settings.gemini_report_model or self.settings.gemini_model,
+                prompt=prompt,
+                use_search=True,
+            )
+            data = extract_json_object(text)
+            ai_active = active if active is not None else int(float(data.get("active_count")))
+            ai_sold = sold if sold is not None else int(float(data.get("sold_90d_count")))
+            return SaturationResult(ai_active, ai_sold, score_saturation(ai_active, ai_sold), "ai_search")
+        except Exception as exc:
+            logger.info("Saturation AI fallback failed for %r: %s", query, exc)
+            return SaturationResult(active, sold, "", "")
 
     async def research_sold_prices(
         self,
@@ -415,13 +506,33 @@ Return ONLY a single raw JSON object with this exact schema:
         self,
         lead: NormalizedLead,
         runtime_settings: AppSettings,
-    ) -> tuple[ExtractedLead, MarketResearchResult, ROIMetrics] | None:
-        """Execute full two-tier analysis pipeline for a normalized Discord lead."""
+    ) -> LeadAnalysis | None:
+        """Execute the full two-tier analysis pipeline for a normalized Discord lead."""
         extracted = await self.extract_lead(lead)
         if not extracted.is_product_lead or not extracted.title or not extracted.buy_price_gbp or extracted.buy_price_gbp <= 0:
             logger.info("Lead from #%s skipped after Tier 1 extraction (not a valid priced product).", lead.channel_name)
             return None
+        return await self.analyze_extracted(extracted, runtime_settings)
 
+    async def analyze_image(
+        self,
+        image_bytes: bytes,
+        mime_type: str,
+        runtime_settings: AppSettings,
+    ) -> LeadAnalysis | None:
+        """Shelf scanner pipeline: vision extraction -> UK comps -> payout matrix -> saturation."""
+        extracted = await self.extract_from_image(image_bytes, mime_type)
+        if not extracted.is_product_lead or not extracted.title or not extracted.buy_price_gbp or extracted.buy_price_gbp <= 0:
+            return None
+        return await self.analyze_extracted(extracted, runtime_settings, force_saturation_fallback=True)
+
+    async def analyze_extracted(
+        self,
+        extracted: ExtractedLead,
+        runtime_settings: AppSettings,
+        *,
+        force_saturation_fallback: bool = False,
+    ) -> LeadAnalysis:
         ebay_query = extracted.search_query or f"{extracted.brand} {extracted.title} {extracted.sku}".strip()
         ebay_comps = await fetch_ebay_uk_sold_comps(ebay_query)
 
@@ -447,15 +558,44 @@ Return ONLY a single raw JSON object with this exact schema:
                 min_net_profit_gbp=runtime_settings.min_net_profit_gbp,
             )
 
-        # Live-verify every comp URL concurrently so dead/hallucinated eBay links are NEVER saved
-        if final_result.comps:
-            verified_urls = await asyncio.gather(
-                *(verify_listing_url(c.url, buy_url=extracted.buy_url) for c in final_result.comps)
-            )
-            for comp, live_url in zip(final_result.comps, verified_urls):
-                comp.url = live_url
+        # Live-verify comp URLs and fetch saturation counts concurrently
+        verify_task = asyncio.gather(
+            *(verify_listing_url(c.url, buy_url=extracted.buy_url) for c in final_result.comps)
+        )
+        saturation_task = self.research_saturation(
+            extracted, allow_ai_fallback=roi.qualified or force_saturation_fallback
+        )
+        verified_urls, saturation = await asyncio.gather(verify_task, saturation_task)
+        for comp, live_url in zip(final_result.comps, verified_urls):
+            comp.url = live_url
 
-        return extracted, final_result, roi
+        payout = compute_payout_matrix(
+            roi.buy_price_gbp,
+            roi.avg_sold_price_gbp,
+            FeeConfig.from_settings(runtime_settings),
+            cashback_pct=0.0,
+        )
+        return LeadAnalysis(extracted, final_result, roi, payout, saturation)
+
+
+def _extracted_from_dict(data: dict[str, Any], *, fallback_url: str) -> ExtractedLead:
+    raw_price = data.get("buy_price_gbp")
+    try:
+        price = float(str(raw_price).replace("£", "").replace(",", "")) if raw_price not in (None, "") else None
+    except (TypeError, ValueError):
+        price = None
+    return ExtractedLead(
+        is_product_lead=bool(data.get("is_product_lead", False)),
+        title=str(data.get("title") or "").strip(),
+        brand=str(data.get("brand") or "Unknown").strip(),
+        sku=str(data.get("sku") or "N/A").strip(),
+        buy_price_gbp=price,
+        retailer=str(data.get("retailer") or "Unknown Retailer").strip(),
+        buy_url=str(data.get("buy_url") or fallback_url).strip(),
+        stock_urgency=str(data.get("stock_urgency") or "Check Stock").strip(),
+        search_query=str(data.get("search_query") or data.get("title") or "").strip(),
+        category=str(data.get("category") or "").strip().lower(),
+    )
 
 
 def _merge_comps(

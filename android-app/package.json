@@ -1,8 +1,8 @@
 {
   "name": "resell-intel-android",
-  "version": "2.0.0",
+  "version": "2.2.0",
   "private": true,
-  "description": "Capacitor Android wrapper for Resell Intel UK with native Firebase Push Notifications",
+  "description": "Capacitor Android wrapper for Resell Intel UK with native Firebase Push Notifications and Shelf Scanner camera",
   "scripts": {
     "sync": "cap sync android",
     "build:apk": "./build_apk.sh"
@@ -10,6 +10,7 @@
   "dependencies": {
     "@capacitor/android": "latest",
     "@capacitor/app": "latest",
+    "@capacitor/camera": "latest",
     "@capacitor/core": "latest",
     "@capacitor/push-notifications": "latest",
     "@capacitor/splash-screen": "latest",

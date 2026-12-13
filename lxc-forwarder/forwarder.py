@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import random
 import signal
 import sys
 from datetime import datetime, timezone
@@ -109,15 +110,36 @@ def build_payload(message: Any) -> dict[str, Any]:
     guild = getattr(message, "guild", None)
     channel = getattr(message, "channel", None)
     embeds = [serialize_embed(e) for e in (getattr(message, "embeds", None) or [])]
+    attachments = [
+        str(getattr(a, "url", "") or "")
+        for a in (getattr(message, "attachments", None) or [])
+        if getattr(a, "url", None)
+    ]
 
     return {
         "guild_name": str(getattr(guild, "name", "unknown") or "unknown"),
         "channel_name": str(getattr(channel, "name", "unknown") or "unknown"),
-        "channel_id": str(getattr(channel, "id", "")),
+        "channel_id": str(getattr(channel, "id", "") or ""),
+        "message_id": str(getattr(message, "id", "") or ""),
         "content": (getattr(message, "content", None) or "").strip(),
         "embeds": embeds,
+        "attachments": attachments,
         "timestamp": timestamp,
     }
+
+
+NON_RETRYABLE_STATUS = {400, 401, 403, 404, 413, 422}
+
+
+def backoff_delay(attempt: int, *, base: float = 1.0, cap: float = 30.0, retry_after: str | None = None) -> float:
+    """Exponential backoff (1s, 2s, 4s, ... capped) with +/-20% jitter, honouring a Retry-After header."""
+    if retry_after:
+        try:
+            return min(max(float(retry_after), 0.0), cap)
+        except ValueError:
+            pass
+    delay = min(base * (2 ** (attempt - 1)), cap)
+    return delay * random.uniform(0.8, 1.2)
 
 
 class ReadOnlyForwarderClient(discord.Client):
@@ -131,7 +153,8 @@ class ReadOnlyForwarderClient(discord.Client):
         vps_ingest_url: str,
         ingest_secret: str,
         http_client: httpx.AsyncClient | None = None,
-        max_retries: int = 3,
+        max_retries: int = 5,
+        backoff_base: float = 1.0,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
@@ -140,6 +163,7 @@ class ReadOnlyForwarderClient(discord.Client):
         self.vps_ingest_url = vps_ingest_url
         self.ingest_secret = ingest_secret
         self.max_retries = max_retries
+        self.backoff_base = backoff_base
         self._owns_http_client = http_client is None
         self._http: httpx.AsyncClient | None = http_client
 
@@ -200,17 +224,12 @@ class ReadOnlyForwarderClient(discord.Client):
             await self.setup_hook()
         assert self._http is not None
 
-        headers = {
-            "X-API-Key": self.ingest_secret,
-            "Content-Type": "application/json",
-        }
+        # Headers are set per-request too, so an injected http_client still authenticates
+        headers = {"X-API-Key": self.ingest_secret, "Content-Type": "application/json"}
         for attempt in range(1, self.max_retries + 1):
+            retry_after: str | None = None
             try:
-                resp = await self._http.post(
-                    self.vps_ingest_url,
-                    json=payload,
-                    headers=headers,
-                )
+                resp = await self._http.post(self.vps_ingest_url, json=payload, headers=headers)
                 if 200 <= resp.status_code < 300:
                     logger.debug(
                         "Forwarded #%s (%d embeds) -> HTTP %d",
@@ -220,7 +239,7 @@ class ReadOnlyForwarderClient(discord.Client):
                     )
                     return True
 
-                if resp.status_code in (400, 401, 403, 422):
+                if resp.status_code in NON_RETRYABLE_STATUS:
                     logger.error(
                         "Non-retryable HTTP %d from %s: %s",
                         resp.status_code,
@@ -229,6 +248,7 @@ class ReadOnlyForwarderClient(discord.Client):
                     )
                     return False
 
+                retry_after = resp.headers.get("Retry-After") if resp.status_code in (429, 503) else None
                 logger.warning(
                     "Transient HTTP %d from %s (attempt %d/%d)",
                     resp.status_code,
@@ -246,7 +266,7 @@ class ReadOnlyForwarderClient(discord.Client):
                 )
 
             if attempt < self.max_retries:
-                await asyncio.sleep(2 ** (attempt - 1))
+                await asyncio.sleep(backoff_delay(attempt, base=self.backoff_base, retry_after=retry_after))
 
         logger.error("Dropped message from #%s after %d attempts", payload["channel_name"], self.max_retries)
         return False

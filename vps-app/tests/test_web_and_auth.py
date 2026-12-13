@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from fastapi.testclient import TestClient
-
-from app.main import create_app
 from app.models import Deal, SoldComp
 
 
@@ -53,10 +50,14 @@ def _seed_deal(client) -> str:
         return deal.id
 
 
-def test_passwordless_dashboard_and_report_open_directly(client):
+def test_signed_in_report_opens_and_anonymous_is_redirected(client, anon_client):
     report_id = _seed_deal(client)
 
-    # Opens directly with 200 (no login redirect)
+    r_anon = anon_client.get(f"/reports/{report_id}", follow_redirects=False)
+    assert r_anon.status_code == 303
+    assert f"/login?next=/reports/{report_id}" in r_anon.headers["location"]
+    assert anon_client.get("/", follow_redirects=False).status_code == 303
+
     r_report = client.get(f"/reports/{report_id}", follow_redirects=False)
     assert r_report.status_code == 200
     html = r_report.text
@@ -68,24 +69,28 @@ def test_passwordless_dashboard_and_report_open_directly(client):
     assert "75367" in html
 
 
-def test_optional_password_auth_when_enabled(test_settings):
-    auth_settings = test_settings.model_copy(
-        update={"dashboard_auth_enabled": True, "dashboard_password": "secret-pass"}
+def test_email_password_login_and_logout(anon_client):
+    r_bad = anon_client.post(
+        "/login", data={"email": "admin@kashjelly.vip", "password": "wrong", "next_url": "/ledger"}, follow_redirects=False
     )
-    app = create_app(custom_settings=auth_settings)
-    with TestClient(app) as auth_client:
-        report_id = _seed_deal(auth_client)
-        r_unauth = auth_client.get(f"/reports/{report_id}", follow_redirects=False)
-        assert r_unauth.status_code == 303
-        assert f"/login?next=/reports/{report_id}" in r_unauth.headers["location"]
+    assert r_bad.status_code == 401
+    assert "Incorrect email or password." in r_bad.text
 
-        r_ok = auth_client.post(
-            "/login",
-            data={"password": "secret-pass", "next_url": f"/reports/{report_id}"},
-            follow_redirects=False,
-        )
-        assert r_ok.status_code == 303
-        assert r_ok.headers["location"] == f"/reports/{report_id}"
+    r_ok = anon_client.post(
+        "/login", data={"email": "ADMIN@kashjelly.vip", "password": "admin-pass-123", "next_url": "/ledger"}, follow_redirects=False
+    )
+    assert r_ok.status_code == 303
+    assert r_ok.headers["location"] == "/ledger"
+    assert anon_client.get("/ledger").status_code == 200
+
+    # Open-redirect protection on next_url
+    r_evil = anon_client.post(
+        "/login", data={"email": "admin@kashjelly.vip", "password": "admin-pass-123", "next_url": "//evil.example"}, follow_redirects=False
+    )
+    assert r_evil.headers["location"] == "/"
+
+    anon_client.post("/logout", follow_redirects=False)
+    assert anon_client.get("/ledger", follow_redirects=False).status_code == 303
 
 
 def test_dashboard_htmx_status_profit_and_live_settings(client, test_settings):
