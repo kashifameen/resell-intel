@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
+from collections import Counter
 from datetime import datetime, timezone
 
 from sqlalchemy import select
@@ -281,6 +283,21 @@ async def dispatch_user_notifications(
     return sent_any
 
 
+_SECRETISH = re.compile(r"(key|token|secret|authorization)[=:]\s*\S+", re.I)
+
+
+def _safe_error(exc: Exception) -> str:
+    """Error class + short message for /health, with anything key-like masked."""
+    text = _SECRETISH.sub(r"\1=***", str(exc))
+    text = re.sub(r"AIza[0-9A-Za-z_-]{20,}", "***", text)
+    return f"{exc.__class__.__name__}: {text[:160]}"
+
+
+def pipeline_status(pool: "DealWorkerPool") -> dict:
+    return {**dict(pool.stats), "last_deal_at": pool.last_deal_at or None,
+            "last_error": pool.last_error or None, "last_error_at": pool.last_error_at or None}
+
+
 class DealWorkerPool:
     """Async LIFO (newest-first) worker pool so fresh Discord drops are analyzed in seconds."""
 
@@ -300,6 +317,11 @@ class DealWorkerPool:
         self.queue: asyncio.LifoQueue[NormalizedLead] = asyncio.LifoQueue(maxsize=1000)
         self._tasks: list[asyncio.Task] = []
         self._running = False
+        # Since boot: ingest outcomes + analysis results, shown on /health (no log access needed)
+        self.stats: Counter = Counter()
+        self.last_error: str = ""
+        self.last_error_at: str = ""
+        self.last_deal_at: str = ""
 
     async def start(self) -> None:
         if self._running:
@@ -394,8 +416,16 @@ class DealWorkerPool:
                 break
 
             try:
-                await self.process_lead(lead)
+                deal = await self.process_lead(lead)
+                if deal is None:
+                    self.stats["analysis_skipped"] += 1
+                else:
+                    self.stats["analysis_ok"] += 1
+                    self.last_deal_at = datetime.now(timezone.utc).isoformat()
             except Exception as exc:
+                self.stats["analysis_failed"] += 1
+                self.last_error = _safe_error(exc)
+                self.last_error_at = datetime.now(timezone.utc).isoformat()
                 logger.exception("Worker %d failed processing lead from #%s: %s", worker_id, lead.channel_name, exc)
             finally:
                 self.queue.task_done()

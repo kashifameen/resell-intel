@@ -23,7 +23,7 @@ from app.services.remote_fetch import RemoteFetchBroker, set_remote_fetcher
 from app.services.notifier import send_admin_alert
 from app.services.research import MarketResearchEngine
 from app.services.order_importer import MailSyncScheduler, OrderEmailExtractor
-from app.services.worker import DealWorkerPool, get_or_create_runtime_settings
+from app.services.worker import pipeline_status, DealWorkerPool, get_or_create_runtime_settings
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 
@@ -132,6 +132,7 @@ def create_app(
             "link_checker": link_checker.status(),
             "discord": {k: v for k, v in forwarder_monitor.status().items() if k not in ("guild",)},
             "ebay": {"via_home_online": remote_fetch.online, "last_hour": remote_fetch.stats()},
+            "pipeline": pipeline_status(worker_pool),
             "version": "2.2.0",
         }
 

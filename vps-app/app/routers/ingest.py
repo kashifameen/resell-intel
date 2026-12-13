@@ -114,16 +114,20 @@ async def ingest_discord_message(
     with session_factory() as db:
         runtime_settings = get_or_create_runtime_settings(db, settings)
         if is_ignored_channel(payload.channel_name, runtime_settings.ignored_channel_set):
+            worker_pool.stats["ingest_ignored_channel"] += 1
             return {"status": "ignored", "reason": "ignored_channel"}
 
         lead, ignore_reason = normalize_ingest_payload(payload)
         if lead is None:
+            worker_pool.stats[f"ingest_{ignore_reason or 'filtered'}"] += 1
             return {"status": "ignored", "reason": ignore_reason or "filtered"}
 
         if not claim_lead_if_new(db, lead):
+            worker_pool.stats["ingest_duplicate_24h"] += 1
             return {"status": "ignored", "reason": "duplicate_24h"}
 
     queued = worker_pool.enqueue_nowait(lead)
+    worker_pool.stats["ingest_queued" if queued else "ingest_queue_full"] += 1
     if not queued:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

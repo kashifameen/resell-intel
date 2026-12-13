@@ -76,7 +76,7 @@ def classify_single(comps: list[Any], *, query: str, model: str) -> tuple[str, s
         return AI_ESTIMATE, (
             f"AI estimate. {cap} searched Google for {q} and reported {len(un_prices)} recent sale"
             f"{'s' if len(un_prices) != 1 else ''} on {_marketplaces(unverified)} at {_range(un_prices)}, "
-            f"but {'none of them' if len(un_prices) != 1 else 'it'} linked to a listing we could open, "
+            f"but {'none of them linked' if len(un_prices) != 1 else 'it didn’t link'} to a listing we could open, "
             "and eBay UK's own sold results returned nothing usable. "
             "Check eBay sold listings before buying."
         )
