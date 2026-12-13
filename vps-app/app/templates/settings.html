@@ -283,7 +283,7 @@
       <div class="text-sm font-semibold text-white">Your receipt forwarding address <span class="ml-1 text-[11px] font-normal text-emerald-300">works with Gmail, Outlook, iCloud, Yahoo…</span></div>
       <p class="mt-1 text-xs text-slate-400">Forward order confirmations here and they're read into your ledger automatically. No passwords or mailbox access needed.</p>
       <div class="mt-2 flex flex-wrap items-center gap-2">
-        <code id="fwd-address" class="rounded-lg bg-slate-900 border border-slate-800 px-3 py-1.5 font-mono text-xs text-emerald-300">{{ forwarding_address }}</code>
+        <code id="fwd-address" class="min-w-0 max-w-full break-all rounded-lg bg-slate-900 border border-slate-800 px-3 py-1.5 font-mono text-xs text-emerald-300">{{ forwarding_address }}</code>
         <button type="button" onclick="navigator.clipboard.writeText(document.getElementById('fwd-address').textContent)" class="rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:text-white">Copy</button>
         <span class="text-[11px] text-slate-500">Last email received: <span class="font-mono">{{ current_user.last_inbound_at.strftime('%d %b %H:%M') if current_user.last_inbound_at else 'never' }}</span></span>
       </div>

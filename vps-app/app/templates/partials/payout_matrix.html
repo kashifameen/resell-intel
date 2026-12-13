@@ -1,5 +1,22 @@
 <div id="payout-matrix">
-  <div class="overflow-x-auto">
+  <!-- Phones: one card per exit platform -->
+  <div class="space-y-2 sm:hidden">
+    {% for row in matrix.rows %}
+    <div class="rounded-xl border p-3 {% if row.is_best %}border-emerald-500/50 bg-emerald-500/10{% else %}border-slate-800 bg-slate-950/60{% endif %}">
+      <div class="flex items-center justify-between gap-2">
+        <div class="min-w-0 text-sm font-semibold {% if row.is_best %}text-emerald-300{% else %}text-slate-200{% endif %}">{{ row.platform }}</div>
+        {% if row.is_best %}<span class="shrink-0 rounded-full bg-emerald-500/20 border border-emerald-500/40 px-2 py-0.5 text-[10px] font-bold text-emerald-300">★ BEST</span>{% endif %}
+      </div>
+      <div class="mt-2 grid grid-cols-3 gap-2 font-mono text-xs">
+        <div><div class="text-[10px] uppercase text-slate-500">Net</div><div class="text-sm font-bold whitespace-nowrap {% if row.net_profit_gbp >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">£{{ "%.2f"|format(row.net_profit_gbp) }}</div></div>
+        <div><div class="text-[10px] uppercase text-slate-500">ROI</div><div class="text-sm font-bold {% if row.roi_pct >= 25 %}text-emerald-400{% elif row.roi_pct >= 0 %}text-amber-300{% else %}text-rose-400{% endif %}">{{ "%.1f"|format(row.roi_pct) }}%</div></div>
+        <div><div class="text-[10px] uppercase text-slate-500">Fees+post</div><div class="whitespace-nowrap text-rose-300">-£{{ "%.2f"|format(row.fees_gbp + row.postage_gbp) }}</div></div>
+      </div>
+      <div class="mt-1.5 text-[11px] text-slate-500">{{ row.fee_breakdown }}</div>
+    </div>
+    {% endfor %}
+  </div>
+  <div class="hidden sm:block overflow-x-auto">
     <table class="w-full text-left text-sm">
       <thead class="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
         <tr>
@@ -19,9 +36,9 @@
             </div>
             <div class="text-[11px] text-slate-500">{{ row.fee_breakdown }}</div>
           </td>
-          <td class="py-2.5 pr-3 text-right font-mono text-rose-300">-£{{ "%.2f"|format(row.fees_gbp + row.postage_gbp) }}</td>
-          <td class="py-2.5 pr-3 text-right font-mono text-slate-200">£{{ "%.2f"|format(row.payout_gbp) }}</td>
-          <td class="py-2.5 pr-3 text-right font-mono font-bold {% if row.net_profit_gbp >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">£{{ "%.2f"|format(row.net_profit_gbp) }}</td>
+          <td class="py-2.5 pr-3 text-right font-mono whitespace-nowrap text-rose-300">-£{{ "%.2f"|format(row.fees_gbp + row.postage_gbp) }}</td>
+          <td class="py-2.5 pr-3 text-right font-mono whitespace-nowrap text-slate-200">£{{ "%.2f"|format(row.payout_gbp) }}</td>
+          <td class="py-2.5 pr-3 text-right font-mono whitespace-nowrap font-bold {% if row.net_profit_gbp >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">£{{ "%.2f"|format(row.net_profit_gbp) }}</td>
           <td class="py-2.5 text-right font-mono font-bold {% if row.roi_pct >= 25 %}text-emerald-400{% elif row.roi_pct >= 0 %}text-amber-300{% else %}text-rose-400{% endif %}">{{ "%.1f"|format(row.roi_pct) }}%</td>
         </tr>
         {% endfor %}

@@ -23,6 +23,12 @@ const config: CapacitorConfig = {
       showSpinner: false,
       androidScaleType: 'CENTER_CROP',
     },
+    SystemBars: {
+      // Edge-to-edge (Android 15+/targetSdk 37): the site uses viewport-fit=cover and pads with env(safe-area-inset-*)
+      insetsHandling: 'css',
+      initialViewportFitValueHint: 'cover',
+      style: 'DARK',
+    },
     StatusBar: {
       backgroundColor: '#070b14',
       style: 'DARK',

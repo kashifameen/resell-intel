@@ -45,8 +45,8 @@
 </head>
 <body class="min-h-screen font-sans antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
   {% block nav %}
-  <header class="sticky top-0 z-40 border-b border-slate-800/80 bg-[#070b14]/85 backdrop-blur-xl">
-    <div class="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-3">
+  <header class="sticky top-0 z-40 border-b border-slate-800/80 bg-[#070b14]/85 backdrop-blur-xl" style="padding-top: env(safe-area-inset-top, 0px)">
+    <div class="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-2.5 sm:py-3" style="padding-left: max(1rem, env(safe-area-inset-left, 0px)); padding-right: max(1rem, env(safe-area-inset-right, 0px))">
       <a href="/" class="flex items-center gap-2.5 text-white font-bold tracking-tight shrink-0">
         <span class="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400/20 to-cyan-500/20 text-emerald-400 border border-emerald-400/30 shadow-lg shadow-emerald-500/10 font-mono text-base">£</span>
         <div class="leading-tight">
@@ -68,6 +68,7 @@
         </div>
 
         <nav class="flex items-center gap-1 sm:gap-1.5 text-xs sm:text-sm">
+          <div class="hidden sm:flex items-center gap-1.5">
           <a href="/" class="rounded-xl px-2.5 sm:px-3 py-1.5 font-medium transition {% if active_nav == 'feed' %}bg-emerald-500/15 text-emerald-300 border border-emerald-500/30{% else %}text-slate-400 hover:text-white hover:bg-slate-800/70{% endif %}">
             Feed
           </a>
@@ -83,6 +84,7 @@
           <a href="/settings" class="rounded-xl px-2.5 sm:px-3 py-1.5 font-medium transition {% if active_nav == 'settings' %}bg-emerald-500/15 text-emerald-300 border border-emerald-500/30{% else %}text-slate-400 hover:text-white hover:bg-slate-800/70{% endif %}">
             Settings
           </a>
+          </div>
           <button
             type="button"
             onclick="openWelcomeModal()"
@@ -92,12 +94,12 @@
             ?
           </button>
           {% if not (current_user is defined and current_user) %}
-          <a href="/login?next={{ request.url.path|urlencode }}" class="rounded-xl px-2.5 py-1.5 font-medium text-slate-300 hover:text-white hover:bg-slate-800/70 transition">Sign in</a>
+          <a href="/login?next={{ request.url.path|urlencode }}" class="hidden min-[380px]:inline-block rounded-xl px-2.5 py-1.5 font-medium text-slate-300 hover:text-white hover:bg-slate-800/70 transition">Sign in</a>
           <a href="/register?next={{ request.url.path|urlencode }}" class="rounded-xl bg-emerald-500 px-2.5 sm:px-3 py-1.5 font-semibold text-slate-950 hover:bg-emerald-400 transition">Sign up</a>
           {% else %}
           <form method="post" action="/logout" class="inline">
             <button type="submit" class="rounded-xl px-2.5 py-1.5 text-slate-400 hover:text-rose-300 hover:bg-slate-800/70 transition">
-              <span class="hidden sm:inline">Sign out</span><span class="sm:hidden">⎋</span>
+              <span class="text-xs sm:text-sm">Sign out</span>
             </button>
           </form>
           {% endif %}
@@ -107,9 +109,23 @@
   </header>
   {% endblock %}
 
-  <main class="mx-auto max-w-6xl px-4 py-6 pb-16">
+  <main class="mx-auto max-w-6xl px-3 sm:px-4 py-4 sm:py-6 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] sm:pb-16" style="padding-left: max(0.75rem, env(safe-area-inset-left, 0px)); padding-right: max(0.75rem, env(safe-area-inset-right, 0px))">
     {% block content %}{% endblock %}
   </main>
+
+  {% block bottom_nav %}
+  <!-- Phone / foldable cover-screen tab bar (top nav takes over from 640px) -->
+  <nav class="sm:hidden fixed inset-x-0 bottom-0 z-40 border-t border-slate-800/90 bg-[#070b14]/95 backdrop-blur-xl" style="padding-bottom: env(safe-area-inset-bottom, 0px); padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px)" aria-label="Main">
+    <div class="grid grid-cols-5 text-[10px] font-semibold">
+      {% for key, href, icon, label in [("feed", "/", "🏠", "Feed"), ("scan", "/scan", "📷", "Scan"), ("ledger", "/ledger", "📒", "Ledger"), ("alerts", "/alerts", "🔔", "Alerts"), ("settings", "/settings", "⚙️", "Settings")] %}
+      <a href="{{ href }}" class="flex h-14 flex-col items-center justify-center gap-0.5 {% if active_nav == key %}text-emerald-300{% else %}text-slate-400 active:text-white{% endif %}" {% if active_nav == key %}aria-current="page"{% endif %}>
+        <span class="text-lg leading-none">{{ icon }}</span>
+        <span>{{ label }}</span>
+      </a>
+      {% endfor %}
+    </div>
+  </nav>
+  {% endblock %}
 
   <!-- First-Load Welcome & Navigation Guide Modal -->
   <div id="welcomeGuideModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/85 backdrop-blur-sm p-4" onclick="if (event.target === this) dismissWelcomeModal()">
@@ -194,7 +210,7 @@
   </div>
 
   <!-- Foreground Push Notification Toast (Android APK) -->
-  <div id="pushToast" class="fixed bottom-4 right-4 left-4 sm:left-auto sm:w-96 z-50 hidden rounded-2xl border border-emerald-500/50 bg-slate-900/95 p-4 shadow-2xl backdrop-blur">
+  <div id="pushToast" class="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] sm:bottom-4 right-4 left-4 sm:left-auto sm:w-96 z-50 hidden rounded-2xl border border-emerald-500/50 bg-slate-900/95 p-4 shadow-2xl backdrop-blur">
     <div class="flex items-start justify-between gap-2">
       <div>
         <div id="pushToastTitle" class="text-xs font-bold text-emerald-300"></div>

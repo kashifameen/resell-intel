@@ -123,7 +123,7 @@ def test_report_links_each_price_to_its_own_sale_or_marks_it_unverified(app):
     import re
 
     html = re.sub(r"(?s)<script.*?</script>", "", TestClient(app).get("/reports/pub-1").text)
-    assert html.count(">View this sale ↗</a>") == 1 and "https://www.ebay.co.uk/itm/306012345678" in html
+    assert html.count(">View this sale ↗</a>") == 2 and html.count("https://www.ebay.co.uk/itm/306012345678") == 2 and "https://www.ebay.co.uk/itm/306012345678" in html
     assert "AI estimate · unverified" in html
     assert "Live Sold on eBay UK" not in html  # no more one-search-per-row links
     assert "_udlo=33" in html and "_udhi=77" in html  # single eBay link filtered to around the quoted £55
