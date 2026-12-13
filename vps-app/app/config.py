@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     gemini_report_model: str = "gemini-4-neon"
 
     default_min_roi_pct: float = 25.0
-    default_min_net_profit_gbp: float = 15.0
+    default_min_net_profit_gbp: float = 30.0  # only £30+ per item is worth it
     default_platform_fee_pct: float = 13.0
     default_shipping_gbp: float = 4.50
     default_ignored_channels: str = (
@@ -95,7 +95,7 @@ class Settings(BaseSettings):
 
     # Gemini spend control. Google Search grounding is billed per search, so it is the expensive part:
     # it only runs when eBay's own sold results can't price the item, and never past the budget.
-    ai_monthly_budget_usd: float = 10.0  # hard cap on estimated spend per calendar month (0 = no cap)
+    ai_monthly_budget_usd: float = 8.0  # hard cap per calendar month (0 = no cap); headroom under the $10 Pro credit
     ai_search_budget_share: float = 0.5  # search fees may use at most this share of the day's allowance
     ai_input_usd_per_m: float = 0.10  # flash-lite input $/1M tokens (check your AI Studio pricing page)
     ai_output_usd_per_m: float = 0.40  # flash-lite output $/1M tokens
@@ -104,7 +104,8 @@ class Settings(BaseSettings):
     report_tier2_enabled: bool = False  # second grounded "deep report" on qualifying deals (costs a search each)
     saturation_ai_fallback: bool = False
     # Only analyse channels whose name/category says flips, releases or deals (never shoes/chat); see Settings
-    channel_auto_select: bool = True  # grounded search for active/sold counts when eBay won't answer
+    channel_auto_select: bool = True
+    unproven_budget_share: float = 0.6  # channels with no £30+ deal yet stop at this share of the released budget  # grounded search for active/sold counts when eBay won't answer
 
     # UK exit-platform fee defaults for the 4-platform Payout Matrix
     default_ebay_business_fee_pct: float = 12.8

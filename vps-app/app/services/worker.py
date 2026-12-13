@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import re
+from pathlib import Path
 from collections import Counter
 from datetime import datetime, timezone
 
@@ -72,6 +73,28 @@ def get_or_create_runtime_settings(db: Session, env_settings: Settings, user_id:
         db.add(row)
         db.commit()
         db.refresh(row)
+    return row
+
+
+def raise_profit_bar_once(db: Session, env_settings: Settings) -> AppSettings:
+    """One-off: lift the shared feed's old £15 default profit bar to the new default (£30).
+
+    Only touches the value while it is still exactly the old default, and only once (a marker file next to
+    version.json), so a bar the admin sets later is never overwritten.
+    """
+    row = get_or_create_runtime_settings(db, env_settings)
+    marker = Path(env_settings.version_file_path).with_name(".profit-bar-raised")
+    try:
+        if marker.exists() or env_settings.default_min_net_profit_gbp <= 15.0:
+            return row
+        if row.min_net_profit_gbp == 15.0:
+            row.min_net_profit_gbp = env_settings.default_min_net_profit_gbp
+            db.commit()
+            logger.info("Shared feed profit bar raised to £%.2f", row.min_net_profit_gbp)
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("1", encoding="utf-8")
+    except OSError as exc:
+        logger.warning("Could not record the profit-bar change: %s", exc)
     return row
 
 

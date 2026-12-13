@@ -137,6 +137,14 @@ class AIBudget:
         """Today's allowance released hour by hour (UTC), so a busy night can't use up the whole day."""
         return self.allowance_today() * min((self.clock().hour + 1) / 24, 1.0)
 
+    def used_share(self) -> float:
+        """Today's spend as a share of the allowance released so far (0 when uncapped)."""
+        self._roll()
+        if not self.capped:
+            return 0.0
+        released = self.allowance_so_far()
+        return self._today.cost_usd / released if released > 0 else 1.0
+
     def can_call(self, *, search: bool) -> bool:
         self._roll()
         if not self.capped:

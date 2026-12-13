@@ -545,6 +545,23 @@ Return ONLY a single raw JSON object with this exact schema:
             model_used=self.settings.gemini_model,
         )
 
+    def _cannot_reach_bar(
+        self, extracted: ExtractedLead, comps: list[SoldCompItem], runtime_settings: AppSettings
+    ) -> bool:
+        """True when 2+ eBay sales exist and selling at the highest of them still misses the profit bar."""
+        prices = [c.price_gbp for c in comps if c.price_gbp > 0]
+        if len(prices) < max(self.settings.skip_search_min_comps, 2) or not extracted.buy_price_gbp:
+            return False
+        best = calculate_uk_roi(
+            buy_price_gbp=extracted.buy_price_gbp,
+            avg_sold_price_gbp=max(prices),
+            fee_pct=runtime_settings.platform_fee_pct,
+            shipping_gbp=runtime_settings.default_shipping_gbp,
+            min_roi_pct=runtime_settings.min_roi_pct,
+            min_net_profit_gbp=runtime_settings.min_net_profit_gbp,
+        )
+        return not best.qualified
+
     def result_from_ebay_comps(
         self, extracted: ExtractedLead, comps: list[SoldCompItem], *, from_photo: bool
     ) -> MarketResearchResult:
@@ -681,7 +698,11 @@ Return ONLY a single raw JSON object with this exact schema:
             return await self.analyze_bundle(extracted, runtime_settings, images=images)
         ebay_query = extracted.search_query or f"{extracted.brand} {extracted.title} {extracted.sku}".strip()
         ebay_comps = await fetch_ebay_uk_sold_comps(ebay_query)
-        ebay_comps, rejected = await self.filter_comps_to_listing(extracted, ebay_comps, images)
+        if self._cannot_reach_bar(extracted, ebay_comps, runtime_settings):
+            # Even the dearest eBay sale wouldn't clear the profit bar: price it from eBay and stop, no more AI calls
+            ebay_comps, rejected = ebay_comps, 0
+        else:
+            ebay_comps, rejected = await self.filter_comps_to_listing(extracted, ebay_comps, images)
 
         # Google Search grounding is the expensive call: only pay for it when eBay's own sold results can't price this
         enough_ebay = bool(ebay_comps) and len(ebay_comps) >= max(self.settings.skip_search_min_comps, 1)

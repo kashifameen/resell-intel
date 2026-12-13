@@ -9,10 +9,11 @@ tickets, chat, rules/info, giveaways or non-UK regions is skipped. The admin can
 from __future__ import annotations
 
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models import Deal, DiscordChannel
@@ -71,7 +72,9 @@ WATCH_TOKENS = {
     "consoles", "ps5", "playstation", "xbox", "nintendo", "switch", "gpu", "gpus", "dyson", "ninja", "airpods",
 }
 
-HISTORY_DAYS = 30
+HISTORY_DAYS = 14  # how far back a channel's results count
+PRUNE_AFTER = 40  # analysed deals with no big winner => channel skipped until its window clears
+REFRESH_SECONDS = 3600
 
 
 def channel_tokens(*parts: str) -> set[str]:
@@ -103,33 +106,49 @@ def score_channel(name: str, category: str = "", *, produced_deals: bool = False
 class ChannelPicker:
     """Watch decisions for every channel, with admin overrides and per-channel deal history."""
 
-    def __init__(self, session_factory: sessionmaker[Session], enabled: bool = True) -> None:
+    def __init__(
+        self, session_factory: sessionmaker[Session], enabled: bool = True, min_profit=lambda: 30.0
+    ) -> None:
         self.session_factory = session_factory
         self.enabled = enabled
+        self.min_profit = min_profit  # the feed's profit bar (admin setting): what counts as a winner
         self._overrides: dict[str, str] = {}
-        self._producing: set[str] = set()
+        self._stats: dict[str, tuple[int, int]] = {}  # channel name -> (analysed, winners) in the window
         self._cache: dict[str, tuple[bool, str]] = {}
+        self._refreshed = 0.0
         self.refresh()
 
     def refresh(self) -> None:
         cutoff = datetime.now(timezone.utc) - timedelta(days=HISTORY_DAYS)
+        self._refreshed = time.monotonic()
         try:
+            floor = float(self.min_profit())
             with self.session_factory() as db:
                 self._overrides = {
                     row.id: row.override
                     for row in db.execute(select(DiscordChannel).where(DiscordChannel.override != "")).scalars()
                 }
-                self._producing = set(
-                    db.execute(
-                        select(Deal.channel_name)
-                        .where(Deal.qualified.is_(True), Deal.ingested_at >= cutoff, Deal.owner_user_id.is_(None))
-                        .group_by(Deal.channel_name)
-                        .having(func.count(Deal.id) >= 1)
-                    ).scalars()
-                )
+                winner = (Deal.qualified.is_(True)) & (Deal.net_profit_gbp >= floor)
+                rows = db.execute(
+                    select(Deal.channel_name, func.count(Deal.id), func.sum(case((winner, 1), else_=0)))
+                    .where(Deal.ingested_at >= cutoff, Deal.owner_user_id.is_(None))
+                    .group_by(Deal.channel_name)
+                ).all()
+                self._stats = {name: (int(n or 0), int(w or 0)) for name, n, w in rows}
         except Exception:
             pass
         self._cache.clear()
+
+    def stats(self, name: str) -> tuple[int, int]:
+        return self._stats.get(name, (0, 0))
+
+    def is_proven(self, name: str) -> bool:
+        """Has made at least one deal over the profit bar in the window."""
+        return self.stats(name)[1] > 0
+
+    @property
+    def any_proven(self) -> bool:
+        return any(w for _, w in self._stats.values())
 
     def decide(self, channel_id: str, name: str, category: str = "") -> tuple[bool, str]:
         override = self._overrides.get(str(channel_id))
@@ -137,11 +156,20 @@ class ChannelPicker:
             return True, "watched by admin"
         if override == "skip":
             return False, "skipped by admin"
+        if time.monotonic() - self._refreshed > REFRESH_SECONDS:
+            self.refresh()
         key = f"{channel_id}|{name}|{category}"
         if key not in self._cache:
             if len(self._cache) > 5000:
                 self._cache.clear()
-            self._cache[key] = score_channel(name, category, produced_deals=name in self._producing)
+            analysed, winners = self.stats(name)
+            watch, reason = score_channel(name, category, produced_deals=winners > 0)
+            if watch and winners:
+                reason = f"{winners} deal{'s' if winners != 1 else ''} £{self.min_profit():.0f}+ in {HISTORY_DAYS} days"
+            elif watch and analysed >= PRUNE_AFTER:
+                watch = False
+                reason = f"no £{self.min_profit():.0f}+ deal in its last {analysed} ({HISTORY_DAYS} days)"
+            self._cache[key] = (watch, reason)
         return self._cache[key]
 
     def should_watch(self, channel_id: str, name: str, category: str = "") -> bool:
@@ -188,8 +216,9 @@ class ChannelPicker:
             out = []
             for row in rows:
                 watch, reason = self.decide(row.id, row.name, row.category)
+                analysed, winners = self.stats(row.name)
                 out.append({"id": row.id, "name": row.name, "category": row.category, "watch": watch,
-                            "reason": reason, "override": row.override})
+                            "reason": reason, "override": row.override, "analysed": analysed, "winners": winners})
             return out
 
     def summary(self) -> dict[str, Any]:
@@ -199,4 +228,6 @@ class ChannelPicker:
             "channels_known": len(cat),
             "watching": sum(1 for c in cat if c["watch"]),
             "skipped": sum(1 for c in cat if not c["watch"]),
+            "proven": sum(1 for c in cat if c["winners"]),
+            "pruned": sum(1 for c in cat if c["reason"].startswith("no £")),
         }

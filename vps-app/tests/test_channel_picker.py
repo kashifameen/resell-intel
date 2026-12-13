@@ -86,3 +86,60 @@ def test_content_fingerprint_ignores_noise_but_keeps_details():
     assert content_fingerprint("LEGO 10312 £24.99") != content_fingerprint("LEGO 10311 £24.99")
     lead, _ = normalize_ingest_payload(IngestPayload(channel_name="x", content="LEGO 10311 Orchid now only £24.99 at Argos"))
     assert lead.extra_hashes  # content key recorded alongside the primary one
+
+
+def _deal(n, channel, profit, qualified):
+    return Deal(channel_name=channel, title=f"Item {n}", buy_price_gbp=10.0,
+                avg_sold_price_gbp=10.0 + profit, fee_amount_gbp=1.0, net_profit_gbp=profit,
+                net_roi_pct=profit * 10, qualified=qualified)
+
+
+def test_channels_earn_their_place_with_30_pound_deals(app):
+    from app.services.channel_picker import ChannelPicker
+
+    with app.state.session_factory() as db:
+        db.add_all([_deal(n, "lego-sealed", 8.0, n < 5) for n in range(45)])  # busy, only small wins
+        db.add_all([_deal(n, "outerwear", 2.0, False) for n in range(10)] + [_deal(99, "outerwear", 54.0, True)])
+        db.commit()
+    picker = ChannelPicker(app.state.session_factory, min_profit=lambda: 30.0)
+
+    watch, reason = picker.decide("1", "lego-sealed")
+    assert watch is False and reason == "no £30+ deal in its last 45 (14 days)"
+    watch, reason = picker.decide("2", "outerwear")
+    assert watch is True and reason == "1 deal £30+ in 14 days"
+    assert picker.is_proven("outerwear") and not picker.is_proven("lego-sealed") and picker.any_proven
+    assert picker.decide("3", "tcg-singles")[0] is True  # no history yet: the name decides
+
+
+def test_budget_kept_for_proven_channels(client, app):
+    with app.state.session_factory() as db:
+        db.add(_deal(1, "outerwear", 54.0, True))
+        db.commit()
+    app.state.channel_picker.refresh()
+    budget = app.state.ai_budget
+    budget.used_share = lambda: 0.7  # 70% of this hour's released allowance already spent
+
+    def ingest(name, content):
+        return client.post("/api/ingest", headers=HEADERS, json={"channel_id": "5", "channel_name": name, "content": content}).json()
+
+    assert ingest("tcg-singles", "Charizard PSA 9 £120 https://www.vinted.co.uk/items/77")["reason"] == "budget_kept_for_proven"
+    assert ingest("outerwear", "Barbour Bedale £40 https://www.vinted.co.uk/items/78")["status"] == "queued"
+
+
+def test_old_15_pound_bar_is_raised_once(test_settings, tmp_path):
+    from app.main import create_app
+    from app.services.worker import get_or_create_runtime_settings
+
+    settings = test_settings.model_copy(update={"default_min_net_profit_gbp": 30.0})
+    first = create_app(custom_settings=test_settings)  # creates the feed settings at the old £15
+    with first.state.session_factory() as db:
+        assert get_or_create_runtime_settings(db, test_settings).min_net_profit_gbp == 15.0
+    second = create_app(custom_settings=settings)
+    with second.state.session_factory() as db:
+        row = get_or_create_runtime_settings(db, settings)
+        assert row.min_net_profit_gbp == 30.0
+        row.min_net_profit_gbp = 15.0  # admin chooses £15 again later: never overridden
+        db.commit()
+    third = create_app(custom_settings=settings)
+    with third.state.session_factory() as db:
+        assert get_or_create_runtime_settings(db, settings).min_net_profit_gbp == 15.0

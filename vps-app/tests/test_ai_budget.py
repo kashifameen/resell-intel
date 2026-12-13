@@ -206,3 +206,21 @@ def test_settings_page_shows_spend_and_channel_activity(client):
     page = client.get("/settings").text
     assert 'id="ai-budget"' in page and "Gemini spend" in page
     assert 'id="channel-activity"' in page and "#pound-deals" in page and "555" in page
+
+
+@pytest.mark.asyncio
+async def test_no_more_ai_when_even_the_best_ebay_sale_misses_the_bar(test_settings, monkeypatch):
+    cheap = [c.model_copy(update={"price_gbp": p}) for c, p in zip(SOLD, (55.0, 62.0, 70.0))]
+
+    async def _sold(query, **kw):
+        return [c.model_copy() for c in cheap]
+
+    monkeypatch.setattr("app.services.research.fetch_ebay_uk_sold_comps", _sold)
+    models = _Models()
+    engine = MarketResearchEngine(test_settings, genai_client=SimpleNamespace(models=models))
+    bar30 = AppSettings(id=1, min_roi_pct=25.0, min_net_profit_gbp=30.0, platform_fee_pct=13.0, default_shipping_gbp=4.5, ignored_channels="")
+
+    result = await engine.analyze_lead(_lead(), bar30)  # bought at £60: selling at £70 can't make £30
+
+    assert len(models.calls) == 1  # extraction only: no photo-match call, no search
+    assert result.roi.qualified is False and result.research.avg_sold_price_gbp == 62.0

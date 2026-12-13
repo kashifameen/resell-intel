@@ -25,7 +25,7 @@ from app.services.ai_budget import AIBudget
 from app.services.channel_picker import ChannelPicker
 from app.services.research import MarketResearchEngine
 from app.services.order_importer import MailSyncScheduler, OrderEmailExtractor
-from app.services.worker import pipeline_status, DealWorkerPool, get_or_create_runtime_settings
+from app.services.worker import pipeline_status, DealWorkerPool, get_or_create_runtime_settings, raise_profit_bar_once
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 
@@ -47,7 +47,7 @@ def create_app(
     session_factory = build_session_factory(engine)
     init_db(engine, app_settings)  # additive migrations + admin bootstrap; existing deals preserved
     with session_factory() as db:
-        get_or_create_runtime_settings(db, app_settings)
+        raise_profit_bar_once(db, app_settings)
     env_integration_defaults = capture_env_defaults(app_settings)
     apply_overrides(session_factory, app_settings, env_integration_defaults)  # admin-set keys beat .env
 
@@ -67,7 +67,11 @@ def create_app(
         await send_admin_alert(app_settings, session_factory, title=title, body=body)
 
     forwarder_monitor = ForwarderMonitor(alert=_forwarder_alert)
-    channel_picker = ChannelPicker(session_factory, enabled=app_settings.channel_auto_select)
+    def _feed_min_profit() -> float:
+        with session_factory() as db:
+            return float(get_or_create_runtime_settings(db, app_settings).min_net_profit_gbp or 0.0)
+
+    channel_picker = ChannelPicker(session_factory, enabled=app_settings.channel_auto_select, min_profit=_feed_min_profit)
     ai_budget = AIBudget(app_settings, session_factory, alert=_forwarder_alert)
     if getattr(research_engine, "budget", None) is None:
         research_engine.budget = ai_budget  # every Gemini call is costed and capped at AI_MONTHLY_BUDGET_USD
