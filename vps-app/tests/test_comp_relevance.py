@@ -98,7 +98,7 @@ def test_price_comes_only_from_matching_sales(test_settings, monkeypatch):
     assert "SEARCH QUERY RULES" in models.calls[0][-1]
     assert queries == ["The North Face Nuptse 1996 puffer black -trench -overcoat -blazer"]
     assert {c.title for c in analysis.research.comps} == {COMPS[0].title, COMPS[2].title}
-    assert analysis.research.avg_sold_price_gbp == 125.0  # median of the two matching puffers, not £80
+    assert analysis.research.avg_sold_price_gbp == 120.0  # lower of the two matching puffers, not £80
     assert analysis.research.comps_rejected == 2
     assert "2 eBay results that didn't match the listing photo were left out" in analysis.research.price_basis_note
 

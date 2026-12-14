@@ -126,8 +126,16 @@ def create_app(
     remote_fetch = RemoteFetchBroker()
     set_remote_fetcher(remote_fetch)  # eBay lookups go via the Proxmox LXC's home connection when it's polling
 
+    repriced: dict = {}
+
     @asynccontextmanager
     async def lifespan(application: FastAPI):
+        try:  # one-off: recent deals re-priced on the realistic-price rule (outliers out, 2 sales -> lower one)
+            from app.services.reprice import reprice_once
+
+            repriced.update(reprice_once(session_factory, app_settings) or {})
+        except Exception as exc:
+            logging.getLogger("resell-intel").warning("Re-pricing recent deals failed: %s", exc)
         await worker_pool.start()
         await mail_scheduler.start()
         await smtp_server.start()
@@ -210,6 +218,7 @@ def create_app(
             "radar": release_radar.status(),
             "backlog": claude_backlog.status(),
             "apify": apify_sold.status(),
+            "repriced": repriced or None,
             "version": "2.2.0",
         }
 

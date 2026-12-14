@@ -92,12 +92,12 @@ def search_phrase(text: str, max_words: int = 9) -> str:
 
 
 def potential_profit(buy: float, sold_prices: list[float], *, fee_pct: float, shipping: float) -> float:
-    prices = sorted(p for p in sold_prices if p > 0)
-    if not prices or buy <= 0:
+    from app.services.price_basis import realistic_price
+
+    value, _ = realistic_price(sold_prices)
+    if value <= 0 or buy <= 0:
         return 0.0
-    mid = len(prices) // 2
-    median = prices[mid] if len(prices) % 2 else (prices[mid - 1] + prices[mid]) / 2
-    return median - median * fee_pct / 100 - shipping - buy
+    return value - value * fee_pct / 100 - shipping - buy
 
 
 class FreeScreener:

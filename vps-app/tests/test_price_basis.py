@@ -20,7 +20,7 @@ def _c(price, url="", mp="eBay UK"):
 
 def test_classify_single():
     basis, note = classify_single([_c(70, "https://www.ebay.co.uk/itm/1"), _c(80, "https://www.ebay.co.uk/itm/2")], query="lego 75367", model="Gemini")
-    assert basis == VERIFIED and "Median of 2 sold listings (£70.00–£80.00)" in note and "“lego 75367”" in note
+    assert basis == VERIFIED and "Based on 2 sold listings (£70.00–£80.00)" in note and "lower one" in note and "“lego 75367”" in note
 
     basis, note = classify_single([_c(70, "https://www.ebay.co.uk/itm/1"), _c(90)], query="q", model="Gemini")
     assert basis == MIXED and "Only 1 sale could be verified" in note

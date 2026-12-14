@@ -37,7 +37,7 @@ from app.schemas import BundleItem, ExtractedLead, MarketResearchResult, Normali
 from app.services.ebay_uk import fetch_ebay_uk_listing_counts, fetch_ebay_uk_sold_comps, verify_listing_url
 from app.services.listing_images import ListingImage, fetch_listing_images
 from app.services.payouts import FeeConfig, PayoutMatrix, compute_payout_matrix
-from app.services.price_basis import classify_bundle, classify_single, verified_median
+from app.services.price_basis import classify_bundle, classify_single, realistic_price, verified_median
 
 logger = logging.getLogger("resell-intel.research")
 
@@ -568,16 +568,16 @@ Return ONLY a single raw JSON object with this exact schema:
     ) -> MarketResearchResult:
         """Price straight from matching eBay UK sold listings: no AI call, no search fee."""
         prices = [c.price_gbp for c in comps if c.price_gbp > 0]
-        median = round(_median(prices), 2) if prices else 0.0
+        value, how = realistic_price(prices)
         n = len(prices)
         matched = "the listing photo" if from_photo else "the listing description"
         low, high = (min(prices), max(prices)) if prices else (0.0, 0.0)
         return MarketResearchResult(
-            avg_sold_price_gbp=median,
+            avg_sold_price_gbp=value,
             comps=list(comps),
             value_driver=(
                 f"Priced from {n} recent eBay UK sold listing{'s' if n != 1 else ''} that match {matched} "
-                f"(median £{median:.2f}, range £{low:.2f}–£{high:.2f})."
+                f"(realistic £{value:.2f}, range £{low:.2f}–£{high:.2f})." + (f" {how}" if how else "")
             ),
             sell_through_velocity=f"{n} matching sale{'s' if n != 1 else ''} in eBay UK's recent sold results.",
             risk_liquidity_notes="Check condition, size and authenticity against the sold listings before buying.",
@@ -878,7 +878,7 @@ Return ONLY a single raw JSON object:
             item.comps = _merge_comps(comps, ai.get("comps") or [])[:5]
             scraped_prices = [c.price_gbp for c in comps if c.price_gbp > 0]
             if len(scraped_prices) >= 2:
-                item.est_price_gbp = round(_median(scraped_prices), 2)
+                item.est_price_gbp = realistic_price(scraped_prices)[0]
                 item.price_source = "ebay_sold"
             else:
                 try:
@@ -1057,16 +1057,18 @@ def _median(values: list[float]) -> float:
 
 
 def _resolve_avg_sold_price(reported_avg: Any, comps: list[SoldCompItem]) -> float:
+    """Realistic sold price: the comps (outliers left out, never a plain mean), and never above the AI's own figure."""
     try:
         parsed = float(reported_avg)
-        if parsed > 0:
-            return round(parsed, 2)
     except (TypeError, ValueError):
-        pass
-
-    if comps:
-        return round(sum(c.price_gbp for c in comps) / len(comps), 2)
-    return 0.0
+        parsed = 0.0
+    prices = [c.price_gbp for c in comps if c.price_gbp > 0]
+    from_comps = realistic_price(prices)[0] if prices else 0.0
+    if parsed > 0 and len(prices) >= 2:
+        return round(min(parsed, from_comps), 2)
+    if parsed > 0:
+        return round(parsed, 2)
+    return from_comps
 
 
 def _dedup_sources(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -41,12 +41,58 @@ def _marketplaces(comps: Iterable[Any]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
+OUTLIER_HIGH = 2.0  # a sale above 2x the typical price is a rare variant/graded/bundle: left out
+OUTLIER_LOW = 0.4
+WIDE_SPREAD = 2.5  # highest/lowest still this far apart: price at the lower end
+
+
+def _quantile(ordered: list[float], q: float) -> float:
+    pos = (len(ordered) - 1) * q
+    lo = int(pos)
+    hi = min(lo + 1, len(ordered) - 1)
+    return ordered[lo] + (ordered[hi] - ordered[lo]) * (pos - lo)
+
+
+def realistic_price(prices: Iterable[float]) -> tuple[float, str]:
+    """What the item will realistically sell for, from a list of sold prices, and a plain-English note.
+
+    Rare high sales don't drag the price up: outliers are left out, two sales count at the lower one,
+    and a wide spread is priced at the lower quartile. (0.0, "") when there are no prices.
+    """
+    ordered = sorted(float(p) for p in prices if p and float(p) > 0)
+    if not ordered:
+        return 0.0, ""
+    notes: list[str] = []
+    if len(ordered) >= 3:
+        m = median(ordered)
+        high = [p for p in ordered if p > m * OUTLIER_HIGH]
+        low = [p for p in ordered if p < m * OUTLIER_LOW]
+        kept = [p for p in ordered if m * OUTLIER_LOW <= p <= m * OUTLIER_HIGH]
+        if high:
+            notes.append(f"{len(high)} unusually high sale{'s' if len(high) != 1 else ''} "
+                         f"({', '.join(_money(p) for p in high[:3])}) left out")
+        if low:
+            notes.append(f"{len(low)} unusually low sale{'s' if len(low) != 1 else ''} left out")
+        ordered = kept or ordered
+    if len(ordered) <= 2:
+        value = ordered[0]
+        if len(ordered) == 2 and round(ordered[0], 2) != round(ordered[1], 2):
+            notes.append("only 2 sales, so priced at the lower one")
+    elif ordered[-1] >= ordered[0] * WIDE_SPREAD:
+        value = _quantile(ordered, 0.25)
+        notes.append("prices vary a lot, so priced at the lower end")
+    else:
+        value = median(ordered)
+    note = ("Realistic price: " + "; ".join(notes) + ".") if notes else ""
+    return round(value, 2), note
+
+
 def verified_median(comps: Iterable[Any]) -> tuple[float | None, list[float]]:
-    """Median of sales whose listing we could open, when there are enough to stand on."""
+    """Realistic price from sales whose listing we could open, when there are enough to stand on."""
     prices = [float(_get(c, "price_gbp", 0) or 0) for c in comps if is_verified_url(_get(c, "url"))]
     prices = [p for p in prices if p > 0]
     if len(prices) >= MIN_VERIFIED_FOR_PRICE:
-        return round(median(prices), 2), prices
+        return realistic_price(prices)[0], prices
     return None, prices
 
 
@@ -58,9 +104,10 @@ def classify_single(comps: list[Any], *, query: str, model: str) -> tuple[str, s
     un_prices = [float(_get(c, "price_gbp", 0)) for c in unverified if float(_get(c, "price_gbp", 0) or 0) > 0]
 
     if len(real_prices) >= MIN_VERIFIED_FOR_PRICE:
+        _, how = realistic_price(real_prices)
         return VERIFIED, (
-            f"Median of {len(real_prices)} sold listings ({_range(real_prices)}) on {_marketplaces(real)} "
-            f"found by searching “{query}”. Each one opens the exact sale below."
+            f"Based on {len(real_prices)} sold listings ({_range(real_prices)}) on {_marketplaces(real)} "
+            f"found by searching “{query}”. Each one opens the exact sale below." + (f" {how}" if how else "")
         )
     q = f"“{query}”" if query else "the item"
     cap = model[:1].upper() + model[1:]

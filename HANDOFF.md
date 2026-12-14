@@ -10,6 +10,12 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
 - Alerts: only qualified (green) deals notify. Disqualified ones still show on the dashboard.
 - **LEGO focus, sealed only** (user, 14 Dec): used, opened or loose LEGO is dropped. LEGO is priced on eBay New sales.
 - **Own research:** a daily Claude LEGO hunt searches UK retailers for sealed sets. Vinted is out: it blocks bots, and getting past that is evasion.
+- **No listing-scraping integrations** (user decision, 14 Dec): no Vinted/eBay cheap-listing finder and no value book. Just keep an eye on LEGO sets.
+- **Realistic sold prices** (user, 14 Dec: "cards sell for £15, the odd rare one £200, you averaged it into a win"). One rule for every sold-price figure: `price_basis.realistic_price`.
+  - Outliers above 2× or below 0.4× the median are left out.
+  - With 2 sales, the lower one is used.
+  - A wide spread is priced at the lower quartile.
+  - An AI figure is never used above the comps.
 
 ## System map
 - **`lxc-forwarder/`**
@@ -48,7 +54,7 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
   - no residential proxy rotation;
   - no use of the user's eBay login for scraping (it risks their seller account).
 - Don't work around permission denials. No foreground `sleep N; cmd` chains: use until-loops or background jobs.
-- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 232 pass.
+- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 237 pass.
 
 ## Fixed / built (all live on main)
 | Commit | What |
@@ -62,6 +68,7 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
 | 3b7ecf6 | No eBay attempts from the VPS IP; home probe slows to 1 h/6 h/24 h |
 | 0c61e2a | Apify eBay UK sold prices inside the free plan |
 | c6cfe82 | No push alerts for disqualified deals |
+| (14 Dec pm) | Realistic sold price everywhere + one-off re-price of the last 14 days' deals (`/health` → `repriced`, flag file `reprice_realistic_v1.done`) |
 | c0f481c | Sealed-LEGO-only filter (ingest + after AI), LEGO priced on New sales, daily Claude LEGO hunt feed (issue #5) |
 
 Checks that confirmed it works:
@@ -84,6 +91,8 @@ Checks that confirmed it works:
 - The VPS `.env` names an unrecognised Gemini research model (`gemini-4-neon`), which the app ignores in favour of the default. The user said that's fine.
 
 ## What's next
+0. **LEGO hunt needs repo access:** the first test run got a 403 when updating issue #5. The user must add `kashifameen/resell-intel` to the task at https://claude.ai/code/routines/trig_01WwCf7JehY4i8RAUJFjSr57, then fire it again.
+   - The test run checked 7 sets and none qualified: shop discounts on current sets don't resell at a profit.
 0. **LEGO hunt:** check `/health` → `backlog.lego_hunt.last_result` after each 10:41 run.
    - Expect a few deals a day under LEGO & Toys.
    - If it finds nothing for several days, tune the hunt task's prompt: the retailers it searches, or the profit bar.

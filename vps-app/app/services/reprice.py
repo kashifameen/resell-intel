@@ -1,0 +1,99 @@
+"""One-off: re-price recent deals from their stored sold comps with the realistic-price rule.
+
+Earlier deals were priced on the median of as few as two sales (so £15 + £200 counted as £107.50) and with
+no outlier removal. This lowers (never raises) their sold value from the comps already stored, recomputes profit
+and qualification, and sends no alerts. Runs once per data directory (a flag file next to version.json).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.config import Settings
+from app.models import Deal
+from app.services.gems import is_gem
+from app.services.payouts import FeeConfig, compute_payout_matrix
+from app.services.price_basis import realistic_price
+from app.services.research import calculate_uk_roi
+
+logger = logging.getLogger("resell-intel.reprice")
+
+FLAG_NAME = "reprice_realistic_v1.done"
+
+
+def reprice_recent(session_factory: sessionmaker[Session], settings: Settings, *, days: int = 14) -> dict:
+    from app.services.worker import get_or_create_runtime_settings, snapshot_settings
+
+    counts = {"checked": 0, "repriced": 0, "no_longer_qualified": 0}
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    with session_factory() as db:
+        deals = db.execute(select(Deal).where(Deal.ingested_at >= since)).scalars().all()
+        runtimes: dict[int | None, object] = {}
+        for deal in deals:
+            counts["checked"] += 1
+            if json.loads(deal.bundle_items_json or "[]"):
+                continue  # bundles are priced item by item
+            prices = [c.price_gbp for c in deal.comps if (c.price_gbp or 0) > 0]
+            if len(prices) < 2 or not deal.buy_price_gbp:
+                continue
+            value, how = realistic_price(prices)
+            old = deal.avg_sold_price_gbp or 0.0
+            if value <= 0 or value >= old - 0.01:
+                continue  # only ever lowers a price
+            if deal.owner_user_id not in runtimes:
+                runtimes[deal.owner_user_id] = snapshot_settings(
+                    get_or_create_runtime_settings(db, settings, deal.owner_user_id)
+                )
+            rt = runtimes[deal.owner_user_id]
+            roi = calculate_uk_roi(
+                buy_price_gbp=deal.buy_price_gbp, avg_sold_price_gbp=value,
+                fee_pct=rt.platform_fee_pct, shipping_gbp=rt.default_shipping_gbp,
+                min_roi_pct=rt.min_roi_pct, min_net_profit_gbp=rt.min_net_profit_gbp,
+            )
+            payout = compute_payout_matrix(roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(rt),
+                                           cashback_pct=0.0)
+            best = payout.best
+            was_qualified = deal.qualified
+            deal.avg_sold_price_gbp = roi.avg_sold_price_gbp
+            deal.fee_pct_used, deal.fee_amount_gbp, deal.shipping_gbp = roi.fee_pct, roi.fee_amount_gbp, roi.shipping_gbp
+            deal.net_profit_gbp, deal.net_roi_pct = roi.net_profit_gbp, roi.net_roi_pct
+            deal.qualified, deal.disqualification_reason = roi.qualified, roi.disqualification_reason
+            deal.payout_matrix_json = json.dumps(payout.rows_as_dicts())
+            deal.best_exit_platform = best.platform if best else ""
+            deal.best_exit_net_gbp = best.net_profit_gbp if best else None
+            deal.best_exit_roi_pct = best.roi_pct if best else None
+            deal.price_basis_note = (
+                (deal.price_basis_note or "")
+                + f" Re-priced from £{old:.2f} to £{value:.2f} on the stored sales."
+                + (f" {how}" if how else "")
+            ).strip()
+            deal.is_gem = is_gem(deal)
+            counts["repriced"] += 1
+            if was_qualified and not deal.qualified:
+                counts["no_longer_qualified"] += 1
+        db.commit()
+    logger.info("Re-priced recent deals: %s", counts)
+    return counts
+
+
+def reprice_once(session_factory: sessionmaker[Session], settings: Settings) -> dict | None:
+    """Run reprice_recent once per data directory; returns the counts, or None if it already ran."""
+    flag = Path(settings.version_file_path).with_name(FLAG_NAME)
+    if flag.exists():
+        try:
+            return json.loads(flag.read_text() or "null")
+        except (OSError, ValueError):
+            return None
+    counts = reprice_recent(session_factory, settings)
+    try:
+        flag.parent.mkdir(parents=True, exist_ok=True)
+        flag.write_text(json.dumps({**counts, "at": datetime.now(timezone.utc).isoformat()}))
+    except OSError as exc:
+        logger.warning("Could not write %s: %s", flag, exc)
+    return counts

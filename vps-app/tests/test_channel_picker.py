@@ -171,7 +171,7 @@ def test_free_screen_reads_post_and_uses_ebay_only(app, monkeypatch):
     assert parse_price(text) == 420.0
     assert search_phrase(text) == "LEGO Star Wars 75192 Millennium Falcon"
     assert search_phrase("Barbour Bedale wax jacket now only £40 https://vinted.co.uk/items/1") == "Barbour Bedale wax jacket"
-    assert round(potential_profit(40.0, [100.0, 110.0, 400.0], fee_pct=13.0, shipping=4.5), 2) == 51.20
+    assert round(potential_profit(40.0, [100.0, 110.0, 400.0], fee_pct=13.0, shipping=4.5), 2) == 42.50  # £400 outlier left out
 
     sold = {"price": 560.0}
 
