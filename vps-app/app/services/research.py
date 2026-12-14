@@ -1064,8 +1064,8 @@ def _resolve_avg_sold_price(reported_avg: Any, comps: list[SoldCompItem]) -> flo
         parsed = 0.0
     prices = [c.price_gbp for c in comps if c.price_gbp > 0]
     from_comps = realistic_price(prices)[0] if prices else 0.0
-    if parsed > 0 and len(prices) >= 2:
-        return round(min(parsed, from_comps), 2)
+    if parsed > 0 and prices:
+        return round(min(parsed, from_comps), 2)  # one real sale still caps the AI's figure
     if parsed > 0:
         return round(parsed, 2)
     return from_comps

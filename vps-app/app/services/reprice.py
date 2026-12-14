@@ -24,25 +24,39 @@ from app.services.research import calculate_uk_roi
 
 logger = logging.getLogger("resell-intel.reprice")
 
-FLAG_NAME = "reprice_realistic_v1.done"
+FLAG_NAME = "reprice_realistic_v2.done"  # v2: every deal, one-sale caps, AI-only deals flagged
+AI_ONLY_NOTE = "No sales stored to check this against: AI estimate, check eBay sold before buying."
 
 
-def reprice_recent(session_factory: sessionmaker[Session], settings: Settings, *, days: int = 14) -> dict:
+def reprice_recent(session_factory: sessionmaker[Session], settings: Settings, *, days: int | None = None) -> dict:
     from app.services.worker import get_or_create_runtime_settings, snapshot_settings
 
-    counts = {"checked": 0, "repriced": 0, "no_longer_qualified": 0}
-    since = datetime.now(timezone.utc) - timedelta(days=days)
+    counts = {"checked": 0, "repriced": 0, "capped_by_one_sale": 0, "no_longer_qualified": 0,
+              "bundles_skipped": 0, "ai_only": 0, "ai_only_qualified": 0}
+    query = select(Deal)
+    if days:
+        query = query.where(Deal.ingested_at >= datetime.now(timezone.utc) - timedelta(days=days))
     with session_factory() as db:
-        deals = db.execute(select(Deal).where(Deal.ingested_at >= since)).scalars().all()
+        deals = db.execute(query).scalars().all()
         runtimes: dict[int | None, object] = {}
         for deal in deals:
             counts["checked"] += 1
             if json.loads(deal.bundle_items_json or "[]"):
-                continue  # bundles are priced item by item
-            prices = [c.price_gbp for c in deal.comps if (c.price_gbp or 0) > 0]
-            if len(prices) < 2 or not deal.buy_price_gbp:
+                counts["bundles_skipped"] += 1  # priced item by item; item sales aren't stored
                 continue
-            value, how = realistic_price(prices)
+            prices = [c.price_gbp for c in deal.comps if (c.price_gbp or 0) > 0]
+            if not prices:
+                counts["ai_only"] += 1
+                counts["ai_only_qualified"] += int(bool(deal.qualified))
+                if AI_ONLY_NOTE not in (deal.price_basis_note or ""):
+                    deal.price_basis_note = f"{deal.price_basis_note or ''} {AI_ONLY_NOTE}".strip()
+                continue
+            if not deal.buy_price_gbp:
+                continue
+            if len(prices) == 1:
+                value, how = round(prices[0], 2), "Only 1 sale stored, so it caps the estimate."
+            else:
+                value, how = realistic_price(prices)
             old = deal.avg_sold_price_gbp or 0.0
             if value <= 0 or value >= old - 0.01:
                 continue  # only ever lowers a price
@@ -75,6 +89,7 @@ def reprice_recent(session_factory: sessionmaker[Session], settings: Settings, *
             ).strip()
             deal.is_gem = is_gem(deal)
             counts["repriced"] += 1
+            counts["capped_by_one_sale"] += int(len(prices) == 1)
             if was_qualified and not deal.qualified:
                 counts["no_longer_qualified"] += 1
         db.commit()

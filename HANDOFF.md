@@ -54,7 +54,7 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
   - no residential proxy rotation;
   - no use of the user's eBay login for scraping (it risks their seller account).
 - Don't work around permission denials. No foreground `sleep N; cmd` chains: use until-loops or background jobs.
-- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 237 pass.
+- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 240 pass.
 
 ## Fixed / built (all live on main)
 | Commit | What |
@@ -68,7 +68,8 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
 | 3b7ecf6 | No eBay attempts from the VPS IP; home probe slows to 1 h/6 h/24 h |
 | 0c61e2a | Apify eBay UK sold prices inside the free plan |
 | c6cfe82 | No push alerts for disqualified deals |
-| (14 Dec pm) | Realistic sold price everywhere + one-off re-price of the last 14 days' deals (`/health` → `repriced`, flag file `reprice_realistic_v1.done`) |
+| 29b46a3 | Realistic sold price everywhere + one-off re-price of the last 14 days' deals (775 checked, 502 lowered, 5 no longer wins) |
+| (14 Dec pm) | Re-price v2 of **all** deals (`reprice_realistic_v2.done`): one stored sale caps the AI figure; AI-only deals get a "check before buying" note; bundles skipped. A single comp also caps the AI figure in research and in Claude imports |
 | c0f481c | Sealed-LEGO-only filter (ingest + after AI), LEGO priced on New sales, daily Claude LEGO hunt feed (issue #5) |
 
 Checks that confirmed it works:
