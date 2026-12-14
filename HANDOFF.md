@@ -20,9 +20,9 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
   - FastAPI + SQLite + HTMX at https://deals.kashjelly.vip, running under docker compose on the VPS (`/opt/resell-intel/vps-app`).
   - Instant deploy when `main` changes (GitHub Action, plus a 5-minute timer), with health-check rollback.
 - **Scheduled cloud tasks:**
-  - daily release radar, 06:38 UK, posts to GitHub issue #3;
-  - hourly backup valuer at :58: Claude values `/api/backlog` leads and writes JSON to issue #4, which the app imports;
-  - daily LEGO hunt, 10:41 UK: Claude searches UK retailers for sealed LEGO below eBay new sold and writes `{"finds": [...]}` to issue #5, which the app imports.
+  - daily release radar (`trig_018KSyXbARanqszDL2Tgm3zG`), 06:38 UK, posts to GitHub issue #3;
+  - hourly backup valuer (`trig_015VLHg9NeVVYpnHooDX219a`) at :58: Claude values `/api/backlog` leads and writes JSON to issue #4, which the app imports;
+  - daily LEGO hunt (`trig_01WwCf7JehY4i8RAUJFjSr57`), 10:41 UK: Claude searches UK retailers for sealed LEGO below eBay new sold and writes `{"finds": [...]}` to issue #5, which the app imports.
 - **eBay price chain, in order:**
   1. 24 h sold cache.
   2. Home forwarder lookup. It backs off 1 h → 6 h → 24 h on 403/429.
@@ -62,7 +62,7 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
 | 3b7ecf6 | No eBay attempts from the VPS IP; home probe slows to 1 h/6 h/24 h |
 | 0c61e2a | Apify eBay UK sold prices inside the free plan |
 | c6cfe82 | No push alerts for disqualified deals |
-| (14 Dec) | Sealed-LEGO-only filter (ingest + after AI), LEGO priced on New sales, daily Claude LEGO hunt feed (issue #5) |
+| c0f481c | Sealed-LEGO-only filter (ingest + after AI), LEGO priced on New sales, daily Claude LEGO hunt feed (issue #5) |
 
 Checks that confirmed it works:
 - The hourly valuer imported 2 valued and 13 skipped, end to end.
