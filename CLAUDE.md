@@ -1,0 +1,5 @@
+# Instructions for Claude
+
+- **At the start of every session, read `HANDOFF.md` before doing anything else.** It has the goals, rules, history and next steps.
+- Follow its "Rules" section, especially: the repo is public, so no secrets ever, and no bot-protection evasion.
+- At the end of any session that changes things, update `HANDOFF.md` (state, fixed, failed, next) and commit it.

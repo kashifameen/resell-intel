@@ -1,0 +1,95 @@
+# Handover: Resell Intel
+
+_Last updated: 14 Dec 2026. Update this file at the end of any session that changes things._
+
+## Goals
+- UK retail-arbitrage deal finder: read Discord deal posts, price them against UK resale (eBay sold first), and alert only on real profit.
+- **eBay prices are the key input**, and they must be **as cheap as possible**. No £20–100/month subscriptions. Free tiers and caches first.
+- Keep valuing deals while Gemini's daily allowance is used up: a Claude backup valuer runs hourly.
+- AI spend: $6 cap in December 2026, released hourly as a daily allowance. Back to $10/month in January automatically.
+- Alerts: only qualified (green) deals notify. Disqualified ones still show on the dashboard.
+
+## System map
+- **`lxc-forwarder/`**
+  - Discord forwarder on the home Proxmox LXC 104.
+  - Also fetches eBay pages for the VPS from the home IP.
+  - Auto-updates from `main` every 5 minutes; a restart resets its in-memory eBay pause.
+- **`vps-app/`**
+  - FastAPI + SQLite + HTMX at https://deals.kashjelly.vip, running under docker compose on the VPS (`/opt/resell-intel/vps-app`).
+  - Instant deploy when `main` changes (GitHub Action, plus a 5-minute timer), with health-check rollback.
+- **Scheduled cloud tasks:**
+  - daily release radar, 06:38 UK, posts to GitHub issue #3;
+  - hourly backup valuer at :58: Claude values `/api/backlog` leads and writes JSON to issue #4, which the app imports.
+- **eBay price chain, in order:**
+  1. 24 h sold cache.
+  2. Home forwarder lookup. It backs off 1 h → 6 h → 24 h on 403/429.
+  3. Apify `caffein.dev/ebay-sold-listings`, free plan:
+     - only for leads with a buy price of £15 or more;
+     - capped at 1200 results a month and spread across the day;
+     - usage file `apify_usage.json`.
+  4. TCGdex (Cardmarket) for Pokémon singles.
+  5. BrickLink: built, but off because there are no keys.
+  6. eBay Browse API asking prices, lower quartile. Turns on when the keys exist.
+  7. Otherwise the lead goes to the Claude backlog unscreened.
+
+## Rules (keep these)
+- **The repo is public.** Never commit, paste or print secrets.
+  - The user puts keys straight into the VPS `.env`: `APIFY_TOKEN`, `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`, `BRICKLINK_*`, `INGEST_SECRET`, and so on.
+  - Never ask for keys in chat. Never put them in code, scheduled-task prompts or environment variables.
+- Work on branch `claude/adoring-turing-87ldcu`. Push the branch, then fast-forward `main` with exactly:
+  `git fetch -q origin main && git merge-base --is-ancestor origin/main HEAD && echo FF-OK && git push origin HEAD:main 2>&1 | tail -1`
+  The user wants changes shipped straight away.
+- Commits end with the Co-Authored-By and Claude-Session trailers. No model IDs in commits.
+- **No bot-protection evasion:**
+  - no browser-fingerprint impersonation;
+  - no residential proxy rotation;
+  - no use of the user's eBay login for scraping (it risks their seller account).
+- Don't work around permission denials. No foreground `sleep N; cmd` chains: use until-loops or background jobs.
+- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 220 pass.
+
+## Fixed / built (all live on main)
+| Commit | What |
+|---|---|
+| 972029b | Claude backup valuer: backlog table, `/api/backlog`, imports valuations from issue #4 |
+| 64aa55b | Unreadable posts skipped before they use an hourly eBay slot |
+| 039bd9d | Price parser reads `Price: 45.00` and bare decimals; leads reach the backlog when eBay blocks; status-coded eBay diagnostics; forwarder pauses on 403 |
+| 7ac5082 | Unscreened leads under £10 are skipped |
+| 4b06225 | Gentler home lookups, 24 h sold cache, Browse API fallback |
+| c9b9c62 | TCGdex (Pokémon) and BrickLink (LEGO) reference prices |
+| 3b7ecf6 | No eBay attempts from the VPS IP; home probe slows to 1 h/6 h/24 h |
+| 0c61e2a | Apify eBay UK sold prices inside the free plan |
+| c6cfe82 | No push alerts for disqualified deals |
+
+Checks that confirmed it works:
+- The hourly valuer imported 2 valued and 13 skipped, end to end.
+- A single Gemini + Apify test on the VPS found 4 sold comps. Net £77, ROI 106%: qualified.
+
+## Tried and failed / dropped
+- **eBay blocks datacenter IPs:** the VPS and cloud sessions get 403 "Error Page".
+- **eBay blocks the home forwarder's automated requests too,** even at one an hour. The user's normal browser works.
+- **curl_cffi browser impersonation:** run once with the user's permission; every request got a 403. Don't pursue it (it's evasion).
+- **webscraper.io:** $50/month, ebay.com only, active listings only. Rejected.
+- **Apify `memo23` actor:** $0.02 start fee per run. Rejected for caffein.dev.
+- **BrickLink:** the API registration page is dead, and the user said to forget it. The code stays, off.
+- **Issue #4 PATCH from the scheduled task got a 403** until the repo was added to that task. Fixed.
+
+## Current state (14 Dec)
+- `main` = c6cfe82, live.
+- Apify token is in the VPS `.env`; `/health` → `apify.enabled: true`.
+- Home eBay lookups were getting 403 and are paused or probing slowly.
+- The VPS `.env` names an unrecognised Gemini research model (`gemini-4-neon`), which the app ignores in favour of the default. The user said that's fine.
+
+## What's next
+1. **eBay developer account:**
+   - when approved, the user adds `EBAY_CLIENT_ID` and `EBAY_CLIENT_SECRET` to the VPS `.env` and restarts;
+   - then check `/health` for browse being enabled and `free_screen.browse_*` counts;
+   - optional: apply for Marketplace Insights (sold data).
+2. **Apify:** watch `/health` → `apify.month_used` once Gemini's allowance is back. Expect about 8 lookups a day, staying under 1200 a month.
+3. **Billing check:** compare Google AI Studio's Dec 13–14 cost with `/health` → `ai_budget`. If Google is more than 25% higher, raise `ai_search_usd` or the token rates in `vps-app/app/config.py`.
+4. **Home eBay probe:** check whether `ebay_last_status` returns to 200 over time. If it does, lookups resume by themselves.
+
+## Quick health check
+```bash
+curl -s https://deals.kashjelly.vip/health | python3 -m json.tool | less
+```
+Keys to check: `git_sha`, `ai_budget`, `ebay`, `apify`, `backlog`, `free_screen`, `discord`, `radar`.
