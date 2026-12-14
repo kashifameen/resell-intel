@@ -30,6 +30,8 @@ def _sold_query(deal) -> str:
 def ebay_sold_url(deal, *, price_band: bool = True) -> str:
     """eBay UK sold listings, newest first, limited to roughly the price we quote so the results line up."""
     params = {"_nkw": _sold_query(deal), "LH_Sold": "1", "LH_Complete": "1", "LH_PrefLoc": "1", "_sop": "13"}
+    if "lego" in params["_nkw"].lower():
+        params["LH_ItemCondition"] = "1000"  # sealed LEGO is priced on New sales
     avg = float(getattr(deal, "avg_sold_price_gbp", 0) or 0)
     if price_band and avg > 0:
         params["_udlo"] = f"{avg * 0.6:.0f}"
@@ -40,6 +42,8 @@ def ebay_sold_url(deal, *, price_band: bool = True) -> str:
 def ebay_sold_query_url(query: str, unit_price: float = 0.0) -> str:
     """eBay UK sold search for one bundle item, banded around the price we quote for it."""
     params = {"_nkw": (query or "")[:100], "LH_Sold": "1", "LH_Complete": "1", "LH_PrefLoc": "1", "_sop": "13"}
+    if "lego" in params["_nkw"].lower():
+        params["LH_ItemCondition"] = "1000"
     if unit_price and unit_price > 0:
         params["_udlo"] = f"{unit_price * 0.6:.0f}"
         params["_udhi"] = f"{unit_price * 1.4:.0f}"

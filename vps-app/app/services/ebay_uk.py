@@ -177,6 +177,15 @@ async def fetch_ebay_uk_sold_comps(
     return comps
 
 
+_LEGO_Q = re.compile(r"\blego\b", re.IGNORECASE)
+_USED_COND = re.compile(r"used|pre-?owned|opened|refurb|parts", re.IGNORECASE)
+
+
+def is_lego_query(query: str) -> bool:
+    """LEGO is priced on sealed (New) sales only."""
+    return bool(_LEGO_Q.search(query or ""))
+
+
 # Sold prices barely move within a day and the same item is posted in many channels: one lookup serves them all
 _SOLD_CACHE: dict[str, tuple[float, list[SoldCompItem]]] = {}
 SOLD_CACHE_TTL = 24 * 3600
@@ -227,6 +236,9 @@ async def fetch_ebay_uk_sold_comps_checked(
         return comps, ok
     plain = [c for c in paid if "Best Offer" not in c.condition]
     paid = plain if len(plain) >= 2 else paid  # Best Offer prices are asking prices: drop them when we can
+    if is_lego_query(query):
+        sealed = [c for c in paid if not _USED_COND.search(c.condition or "")]
+        paid = sealed if len(sealed) >= 2 else paid  # sealed LEGO only, when there are enough sales
     _record("apify_ok" if paid else "apify_no_results")
     _cache_put(query.strip(), paid)
     return paid[:max_items], True
@@ -252,6 +264,8 @@ async def _fetch_sold_direct(
         "_sop": "13",  # End Date: recent first
         "LH_PrefLoc": "1",  # UK only
     }
+    if is_lego_query(cleaned_query):
+        params["LH_ItemCondition"] = "1000"  # New: sealed LEGO sales only
     url = f"{EBAY_UK_SEARCH_URL}?{urlencode(params)}"
     headers = {
         "User-Agent": (
@@ -461,7 +475,10 @@ async def fetch_ebay_uk_listing_counts(
     }
     active_url = f"{EBAY_UK_SEARCH_URL}?{urlencode({'_nkw': cleaned_query, 'LH_PrefLoc': '1', 'LH_BIN': '1'})}"
     # eBay only exposes ~90 days of completed listings, so the sold search count approximates 90-day sales
-    sold_url = f"{EBAY_UK_SEARCH_URL}?{urlencode({'_nkw': cleaned_query, 'LH_PrefLoc': '1', 'LH_Sold': '1', 'LH_Complete': '1'})}"
+    sold_params = {'_nkw': cleaned_query, 'LH_PrefLoc': '1', 'LH_Sold': '1', 'LH_Complete': '1'}
+    if is_lego_query(cleaned_query):
+        sold_params['LH_ItemCondition'] = '1000'
+    sold_url = f"{EBAY_UK_SEARCH_URL}?{urlencode(sold_params)}"
 
     owns_client = http_client is None
     client = http_client or httpx.AsyncClient(timeout=4.0, follow_redirects=True)

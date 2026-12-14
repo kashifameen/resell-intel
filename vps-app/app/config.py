@@ -130,6 +130,7 @@ class Settings(BaseSettings):
     # and writes the results to this GitHub issue, which the app polls (no key needed: only collaborators can edit it)
     backlog_enabled: bool = True
     backlog_feed_issue: int = 4
+    lego_hunt_feed_issue: int = 5  # daily Claude LEGO hunt writes {"finds": [...]} here (0 = off)
     backlog_max_pending: int = 200
     backlog_expire_hours: int = 24
     backlog_unscreened_min_buy_gbp: float = 10.0  # eBay-unscreened leads cheaper than this rarely clear the bar

@@ -240,6 +240,15 @@ Est. profit uses the low end of the range after fees and postage. When search is
   `/health` → `free_screen.bricklink` / `free_screen.tcgdex` show what's on; `priced_from_*` counts what each source priced.
 - Order used: eBay sold results → BrickLink / TCGdex → eBay Browse asks → (AI paused) Claude researches it unscreened.
 
+### 🧱 Sealed LEGO only + daily Claude LEGO hunt
+- LEGO is **sealed only**. Posts saying used, opened, loose, built, no box or job lot are dropped at ingest, before any AI. If the AI reads a LEGO item as used, it isn't stored either.
+- LEGO resale is priced on eBay UK **New** sold listings only (`LH_ItemCondition=1000`). Report links use the same filter.
+- A scheduled Claude task runs every day at 10:41 UK. It searches public UK retailer pages for sealed LEGO priced well below eBay new sold, and writes `{"finds": [...]}` to GitHub issue #5 (`LEGO_HUNT_FEED_ISSUE`, 0 turns it off).
+  - The app polls the issue and turns each find into a normal deal, with the same profit maths and alerts.
+  - The same retailer link at the same price is ignored for 7 days.
+  - Status is on `/health` → `backlog.lego_hunt`.
+- Vinted isn't searched: it blocks automated tools, and this project doesn't work around bot protection.
+
 ### 🤖 Claude backup while Gemini is paused
 
 When the day's Gemini allowance is used up, leads are no longer simply dropped:

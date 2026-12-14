@@ -28,6 +28,7 @@ def test_settings(tmp_path: Path) -> Settings:
         ingest_secret="super-secret-ingest-key",
         radar_feed_issue=0,  # never poll GitHub from tests
         backlog_feed_issue=0,
+        lego_hunt_feed_issue=0,
         tcgdex_enabled=False,
         ebay_direct_fallback=True,  # existing tests exercise the VPS fallback path  # no live TCGdex calls from tests
         dashboard_auth_enabled=False,

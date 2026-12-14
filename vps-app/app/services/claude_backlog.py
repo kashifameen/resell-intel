@@ -9,6 +9,7 @@ can edit it) and turns each valuation into a normal deal, with the same profit m
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
@@ -20,6 +21,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import Settings
 from app.models import BacklogLead, Deal
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
+from app.services.normalizer import is_unsealed_lego
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.price_basis import classify_single, verified_median
 from app.services.release_radar import feed_payload
@@ -29,6 +31,9 @@ logger = logging.getLogger("resell-intel.backlog")
 
 MAX_VALUATIONS = 40
 MAX_COMPS = 12
+MAX_FINDS = 25
+HUNT_DEDUP_DAYS = 7
+HUNT_CHANNEL = "Claude LEGO hunt"
 
 
 def _aware(dt: datetime | None) -> datetime | None:
@@ -63,6 +68,9 @@ class ClaudeBacklog:
         self.ai_paused = ai_paused
         self._task: asyncio.Task | None = None
         self.feed: dict[str, Any] = {"etag": "", "updated_at": "", "checked_at": None, "imported_at": None, "error": ""}
+        # Daily Claude LEGO hunt: its own GitHub issue of {"finds": [...]} (sealed sets on sale at UK retailers)
+        self.hunt_feed: dict[str, Any] = {"etag": "", "updated_at": "", "checked_at": None, "imported_at": None,
+                                          "error": "", "last_result": None}
 
     # ---- backlog -------------------------------------------------------------------------------------------
     def offer(self, lead: NormalizedLead, *, buy_price: float, query: str, est_profit: float | None) -> bool:
@@ -142,12 +150,16 @@ class ClaudeBacklog:
             ]
 
     # ---- valuations from Claude ----------------------------------------------------------------------------
-    def _analysis(self, row: BacklogLead, v: dict, runtime) -> LeadAnalysis | None:
+    def _analysis(
+        self, row: BacklogLead, v: dict, runtime, *, model_used: str = "Claude (hourly catch-up while Gemini was paused)",
+    ) -> LeadAnalysis | None:
         buy = _num(v.get("buy_price_gbp")) or row.buy_price_gbp
         avg = _num(v.get("avg_sold_price_gbp"))
         title = str(v.get("title") or row.search_query).strip()
         if not buy or not avg or not title:
             return None
+        if is_unsealed_lego(f"{title} {v.get('condition') or ''}"):
+            return None  # only sealed LEGO is tracked
         comps = []
         for c in (v.get("comps") or [])[:MAX_COMPS]:
             if not isinstance(c, dict) or not _num(c.get("price_gbp")):
@@ -185,7 +197,7 @@ class ClaudeBacklog:
             sell_through_velocity=str(v.get("velocity") or "")[:500],
             risk_liquidity_notes=str(v.get("risks") or "")[:2000],
             sources=sources,
-            model_used="Claude (hourly catch-up while Gemini was paused)",
+            model_used=model_used,
             price_basis=basis,
             price_basis_note=basis_note,
         )
@@ -202,7 +214,7 @@ class ClaudeBacklog:
 
     async def import_valuations(self, payload: dict) -> dict[str, int]:
         from app.services.worker import (  # local: worker imports research, keep this module light
-            build_deal_from_analysis, dispatch_user_notifications, get_or_create_runtime_settings, snapshot_settings,
+            get_or_create_runtime_settings, snapshot_settings,
         )
 
         counts = {"deals": 0, "skipped": 0, "ignored": 0}
@@ -222,86 +234,180 @@ class ClaudeBacklog:
                     counts["ignored"] += 1  # unknown, or already handled by an earlier poll
                     continue
                 analysis = None if str(v.get("verdict") or "").lower() == "skip" else self._analysis(row, v, runtime)
-                now = datetime.now(timezone.utc)
-                if analysis is None:
-                    row.status, row.resolved_at = "skipped", now
-                    row.note = str(v.get("notes") or "not a priced product")[:500]
-                    db.commit()
-                    counts["skipped"] += 1
-                    continue
-                deal = build_deal_from_analysis(analysis, lead_meta={
-                    "guild_name": row.guild_name, "channel_name": row.channel_name,
-                    "channel_id": row.channel_id, "raw_text": row.raw_text,
-                })
-                db.add(deal)
-                db.flush()
-                row.status, row.resolved_at, row.deal_id = "valued", now, deal.id
-                db.commit()
-                db.refresh(deal)
-                _ = deal.comps
-                db.expunge(deal)
+                deal = self._resolve(db, row, analysis, v)
+            if deal is None:
+                counts["skipped"] += 1
+                continue
             counts["deals"] += 1
-            try:
-                if await dispatch_user_notifications(deal, self.settings, self.session_factory):
-                    with self.session_factory() as db:
-                        stored = db.get(Deal, deal.id)
-                        if stored is not None:
-                            stored.notified_at = datetime.now(timezone.utc)
-                            db.commit()
-            except Exception as exc:  # the deal is stored either way
-                logger.warning("Backlog deal %s alert failed: %s", deal.id, exc)
+            await self._notify(deal)
         logger.info("Claude valuations imported: %s", counts)
         return counts
 
-    # ---- GitHub issue feed ---------------------------------------------------------------------------------
-    async def _fetch_issue(self) -> tuple[int, dict | None, str]:
-        url = f"https://api.github.com/repos/{self.settings.radar_feed_repo}/issues/{self.settings.backlog_feed_issue}"
+    @staticmethod
+    def _resolve(db: Session, row: BacklogLead, analysis: LeadAnalysis | None, v: dict) -> Deal | None:
+        """Store the deal (or mark the lead skipped). Returns the detached deal, or None when skipped."""
+        from app.services.worker import build_deal_from_analysis
+
+        now = datetime.now(timezone.utc)
+        if analysis is None:
+            row.status, row.resolved_at = "skipped", now
+            row.note = str(v.get("notes") or "not a priced product")[:500]
+            db.commit()
+            return None
+        deal = build_deal_from_analysis(analysis, lead_meta={
+            "guild_name": row.guild_name, "channel_name": row.channel_name,
+            "channel_id": row.channel_id, "raw_text": row.raw_text,
+        })
+        db.add(deal)
+        db.flush()
+        row.status, row.resolved_at, row.deal_id = "valued", now, deal.id
+        db.commit()
+        db.refresh(deal)
+        _ = deal.comps
+        db.expunge(deal)
+        return deal
+
+    async def _notify(self, deal: Deal) -> None:
+        from app.services import worker
+
+        try:
+            if await worker.dispatch_user_notifications(deal, self.settings, self.session_factory):
+                with self.session_factory() as db:
+                    stored = db.get(Deal, deal.id)
+                    if stored is not None:
+                        stored.notified_at = datetime.now(timezone.utc)
+                        db.commit()
+        except Exception as exc:  # the deal is stored either way
+            logger.warning("Backlog deal %s alert failed: %s", deal.id, exc)
+
+    # ---- daily LEGO hunt -----------------------------------------------------------------------------------
+    async def import_finds(self, payload: dict) -> dict[str, int]:
+        """Claude's daily LEGO hunt: sealed sets on sale at UK retailers, each with eBay UK sold (new) comps."""
+        from app.services.worker import get_or_create_runtime_settings, snapshot_settings
+
+        counts = {"deals": 0, "skipped": 0, "duplicates": 0, "ignored": 0}
+        with self.session_factory() as db:
+            runtime = snapshot_settings(get_or_create_runtime_settings(db, self.settings))
+        cutoff = datetime.now(timezone.utc) - timedelta(days=HUNT_DEDUP_DAYS)
+        for f in (payload.get("finds") or [])[:MAX_FINDS]:
+            if not isinstance(f, dict):
+                counts["ignored"] += 1
+                continue
+            buy, url = _num(f.get("buy_price_gbp")), _url(f.get("buy_url"))
+            title = str(f.get("title") or "").strip()
+            if not (buy and url and title):
+                counts["ignored"] += 1
+                continue
+            set_no = str(f.get("set_number") or "").strip()[:20]
+            digest = hashlib.sha256(f"legohunt:{url}|{buy:.2f}".encode()).hexdigest()[:64]
+            with self.session_factory() as db:
+                seen = db.execute(
+                    select(BacklogLead.id).where(BacklogLead.dedup_hash == digest, BacklogLead.created_at >= cutoff)
+                ).first()
+                if seen:
+                    counts["duplicates"] += 1  # same offer at the same price this week
+                    continue
+                row = BacklogLead(
+                    dedup_hash=digest,
+                    guild_name="Claude",
+                    channel_name=HUNT_CHANNEL,
+                    channel_id="",
+                    raw_text=f"{title} — £{buy:.2f} at {f.get('retailer') or 'retailer'}. {f.get('notes') or ''}"[:4000],
+                    buy_url=url,
+                    image_url=_url(f.get("image_url")),
+                    search_query=str(f.get("search_query") or (f"LEGO {set_no}" if set_no else title))[:200],
+                    buy_price_gbp=round(buy, 2),
+                    est_profit_gbp=None,
+                    status="pending",
+                )
+                db.add(row)
+                db.flush()
+                v = {**f, "category": f.get("category") or "lego", "sku": f.get("sku") or set_no or "N/A",
+                     "brand": f.get("brand") or "LEGO"}
+                analysis = self._analysis(row, v, runtime, model_used="Claude (daily LEGO hunt)")
+                deal = self._resolve(db, row, analysis, v)
+            if deal is None:
+                counts["skipped"] += 1
+                continue
+            counts["deals"] += 1
+            await self._notify(deal)
+        logger.info("LEGO hunt imported: %s", counts)
+        return counts
+
+    # ---- GitHub issue feeds --------------------------------------------------------------------------------
+    async def _fetch_issue(self, issue_no: int | None = None, state: dict | None = None) -> tuple[int, dict | None, str]:
+        issue_no = issue_no or self.settings.backlog_feed_issue
+        state = state if state is not None else self.feed
+        url = f"https://api.github.com/repos/{self.settings.radar_feed_repo}/issues/{issue_no}"
         headers = {"Accept": "application/vnd.github+json", "User-Agent": "resell-intel-backlog"}
-        if self.feed["etag"]:
-            headers["If-None-Match"] = self.feed["etag"]
+        if state["etag"]:
+            headers["If-None-Match"] = state["etag"]
         async with httpx.AsyncClient(timeout=15.0) as client:
             resp = await client.get(url, headers=headers)
         if resp.status_code == 304:
-            return 304, None, self.feed["etag"]
+            return 304, None, state["etag"]
         if resp.status_code != 200:
             return resp.status_code, None, ""
         return 200, resp.json(), resp.headers.get("ETag", "")
 
-    async def poll_feed(self) -> dict[str, int] | None:
-        self.feed["checked_at"] = datetime.now(timezone.utc).isoformat()
+    async def _poll(self, state: dict, fetch, key: str, importer) -> dict[str, int] | None:
+        state["checked_at"] = datetime.now(timezone.utc).isoformat()
         try:
-            code, issue, etag = await self._fetch_issue()
+            code, issue, etag = await fetch()
         except Exception as exc:
-            self.feed["error"] = str(exc)[:200]
+            state["error"] = str(exc)[:200]
             return None
         if code == 304:
             return None
         if code != 200 or not isinstance(issue, dict):
-            self.feed["error"] = f"GitHub HTTP {code}"
+            state["error"] = f"GitHub HTTP {code}"
             return None
-        self.feed["etag"], self.feed["error"] = etag, ""
+        state["etag"], state["error"] = etag, ""
         updated = str(issue.get("updated_at") or "")
-        if updated and updated == self.feed["updated_at"]:
+        if updated and updated == state["updated_at"]:
             return None
-        self.feed["updated_at"] = updated
+        state["updated_at"] = updated
         payload = feed_payload(str(issue.get("body") or ""))
-        if not payload or not payload.get("valuations"):
+        if not payload or not payload.get(key):
             return None
-        result = await self.import_valuations(payload)
-        self.feed["imported_at"] = datetime.now(timezone.utc).isoformat()
+        result = await importer(payload)
+        state["imported_at"] = datetime.now(timezone.utc).isoformat()
+        return result
+
+    async def poll_feed(self) -> dict[str, int] | None:
+        """Hourly valuations (issue backlog_feed_issue)."""
+        return await self._poll(self.feed, self._fetch_issue, "valuations", self.import_valuations)
+
+    async def poll_hunt(self) -> dict[str, int] | None:
+        """Daily LEGO hunt finds (issue lego_hunt_feed_issue)."""
+        issue_no = self.settings.lego_hunt_feed_issue
+        if not issue_no:
+            return None
+        result = await self._poll(
+            self.hunt_feed, lambda: self._fetch_issue(issue_no, self.hunt_feed), "finds", self.import_finds,
+        )
+        if result is not None:
+            self.hunt_feed["last_result"] = result
         return result
 
     async def _loop(self) -> None:
         await asyncio.sleep(45)
         while True:
-            try:
-                await self.poll_feed()
-            except Exception as exc:
-                logger.warning("Valuation feed poll failed: %s", exc)
+            for name, poll, enabled in (
+                ("Valuation", self.poll_feed, self.settings.backlog_feed_issue),
+                ("LEGO hunt", self.poll_hunt, self.settings.lego_hunt_feed_issue),
+            ):
+                if not enabled:
+                    continue
+                try:
+                    await poll()
+                except Exception as exc:
+                    logger.warning("%s feed poll failed: %s", name, exc)
             await asyncio.sleep(max(60, int(self.settings.radar_feed_poll_seconds)))
 
     async def start(self) -> None:
-        if self.settings.backlog_enabled and self.settings.backlog_feed_issue and self._task is None:
+        feeds = self.settings.backlog_feed_issue or self.settings.lego_hunt_feed_issue
+        if self.settings.backlog_enabled and feeds and self._task is None:
             self._task = asyncio.create_task(self._loop(), name="claude-backlog-feed")
 
     async def stop(self) -> None:
@@ -319,4 +425,7 @@ class ClaudeBacklog:
             ).scalars().all()
         counts = {s: rows.count(s) for s in ("pending", "valued", "skipped", "expired")}
         feed = {k: v for k, v in self.feed.items() if k != "etag"}
-        return {"enabled": self.settings.backlog_enabled, "ai_paused": bool(self.ai_paused()), "last_24h": counts, "feed": feed}
+        hunt = {k: v for k, v in self.hunt_feed.items() if k != "etag"}
+        hunt["issue"] = self.settings.lego_hunt_feed_issue
+        return {"enabled": self.settings.backlog_enabled, "ai_paused": bool(self.ai_paused()), "last_24h": counts,
+                "feed": feed, "lego_hunt": hunt}

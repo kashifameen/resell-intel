@@ -357,6 +357,23 @@ def classify_deal_category(
     return "retail_tech" if source_platform == "retail" else "other", source_platform
 
 
+_LEGO_WORD_RE = re.compile(r"\b(?:lego|minifig(?:ure)?s?)\b", re.IGNORECASE)
+_UNSEALED_RE = re.compile(
+    # "used" but not "used code SAVE10"; "opened" only about the box/set, not "pre-orders opened"
+    r"\b(?:used(?!\s+(?:code|codes|voucher|discount|promo|with|at|on|to|for|in|the|by)\b)|pre[-\s]?owned|"
+    r"box\s+opened|opened\s+(?:box|set|bags?|but)|open(?:ed)?\s+box|unsealed|no\s+box|without\s+(?:the\s+)?box|"
+    r"box(?:es)?\s+missing|loose|built(?!-in)|assembled|incomplete|missing\s+(?:pieces|parts|minifig(?:ure)?s?)|job\s*lot|bulk\s+bricks?|"
+    r"spares|bricks\s+only|minifig(?:ure)?s?\s+only|second[-\s]?hand|played\s+with)\b",
+    re.IGNORECASE,
+)
+
+
+def is_unsealed_lego(text: str) -> bool:
+    """LEGO that isn't a sealed, boxed set (used, opened, loose, built, job lots). Only sealed LEGO is tracked."""
+    text = text or ""
+    return bool(_LEGO_WORD_RE.search(text) and _UNSEALED_RE.search(text))
+
+
 def is_excluded_category(unified_text: str, urls: list[str]) -> bool:
     """Filter out show/event tickets and footwear leads."""
     for u in urls:
@@ -399,6 +416,8 @@ def normalize_ingest_payload(payload: IngestPayload) -> tuple[NormalizedLead | N
     unified_text, urls = flatten_payload(payload)
     if is_excluded_category(unified_text, urls):
         return None, "excluded_category"
+    if is_unsealed_lego(unified_text):
+        return None, "unsealed_lego"
     if is_likely_chatter(unified_text, urls, has_embeds=bool(payload.embeds)):
         return None, "non_product_chatter"
     image_urls = collect_image_urls(payload)

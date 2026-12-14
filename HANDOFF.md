@@ -1,6 +1,6 @@
 # Handover: Resell Intel
 
-_Last updated: 14 Dec 2026. Update this file at the end of any session that changes things._
+_Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any session that changes things._
 
 ## Goals
 - UK retail-arbitrage deal finder: read Discord deal posts, price them against UK resale (eBay sold first), and alert only on real profit.
@@ -8,6 +8,8 @@ _Last updated: 14 Dec 2026. Update this file at the end of any session that chan
 - Keep valuing deals while Gemini's daily allowance is used up: a Claude backup valuer runs hourly.
 - AI spend: $6 cap in December 2026, released hourly as a daily allowance. Back to $10/month in January automatically.
 - Alerts: only qualified (green) deals notify. Disqualified ones still show on the dashboard.
+- **LEGO focus, sealed only** (user, 14 Dec): used, opened or loose LEGO is dropped. LEGO is priced on eBay New sales.
+- **Own research:** a daily Claude LEGO hunt searches UK retailers for sealed sets. Vinted is out: it blocks bots, and getting past that is evasion.
 
 ## System map
 - **`lxc-forwarder/`**
@@ -19,7 +21,8 @@ _Last updated: 14 Dec 2026. Update this file at the end of any session that chan
   - Instant deploy when `main` changes (GitHub Action, plus a 5-minute timer), with health-check rollback.
 - **Scheduled cloud tasks:**
   - daily release radar, 06:38 UK, posts to GitHub issue #3;
-  - hourly backup valuer at :58: Claude values `/api/backlog` leads and writes JSON to issue #4, which the app imports.
+  - hourly backup valuer at :58: Claude values `/api/backlog` leads and writes JSON to issue #4, which the app imports;
+  - daily LEGO hunt, 10:41 UK: Claude searches UK retailers for sealed LEGO below eBay new sold and writes `{"finds": [...]}` to issue #5, which the app imports.
 - **eBay price chain, in order:**
   1. 24 h sold cache.
   2. Home forwarder lookup. It backs off 1 h → 6 h → 24 h on 403/429.
@@ -45,7 +48,7 @@ _Last updated: 14 Dec 2026. Update this file at the end of any session that chan
   - no residential proxy rotation;
   - no use of the user's eBay login for scraping (it risks their seller account).
 - Don't work around permission denials. No foreground `sleep N; cmd` chains: use until-loops or background jobs.
-- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 220 pass.
+- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 232 pass.
 
 ## Fixed / built (all live on main)
 | Commit | What |
@@ -59,6 +62,7 @@ _Last updated: 14 Dec 2026. Update this file at the end of any session that chan
 | 3b7ecf6 | No eBay attempts from the VPS IP; home probe slows to 1 h/6 h/24 h |
 | 0c61e2a | Apify eBay UK sold prices inside the free plan |
 | c6cfe82 | No push alerts for disqualified deals |
+| (14 Dec) | Sealed-LEGO-only filter (ingest + after AI), LEGO priced on New sales, daily Claude LEGO hunt feed (issue #5) |
 
 Checks that confirmed it works:
 - The hourly valuer imported 2 valued and 13 skipped, end to end.
@@ -80,6 +84,9 @@ Checks that confirmed it works:
 - The VPS `.env` names an unrecognised Gemini research model (`gemini-4-neon`), which the app ignores in favour of the default. The user said that's fine.
 
 ## What's next
+0. **LEGO hunt:** check `/health` → `backlog.lego_hunt.last_result` after each 10:41 run.
+   - Expect a few deals a day under LEGO & Toys.
+   - If it finds nothing for several days, tune the hunt task's prompt: the retailers it searches, or the profit bar.
 1. **eBay developer account:**
    - when approved, the user adds `EBAY_CLIENT_ID` and `EBAY_CLIENT_SECRET` to the VPS `.env` and restarts;
    - then check `/health` for browse being enabled and `free_screen.browse_*` counts;

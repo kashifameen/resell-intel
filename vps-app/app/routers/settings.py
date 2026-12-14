@@ -24,7 +24,7 @@ router = APIRouter(tags=["settings"])
 ALERT_CATEGORY_CHOICES = [
     ("trading_cards", "🃏", "Trading Cards", "Instant ping on new Pokemon, TCG singles, sealed & bulk drops"),
     ("clothes", "🧥", "Clothes & Fashion", "Instant ping on outerwear, designer & vintage clothing flips"),
-    ("lego_toys", "🧱", "LEGO & Toys", "Instant ping on sealed/unsealed LEGO sets, minifigs & toys"),
+    ("lego_toys", "🧱", "LEGO & Toys", "Instant ping on sealed LEGO sets & toys"),
     ("vinted", "♻️", "Vinted Flips", "Instant ping on any new Vinted UK sourcing listing"),
     ("retail_tech", "🏷️", "Retail & Tech", "Instant ping on UK retailer discounts, electronics & clearance"),
 ]

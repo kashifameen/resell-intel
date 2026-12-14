@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import Settings
 from app.models import AppSettings, Deal, SoldComp, User
 from app.schemas import NormalizedLead
-from app.services.normalizer import CATEGORY_LABELS, classify_deal_category
+from app.services.normalizer import CATEGORY_LABELS, classify_deal_category, is_unsealed_lego
 from app.services.notifier import send_deal_notifications
 from app.services.ai_budget import AIBudgetExceeded
 from app.services.gems import is_gem
@@ -141,6 +141,13 @@ def should_notify_deal(deal: Deal, runtime_settings: AppSettings) -> tuple[bool,
         return True, "New Vinted Alert"
 
     return False, ""
+
+
+def is_unsealed_lego_extract(extracted) -> bool:
+    """The AI's reading of a lead says it's used/opened/loose LEGO (only sealed LEGO is tracked)."""
+    parts = [getattr(extracted, "title", "") or ""]
+    parts += [f"{i.name} {i.condition}" for i in (getattr(extracted, "items", None) or [])]
+    return is_unsealed_lego(" ".join(parts))
 
 
 def build_deal_from_analysis(analysis, *, lead_meta: dict, owner_user_id: int | None = None) -> Deal:
@@ -430,6 +437,9 @@ class DealWorkerPool:
 
         analysis = await self.research_engine.analyze_lead(lead, settings_snapshot)
         if analysis is None:
+            return None
+        if is_unsealed_lego_extract(getattr(analysis, "extracted", None)):
+            self.stats["unsealed_lego"] += 1
             return None
 
         deal = build_deal_from_analysis(
