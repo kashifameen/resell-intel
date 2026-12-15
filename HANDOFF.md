@@ -104,9 +104,7 @@ Checks that confirmed it works:
 - The VPS `.env` names an unrecognised Gemini research model (`gemini-4-neon`), which the app ignores in favour of the default. The user said that's fine.
 
 ## What's next
-0. **LEGO hunt needs repo access:** the first test run got a 403 when updating issue #5. The user must add `kashifameen/resell-intel` to the task at https://claude.ai/code/routines/trig_01WwCf7JehY4i8RAUJFjSr57, then fire it again.
-   - The test run checked 7 sets and none qualified: shop discounts on current sets don't resell at a profit.
-   - 15 Dec: the 10:41 run and a manual re-run at 19:59 both still got 403 ("GitHub access to this repository is not enabled for this session"). The radar task, which works, has the repo on its routine page; the LEGO hunt doesn't yet. The two runs checked 5 and ~14 sets: 0 qualified (closest was 76452 at £35.99, ~£13 profit).
+0. **LEGO hunt repo access fixed (15 Dec 22:49).** A manual run at 22:50 published issue #5 (0 finds), and the app read it at 22:56. With 0 finds, `imported_at` stays empty, which is correct. The three 15 Dec runs checked about 5, 14 and more sets: none qualified (the closest was 76452 at £35.99, about £13 profit).
 0. **LEGO hunt:** check `/health` → `backlog.lego_hunt.last_result` after each 10:41 run.
    - Expect a few deals a day under LEGO & Toys.
    - If it finds nothing for several days, tune the hunt task's prompt: the retailers it searches, or the profit bar.
