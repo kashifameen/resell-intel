@@ -35,7 +35,7 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
   - FastAPI + SQLite + HTMX at https://deals.kashjelly.vip, running under docker compose on the VPS (`/opt/resell-intel/vps-app`).
   - Instant deploy when `main` changes (GitHub Action, plus a 5-minute timer), with health-check rollback.
 - **Scheduled cloud tasks:**
-  - daily release radar (`trig_018KSyXbARanqszDL2Tgm3zG`), 06:38 UK, posts to GitHub issue #3;
+  - release & raffle radar (`trig_018KSyXbARanqszDL2Tgm3zG`), twice daily at 06:38 and 17:38 UK, posts to GitHub issue #3. It covers every new-product category except footwear and tickets, keeps items at £30+ profit or 50%+ ROI, up to 40 items;
   - hourly backup valuer (`trig_015VLHg9NeVVYpnHooDX219a`) at :58: Claude values `/api/backlog` leads and writes JSON to issue #4, which the app imports;
   - daily LEGO hunt (`trig_01WwCf7JehY4i8RAUJFjSr57`), 10:41 UK: Claude searches UK retailers for sealed LEGO below eBay new sold and writes `{"finds": [...]}` to issue #5, which the app imports.
 - **eBay price chain, in order:**
@@ -80,6 +80,7 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
 | 29b46a3 | Realistic sold price everywhere + one-off re-price of the last 14 days' deals (775 checked, 502 lowered, 5 no longer wins) |
 | (14 Dec pm) | Re-price v2 of **all** deals (`reprice_realistic_v2.done`): one stored sale caps the AI figure; AI-only deals get a "check before buying" note; bundles skipped. A single comp also caps the AI figure in research and in Claude imports |
 | c0f481c | Sealed-LEGO-only filter (ingest + after AI), LEGO priced on New sales, daily Claude LEGO hunt feed (issue #5) |
+| be9fdaf | Brand-new only: second-hand/Vinted dropped at ingest and after AI; TCGdex singles off; channels judged on 30-day new-item win rate (proven/pruned), online flips always first, raffle channels never pruned; admin scorecard in Settings; one-off hid 902 of 939 open second-hand deals (status → passed) |
 
 Checks that confirmed it works:
 - The hourly valuer imported 2 valued and 13 skipped, end to end.
@@ -94,8 +95,10 @@ Checks that confirmed it works:
 - **BrickLink:** the API registration page is dead, and the user said to forget it. The code stays, off.
 - **Issue #4 PATCH from the scheduled task got a 403** until the repo was added to that task. Fixed.
 
-## Current state (14 Dec)
-- `main` = c6cfe82, live.
+## Current state (15 Dec)
+- `main` = be9fdaf, live.
+- Channels: 470 known, 128 watched, 342 skipped, 1 proven (`/health` → `channels`). Scorecard: Settings → Watched Discord channels (admin).
+- Raffles: 13 open. The radar's first evening run (14 Dec) added the Pokémon 30th Celebration UPC (RRP £169.99, about £78 profit) and found no open non-shoe raffles.
 - Apify token is in the VPS `.env`; `/health` → `apify.enabled: true`.
 - Home eBay lookups were getting 403 and are paused or probing slowly.
 - The VPS `.env` names an unrecognised Gemini research model (`gemini-4-neon`), which the app ignores in favour of the default. The user said that's fine.
