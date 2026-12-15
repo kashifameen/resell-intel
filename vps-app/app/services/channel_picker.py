@@ -42,6 +42,9 @@ SKIP_TOKENS = {
     "crypto", "nft", "nfts", "stocks", "forex", "trading212", "betting", "bets", "bet", "casino", "gambling",
     "matched", "food", "takeaway", "travel", "flights", "holidays", "cashback", "surveys", "bank", "banking",
     "referrals", "referral",
+    # second-hand (brand-new stock only)
+    "vinted", "depop", "preloved", "secondhand", "used", "thrift", "thrifted", "vintage", "unsealed", "singles",
+    "graded", "slabs", "slab", "psa", "cgc", "bgs", "gumtree", "marketplace", "preowned", "refurbished", "refurb",
     # not UK
     "us", "usa", "canada", "ca", "eu", "europe", "de", "fr", "nl", "es", "it", "au", "australia", "nz", "jp",
 }
@@ -55,16 +58,16 @@ WATCH_TOKENS = {
     "percent", "bargain", "bargains", "cheap", "steals", "steal", "profit", "profitable", "monitor",
     "monitors", "alert", "alerts", "raffle", "raffles", "ballot", "ballots", "draws", "instore", "finds", "freebies", "lowest",
     # collectables
-    "tcg", "pokemon", "cards", "card", "singles", "sealed", "unsealed", "bulk", "booster", "boosters", "etb",
-    "onepiece", "yugioh", "mtg", "magic", "lorcana", "topps", "panini", "graded", "psa", "cgc", "slabs", "lego",
+    "tcg", "pokemon", "cards", "card", "sealed", "bulk", "booster", "boosters", "etb",
+    "onepiece", "yugioh", "mtg", "magic", "lorcana", "topps", "panini", "lego",
     "minifig", "minifigs", "minifigures", "funko", "toys", "toy", "collectibles", "collectables", "hotwheels",
     "squishmallows", "jellycat", "warhammer", "figures",
     # clothing (not shoes)
-    "ralph", "lauren", "polo", "outerwear", "jackets", "coats", "vintage", "designer", "clothing", "clothes",
+    "ralph", "lauren", "polo", "outerwear", "jackets", "coats", "designer", "clothing", "clothes",
     "streetwear", "stussy", "carhartt", "patagonia", "northface", "tnf", "arcteryx", "barbour", "stoneisland",
-    "moncler", "supreme", "palace", "corteiz", "trapstar",
+    "moncler", "supreme", "palace", "corteiz", "trapstar", "online",
     # marketplaces / UK retail
-    "vinted", "ebay", "depop", "amazon", "argos", "currys", "smyths", "tesco", "asda", "sainsburys",
+    "ebay", "amazon", "argos", "currys", "smyths", "tesco", "asda", "sainsburys",
     "johnlewis", "selfridges", "costco", "aldi", "lidl", "bm", "homebargains", "tkmaxx", "zavvi", "hmv",
     "ebuyer", "boxcouk", "retail",
     # tech
@@ -72,8 +75,20 @@ WATCH_TOKENS = {
     "consoles", "ps5", "playstation", "xbox", "nintendo", "switch", "gpu", "gpus", "dyson", "ninja", "airpods",
 }
 
-HISTORY_DAYS = 14  # how far back a channel's results count
-PRUNE_AFTER = 40  # analysed deals with no big winner => channel skipped until its window clears
+HISTORY_DAYS = 30  # how far back a channel's results count (brand-new deals only)
+PRUNE_AFTER = 20  # analysed new-item deals before a channel can be judged on its win rate
+PRUNE_WIN_RATE = 0.02  # below 2% winners after PRUNE_AFTER deals => skipped (free eBay check only)
+PROVEN_WINNERS = 2  # proven = at least this many winners...
+PROVEN_WIN_RATE = 0.05  # ...and at least a 5% win rate: always watched, first in line for the AI budget
+# Raffles/releases don't become "deals", so these channels are never pruned on their win rate
+NEVER_PRUNE_TOKENS = {"raffle", "raffles", "ballot", "ballots", "draw", "draws", "release", "releases",
+                      "drops", "drop", "preorder", "preorders"}
+
+
+def is_focus_channel(name: str, category: str = "") -> bool:
+    """The user's online-flips channel: always watched and treated as proven."""
+    tokens = channel_tokens(name, category)
+    return "online" in tokens and bool(tokens & {"flip", "flips", "flipping"})
 REFRESH_SECONDS = 3600
 
 
@@ -113,7 +128,9 @@ class ChannelPicker:
         self.enabled = enabled
         self.min_profit = min_profit  # the feed's profit bar (admin setting): what counts as a winner
         self._overrides: dict[str, str] = {}
-        self._stats: dict[str, tuple[int, int]] = {}  # channel name -> (analysed, winners) in the window
+        self._stats: dict[str, tuple[int, int]] = {}  # channel name -> (analysed, winners) in the window, new items
+        self._winner_profit: dict[str, float] = {}  # channel name -> median net profit of its winners
+        self._second_hand: dict[str, int] = {}  # channel name -> second-hand deals it produced (not counted above)
         self._cache: dict[str, tuple[bool, str]] = {}
         self._refreshed = 0.0
         self.refresh()
@@ -129,12 +146,29 @@ class ChannelPicker:
                     for row in db.execute(select(DiscordChannel).where(DiscordChannel.override != "")).scalars()
                 }
                 winner = (Deal.qualified.is_(True)) & (Deal.net_profit_gbp >= floor)
+                new_only = (Deal.source_platform != "vinted") & ~Deal.buy_url.ilike("%vinted.%") & \
+                    ~Deal.buy_url.ilike("%depop.com%")
                 rows = db.execute(
                     select(Deal.channel_name, func.count(Deal.id), func.sum(case((winner, 1), else_=0)))
-                    .where(Deal.ingested_at >= cutoff, Deal.owner_user_id.is_(None))
+                    .where(Deal.ingested_at >= cutoff, Deal.owner_user_id.is_(None), new_only)
                     .group_by(Deal.channel_name)
                 ).all()
                 self._stats = {name: (int(n or 0), int(w or 0)) for name, n, w in rows}
+                profits: dict[str, list[float]] = {}
+                for name, profit in db.execute(
+                    select(Deal.channel_name, Deal.net_profit_gbp)
+                    .where(Deal.ingested_at >= cutoff, Deal.owner_user_id.is_(None), new_only, winner)
+                ).all():
+                    profits.setdefault(name, []).append(float(profit or 0))
+                self._winner_profit = {
+                    name: round(sorted(v)[len(v) // 2], 2) for name, v in profits.items() if v
+                }
+                second = db.execute(
+                    select(Deal.channel_name, func.count(Deal.id))
+                    .where(Deal.ingested_at >= cutoff, Deal.owner_user_id.is_(None), ~new_only)
+                    .group_by(Deal.channel_name)
+                ).all()
+                self._second_hand = {name: int(n or 0) for name, n in second}
         except Exception:
             pass
         self._cache.clear()
@@ -143,12 +177,15 @@ class ChannelPicker:
         return self._stats.get(name, (0, 0))
 
     def is_proven(self, name: str) -> bool:
-        """Has made at least one deal over the profit bar in the window."""
-        return self.stats(name)[1] > 0
+        """Earns the AI budget first: the online-flips channel, or 2+ new-item winners at a 5%+ win rate."""
+        if is_focus_channel(name):
+            return True
+        analysed, winners = self.stats(name)
+        return winners >= PROVEN_WINNERS and winners >= analysed * PROVEN_WIN_RATE
 
     @property
     def any_proven(self) -> bool:
-        return any(w for _, w in self._stats.values())
+        return any(self.is_proven(name) for name in self._stats)
 
     def decide(self, channel_id: str, name: str, category: str = "") -> tuple[bool, str]:
         override = self._overrides.get(str(channel_id))
@@ -163,12 +200,20 @@ class ChannelPicker:
             if len(self._cache) > 5000:
                 self._cache.clear()
             analysed, winners = self.stats(name)
+            if is_focus_channel(name, category):
+                self._cache[key] = (True, "focus channel (online flips): always watched, AI first")
+                return self._cache[key]
             watch, reason = score_channel(name, category, produced_deals=winners > 0)
-            if watch and winners:
-                reason = f"{winners} deal{'s' if winners != 1 else ''} £{self.min_profit():.0f}+ in {HISTORY_DAYS} days"
-            elif watch and analysed >= PRUNE_AFTER:
+            never_prune = bool(channel_tokens(name, category) & NEVER_PRUNE_TOKENS)
+            rate = winners / analysed if analysed else 0.0
+            if watch and self.is_proven(name):
+                reason = (f"proven: {winners}/{analysed} new-item deals £{self.min_profit():.0f}+ "
+                          f"({rate:.0%}) in {HISTORY_DAYS} days")
+            elif watch and winners:
+                reason = f"{winners}/{analysed} deals £{self.min_profit():.0f}+ in {HISTORY_DAYS} days"
+            if watch and not never_prune and analysed >= PRUNE_AFTER and rate < PRUNE_WIN_RATE:
                 watch = False
-                reason = f"no £{self.min_profit():.0f}+ deal in its last {analysed}: free eBay check only"
+                reason = f"no £{self.min_profit():.0f}+ win rate ({winners}/{analysed}): free eBay check only"
             self._cache[key] = (watch, reason)
         return self._cache[key]
 
@@ -223,8 +268,18 @@ class ChannelPicker:
                 watch, reason = self.decide(row.id, row.name, row.category)
                 analysed, winners = self.stats(row.name)
                 out.append({"id": row.id, "name": row.name, "category": row.category, "watch": watch,
-                            "reason": reason, "override": row.override, "analysed": analysed, "winners": winners})
+                            "reason": reason, "override": row.override, "analysed": analysed, "winners": winners,
+                            "win_rate": round(winners / analysed, 3) if analysed else None,
+                            "median_win_profit": self._winner_profit.get(row.name),
+                            "second_hand": self._second_hand.get(row.name, 0),
+                            "proven": self.is_proven(row.name) and watch})
             return out
+
+    def scorecard(self, limit: int = 60) -> list[dict[str, Any]]:
+        """Channels with a record, best first: proven, then win rate, then winners."""
+        rows = [c for c in self.catalogue() if c["analysed"] or c["second_hand"] or c["proven"]]
+        rows.sort(key=lambda c: (c["proven"], c["win_rate"] or 0, c["winners"], c["analysed"]), reverse=True)
+        return rows[:limit]
 
     def summary(self) -> dict[str, Any]:
         cat = self.catalogue()
@@ -233,6 +288,7 @@ class ChannelPicker:
             "channels_known": len(cat),
             "watching": sum(1 for c in cat if c["watch"]),
             "skipped": sum(1 for c in cat if not c["watch"]),
-            "proven": sum(1 for c in cat if c["winners"]),
+            "proven": sum(1 for c in cat if c["proven"]),
+            "with_winners": sum(1 for c in cat if c["winners"]),
             "free_watch_only": sum(1 for c in cat if c["reason"].startswith("no £")),
         }

@@ -374,6 +374,26 @@ def is_unsealed_lego(text: str) -> bool:
     return bool(_LEGO_WORD_RE.search(text) and _UNSEALED_RE.search(text))
 
 
+SECOND_HAND_HOSTS = ("vinted.", "depop.com", "preloved.co.uk", "gumtree.com", "facebook.com/marketplace",
+                     "shpock.com", "musicmagpie", "cex.uk", "webuy.com", "backmarket", "mercari")
+_SECOND_HAND_RE = re.compile(
+    r"\b(?:used(?!\s+(?:code|codes|voucher|discount|promo|with|at|on|to|for|in|the|by)\b)|pre[-\s]?owned|"
+    r"pre[-\s]?loved|second[-\s]?hand|worn(?:\s+(?:once|twice|a\s+few))?|refurb(?:ished)?|ex[-\s]?display|"
+    r"box\s+opened|opened\s+(?:box|set|bags?|but)|open(?:ed)?\s+box|unsealed|played\s+with|"
+    r"spares\s+(?:or|and|&)\s+repairs?)\b",
+    re.IGNORECASE,
+)
+
+
+def is_second_hand(text: str, urls: list[str] | None = None) -> bool:
+    """A second-hand listing (Vinted, Depop, used/pre-owned/refurbished...). Only brand-new stock is tracked."""
+    for u in urls or []:
+        low = (u or "").lower()
+        if any(h in low for h in SECOND_HAND_HOSTS):
+            return True
+    return bool(_SECOND_HAND_RE.search(text or ""))
+
+
 def is_excluded_category(unified_text: str, urls: list[str]) -> bool:
     """Filter out show/event tickets and footwear leads."""
     for u in urls:
@@ -418,6 +438,8 @@ def normalize_ingest_payload(payload: IngestPayload) -> tuple[NormalizedLead | N
         return None, "excluded_category"
     if is_unsealed_lego(unified_text):
         return None, "unsealed_lego"
+    if is_second_hand(unified_text, urls):
+        return None, "second_hand"
     if is_likely_chatter(unified_text, urls, has_embeds=bool(payload.embeds)):
         return None, "non_product_chatter"
     image_urls = collect_image_urls(payload)

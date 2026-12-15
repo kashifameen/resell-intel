@@ -162,7 +162,7 @@ class Settings(BaseSettings):
     bricklink_consumer_secret: str = ""
     bricklink_token: str = ""
     bricklink_token_secret: str = ""
-    tcgdex_enabled: bool = True
+    tcgdex_enabled: bool = False  # Cardmarket singles are mostly second-hand: off (brand-new stock only)
     eur_to_gbp: float = 0.86
     free_screen_min_buy_gbp: float = 10.0  # cheaper posts rarely clear the profit bar: don't spend a lookup on them
     free_screen_per_hour: int = 60  # free eBay-only checks on channels that haven't earned AI time (0 = off)

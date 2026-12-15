@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import Settings
 from app.models import AppSettings, Deal, SoldComp, User
 from app.schemas import NormalizedLead
-from app.services.normalizer import CATEGORY_LABELS, classify_deal_category, is_unsealed_lego
+from app.services.normalizer import CATEGORY_LABELS, classify_deal_category, is_second_hand, is_unsealed_lego
 from app.services.notifier import send_deal_notifications
 from app.services.ai_budget import AIBudgetExceeded
 from app.services.gems import is_gem
@@ -148,6 +148,21 @@ def is_unsealed_lego_extract(extracted) -> bool:
     parts = [getattr(extracted, "title", "") or ""]
     parts += [f"{i.name} {i.condition}" for i in (getattr(extracted, "items", None) or [])]
     return is_unsealed_lego(" ".join(parts))
+
+
+_USED_CONDITION = re.compile(r"^\s*(?:very\s+)?good\b|\bfair\b|\bsatisfactory\b|\bacceptable\b|\blike\s+new\b",
+                             re.IGNORECASE)
+
+
+def is_second_hand_extract(extracted) -> bool:
+    """The AI's reading says it's a second-hand listing (Vinted/Depop link, used/pre-owned/refurbished condition)."""
+    if extracted is None:
+        return False
+    items = getattr(extracted, "items", None) or []
+    text = " ".join([getattr(extracted, "title", "") or ""] + [f"{i.name} {i.condition}" for i in items])
+    if is_second_hand(text, [getattr(extracted, "buy_url", "") or ""]):
+        return True
+    return any(_USED_CONDITION.search(i.condition or "") for i in items)
 
 
 def build_deal_from_analysis(analysis, *, lead_meta: dict, owner_user_id: int | None = None) -> Deal:
@@ -440,6 +455,9 @@ class DealWorkerPool:
             return None
         if is_unsealed_lego_extract(getattr(analysis, "extracted", None)):
             self.stats["unsealed_lego"] += 1
+            return None
+        if is_second_hand_extract(getattr(analysis, "extracted", None)):
+            self.stats["second_hand"] += 1  # brand-new stock only
             return None
 
         deal = build_deal_from_analysis(

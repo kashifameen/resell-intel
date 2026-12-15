@@ -112,3 +112,40 @@ def reprice_once(session_factory: sessionmaker[Session], settings: Settings) -> 
     except OSError as exc:
         logger.warning("Could not write %s: %s", flag, exc)
     return counts
+
+
+HIDE_FLAG = "hide_second_hand_v1.done"
+
+
+def hide_second_hand(session_factory: sessionmaker[Session]) -> dict:
+    """Brand-new stock only: move second-hand deals still on the board (Vinted/Depop, used items) to Passed."""
+    from app.services.normalizer import is_second_hand
+
+    counts = {"checked": 0, "hidden": 0}
+    with session_factory() as db:
+        for deal in db.execute(select(Deal).where(Deal.status == "new")).scalars():
+            counts["checked"] += 1
+            items = json.loads(deal.bundle_items_json or "[]")
+            conditions = " ".join(str(i.get("condition") or "") for i in items if isinstance(i, dict))
+            if deal.source_platform == "vinted" or is_second_hand(f"{deal.title} {conditions}", [deal.buy_url or ""]):
+                deal.status = "passed"
+                counts["hidden"] += 1
+        db.commit()
+    logger.info("Hid second-hand deals: %s", counts)
+    return counts
+
+
+def hide_second_hand_once(session_factory: sessionmaker[Session], settings: Settings) -> dict | None:
+    flag = Path(settings.version_file_path).with_name(HIDE_FLAG)
+    if flag.exists():
+        try:
+            return json.loads(flag.read_text() or "null")
+        except (OSError, ValueError):
+            return None
+    counts = hide_second_hand(session_factory)
+    try:
+        flag.parent.mkdir(parents=True, exist_ok=True)
+        flag.write_text(json.dumps({**counts, "at": datetime.now(timezone.utc).isoformat()}))
+    except OSError as exc:
+        logger.warning("Could not write %s: %s", flag, exc)
+    return counts

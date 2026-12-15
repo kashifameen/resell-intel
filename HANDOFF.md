@@ -10,6 +10,15 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
 - Alerts: only qualified (green) deals notify. Disqualified ones still show on the dashboard.
 - **LEGO focus, sealed only** (user, 14 Dec): used, opened or loose LEGO is dropped. LEGO is priced on eBay New sales.
 - **Own research:** a daily Claude LEGO hunt searches UK retailers for sealed sets. Vinted is out: it blocks bots, and getting past that is evasion.
+- **Brand-new stock only, nothing to do with Vinted** (user, 15 Dec).
+  - Second-hand posts are dropped at ingest (`second_hand`: Vinted, Depop, Gumtree, used, pre-owned, refurbished…) and again after the AI.
+  - Old second-hand deals were moved to Passed once.
+  - TCGdex single-card pricing is off.
+- **Channels earn their place on new-item deals, last 30 days:**
+  - **proven** = 2+ winners at a 5%+ win rate: watched, and AI first;
+  - under a 2% win rate after 20 deals: free check only;
+  - the online-flips channel is always focus/proven; raffle, release and drop channels are never pruned;
+  - scorecard on Settings → channels (admin).
 - **No listing-scraping integrations** (user decision, 14 Dec): no Vinted/eBay cheap-listing finder and no value book. Just keep an eye on LEGO sets.
 - **Realistic sold prices** (user, 14 Dec: "cards sell for £15, the odd rare one £200, you averaged it into a win"). One rule for every sold-price figure: `price_basis.realistic_price`.
   - Outliers above 2× or below 0.4× the median are left out.
@@ -54,7 +63,7 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
   - no residential proxy rotation;
   - no use of the user's eBay login for scraping (it risks their seller account).
 - Don't work around permission denials. No foreground `sleep N; cmd` chains: use until-loops or background jobs.
-- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 240 pass.
+- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 254 pass.
 
 ## Fixed / built (all live on main)
 | Commit | What |

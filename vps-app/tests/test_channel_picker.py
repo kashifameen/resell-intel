@@ -13,7 +13,11 @@ HEADERS = {"X-API-Key": "super-secret-ingest-key"}
 
 
 @pytest.mark.parametrize("name,category,watch", [
-    ("🃏┇tcg-singles", "", True),
+    ("🃏┇tcg-singles", "", False),  # singles are mostly second-hand
+    ("🃏┇tcg-sealed", "", True),
+    ("vinted-finds", "", False),
+    ("depop", "FLIPS", False),
+    ("online-flips", "", True),
     ("🐎┇ralph-lauren", "", True),
     ("💷┇50-percent-off-deals", "", True),
     ("price-errors", "", True),
@@ -39,7 +43,7 @@ def test_history_keeps_a_channel_that_made_money():
 
 def test_catalogue_settings_and_overrides(client):
     body = {"guild": "UK Cooks", "channels": [
-        {"id": "11", "name": "tcg-singles", "category": "💸 FLIPS", "position": 0},
+        {"id": "11", "name": "tcg-sealed", "category": "💸 FLIPS", "position": 0},
         {"id": "12", "name": "jordan-restocks", "category": "RELEASES", "position": 1},
         {"id": "13", "name": "chill", "category": "COMMUNITY", "position": 2},
     ]}
@@ -48,7 +52,7 @@ def test_catalogue_settings_and_overrides(client):
     assert r.status_code == 202 and r.json()["watching"] == 1 and r.json()["channels_known"] == 3
 
     page = client.get("/settings").text
-    assert 'id="channel-picker"' in page and "#tcg-singles" in page and "skip: jordan" in page
+    assert 'id="channel-picker"' in page and "#tcg-sealed" in page and "skip: jordan" in page
 
     def ingest(cid, name, content="Pokemon 151 ETB £39.99 https://www.argos.co.uk/product/1"):
         return client.post("/api/ingest", headers=HEADERS, json={
@@ -99,22 +103,30 @@ def test_channels_earn_their_place_with_30_pound_deals(app):
 
     with app.state.session_factory() as db:
         db.add_all([_deal(n, "lego-sealed", 8.0, n < 5) for n in range(45)])  # busy, only small wins
-        db.add_all([_deal(n, "outerwear", 2.0, False) for n in range(10)] + [_deal(99, "outerwear", 54.0, True)])
+        db.add_all([_deal(n, "outerwear", 2.0, False) for n in range(10)]
+                   + [_deal(98, "outerwear", 54.0, True), _deal(99, "outerwear", 40.0, True)])
+        db.add_all([_deal(n, "uk-raffles", 0.0, False) for n in range(30)])  # raffles never become deals
+        db.add_all([_deal(n, "vinted-steals", 60.0, True) for n in range(5)])
         db.commit()
     picker = ChannelPicker(app.state.session_factory, min_profit=lambda: 30.0)
 
     watch, reason = picker.decide("1", "lego-sealed")
-    assert watch is False and reason == "no £30+ deal in its last 45: free eBay check only"
+    assert watch is False and reason == "no £30+ win rate (0/45): free eBay check only"
     assert picker.free_watch_only("1", "lego-sealed") and not picker.free_watch_only("9", "jordan-restocks")
     watch, reason = picker.decide("2", "outerwear")
-    assert watch is True and reason == "1 deal £30+ in 14 days"
+    assert watch is True and reason == "proven: 2/12 new-item deals £30+ (17%) in 30 days"
     assert picker.is_proven("outerwear") and not picker.is_proven("lego-sealed") and picker.any_proven
-    assert picker.decide("3", "tcg-singles")[0] is True  # no history yet: the name decides
+    assert picker.decide("3", "tcg-sealed")[0] is True  # no history yet: the name decides
+    assert picker.decide("4", "uk-raffles")[0] is True  # raffle channels are never pruned
+    assert picker.decide("5", "online-flips") == (True, "focus channel (online flips): always watched, AI first")
+    assert picker.is_proven("online-flips")
+    assert picker.decide("6", "vinted-steals")[0] is False and picker.stats("vinted-steals") == (5, 5)
+    assert picker._winner_profit["outerwear"] in (40.0, 54.0)
 
 
 def test_budget_kept_for_proven_channels(client, app):
     with app.state.session_factory() as db:
-        db.add(_deal(1, "outerwear", 54.0, True))
+        db.add_all([_deal(1, "outerwear", 54.0, True), _deal(2, "outerwear", 44.0, True)])
         db.commit()
     app.state.channel_picker.refresh()
     budget = app.state.ai_budget
@@ -123,9 +135,9 @@ def test_budget_kept_for_proven_channels(client, app):
     def ingest(name, content):
         return client.post("/api/ingest", headers=HEADERS, json={"channel_id": "5", "channel_name": name, "content": content}).json()
 
-    held = ingest("tcg-singles", "Charizard PSA 9 £120 https://www.vinted.co.uk/items/77")
+    held = ingest("tcg-sealed", "Pokemon 151 Booster Box £120 https://www.argos.co.uk/product/77")
     assert held == {"status": "screening", "reason": "budget_kept_for_proven"}  # free eBay check, not ignored
-    assert ingest("outerwear", "Barbour Bedale £40 https://www.vinted.co.uk/items/78")["status"] == "queued"
+    assert ingest("outerwear", "Barbour Bedale jacket £40 https://www.johnlewis.com/p/78")["status"] == "queued"
 
 
 def test_old_15_pound_bar_is_raised_once(test_settings, tmp_path):

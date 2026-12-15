@@ -22,10 +22,9 @@ from app.services.worker import get_or_create_runtime_settings
 router = APIRouter(tags=["settings"])
 
 ALERT_CATEGORY_CHOICES = [
-    ("trading_cards", "🃏", "Trading Cards", "Instant ping on new Pokemon, TCG singles, sealed & bulk drops"),
-    ("clothes", "🧥", "Clothes & Fashion", "Instant ping on outerwear, designer & vintage clothing flips"),
+    ("trading_cards", "🃏", "Trading Cards", "Instant ping on new sealed Pokemon & TCG drops"),
+    ("clothes", "🧥", "Clothes & Fashion", "Instant ping on brand-new outerwear & designer clothing flips"),
     ("lego_toys", "🧱", "LEGO & Toys", "Instant ping on sealed LEGO sets & toys"),
-    ("vinted", "♻️", "Vinted Flips", "Instant ping on any new Vinted UK sourcing listing"),
     ("retail_tech", "🏷️", "Retail & Tech", "Instant ping on UK retailer discounts, electronics & clearance"),
 ]
 
@@ -105,6 +104,7 @@ def _render_settings(
             "channel_top": request.app.state.worker_pool.channels.top(20) if user.is_admin else [],
             "channel_busiest": request.app.state.worker_pool.channels.busiest(10) if user.is_admin else [],
             "channel_catalogue": request.app.state.channel_picker.catalogue() if user.is_admin and hasattr(request.app.state, "channel_picker") else [],
+            "channel_scorecard": request.app.state.channel_picker.scorecard() if user.is_admin and hasattr(request.app.state, "channel_picker") else [],
             "channel_auto_select": settings.channel_auto_select,
         },
         status_code=status_code,

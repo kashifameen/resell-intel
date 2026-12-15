@@ -127,6 +127,7 @@ def create_app(
     set_remote_fetcher(remote_fetch)  # eBay lookups go via the Proxmox LXC's home connection when it's polling
 
     repriced: dict = {}
+    hidden_second_hand: dict = {}
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -134,6 +135,9 @@ def create_app(
             from app.services.reprice import reprice_once
 
             repriced.update(reprice_once(session_factory, app_settings) or {})
+            from app.services.reprice import hide_second_hand_once
+
+            hidden_second_hand.update(hide_second_hand_once(session_factory, app_settings) or {})
         except Exception as exc:
             logging.getLogger("resell-intel").warning("Re-pricing recent deals failed: %s", exc)
         await worker_pool.start()
@@ -219,6 +223,7 @@ def create_app(
             "backlog": claude_backlog.status(),
             "apify": apify_sold.status(),
             "repriced": repriced or None,
+            "hidden_second_hand": hidden_second_hand or None,
             "version": "2.2.0",
         }
 

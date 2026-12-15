@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import Settings
 from app.models import BacklogLead, Deal
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
-from app.services.normalizer import is_unsealed_lego
+from app.services.normalizer import is_second_hand, is_unsealed_lego
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.price_basis import classify_single, realistic_price, verified_median
 from app.services.release_radar import feed_payload
@@ -160,6 +160,8 @@ class ClaudeBacklog:
             return None
         if is_unsealed_lego(f"{title} {v.get('condition') or ''}"):
             return None  # only sealed LEGO is tracked
+        if is_second_hand(f"{title} {v.get('condition') or ''}", [str(v.get("buy_url") or row.buy_url or "")]):
+            return None  # brand-new stock only
         comps = []
         for c in (v.get("comps") or [])[:MAX_COMPS]:
             if not isinstance(c, dict) or not _num(c.get("price_gbp")):
