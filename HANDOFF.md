@@ -101,8 +101,8 @@ Checks that confirmed it works:
 - **Issue #4 PATCH from the scheduled task got a 403** until the repo was added to that task. Fixed.
 
 ## Current state (15 Dec)
-- `main` = be9fdaf, live.
-- Channels: 470 known, 128 watched, 342 skipped, 1 proven (`/health` → `channels`). Scorecard: Settings → Watched Discord channels (admin).
+- `main` = 8ab8614, live (no trading cards). On restart: 32 of 82 open deals hidden as cards, 34 pending card backlog leads dropped; channels watched went from 128 to 107.
+- Channels (before the card change): 470 known, 128 watched, 342 skipped, 1 proven (`/health` → `channels`). Scorecard: Settings → Watched Discord channels (admin).
 - Raffles: 13 open. The radar's first evening run (14 Dec) added the Pokémon 30th Celebration UPC (RRP £169.99, about £78 profit) and found no open non-shoe raffles.
 - Apify token is in the VPS `.env`; `/health` → `apify.enabled: true`.
 - Home eBay lookups were getting 403 and are paused or probing slowly.
