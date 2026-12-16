@@ -149,3 +149,44 @@ def hide_second_hand_once(session_factory: sessionmaker[Session], settings: Sett
     except OSError as exc:
         logger.warning("Could not write %s: %s", flag, exc)
     return counts
+
+
+CARDS_FLAG = "hide_trading_cards_v1.done"
+
+
+def hide_trading_cards(session_factory: sessionmaker[Session]) -> dict:
+    """No Pokémon/TCG deals: move open card deals to Passed and drop card leads waiting for the Claude valuer."""
+    from app.models import BacklogLead
+    from app.services.normalizer import is_trading_card
+
+    counts = {"checked": 0, "hidden": 0, "backlog_dropped": 0}
+    now = datetime.now(timezone.utc)
+    with session_factory() as db:
+        for deal in db.execute(select(Deal).where(Deal.status == "new")).scalars():
+            counts["checked"] += 1
+            if deal.category == "trading_cards" or is_trading_card(deal.title or "", [deal.buy_url or ""]):
+                deal.status = "passed"
+                counts["hidden"] += 1
+        for row in db.execute(select(BacklogLead).where(BacklogLead.status == "pending")).scalars():
+            if is_trading_card(row.search_query or "", [row.buy_url or ""]):
+                row.status, row.resolved_at, row.note = "expired", now, "trading cards are not tracked"
+                counts["backlog_dropped"] += 1
+        db.commit()
+    logger.info("Hid trading-card deals: %s", counts)
+    return counts
+
+
+def hide_trading_cards_once(session_factory: sessionmaker[Session], settings: Settings) -> dict | None:
+    flag = Path(settings.version_file_path).with_name(CARDS_FLAG)
+    if flag.exists():
+        try:
+            return json.loads(flag.read_text() or "null")
+        except (OSError, ValueError):
+            return None
+    counts = hide_trading_cards(session_factory)
+    try:
+        flag.parent.mkdir(parents=True, exist_ok=True)
+        flag.write_text(json.dumps({**counts, "at": datetime.now(timezone.utc).isoformat()}))
+    except OSError as exc:
+        logger.warning("Could not write %s: %s", flag, exc)
+    return counts

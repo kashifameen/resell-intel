@@ -394,6 +394,23 @@ def is_second_hand(text: str, urls: list[str] | None = None) -> bool:
     return bool(_SECOND_HAND_RE.search(text or ""))
 
 
+# Trading cards (Pokémon and other TCGs, singles and sealed) are not tracked: one card number sells for anything
+# from £2 to £200, so sold-price checks mislead. Sealed drops still come through raffles and the release radar.
+_TCG_RE = re.compile(
+    r"\b(?:pok[eé]mon|tcg|trading\s+cards?|booster\s+(?:box|boxes|packs?|bundles?)|elite\s+trainer|etbs?|"
+    r"yu-?gi-?oh|mtg|magic\s+the\s+gathering|one\s+piece\s+(?:card|tcg|booster)\w*|lorcana|topps|panini|"
+    r"psa\s*(?:9|10)|graded\s+card)\b",
+    re.IGNORECASE,
+)
+
+
+def is_trading_card(text: str, urls: list[str] | None = None) -> bool:
+    """A trading-card lead (Pokémon, TCG, sports cards): not tracked as a deal."""
+    if any("pokemoncenter.com" in (u or "").lower() for u in urls or []):
+        return True
+    return bool(_TCG_RE.search(text or ""))
+
+
 def is_excluded_category(unified_text: str, urls: list[str]) -> bool:
     """Filter out show/event tickets and footwear leads."""
     for u in urls:
@@ -440,6 +457,8 @@ def normalize_ingest_payload(payload: IngestPayload) -> tuple[NormalizedLead | N
         return None, "unsealed_lego"
     if is_second_hand(unified_text, urls):
         return None, "second_hand"
+    if is_trading_card(unified_text, urls):
+        return None, "trading_cards"
     if is_likely_chatter(unified_text, urls, has_embeds=bool(payload.embeds)):
         return None, "non_product_chatter"
     image_urls = collect_image_urls(payload)

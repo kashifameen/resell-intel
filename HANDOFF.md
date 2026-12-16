@@ -14,6 +14,11 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
   - Second-hand posts are dropped at ingest (`second_hand`: Vinted, Depop, Gumtree, used, pre-owned, refurbished…) and again after the AI.
   - Old second-hand deals were moved to Passed once.
   - TCGdex single-card pricing is off.
+- **No Pokémon / trading cards at all, singles or sealed** (user, 16 Dec: the card listings' prices were "completely incorrect"). Focus on flips.
+  - Dropped at ingest (`trading_cards`: Pokémon, TCG, ETB, booster box/pack, One Piece, Lorcana, Topps, Panini, PSA, pokemoncenter.com links), again after the AI, and in Claude imports.
+  - Card channels are skipped, unless they also carry raffles, releases or drops: those still feed the raffle board. The release radar still covers big sealed drops.
+  - Open card deals and pending card backlog leads were moved out once (`hide_trading_cards_v1.done`, `/health` → `hidden_trading_cards`).
+  - The Trading Cards and Vinted tabs are gone from the dashboard, and Trading Cards is gone from the alert choices.
 - **Channels earn their place on new-item deals, last 30 days:**
   - **proven** = 2+ winners at a 5%+ win rate: watched, and AI first;
   - under a 2% win rate after 20 deals: free check only;
@@ -63,7 +68,7 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
   - no residential proxy rotation;
   - no use of the user's eBay login for scraping (it risks their seller account).
 - Don't work around permission denials. No foreground `sleep N; cmd` chains: use until-loops or background jobs.
-- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 254 pass.
+- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 273 pass.
 
 ## Fixed / built (all live on main)
 | Commit | What |

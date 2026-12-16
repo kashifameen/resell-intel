@@ -12,9 +12,9 @@ from app.schemas import NormalizedLead, SoldCompItem
 from app.services import free_screen
 
 
-def _lead(n: int = 1, text: str = "Title: Pokemon Prismatic Evolutions Elite Trainer Box\nNow £45.00 at Argos") -> NormalizedLead:
+def _lead(n: int = 1, text: str = "Title: LEGO Icons 10497 Galaxy Explorer\nNow £45.00 at Argos") -> NormalizedLead:
     return NormalizedLead(
-        guild_name="G", channel_name="tcg-restocks", channel_id="c1", timestamp="2026-12-13T12:00:00+00:00",
+        guild_name="G", channel_name="lego-restocks", channel_id="c1", timestamp="2026-12-13T12:00:00+00:00",
         unified_text=text, urls=["https://www.argos.co.uk/product/1"], canonical_url="https://www.argos.co.uk/product/1",
         dedup_hash=f"hash-{n}", item_fingerprint=f"fp-{n}", image_urls=[],
     )
@@ -41,7 +41,7 @@ def test_screen_keeps_promising_lead_for_claude_only_while_paused(app, monkeypat
 
     body = TestClient(app).get("/api/backlog").json()
     assert body["ai_paused"] is True and body["pending_count"] == 1
-    assert body["pending"][0]["search_query"].startswith("Pokemon Prismatic")
+    assert body["pending"][0]["search_query"].startswith("LEGO Icons 10497")
     assert "ingest" not in json.dumps(body).lower()
 
 
@@ -57,18 +57,18 @@ def test_backlog_full_keeps_the_best_leads(app, test_settings):
 
 def test_valuation_feed_turns_claude_valuations_into_deals(app, monkeypatch):
     backlog = app.state.claude_backlog
-    backlog.offer(_lead(1), buy_price=45, query="Pokemon Prismatic Evolutions ETB", est_profit=60)
+    backlog.offer(_lead(1), buy_price=45, query="LEGO 10497 Galaxy Explorer", est_profit=60)
     backlog.offer(_lead(2), buy_price=10, query="random thing", est_profit=30)
     with app.state.session_factory() as db:
         ids = [r.id for r in db.query(BacklogLead).order_by(BacklogLead.id)]
     payload = {"valuations": [
         {
-            "id": ids[0], "title": "Pokemon Prismatic Evolutions Elite Trainer Box", "brand": "Pokemon",
-            "avg_sold_price_gbp": 125, "notes": "Out of print, steady demand", "category": "tcg",
+            "id": ids[0], "title": "LEGO Icons 10497 Galaxy Explorer", "brand": "LEGO",
+            "avg_sold_price_gbp": 125, "notes": "Out of print, steady demand", "category": "lego",
             "comps": [
-                {"price_gbp": 120, "title": "PE ETB sealed", "url": "https://www.ebay.co.uk/itm/111", "sold_date": "10 Dec"},
-                {"price_gbp": 125, "title": "PE ETB", "url": "https://www.ebay.co.uk/itm/222"},
-                {"price_gbp": 130, "title": "PE ETB new", "url": "https://www.ebay.co.uk/itm/333"},
+                {"price_gbp": 120, "title": "10497 sealed", "url": "https://www.ebay.co.uk/itm/111", "sold_date": "10 Dec"},
+                {"price_gbp": 125, "title": "10497", "url": "https://www.ebay.co.uk/itm/222"},
+                {"price_gbp": 130, "title": "10497 new", "url": "https://www.ebay.co.uk/itm/333"},
                 {"price_gbp": 0, "title": "bad"},
             ],
         },
@@ -225,7 +225,7 @@ def test_cautious_resale_and_cheap_posts_skip_lookups(app):
     assert cautious_resale([50, 10, 20, 30, 40]) == 20 and cautious_resale([10, 20]) is None
     assert EbayBrowse(app.state.settings).enabled is False  # no keys: off
     screener = app.state.free_screener
-    assert not screener.submit(_lead(5, text="Title: Pokemon booster pack single\nPrice: 4.99"))
+    assert not screener.submit(_lead(5, text="Title: LEGO keyring single\nPrice: 4.99"))
     assert screener.stats["too_cheap_to_check"] == 1 and screener.status()["last_hour"] == 0
 
 

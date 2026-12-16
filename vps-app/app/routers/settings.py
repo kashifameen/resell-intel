@@ -22,7 +22,6 @@ from app.services.worker import get_or_create_runtime_settings
 router = APIRouter(tags=["settings"])
 
 ALERT_CATEGORY_CHOICES = [
-    ("trading_cards", "🃏", "Trading Cards", "Instant ping on new sealed Pokemon & TCG drops"),
     ("clothes", "🧥", "Clothes & Fashion", "Instant ping on brand-new outerwear & designer clothing flips"),
     ("lego_toys", "🧱", "LEGO & Toys", "Instant ping on sealed LEGO sets & toys"),
     ("retail_tech", "🏷️", "Retail & Tech", "Instant ping on UK retailer discounts, electronics & clearance"),

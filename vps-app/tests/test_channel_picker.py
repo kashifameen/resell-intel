@@ -14,7 +14,8 @@ HEADERS = {"X-API-Key": "super-secret-ingest-key"}
 
 @pytest.mark.parametrize("name,category,watch", [
     ("🃏┇tcg-singles", "", False),  # singles are mostly second-hand
-    ("🃏┇tcg-sealed", "", True),
+    ("🃏┇tcg-sealed", "", False),
+        ("pokemon-raffles", "", True),
     ("vinted-finds", "", False),
     ("depop", "FLIPS", False),
     ("online-flips", "", True),
@@ -43,7 +44,7 @@ def test_history_keeps_a_channel_that_made_money():
 
 def test_catalogue_settings_and_overrides(client):
     body = {"guild": "UK Cooks", "channels": [
-        {"id": "11", "name": "tcg-sealed", "category": "💸 FLIPS", "position": 0},
+        {"id": "11", "name": "argos-deals", "category": "💸 FLIPS", "position": 0},
         {"id": "12", "name": "jordan-restocks", "category": "RELEASES", "position": 1},
         {"id": "13", "name": "chill", "category": "COMMUNITY", "position": 2},
     ]}
@@ -52,9 +53,9 @@ def test_catalogue_settings_and_overrides(client):
     assert r.status_code == 202 and r.json()["watching"] == 1 and r.json()["channels_known"] == 3
 
     page = client.get("/settings").text
-    assert 'id="channel-picker"' in page and "#tcg-sealed" in page and "skip: jordan" in page
+    assert 'id="channel-picker"' in page and "#argos-deals" in page and "skip: jordan" in page
 
-    def ingest(cid, name, content="Pokemon 151 ETB £39.99 https://www.argos.co.uk/product/1"):
+    def ingest(cid, name, content="LEGO 75375 Millennium Falcon £39.99 https://www.argos.co.uk/product/1"):
         return client.post("/api/ingest", headers=HEADERS, json={
             "channel_id": cid, "channel_name": name, "category_name": "", "content": content}).json()
 
@@ -68,13 +69,13 @@ def test_catalogue_settings_and_overrides(client):
 
 
 def test_repost_of_the_same_item_is_not_analysed_again(client):
-    first = ("@everyone\n**Pokemon 151 Elite Trainer Box** now £39.99 at Argos\nStock: 12\n"
+    first = ("@everyone\n**LEGO 75375 Millennium Falcon** now £39.99 at Argos\nStock: 12\n"
              "https://www.argos.co.uk/product/9186911?tag=abc\nPosted 12:01")
-    reply = ("Pokemon 151 Elite Trainer Box now £39.99 at Argos\nStock: 3\n"
+    reply = ("LEGO 75375 Millennium Falcon now £39.99 at Argos\nStock: 3\n"
              "https://bit.ly/xyz123\nPosted 12:09")  # different link, stock and time: same deal
-    other = "Pokemon 151 Elite Trainer Box now £34.99 at Argos https://bit.ly/abc999"  # new price = new deal
+    other = "LEGO 75375 Millennium Falcon now £34.99 at Argos https://bit.ly/abc999"  # new price = new deal
 
-    def ingest(content, cid="21", name="tcg-sealed"):
+    def ingest(content, cid="21", name="argos-deals"):
         return client.post("/api/ingest", headers=HEADERS, json={
             "channel_id": cid, "channel_name": name, "content": content}).json()
 
@@ -116,7 +117,7 @@ def test_channels_earn_their_place_with_30_pound_deals(app):
     watch, reason = picker.decide("2", "outerwear")
     assert watch is True and reason == "proven: 2/12 new-item deals £30+ (17%) in 30 days"
     assert picker.is_proven("outerwear") and not picker.is_proven("lego-sealed") and picker.any_proven
-    assert picker.decide("3", "tcg-sealed")[0] is True  # no history yet: the name decides
+    assert picker.decide("3", "argos-deals")[0] is True  # no history yet: the name decides
     assert picker.decide("4", "uk-raffles")[0] is True  # raffle channels are never pruned
     assert picker.decide("5", "online-flips") == (True, "focus channel (online flips): always watched, AI first")
     assert picker.is_proven("online-flips")
@@ -135,7 +136,7 @@ def test_budget_kept_for_proven_channels(client, app):
     def ingest(name, content):
         return client.post("/api/ingest", headers=HEADERS, json={"channel_id": "5", "channel_name": name, "content": content}).json()
 
-    held = ingest("tcg-sealed", "Pokemon 151 Booster Box £120 https://www.argos.co.uk/product/77")
+    held = ingest("argos-deals", "LEGO 10497 Galaxy Explorer £120 https://www.argos.co.uk/product/77")
     assert held == {"status": "screening", "reason": "budget_kept_for_proven"}  # free eBay check, not ignored
     assert ingest("outerwear", "Barbour Bedale jacket £40 https://www.johnlewis.com/p/78")["status"] == "queued"
 
