@@ -14,7 +14,7 @@ HEADERS = {"X-API-Key": "super-secret-ingest-key"}
 
 @pytest.mark.parametrize("name,category,watch", [
     ("🃏┇tcg-singles", "", False),  # singles are mostly second-hand
-    ("🃏┇tcg-sealed", "", False),
+    ("🃏┇tcg-sealed", "", True),
         ("pokemon-raffles", "", True),
     ("vinted-finds", "", False),
     ("depop", "FLIPS", False),
@@ -61,6 +61,8 @@ def test_catalogue_settings_and_overrides(client):
 
     assert ingest("12", "jordan-restocks")["reason"] == "not_watched"
     assert ingest("13", "chill")["reason"] == "not_watched"
+    page = client.get("/settings").text
+    assert 'id="busy-skipped"' in page and "#chill" in page.split('id="busy-skipped"')[1].split("</ul>")[0]
     assert client.post("/admin/channels/13", data={"mode": "watch"}).status_code == 200
     assert ingest("13", "chill", "LEGO 10311 Orchid £24.99 https://www.argos.co.uk/product/2")["status"] == "queued"
     client.post("/admin/channels/13", data={"mode": ""})

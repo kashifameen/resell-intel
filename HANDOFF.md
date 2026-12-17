@@ -14,11 +14,15 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
   - Second-hand posts are dropped at ingest (`second_hand`: Vinted, Depop, Gumtree, used, pre-owned, refurbished…) and again after the AI.
   - Old second-hand deals were moved to Passed once.
   - TCGdex single-card pricing is off.
-- **No Pokémon / trading cards at all, singles or sealed** (user, 16 Dec: the card listings' prices were "completely incorrect"). Focus on flips.
-  - Dropped at ingest (`trading_cards`: Pokémon, TCG, ETB, booster box/pack, One Piece, Lorcana, Topps, Panini, PSA, pokemoncenter.com links), again after the AI, and in Claude imports.
-  - Card channels are skipped, unless they also carry raffles, releases or drops: those still feed the raffle board. The release radar still covers big sealed drops.
-  - Open card deals and pending card backlog leads were moved out once (`hide_trading_cards_v1.done`, `/health` → `hidden_trading_cards`).
-  - The Trading Cards and Vinted tabs are gone from the dashboard, and Trading Cards is gone from the alert choices.
+- **No single trading cards; sealed TCG is fine** (user, 16–17 Dec: "I just don't want to be buying single pokemon cards").
+  - 16 Dec removed all cards; on 17 Dec the user narrowed that to singles only.
+  - `normalizer.is_single_card`: a card number such as 125/197, PSA/BGS/CGC grades, slabs, singles, alt/full art, SIR, card lots. Sealed words (ETB, booster box/bundle, tin, collection, UPC…) are allowed unless there's a card number or grade.
+  - Dropped at ingest as `single_card`, after the AI, and in Claude imports. Card channels are watched again; channels named singles/graded/slabs/psa are skipped.
+- **The Claude plan does the valuing** (user, 17 Dec: use the $100/month Claude plan instead of raising the Gemini cap). Scheduled tasks run on the plan; the app's own API calls can't.
+  - The hourly valuer takes 40 leads per run, at :58, plus a second run at :28. If the plan hits its usage limits, drop the :28 run.
+  - `/api/backlog` is ranked by screened profit, then `lead_priority`: proven/focus channel +3, a brand that resells +2, 50%+ off +1, £20–£400 +1. Then newest.
+  - Junk never enters the backlog (`is_backlog_junk`: Blu-ray/DVD/books/cables/supplements/refills…, except steelbooks and limited editions). `/health` → `backlog.junk_skipped`.
+- **Busiest channels we skip:** Settings → channels (admin) lists skipped channels by posts since restart, each with a Watch button.
 - **Channels earn their place on new-item deals, last 30 days:**
   - **proven** = 2+ winners at a 5%+ win rate: watched, and AI first;
   - under a 2% win rate after 20 deals: free check only;
@@ -68,7 +72,7 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
   - no residential proxy rotation;
   - no use of the user's eBay login for scraping (it risks their seller account).
 - Don't work around permission denials. No foreground `sleep N; cmd` chains: use until-loops or background jobs.
-- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 273 pass.
+- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 282 pass.
 
 ## Fixed / built (all live on main)
 | Commit | What |

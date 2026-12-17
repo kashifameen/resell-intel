@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
@@ -21,7 +22,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import Settings
 from app.models import BacklogLead, Deal
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
-from app.services.normalizer import is_second_hand, is_trading_card, is_unsealed_lego
+from app.services.normalizer import is_second_hand, is_single_card, is_unsealed_lego
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.price_basis import classify_single, realistic_price, verified_median
 from app.services.release_radar import feed_payload
@@ -55,6 +56,44 @@ def _url(value: Any) -> str:
     return text[:2000] if text.startswith(("https://", "http://")) else ""
 
 
+# Things Claude can't flip at a profit: not worth a valuation slot.
+_JUNK_RE = re.compile(
+    r"\b(?:blu-?ray|dvd|audio\s+cd|cd\s+album|paperback|hardback|hardcover|kindle\s+edition|audiobook|"
+    r"phone\s+case|screen\s+protector|(?:usb|hdmi|lightning|charging|charger)\s+cable|ink\s+cartridges?|toner|"
+    r"supplements?|vitamins?|protein\s+powder|capsules|refills?|multipack\s+of|pack\s+of\s+\d{2,})\b",
+    re.IGNORECASE,
+)
+_KEEP_RE = re.compile(r"\bsteelbook\b|\blimited\s+edition\b|\bcollector'?s\s+edition\b", re.IGNORECASE)
+# Brands and lines that reliably resell in the UK.
+_BRAND_RE = re.compile(
+    r"\b(?:lego|pok[eé]mon|etb|elite\s+trainer|booster|nintendo|switch|playstation|ps5|xbox|apple|ipad|airpods|"
+    r"macbook|dyson|ninja|shark|sony|bose|jbl|samsung|garmin|gopro|dji|meta\s+quest|jellycat|stanley|funko|"
+    r"hot\s+wheels|warhammer|games\s+workshop|squishmallows?|sylvanian|barbie|nerf|kitchenaid|de'?longhi|"
+    r"sage|smeg|le\s+creuset|ralph\s+lauren|north\s+face|arc'?teryx|patagonia|barbour|stone\s+island)\b",
+    re.IGNORECASE,
+)
+_DISCOUNT_RE = re.compile(r"\b(?:discount|off)\D{0,4}(\d{2})(?:\.\d+)?\s*%|(\d{2})(?:\.\d+)?\s*%\s*off", re.IGNORECASE)
+
+
+def is_backlog_junk(text: str) -> bool:
+    """Media, consumables and accessories rarely flip: don't spend a Claude valuation on them."""
+    t = text or ""
+    return bool(_JUNK_RE.search(t)) and not _KEEP_RE.search(t)
+
+
+def lead_priority(channel: str, text: str, buy_price: float | None, proven: bool = False) -> int:
+    """Higher = valued first: proven/focus channel, a brand that resells, a deep discount, a sensible price."""
+    score = 3 if proven else 0
+    if _BRAND_RE.search(text or ""):
+        score += 2
+    m = _DISCOUNT_RE.search(text or "")
+    if m and int(m.group(1) or m.group(2)) >= 50:
+        score += 1
+    if buy_price and 20 <= buy_price <= 400:
+        score += 1
+    return score
+
+
 class ClaudeBacklog:
     def __init__(
         self,
@@ -62,10 +101,13 @@ class ClaudeBacklog:
         session_factory: sessionmaker[Session],
         *,
         ai_paused: Callable[[], bool] = lambda: False,
+        is_proven: Callable[[str], bool] = lambda _name: False,
     ) -> None:
         self.settings = settings
         self.session_factory = session_factory
         self.ai_paused = ai_paused
+        self.is_proven = is_proven
+        self.junk_skipped = 0
         self._task: asyncio.Task | None = None
         self.feed: dict[str, Any] = {"etag": "", "updated_at": "", "checked_at": None, "imported_at": None, "error": ""}
         # Daily Claude LEGO hunt: its own GitHub issue of {"finds": [...]} (sealed sets on sale at UK retailers)
@@ -80,6 +122,9 @@ class ClaudeBacklog:
         Screened leads always outrank unscreened ones; among unscreened, the newest are kept.
         """
         if not self.settings.backlog_enabled:
+            return False
+        if is_backlog_junk(f"{query} {(lead.unified_text or '')[:600]}"):
+            self.junk_skipped += 1
             return False
         self.expire()
         with self.session_factory() as db:
@@ -128,12 +173,27 @@ class ClaudeBacklog:
             return res.rowcount or 0
 
     def pending(self, limit: int = 25) -> list[dict[str, Any]]:
+        """Waiting leads, best first: screened profit, then priority (proven channel, brand, discount, price), newest."""
         self.expire()
         with self.session_factory() as db:
-            rows = db.execute(
-                select(BacklogLead).where(BacklogLead.status == "pending")
-                .order_by(BacklogLead.est_profit_gbp.desc(), BacklogLead.created_at.desc()).limit(max(1, min(limit, 100)))
-            ).scalars().all()
+            rows = db.execute(select(BacklogLead).where(BacklogLead.status == "pending")).scalars().all()
+            proven: dict[str, bool] = {}
+
+            def prio(r: BacklogLead) -> int:
+                if r.channel_name not in proven:
+                    try:
+                        proven[r.channel_name] = bool(self.is_proven(r.channel_name))
+                    except Exception:
+                        proven[r.channel_name] = False
+                return lead_priority(r.channel_name, f"{r.search_query} {r.raw_text[:800]}", r.buy_price_gbp,
+                                     proven[r.channel_name])
+
+            ranked = sorted(
+                ((r, prio(r)) for r in rows),
+                key=lambda rp: (rp[0].est_profit_gbp is not None, rp[0].est_profit_gbp or 0.0, rp[1],
+                                _aware(rp[0].created_at)),
+                reverse=True,
+            )[: max(1, min(limit, 100))]
             return [
                 {
                     "id": r.id,
@@ -144,12 +204,12 @@ class ClaudeBacklog:
                     "buy_price_gbp": r.buy_price_gbp,
                     "est_profit_gbp": r.est_profit_gbp,
                     "screened": r.est_profit_gbp is not None,  # False: eBay couldn't be read, research it fully
+                    "priority": p,
                     "seen_at": _aware(r.created_at).isoformat(),
                 }
-                for r in rows
+                for r, p in ranked
             ]
 
-    # ---- valuations from Claude ----------------------------------------------------------------------------
     def _analysis(
         self, row: BacklogLead, v: dict, runtime, *, model_used: str = "Claude (hourly catch-up while Gemini was paused)",
     ) -> LeadAnalysis | None:
@@ -162,8 +222,9 @@ class ClaudeBacklog:
             return None  # only sealed LEGO is tracked
         if is_second_hand(f"{title} {v.get('condition') or ''}", [str(v.get("buy_url") or row.buy_url or "")]):
             return None  # brand-new stock only
-        if is_trading_card(f"{title} {row.search_query}", [str(v.get("buy_url") or row.buy_url or "")]):
-            return None  # no Pokémon/TCG deals
+        if is_single_card(f"{title} {row.search_query} {v.get('condition') or ''}",
+                          [str(v.get("buy_url") or row.buy_url or "")]):
+            return None  # no single cards (sealed TCG is fine)
         comps = []
         for c in (v.get("comps") or [])[:MAX_COMPS]:
             if not isinstance(c, dict) or not _num(c.get("price_gbp")):
@@ -434,4 +495,4 @@ class ClaudeBacklog:
         hunt = {k: v for k, v in self.hunt_feed.items() if k != "etag"}
         hunt["issue"] = self.settings.lego_hunt_feed_issue
         return {"enabled": self.settings.backlog_enabled, "ai_paused": bool(self.ai_paused()), "last_24h": counts,
-                "feed": feed, "lego_hunt": hunt}
+                "junk_skipped": self.junk_skipped, "feed": feed, "lego_hunt": hunt}

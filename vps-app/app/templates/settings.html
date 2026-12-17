@@ -435,6 +435,24 @@
       <p class="mt-1">Waiting for the forwarder to send its channel list (it does on start-up and every 6 hours). Until then each post's channel name decides.</p>
       {% else %}
       <p class="mt-1">Brand-new stock only: Vinted, Depop, second-hand, graded and singles channels are skipped, as are shoes, tickets, chat, info and non-UK channels. Channels earn their place on their last 30 days of <em>new-item</em> deals: <span class="text-emerald-300">proven</span> (2+ deals over your profit bar and a 5%+ win rate) channels are always watched and get the AI budget first; one under a 2% win rate after 20 deals drops to the free eBay check only. The online-flips channel is always watched and first in line; raffle, release and drop channels are never dropped. Watching <span class="font-semibold text-emerald-300">{{ watching|length }}</span> of {{ channel_catalogue|length }}. Use Watch / Skip to override.</p>
+      {% if channel_busy_skipped %}
+      <div id="busy-skipped" class="mt-3 rounded-lg border border-amber-700/40 bg-amber-500/5 p-2">
+        <div class="text-[11px] font-bold uppercase tracking-wider text-amber-200">Busiest channels we skip</div>
+        <p class="mt-0.5 text-[10px] text-slate-400">Posts since the last restart that were never analysed. If one sells brand-new stock you can flip, press Watch.</p>
+        <ul class="mt-1 divide-y divide-slate-800/60">
+          {% for c in channel_busy_skipped %}
+          <li class="flex flex-wrap items-center justify-between gap-2 py-1 text-[11px]">
+            <span class="text-slate-300">#{{ c.name }} <span class="text-slate-500">· {{ c.category or "No category" }}</span></span>
+            <span class="flex items-center gap-2">
+              <span class="text-slate-400">{{ c.posts }} posts</span>
+              <span class="text-[10px] text-slate-500">{{ c.reason }}</span>
+              <form method="post" action="/admin/channels/{{ c.id }}"><button name="mode" value="watch" class="rounded border border-emerald-600/50 px-1.5 py-0.5 text-emerald-300 hover:bg-emerald-500/10">Watch</button></form>
+            </span>
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
       {% if channel_scorecard %}
       <div class="mt-3 overflow-x-auto rounded-lg border border-slate-800">
         <table class="w-full text-left text-[11px]">

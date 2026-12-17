@@ -226,7 +226,7 @@ Est. profit uses the low end of the range after fees and postage. When search is
   ```
   When sold results can't be read, the free screen then uses the lower quartile of current UK Buy It Now asking prices as a cautious resale price (shown as asks, never as sales). `/health` → `free_screen.browse_api` says whether it's on.
 
-- **Trading cards are not tracked as deals** (Pokémon/TCG singles or sealed: dropped at ingest as `trading_cards`; card channels are skipped unless they carry raffles or releases). The TCGdex code below stays, off.
+- **Single trading cards are not tracked** (dropped at ingest as `single_card`: card numbers, grades, slabs, singles). Sealed Pokémon/TCG (ETBs, booster boxes, collections) is. The TCGdex code below stays, off.
 - **Pokémon singles: TCGdex** (free, no key, off by default). A post with a card number and set size ("125/197") is matched to the exact card; its Cardmarket 30-day average (€, converted at `EUR_TO_GBP`=0.86) prices it when eBay can't. Graded cards (PSA/BGS/CGC) are skipped. `TCGDEX_ENABLED=false` turns it off.
 - **LEGO: BrickLink sold prices** (free, last 6 months, UK sales first, then Europe). Set up once:
   1. Log in at bricklink.com → My BrickLink → Account → API (bricklink.com/v2/api/register_consumer.page).

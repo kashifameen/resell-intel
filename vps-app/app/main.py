@@ -112,7 +112,7 @@ def create_app(
         budget = getattr(research_engine, "budget", None)
         return budget is not None and hasattr(budget, "can_call") and not budget.can_call(search=False)
 
-    claude_backlog = ClaudeBacklog(app_settings, session_factory, ai_paused=_ai_paused)
+    claude_backlog = ClaudeBacklog(app_settings, session_factory, ai_paused=_ai_paused, is_proven=channel_picker.is_proven)
     free_screener.backlog = claude_backlog
     from app.services import ebay_uk as _ebay_uk
 
@@ -128,7 +128,6 @@ def create_app(
 
     repriced: dict = {}
     hidden_second_hand: dict = {}
-    hidden_trading_cards: dict = {}
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -139,9 +138,6 @@ def create_app(
             from app.services.reprice import hide_second_hand_once
 
             hidden_second_hand.update(hide_second_hand_once(session_factory, app_settings) or {})
-            from app.services.reprice import hide_trading_cards_once
-
-            hidden_trading_cards.update(hide_trading_cards_once(session_factory, app_settings) or {})
         except Exception as exc:
             logging.getLogger("resell-intel").warning("Re-pricing recent deals failed: %s", exc)
         await worker_pool.start()
@@ -228,7 +224,6 @@ def create_app(
             "apify": apify_sold.status(),
             "repriced": repriced or None,
             "hidden_second_hand": hidden_second_hand or None,
-            "hidden_trading_cards": hidden_trading_cards or None,
             "version": "2.2.0",
         }
 

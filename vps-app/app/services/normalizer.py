@@ -394,21 +394,42 @@ def is_second_hand(text: str, urls: list[str] | None = None) -> bool:
     return bool(_SECOND_HAND_RE.search(text or ""))
 
 
-# Trading cards (Pokémon and other TCGs, singles and sealed) are not tracked: one card number sells for anything
-# from £2 to £200, so sold-price checks mislead. Sealed drops still come through raffles and the release radar.
-_TCG_RE = re.compile(
-    r"\b(?:pok[eé]mon|tcg|trading\s+cards?|booster\s+(?:box|boxes|packs?|bundles?)|elite\s+trainer|etbs?|"
-    r"yu-?gi-?oh|mtg|magic\s+the\s+gathering|one\s+piece\s+(?:card|tcg|booster)\w*|lorcana|topps|panini|"
-    r"psa\s*(?:9|10)|graded\s+card)\b",
+# Single trading cards (Pokémon etc.) are not tracked: one card number sells for anything from £2 to £200, so
+# sold-price checks mislead. Sealed product (ETBs, booster boxes/bundles, tins, collections) is fine.
+_CARD_WORD_RE = re.compile(
+    r"\b(?:pok[eé]mon|tcg|trading\s+cards?|cards?|yu-?gi-?oh|mtg|magic\s+the\s+gathering|one\s+piece|lorcana|"
+    r"topps|panini|charizard|pikachu)\b",
+    re.IGNORECASE,
+)
+# A card number ("125/197", "SV-P 123", "TG05/TG30") or a grade always means a single card.
+_CARD_NUMBER_RE = re.compile(
+    r"\b(?:\d{1,3}\s*/\s*\d{2,3}|tg\d{2}\s*/\s*tg\d{2}|sv-?p\s*\d{1,3}|swsh\d{2,3})\b", re.IGNORECASE)
+_GRADED_RE = re.compile(r"\b(?:psa|bgs|cgc|ace)\s*(?:\d{1,2}(?:\.5)?|gem\s*mint)\b|\bgraded\b|\bslab(?:bed|s)?\b",
+                        re.IGNORECASE)
+_SINGLE_WORD_RE = re.compile(
+    r"\b(?:singles?|full\s+art|alt(?:ernate)?\s+art|illustration\s+rare|special\s+illustration|secret\s+rare|"
+    r"hyper\s+rare|holo\s+rare|reverse\s+holo|gold\s+star|card\s+lots?|binder|(?:ex|gx|vmax|vstar|v)\s+card)\b",
+    re.IGNORECASE,
+)
+_SEALED_TCG_RE = re.compile(
+    r"\b(?:etbs?|elite\s+trainer|booster\s+(?:box|boxes|bundles?|packs?|display|case)|display\s+box|tins?|"
+    r"collections?|upc|blister|build\s*(?:&|and)\s*battle|premium|starter\s+decks?|deck\s+box|sealed|"
+    r"advent\s+calendar|binder\s+collection|poster\s+box|mini\s+tins?|stacking\s+tin|bundle)\b",
     re.IGNORECASE,
 )
 
 
-def is_trading_card(text: str, urls: list[str] | None = None) -> bool:
-    """A trading-card lead (Pokémon, TCG, sports cards): not tracked as a deal."""
-    if any("pokemoncenter.com" in (u or "").lower() for u in urls or []):
+def is_single_card(text: str, urls: list[str] | None = None) -> bool:
+    """A single (or graded) trading card: not tracked. Sealed TCG product is allowed."""
+    t = text or ""
+    if not _CARD_WORD_RE.search(t) and not any("pokemoncenter.com" in (u or "").lower() for u in urls or []):
+        return False
+    if _GRADED_RE.search(t):
         return True
-    return bool(_TCG_RE.search(text or ""))
+    has_number = bool(_CARD_NUMBER_RE.search(t))
+    if _SEALED_TCG_RE.search(t) and not has_number:
+        return False
+    return has_number or bool(_SINGLE_WORD_RE.search(t))
 
 
 def is_excluded_category(unified_text: str, urls: list[str]) -> bool:
@@ -457,8 +478,8 @@ def normalize_ingest_payload(payload: IngestPayload) -> tuple[NormalizedLead | N
         return None, "unsealed_lego"
     if is_second_hand(unified_text, urls):
         return None, "second_hand"
-    if is_trading_card(unified_text, urls):
-        return None, "trading_cards"
+    if is_single_card(unified_text, urls):
+        return None, "single_card"
     if is_likely_chatter(unified_text, urls, has_embeds=bool(payload.embeds)):
         return None, "non_product_chatter"
     image_urls = collect_image_urls(payload)

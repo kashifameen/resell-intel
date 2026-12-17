@@ -58,7 +58,8 @@ WATCH_TOKENS = {
     "percent", "bargain", "bargains", "cheap", "steals", "steal", "profit", "profitable", "monitor",
     "monitors", "alert", "alerts", "raffle", "raffles", "ballot", "ballots", "draws", "instore", "finds", "freebies", "lowest",
     # collectables
-    "sealed", "bulk", "lego",
+    "tcg", "pokemon", "pokémon", "cards", "card", "sealed", "bulk", "booster", "boosters", "etb", "etbs",
+    "onepiece", "yugioh", "mtg", "magic", "lorcana", "topps", "panini", "lego",
     "minifig", "minifigs", "minifigures", "funko", "toys", "toy", "collectibles", "collectables", "hotwheels",
     "squishmallows", "jellycat", "warhammer", "figures",
     # clothing (not shoes)
@@ -73,11 +74,6 @@ WATCH_TOKENS = {
     "tech", "electronics", "iphone", "iphones", "apple", "ipad", "macbook", "samsung", "pixel", "console",
     "consoles", "ps5", "playstation", "xbox", "nintendo", "switch", "gpu", "gpus", "dyson", "ninja", "airpods",
 }
-
-# Trading cards (Pokémon/TCG, singles and sealed) are not tracked as deals: their sold prices mislead. Card channels
-# are skipped unless they carry raffles/releases (those still feed the raffle board).
-CARD_TOKENS = {"tcg", "pokemon", "pokémon", "cards", "card", "booster", "boosters", "etb", "etbs", "onepiece",
-               "yugioh", "mtg", "magic", "lorcana", "topps", "panini", "tradingcards", "sportscards"}
 
 HISTORY_DAYS = 30  # how far back a channel's results count (brand-new deals only)
 PRUNE_AFTER = 20  # analysed new-item deals before a channel can be judged on its win rate
@@ -114,9 +110,6 @@ def score_channel(name: str, category: str = "", *, produced_deals: bool = False
     skip = sorted((name_tokens | cat_tokens) & SKIP_TOKENS)
     if skip:
         return False, f"skip: {', '.join(skip[:3])}"
-    cards = (name_tokens | cat_tokens) & CARD_TOKENS
-    if cards and not (name_tokens | cat_tokens) & NEVER_PRUNE_TOKENS:
-        return False, "skip: trading cards"
     hits = sorted((name_tokens | cat_tokens) & WATCH_TOKENS)
     if hits:
         return True, f"deals: {', '.join(hits[:3])}"
@@ -286,6 +279,13 @@ class ChannelPicker:
         """Channels with a record, best first: proven, then win rate, then winners."""
         rows = [c for c in self.catalogue() if c["analysed"] or c["second_hand"] or c["proven"]]
         rows.sort(key=lambda c: (c["proven"], c["win_rate"] or 0, c["winners"], c["analysed"]), reverse=True)
+        return rows[:limit]
+
+    def busiest_skipped(self, received: dict[str, int], limit: int = 30) -> list[dict[str, Any]]:
+        """Skipped channels that post the most (posts since the last restart): candidates to switch on by hand."""
+        rows = [{**c, "posts": received.get(str(c["id"]), 0)} for c in self.catalogue() if not c["watch"]]
+        rows = [r for r in rows if r["posts"]]
+        rows.sort(key=lambda r: r["posts"], reverse=True)
         return rows[:limit]
 
     def summary(self) -> dict[str, Any]:

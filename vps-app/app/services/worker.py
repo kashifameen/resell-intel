@@ -20,7 +20,7 @@ from app.services.normalizer import (
     CATEGORY_LABELS,
     classify_deal_category,
     is_second_hand,
-    is_trading_card,
+    is_single_card,
     is_unsealed_lego,
 )
 from app.services.notifier import send_deal_notifications
@@ -171,18 +171,13 @@ def is_second_hand_extract(extracted) -> bool:
     return any(_USED_CONDITION.search(i.condition or "") for i in items)
 
 
-def is_trading_card_extract(extracted, channel_name: str = "") -> bool:
-    """The AI's reading is a trading card (Pokémon/TCG, singles or sealed): not tracked as a deal."""
+def is_single_card_extract(extracted) -> bool:
+    """The AI's reading is a single/graded trading card (sealed TCG product is fine)."""
     if extracted is None:
         return False
     items = getattr(extracted, "items", None) or []
-    text = " ".join([getattr(extracted, "title", "") or ""] + [i.name or "" for i in items])
-    if is_trading_card(text, [getattr(extracted, "buy_url", "") or ""]):
-        return True
-    category, _ = classify_deal_category(channel_name, title=getattr(extracted, "title", "") or "",
-                                         buy_url=getattr(extracted, "buy_url", "") or "",
-                                         llm_category=getattr(extracted, "category", "") or "")
-    return category == "trading_cards"
+    text = " ".join([getattr(extracted, "title", "") or ""] + [f"{i.name or ''} {i.condition or ''}" for i in items])
+    return is_single_card(text, [getattr(extracted, "buy_url", "") or ""])
 
 
 def build_deal_from_analysis(analysis, *, lead_meta: dict, owner_user_id: int | None = None) -> Deal:
@@ -479,8 +474,8 @@ class DealWorkerPool:
         if is_second_hand_extract(getattr(analysis, "extracted", None)):
             self.stats["second_hand"] += 1  # brand-new stock only
             return None
-        if is_trading_card_extract(getattr(analysis, "extracted", None), lead.channel_name):
-            self.stats["trading_cards"] += 1  # no Pokémon/TCG deals
+        if is_single_card_extract(getattr(analysis, "extracted", None)):
+            self.stats["single_card"] += 1  # no single Pokémon/TCG cards (sealed is fine)
             return None
 
         deal = build_deal_from_analysis(
