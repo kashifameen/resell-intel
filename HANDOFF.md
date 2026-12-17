@@ -113,7 +113,7 @@ Checks that confirmed it works:
 - The VPS `.env` names an unrecognised Gemini research model (`gemini-4-neon`), which the app ignores in favour of the default. The user said that's fine.
 
 ## What's next
-0. **Second valuer run (`trig_015zhjTYT9qTqqZFjQaWYUK6`, :28) needs the repo attached.** Its first run (17 Dec 22:28) valued 40 leads (2 valued, 38 skipped) and got a 403 on issue #4. The user must add `kashifameen/resell-intel` at https://claude.ai/code/routines/trig_015zhjTYT9qTqqZFjQaWYUK6.
+0. **Second valuer run (`trig_015zhjTYT9qTqqZFjQaWYUK6`, :28) works** now that the repo is attached (17 Dec 22:43). A manual run published 40 (2 valued), and the app imported it at 22:49.
    - Seen in that run: 8 footwear leads and "SOLD" tracker posts (lego-ebay-tracker) reached the backlog. Possible next filter: footwear brands at ingest, and tracker "SOLD" posts as junk.
 0. **LEGO hunt repo access fixed (15 Dec 22:49).** A manual run at 22:50 published issue #5 (0 finds), and the app read it at 22:56. With 0 finds, `imported_at` stays empty, which is correct. The three 15 Dec runs checked about 5, 14 and more sets: none qualified (the closest was 76452 at £35.99, about £13 profit).
 0. **LEGO hunt:** check `/health` → `backlog.lego_hunt.last_result` after each 10:41 run.
