@@ -135,6 +135,14 @@ def create_app(
     hidden_ebay_tracker: dict = {}
     feed_sweep: dict = {}
 
+    from app.routers.ingest import handle_payload
+    from app.services.deal_feeds import DealFeeds
+
+    async def _feed_handle(payload):
+        return await handle_payload(application, payload)
+
+    deal_feeds = DealFeeds(app_settings, _feed_handle)
+
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         try:  # one-off: recent deals re-priced on the realistic-price rule (outliers out, 2 sales -> lower one)
@@ -160,9 +168,11 @@ def create_app(
         await release_radar.start()
         await claude_backlog.start()
         await forwarder_monitor.start()
+        await deal_feeds.start()
         try:
             yield
         finally:
+            await deal_feeds.stop()
             await link_checker.stop()
             await raffle_scanner.stop()
             await release_radar.stop()
@@ -192,6 +202,7 @@ def create_app(
     application.state.remote_fetch = remote_fetch
     application.state.ai_budget = ai_budget
     application.state.channel_picker = channel_picker
+    application.state.deal_feeds = deal_feeds
     application.state.free_screener = free_screener
     application.state.raffle_scanner = raffle_scanner
     application.state.release_radar = release_radar
@@ -235,6 +246,7 @@ def create_app(
             "ebay": {"via_home_online": remote_fetch.online, "last_hour": remote_fetch.stats()},
             "pipeline": pipeline_status(worker_pool),
             "product_memory": dict(worker_pool.product_memory.stats),
+            "deal_feeds": deal_feeds.status(),
             "ai_budget": ai_budget.status(),
             "channels": channel_picker.summary(),
             "free_screen": free_screener.status(),

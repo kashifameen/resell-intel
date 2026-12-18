@@ -120,12 +120,17 @@ async def ingest_discord_message(
     request: Request,
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
 ) -> dict:
-    settings = request.app.state.settings
     _require_api_key(request, x_api_key)
     request.app.state.forwarder_monitor.record_ingest()
+    return await handle_payload(request.app, payload)
 
-    session_factory = request.app.state.session_factory
-    worker_pool = request.app.state.worker_pool
+
+async def handle_payload(app, payload: IngestPayload) -> dict:
+    """Run one post through the filters and into the queue. Used by the Discord forwarder route and by the free
+    deal-feed reader (services/deal_feeds.py)."""
+    settings = app.state.settings
+    session_factory = app.state.session_factory
+    worker_pool = app.state.worker_pool
 
     worker_pool.channels.record(payload.channel_id, payload.channel_name, "received")
 
@@ -134,7 +139,7 @@ async def ingest_discord_message(
         if is_ignored_channel(payload.channel_name, runtime_settings.ignored_channel_set):
             worker_pool.stats["ingest_ignored_channel"] += 1
             return {"status": "ignored", "reason": "ignored_channel"}
-        picker, budget = request.app.state.channel_picker, getattr(request.app.state, "ai_budget", None)
+        picker, budget = app.state.channel_picker, getattr(app.state, "ai_budget", None)
 
         # Raffles/ballots have no buy price yet: route them before the price/chatter/channel filters.
         # Shoes/tickets are excluded inside raffle_lead; channels skipped by name (shoes, chat...) or by the admin stay out.
@@ -185,7 +190,7 @@ async def ingest_discord_message(
             return {"status": "ignored", "reason": "no_margin_at_rrp"}
 
     if free_only:
-        screener = request.app.state.free_screener
+        screener = app.state.free_screener
         started = settings.free_screen_per_hour > 0 and screener.submit(lead)
         worker_pool.stats[f"ingest_free_screen_{free_only}" if started else f"ingest_skipped_{free_only}"] += 1
         return {"status": "screening" if started else "ignored", "reason": free_only}

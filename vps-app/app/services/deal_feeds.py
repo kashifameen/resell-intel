@@ -1,0 +1,194 @@
+"""Free hourly deal source: HotUKDeals' public RSS feeds, read on the VPS with no AI.
+
+Each new item is turned into the same shape as a Discord monitor post (Title / URL / Price / Old Price) and goes
+through the normal pipeline: the no-margin filter, product memory (winners and radar products alert at once), then
+the free eBay screen. Nothing here calls an AI model; one polite request per feed per hour, with an honest
+User-Agent, and only the public feeds the site publishes for feed readers.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import html
+import logging
+import re
+import zlib
+from collections import Counter, OrderedDict
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from typing import Any
+from xml.etree import ElementTree
+
+import httpx
+
+from app.config import Settings
+from app.schemas import EmbedFieldPayload, EmbedPayload, IngestPayload
+
+logger = logging.getLogger("resell-intel.deal-feeds")
+
+FEED_URL = "https://www.hotukdeals.com/rss/tag/{tag}"
+USER_AGENT = "resell-intel-feed-reader/1.0 (+personal deal tracker; one request per feed per hour)"
+MAX_FEED_BYTES = 2_000_000
+FIRST_RUN_HOURS = 6  # on start, only posts from the last few hours (older ones are usually expired)
+_TAG_RE = re.compile(r"^[a-z0-9-]{2,40}$")
+_PRICE_RE = re.compile(r"£\s*(\d[\d,]*(?:\.\d{1,2})?)")
+_WAS_RE = re.compile(r"(?:\bwas|\bRRP|reduced\s+from|down\s+from|instead\s+of|normally|usually)\s*:?\s*£\s*(\d[\d,]*(?:\.\d{1,2})?)",
+                     re.IGNORECASE)
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def parse_feed(xml_text: str) -> list[dict[str, Any]]:
+    """[{guid, title, link, merchant, price, was_price, description, image, published}] from a HotUKDeals feed."""
+    try:
+        root = ElementTree.fromstring(xml_text)
+    except ElementTree.ParseError:
+        return []
+    out = []
+    for item in root.iter("item"):
+        row: dict[str, Any] = {"guid": "", "title": "", "link": "", "merchant": "", "price": None, "was_price": None,
+                               "description": "", "image": "", "published": None}
+        for child in item:
+            name, text = _local(child.tag), (child.text or "").strip()
+            if name == "title":
+                row["title"] = html.unescape(text)[:300]
+            elif name == "link":
+                row["link"] = text.split("?")[0][:500]
+            elif name == "guid":
+                row["guid"] = text[:300]
+            elif name == "merchant":
+                row["merchant"] = (child.get("name") or "")[:120]
+                m = _PRICE_RE.search(child.get("price") or "")
+                row["price"] = float(m.group(1).replace(",", "")) if m else None
+            elif name == "description":
+                row["description"] = " ".join(html.unescape(_HTML_TAG_RE.sub(" ", text)).split())[:600]
+            elif name == "content" and not row["image"]:
+                row["image"] = (child.get("url") or "")[:500]
+            elif name == "pubDate":
+                try:
+                    row["published"] = parsedate_to_datetime(text)
+                except (TypeError, ValueError):
+                    pass
+        if not row["price"]:
+            m = _PRICE_RE.search(row["description"]) or _PRICE_RE.search(row["title"])
+            row["price"] = float(m.group(1).replace(",", "")) if m else None
+        was = _WAS_RE.search(row["description"]) or _WAS_RE.search(row["title"])
+        if was and row["price"]:
+            value = float(was.group(1).replace(",", ""))
+            row["was_price"] = value if value > row["price"] else None
+        row["guid"] = row["guid"] or row["link"]
+        if row["guid"] and row["title"] and row["link"].startswith("https://"):
+            out.append(row)
+    return out
+
+
+def to_payload(row: dict[str, Any], tag: str) -> IngestPayload:
+    fields = []
+    if row["price"]:
+        fields.append(EmbedFieldPayload(name="Price", value=f"£{row['price']:.2f}"))
+    if row["was_price"]:
+        fields.append(EmbedFieldPayload(name="Old Price", value=f"£{row['was_price']:.2f}"))
+    if row["merchant"]:
+        fields.append(EmbedFieldPayload(name="Retailer", value=row["merchant"]))
+    return IngestPayload(
+        guild_name="HotUKDeals", channel_name=f"hotukdeals-{tag}-deals", category_name="HOTUKDEALS FEEDS",
+        channel_id=str(zlib.crc32(f"hukd:{tag}".encode())), message_id=str(zlib.crc32(row["guid"].encode())),
+        embeds=[EmbedPayload(title=row["title"], url=row["link"], description=row["description"],
+                             image_url=row["image"], fields=fields)],
+        timestamp=(row["published"] or datetime.now(timezone.utc)).isoformat(),
+    )
+
+
+class DealFeeds:
+    def __init__(self, settings: Settings, handle, http_client: httpx.AsyncClient | None = None) -> None:
+        self.settings = settings
+        self.handle = handle  # async (IngestPayload) -> dict, the same entry point the Discord forwarder uses
+        self.http_client = http_client
+        self.stats: Counter = Counter()
+        self.last_run: str | None = None
+        self.last_error = ""
+        self._seen: OrderedDict[str, None] = OrderedDict()
+        self._first = True
+        self._task: asyncio.Task | None = None
+
+    @property
+    def tags(self) -> list[str]:
+        return [t for t in (x.strip().lower() for x in (self.settings.deal_feed_tags or "").split(",")) if _TAG_RE.match(t)]
+
+    async def _fetch(self, client: httpx.AsyncClient, tag: str) -> str:
+        resp = await client.get(FEED_URL.format(tag=tag), headers={"User-Agent": USER_AGENT}, follow_redirects=True)
+        if resp.status_code != 200:
+            self.stats[f"http_{resp.status_code}"] += 1
+            return ""
+        return resp.text[:MAX_FEED_BYTES]
+
+    async def poll(self) -> dict[str, int]:
+        """Read every feed once. Returns what happened to the new items."""
+        counts: Counter = Counter()
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=FIRST_RUN_HOURS)
+        client = self.http_client or httpx.AsyncClient(timeout=20.0)
+        try:
+            for tag in self.tags:
+                try:
+                    rows = parse_feed(await self._fetch(client, tag))
+                except httpx.HTTPError as exc:
+                    self.last_error = f"{tag}: {exc.__class__.__name__}"
+                    counts["fetch_failed"] += 1
+                    continue
+                counts["feeds_read"] += 1
+                for row in rows:
+                    if row["guid"] in self._seen:
+                        continue
+                    self._seen[row["guid"]] = None
+                    while len(self._seen) > 5000:
+                        self._seen.popitem(last=False)
+                    published = row["published"]
+                    if self._first and published is not None and published < cutoff:
+                        counts["old_on_first_run"] += 1
+                        continue
+                    if not row["price"]:
+                        counts["no_price"] += 1
+                        continue
+                    try:
+                        result = await self.handle(to_payload(row, tag))
+                    except Exception as exc:  # a full queue or a bad item must not stop the rest
+                        counts["handle_failed"] += 1
+                        logger.debug("Deal feed item failed: %s", exc)
+                        continue
+                    counts[f"{result.get('status', 'unknown')}:{result.get('reason', '') or 'ok'}"] += 1
+                    counts["new_items"] += 1
+                await asyncio.sleep(1.0 if self.http_client is None else 0)  # spread the requests out
+        finally:
+            if self.http_client is None:
+                await client.aclose()
+        self._first = False
+        self.stats.update(counts)
+        self.last_run = datetime.now(timezone.utc).isoformat()
+        logger.info("Deal feeds: %s", dict(counts))
+        return dict(counts)
+
+    async def _loop(self) -> None:
+        await asyncio.sleep(90)  # let the app settle after a restart
+        while True:
+            try:
+                await self.poll()
+            except Exception as exc:
+                self.last_error = exc.__class__.__name__
+                logger.warning("Deal feed run failed: %s", exc)
+            await asyncio.sleep(max(self.settings.deal_feed_interval_minutes, 15) * 60)
+
+    async def start(self) -> None:
+        if self._task is None and self.settings.deal_feeds_enabled and self.tags:
+            self._task = asyncio.create_task(self._loop(), name="deal-feeds")
+
+    async def stop(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            self._task = None
+
+    def status(self) -> dict[str, Any]:
+        return {"enabled": bool(self.settings.deal_feeds_enabled), "feeds": len(self.tags), "last_run": self.last_run,
+                "last_error": self.last_error or None, **dict(self.stats)}

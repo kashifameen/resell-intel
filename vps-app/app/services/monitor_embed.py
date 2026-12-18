@@ -27,6 +27,7 @@ _ASIN_RE = re.compile(r"^\s*ASIN\s*:\s*([A-Z0-9]{10})\b", re.MULTILINE)
 _SELLER_RE = re.compile(r"^\s*Seller\s*:\s*([^\n]+)", re.IGNORECASE | re.MULTILINE)
 _AMAZON_DP_RE = re.compile(r"/(?:dp|gp/product)/([A-Z0-9]{10})", re.IGNORECASE)
 _CART_RE = re.compile(r"/cart/|/checkout|/gp/aws/cart|addtobasket|add-to-cart|/basket", re.IGNORECASE)
+_RETAILER_LINE_RE = re.compile(r"^\s*Retailer\s*:\s*([^\n]+)", re.IGNORECASE | re.MULTILINE)
 _SOLD_POST_RE = re.compile(r"\bSOLD\s*!", re.IGNORECASE)
 
 
@@ -124,6 +125,9 @@ def read_monitor_post(text: str, urls: list[str] | None = None) -> MonitorPost |
     if not _SOLD_POST_RE.search(post.title):  # a "… SOLD!" tracker post has nothing to buy
         post.product_url = first_shop_url(text, urls)
         post.retailer = retailer_name(post.product_url) if post.product_url else ""
+        named = _RETAILER_LINE_RE.search(text or "")  # deal-site posts name the shop; the link is the deal page
+        if named and post.product_url and "hotukdeals." in post.product_url:
+            post.retailer = f"{named.group(1).strip()[:60]} (via HotUKDeals)"
     m = _PRICE_RE.search(text)
     post.price = _num(m.group(1)) if m else None
     m = _WAS_RE.search(text)

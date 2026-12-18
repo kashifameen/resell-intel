@@ -121,7 +121,8 @@ class ProductMemory:
         with self.session_factory() as db:
             return self._match(db, text) is not None or self._radar_match(db, text) is not None
 
-    def _from_radar(self, db: Session, raffle: Raffle, lead, runtime, price: float, shop: str, text: str):
+    def _from_radar(self, db: Session, raffle: Raffle, lead, runtime, price: float, shop: str, text: str,
+                    shop_name: str = ""):
         if price > float(raffle.retail_price_gbp) * 1.10:
             self.stats["radar_over_retail"] += 1
             return MemoryResult("skip", why="on the release radar, but priced above retail")
@@ -144,7 +145,7 @@ class ProductMemory:
         deal = Deal(
             guild_name=lead.guild_name, channel_name=lead.channel_name, channel_id=lead.channel_id, raw_text=text,
             category=category, source_platform=platform, title=title[:300],
-            retailer=retailer_name(shop) if shop else (raffle.retailer or "Unknown Retailer"), buy_url=shop or "",
+            retailer=shop_name or raffle.retailer or "Unknown Retailer", buy_url=shop or "",
             buy_price_gbp=roi.buy_price_gbp, stock_urgency="Hot list", avg_sold_price_gbp=roi.avg_sold_price_gbp,
             fee_pct_used=roi.fee_pct, fee_amount_gbp=roi.fee_amount_gbp, shipping_gbp=roi.shipping_gbp,
             net_profit_gbp=roi.net_profit_gbp, net_roi_pct=roi.net_roi_pct, qualified=True,
@@ -182,13 +183,14 @@ class ProductMemory:
         post = read_monitor_post(text, urls)
         price = (post.price if post and post.price else None) or parse_price(text)
         shop = (post.product_url if post else "") or first_shop_url(text, urls)
+        shop_name = (post.retailer if post and post.retailer else "") or (retailer_name(shop) if shop else "")
         if not price:
             return None
         with self.session_factory() as db:
             known = self._match(db, text)
             if known is None:
                 raffle = self._radar_match(db, text)
-                return self._from_radar(db, raffle, lead, runtime, price, shop, text) if raffle is not None else None
+                return self._from_radar(db, raffle, lead, runtime, price, shop, text, shop_name) if raffle is not None else None
             roi = calculate_uk_roi(
                 buy_price_gbp=price, avg_sold_price_gbp=known.avg_sold_price_gbp,
                 fee_pct=runtime.platform_fee_pct, shipping_gbp=runtime.default_shipping_gbp,
@@ -207,7 +209,7 @@ class ProductMemory:
                 if not same_shop and shop and age < timedelta(hours=LOSER_HOURS):
                     also = json.loads(known.also_at_json or "[]")
                     if not any(_host(a.get("url", "")) == _host(shop) for a in also):
-                        also.append({"retailer": retailer_name(shop), "url": shop, "price_gbp": round(price, 2)})
+                        also.append({"retailer": shop_name, "url": shop, "price_gbp": round(price, 2)})
                         known.also_at_json = json.dumps(also[:6])
                         db.commit()
                     self.stats["also_at"] += 1
@@ -222,7 +224,7 @@ class ProductMemory:
             checked = _aware(known.ingested_at).strftime("%-d %b")
             fields.update(
                 guild_name=lead.guild_name, channel_name=lead.channel_name, channel_id=lead.channel_id, raw_text=text,
-                buy_price_gbp=roi.buy_price_gbp, buy_url=shop or "", retailer=retailer_name(shop) if shop else known.retailer,
+                buy_price_gbp=roi.buy_price_gbp, buy_url=shop or "", retailer=shop_name or known.retailer,
                 stock_urgency="Restock" if same_shop else known.stock_urgency,
                 fee_pct_used=roi.fee_pct, fee_amount_gbp=roi.fee_amount_gbp, shipping_gbp=roi.shipping_gbp,
                 net_profit_gbp=roi.net_profit_gbp, net_roi_pct=roi.net_roi_pct, qualified=roi.qualified,

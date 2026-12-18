@@ -194,7 +194,7 @@ def apply_monitor_post(analysis, lead_text: str, lead_urls: list[str], runtime) 
     if not is_shop_url(extracted.buy_url or ""):
         if shop:
             extracted.buy_url = shop
-            extracted.retailer = retailer_name(shop)
+            extracted.retailer = (post.retailer if post and post.retailer else "") or retailer_name(shop)
         elif extracted.buy_url:
             return False  # only an eBay/Vinted listing: price data, not a buy (no link at all = in-store, kept)
     if post and post.price and analysis.roi.buy_price_gbp and \
