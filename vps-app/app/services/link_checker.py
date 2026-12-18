@@ -35,7 +35,8 @@ UNVERIFIED_MAX_AGE = timedelta(hours=48)  # the shop blocks the check: after thi
 WEAK_LIVE_MAX_AGE = timedelta(days=5)  # page loads but stock/price can't be confirmed
 PRICE_RISE_TOLERANCE = 1.10
 _SHOPIFY_PRODUCT_RE = re.compile(r"^(/[a-z]{2}(?:-[a-z]{2})?)?/(?:collections/[^/]+/)?products/[^/]+/?$", re.IGNORECASE)
-PER_DOMAIN_GAP_SECONDS = 1.5
+RECHECK_WINNER = timedelta(minutes=30)  # deals that qualify are the ones people act on
+PER_DOMAIN_GAP_SECONDS = 4.0
 MAX_PARALLEL_DOMAINS = 4
 
 SKIP_HOSTS = ("discord.com", "discord.gg", "discordapp.com", "discordapp.net", "t.co")
@@ -177,6 +178,8 @@ async def _shop_product_check(url: str, client: httpx.AsyncClient, buy_price: fl
     try:
         resp = await client.get(f"{parts.scheme}://{parts.netloc}{parts.path.rstrip('/')}.js",
                                 headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+        if resp.status_code == 429:
+            return LinkCheck("unknown", "HTTP 429")  # asked to slow down: do not follow up with the page itself
         if resp.status_code != 200 or "json" not in (resp.headers.get("content-type") or "").lower():
             return None
         return classify_product_json(resp.json(), buy_price)
@@ -261,7 +264,7 @@ def is_due(deal: Deal, now: datetime) -> bool:
         return now - checked >= RECHECK_DEAD
     if (deal.link_dead_strikes or 0) > 0:
         return now - checked >= RECHECK_STRUCK
-    return now - checked >= RECHECK_LIVE
+    return now - checked >= (RECHECK_WINNER if deal.qualified else RECHECK_LIVE)
 
 
 def due_deal_ids(session_factory: sessionmaker[Session], settings: Settings, now: datetime) -> list[tuple[str, str, float | None]]:
@@ -309,6 +312,7 @@ async def run_link_check(
                 if i and gap_seconds:
                     await asyncio.sleep(gap_seconds)
                 result = await classify_buy_link(url, client, price)
+                slow_down = result.detail == "HTTP 429"
                 with session_factory() as db:
                     deal = db.get(Deal, deal_id)
                     if deal is None:
@@ -326,6 +330,9 @@ async def run_link_check(
                 elif before in DEAD_STATUSES and after not in DEAD_STATUSES:
                     counts["restored"] += 1
                     logger.info("Restored deal %s: link live again", deal_id)
+                if slow_down:  # the shop asked us to slow down: leave its other deals for the next run
+                    counts["rate_limited_left"] += len(items) - i - 1
+                    break
 
     try:
         await asyncio.gather(*(_domain_worker(items) for items in by_domain.values()))

@@ -149,7 +149,7 @@ def test_run_link_check_respects_due_age_and_batch(app, test_settings):
         db.add(_deal("c", buy_url="https://c.example.com/p/1", ingested_at=NOW - timedelta(hours=1)))
         db.add(_deal("too-old", buy_url="https://old.example.com/p/1", ingested_at=old))
         db.add(_deal("fresh-check", buy_url="https://f.example.com/p/1", ingested_at=NOW - timedelta(hours=1),
-                     link_status="live", link_checked_at=NOW - timedelta(minutes=10)))
+                     link_status="live", link_checked_at=NOW - timedelta(minutes=10), qualified=False))
         db.add(_deal("no-url", buy_url="", ingested_at=NOW - timedelta(hours=1)))
         db.commit()
 
@@ -243,3 +243,29 @@ def test_checker_skips_hidden_deals_and_takes_winners_first(app, test_settings):
         db.add(_deal("hidden", ingested_at=NOW - timedelta(hours=1), status="passed"))
         db.commit()
     assert [row[0] for row in due_deal_ids(app.state.session_factory, test_settings, NOW)] == ["winner", "loser"]
+
+
+def test_winners_are_rechecked_every_half_hour_and_a_slow_down_stops_that_shop(app, test_settings):
+    from app.services.link_checker import is_due
+
+    winner = _deal("w", link_status="live", link_checked_at=NOW - timedelta(minutes=35))
+    other = _deal("o", link_status="live", link_checked_at=NOW - timedelta(minutes=35), qualified=False)
+    assert is_due(winner, NOW) and not is_due(other, NOW)
+
+    with app.state.session_factory() as db:
+        for i in range(3):
+            db.add(_deal(f"s{i}", buy_url=f"https://cards.example.com/products/p{i}", ingested_at=NOW - timedelta(hours=1)))
+        db.commit()
+    hits: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hits.append(str(request.url))
+        return httpx.Response(429)
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True) as http:
+            return await run_link_check(app.state.session_factory, test_settings, http_client=http, now=NOW, gap_seconds=0)
+
+    counts = asyncio.run(go())
+    assert len(hits) == 1 and hits[0].endswith(".js")  # one request, then the shop is left alone
+    assert counts["unknown"] == 1 and counts["rate_limited_left"] == 2
