@@ -288,8 +288,9 @@ class ClaudeBacklog:
             shipping_gbp=runtime.default_shipping_gbp,
             min_roi_pct=runtime.min_roi_pct,
             min_net_profit_gbp=runtime.min_net_profit_gbp,
+            cashback_pct=getattr(runtime, "default_cashback_pct", 0.0) or 0.0,
         )
-        payout = compute_payout_matrix(roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(runtime), cashback_pct=0.0)
+        payout = compute_payout_matrix(roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(runtime), cashback_pct=getattr(runtime, "default_cashback_pct", 0.0) or 0.0)
         return LeadAnalysis(extracted, research, roi, payout, SaturationResult())
 
     async def import_valuations(self, payload: dict) -> dict[str, int]:

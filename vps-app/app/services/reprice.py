@@ -69,9 +69,10 @@ def reprice_recent(session_factory: sessionmaker[Session], settings: Settings, *
                 buy_price_gbp=deal.buy_price_gbp, avg_sold_price_gbp=value,
                 fee_pct=rt.platform_fee_pct, shipping_gbp=rt.default_shipping_gbp,
                 min_roi_pct=rt.min_roi_pct, min_net_profit_gbp=rt.min_net_profit_gbp,
+            cashback_pct=getattr(rt, "default_cashback_pct", 0.0) or 0.0,
             )
             payout = compute_payout_matrix(roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(rt),
-                                           cashback_pct=0.0)
+                                           cashback_pct=getattr(rt, "default_cashback_pct", 0.0) or 0.0)
             best = payout.best
             was_qualified = deal.qualified
             deal.avg_sold_price_gbp = roi.avg_sold_price_gbp

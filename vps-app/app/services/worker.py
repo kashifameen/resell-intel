@@ -203,10 +203,11 @@ def apply_monitor_post(analysis, lead_text: str, lead_urls: list[str], runtime) 
             buy_price_gbp=post.price, avg_sold_price_gbp=analysis.roi.avg_sold_price_gbp,
             fee_pct=runtime.platform_fee_pct, shipping_gbp=runtime.default_shipping_gbp,
             min_roi_pct=runtime.min_roi_pct, min_net_profit_gbp=runtime.min_net_profit_gbp,
+            cashback_pct=getattr(runtime, "default_cashback_pct", 0.0) or 0.0,
         )
         analysis.roi = roi
         analysis.payout = _compute_payout_matrix(roi.buy_price_gbp, roi.avg_sold_price_gbp,
-                                                 _FeeConfig.from_settings(runtime), cashback_pct=0.0)
+                                                 _FeeConfig.from_settings(runtime), cashback_pct=getattr(runtime, "default_cashback_pct", 0.0) or 0.0)
     return True
 
 
@@ -240,6 +241,7 @@ def build_deal_from_analysis(analysis, *, lead_meta: dict, owner_user_id: int | 
         shipping_gbp=roi.shipping_gbp,
         net_profit_gbp=roi.net_profit_gbp,
         net_roi_pct=roi.net_roi_pct,
+        cashback_gbp=getattr(roi, "cashback_gbp", 0.0) or 0.0,
         qualified=roi.qualified,
         disqualification_reason=roi.disqualification_reason,
         value_driver=research.value_driver,

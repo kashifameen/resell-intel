@@ -129,6 +129,7 @@ class ProductMemory:
             buy_price_gbp=price, avg_sold_price_gbp=float(raffle.est_resale_low_gbp),
             fee_pct=runtime.platform_fee_pct, shipping_gbp=runtime.default_shipping_gbp,
             min_roi_pct=runtime.min_roi_pct, min_net_profit_gbp=runtime.min_net_profit_gbp,
+            cashback_pct=getattr(runtime, "default_cashback_pct", 0.0) or 0.0,
         )
         if not roi.qualified:
             self.stats["radar_no_margin"] += 1
@@ -136,7 +137,7 @@ class ProductMemory:
         from app.services.normalizer import classify_deal_category
 
         payout = compute_payout_matrix(roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(runtime),
-                                       cashback_pct=0.0)
+                                       cashback_pct=getattr(runtime, "default_cashback_pct", 0.0) or 0.0)
         best = payout.best
         title = post_title(text) or raffle.title
         category, platform = classify_deal_category(lead.channel_name, title=title, buy_url=shop or "")
@@ -147,6 +148,7 @@ class ProductMemory:
             buy_price_gbp=roi.buy_price_gbp, stock_urgency="Hot list", avg_sold_price_gbp=roi.avg_sold_price_gbp,
             fee_pct_used=roi.fee_pct, fee_amount_gbp=roi.fee_amount_gbp, shipping_gbp=roi.shipping_gbp,
             net_profit_gbp=roi.net_profit_gbp, net_roi_pct=roi.net_roi_pct, qualified=True,
+            cashback_gbp=roi.cashback_gbp,
             value_driver=(raffle.verdict_note or "").split("\n")[0][:500],
             risk_liquidity_notes="Estimate only: this is a new release with few or no sold prices yet.",
             image_url=raffle.image_url or "", sources_json=raffle.sources_json or "[]",
@@ -191,6 +193,7 @@ class ProductMemory:
                 buy_price_gbp=price, avg_sold_price_gbp=known.avg_sold_price_gbp,
                 fee_pct=runtime.platform_fee_pct, shipping_gbp=runtime.default_shipping_gbp,
                 min_roi_pct=runtime.min_roi_pct, min_net_profit_gbp=runtime.min_net_profit_gbp,
+            cashback_pct=getattr(runtime, "default_cashback_pct", 0.0) or 0.0,
             )
             if not roi.qualified:
                 self.stats["known_loser"] += 1
@@ -210,7 +213,7 @@ class ProductMemory:
                     self.stats["also_at"] += 1
                     return MemoryResult("also_at", why="dearer shop for a card already on the feed")
             payout = compute_payout_matrix(roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(runtime),
-                                           cashback_pct=0.0)
+                                           cashback_pct=getattr(runtime, "default_cashback_pct", 0.0) or 0.0)
             best = payout.best
             skip = {"id", "ingested_at", "status", "notified_at", "also_at_json", "actual_buy_gbp", "actual_sell_gbp",
                     "realized_profit_gbp", "link_status", "link_status_detail", "link_checked_at", "link_dead_since",
@@ -223,6 +226,7 @@ class ProductMemory:
                 stock_urgency="Restock" if same_shop else known.stock_urgency,
                 fee_pct_used=roi.fee_pct, fee_amount_gbp=roi.fee_amount_gbp, shipping_gbp=roi.shipping_gbp,
                 net_profit_gbp=roi.net_profit_gbp, net_roi_pct=roi.net_roi_pct, qualified=roi.qualified,
+                cashback_gbp=roi.cashback_gbp,
                 disqualification_reason=roi.disqualification_reason,
                 payout_matrix_json=json.dumps(payout.rows_as_dicts()),
                 best_exit_platform=best.platform if best else "",

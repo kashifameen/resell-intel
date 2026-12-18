@@ -56,6 +56,7 @@ class ROIMetrics:
     net_roi_pct: float
     qualified: bool
     disqualification_reason: str = ""
+    cashback_gbp: float = 0.0  # already inside net_profit_gbp and net_roi_pct
 
 
 SATURATION_LOW = "Low Competition"
@@ -149,16 +150,21 @@ def calculate_uk_roi(
     shipping_gbp: float,
     min_roi_pct: float,
     min_net_profit_gbp: float,
+    cashback_pct: float = 0.0,
 ) -> ROIMetrics:
-    """Deterministically calculate UK resale net profit (£), ROI (%), qualification, and reason."""
+    """Deterministically calculate UK resale net profit (£), ROI (%), qualification, and reason.
+
+    cashback_pct is the user's usual cashback/voucher rate: it comes off the cost, so it raises profit and ROI."""
     buy = round(max(float(buy_price_gbp), 0.0), 2)
+    cashback = round(buy * min(max(float(cashback_pct or 0.0), 0.0), 50.0) / 100.0, 2)
     avg_sold = round(max(float(avg_sold_price_gbp), 0.0), 2)
     fee_rate = max(float(fee_pct), 0.0)
     ship = round(max(float(shipping_gbp), 0.0), 2)
 
     fee_amount = round(avg_sold * (fee_rate / 100.0), 2)
-    net_profit = round(avg_sold - buy - fee_amount - ship, 2)
-    net_roi = round((net_profit / buy) * 100.0, 1) if buy > 0 else 0.0
+    net_profit = round(avg_sold - buy + cashback - fee_amount - ship, 2)
+    cost = buy - cashback
+    net_roi = round((net_profit / cost) * 100.0, 1) if cost > 0 else 0.0
     qualified = bool(buy > 0 and avg_sold > 0 and net_roi >= min_roi_pct and net_profit >= min_net_profit_gbp)
     reason = "" if qualified else build_disqualification_reason(
         buy_price_gbp=buy,
@@ -180,7 +186,8 @@ def calculate_uk_roi(
         net_profit_gbp=net_profit,
         net_roi_pct=net_roi,
         qualified=qualified,
-        disqualification_reason=reason,
+        disqualification_reason=(f"{reason} Includes £{cashback:.2f} cashback." if reason and cashback else reason),
+        cashback_gbp=cashback,
     )
 
 
@@ -561,6 +568,7 @@ Return ONLY a single raw JSON object with this exact schema:
             shipping_gbp=runtime_settings.default_shipping_gbp,
             min_roi_pct=runtime_settings.min_roi_pct,
             min_net_profit_gbp=runtime_settings.min_net_profit_gbp,
+            cashback_pct=getattr(runtime_settings, "default_cashback_pct", 0.0) or 0.0,
         )
         return not best.qualified
 
@@ -726,6 +734,7 @@ Return ONLY a single raw JSON object with this exact schema:
             shipping_gbp=runtime_settings.default_shipping_gbp,
             min_roi_pct=runtime_settings.min_roi_pct,
             min_net_profit_gbp=runtime_settings.min_net_profit_gbp,
+            cashback_pct=getattr(runtime_settings, "default_cashback_pct", 0.0) or 0.0,
         )
 
         final_result = tier1_result
@@ -742,6 +751,7 @@ Return ONLY a single raw JSON object with this exact schema:
                 shipping_gbp=runtime_settings.default_shipping_gbp,
                 min_roi_pct=runtime_settings.min_roi_pct,
                 min_net_profit_gbp=runtime_settings.min_net_profit_gbp,
+            cashback_pct=getattr(runtime_settings, "default_cashback_pct", 0.0) or 0.0,
             )
 
         # Live-verify comp URLs and fetch saturation counts concurrently
@@ -776,6 +786,7 @@ Return ONLY a single raw JSON object with this exact schema:
                 shipping_gbp=runtime_settings.default_shipping_gbp,
                 min_roi_pct=runtime_settings.min_roi_pct,
                 min_net_profit_gbp=runtime_settings.min_net_profit_gbp,
+            cashback_pct=getattr(runtime_settings, "default_cashback_pct", 0.0) or 0.0,
             )
         final_result.price_basis, final_result.price_basis_note = classify_single(
             final_result.comps, query=ebay_query, model="Gemini"
@@ -791,7 +802,7 @@ Return ONLY a single raw JSON object with this exact schema:
             roi.buy_price_gbp,
             roi.avg_sold_price_gbp,
             FeeConfig.from_settings(runtime_settings),
-            cashback_pct=0.0,
+            cashback_pct=getattr(runtime_settings, "default_cashback_pct", 0.0) or 0.0,
         )
         return LeadAnalysis(extracted, final_result, roi, payout, saturation)
 
@@ -921,6 +932,7 @@ Return ONLY a single raw JSON object:
             shipping_gbp=bundle_parcel_rate(extracted, runtime_settings, self.settings) * max(1, len(result.bundle_items)),
             min_roi_pct=runtime_settings.min_roi_pct,
             min_net_profit_gbp=runtime_settings.min_net_profit_gbp,
+            cashback_pct=getattr(runtime_settings, "default_cashback_pct", 0.0) or 0.0,
         )
 
         scraped_urls = {c.url for i in result.bundle_items for c in i.comps if c.url and "/itm/" in c.url}
@@ -943,7 +955,7 @@ Return ONLY a single raw JSON object:
             )
 
         payout = compute_payout_matrix(
-            roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(runtime_settings), cashback_pct=0.0
+            roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(runtime_settings), cashback_pct=getattr(runtime_settings, "default_cashback_pct", 0.0) or 0.0
         )
         return LeadAnalysis(extracted, result, roi, payout, SaturationResult())
 

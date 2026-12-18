@@ -195,6 +195,7 @@ class Deal(Base):
     actual_sell_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
     realized_profit_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
     notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cashback_gbp: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)  # counted inside net profit
     # Other shops selling the same product for the same or more: [{"retailer", "url", "price_gbp"}]
     also_at_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
 
@@ -411,6 +412,8 @@ class Raffle(Base):
     recommendation: Mapped[str] = mapped_column(String(8), default="", nullable=False)  # enter / maybe / skip
     status: Mapped[str] = mapped_column(String(16), default="open", nullable=False, index=True)  # open / closed
     notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    preorder_state: Mapped[str] = mapped_column(String(16), default="", nullable=False)  # "open" / YYYY-MM-DD / ""
+    preorder_alert_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     closing_alert_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # "closes soon"
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 

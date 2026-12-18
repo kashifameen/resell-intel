@@ -84,6 +84,11 @@ async def raffles_page(request: Request, radar: str = ""):
         context={
             "items": [i for i in items if (i["r"].source or "discord") != "radar"],
             "upcoming": [i for i in items if i["r"].source == "radar"],
+            "preorders": [i for i in items if i["r"].source == "radar" and i["r"].preorder_state == "open"
+                          and i["r"].recommendation != "skip" and (i["r"].est_profit_gbp or 0) > 0],
+            "preorders_soon": sorted(
+                [i for i in items if i["r"].source == "radar" and len(i["r"].preorder_state or "") == 10
+                 and i["r"].recommendation != "skip"], key=lambda i: i["r"].preorder_state),
             "radar_status": radar_engine.status() if radar_engine is not None else None,
             "radar_message": RADAR_MESSAGES.get(radar, ""),
             "is_admin": bool(user and user.is_admin),

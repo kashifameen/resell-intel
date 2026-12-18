@@ -198,6 +198,8 @@ Return ONLY a raw JSON object:
             if preorder and preorder.lower() != "unknown":
                 kind = f"{kind} · pre-orders {'open now' if 'open' in preorder.lower() else 'open ' + preorder}".lstrip(" ·")
             row.raw_text = kind[:200]
+            low_pre = preorder.lower()
+            row.preorder_state = "open" if "open" in low_pre else (preorder[:10] if _release_day(preorder) else "")
             row.release_date = day.isoformat()
             row.closes_at = release_end  # leaves "upcoming" once it is out
             row.retail_price_gbp = _num(item.get("rrp_gbp"))
@@ -245,6 +247,7 @@ Return ONLY a raw JSON object:
                 stored.append(row)
             for row in stored:
                 await self.raffles._maybe_notify(row)
+            await self.raffles.remind_preorders()
             origin = str(payload.get("origin") or "external research").strip()[:60]
             note = f"imported by {origin}: {counts['releases']} releases, {counts['raffles']} raffles"
             run = self._record("imported", len(stored), note)

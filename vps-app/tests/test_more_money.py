@@ -143,10 +143,74 @@ async def test_raffle_closing_reminder_goes_once(app):
         db.commit()
     scanner, calls = app.state.worker_pool.raffle_scanner, []
 
-    async def notify(raffle, closing=False):
-        calls.append((raffle.id, closing, raffle_alert_text(raffle, closing=closing)[0]))
+    async def notify(raffle, kind=""):
+        calls.append((raffle.id, kind == "closing", raffle_alert_text(raffle, kind=kind)[0]))
         return True
 
     scanner.notify = notify
     assert await scanner.remind_closing() == 1 and await scanner.remind_closing() == 0
     assert calls[0][:2] == ("r-soon", True) and calls[0][2].startswith("⏰ Closes")
+
+
+# ---------------------------------------------------------------- pre-orders
+
+@pytest.mark.asyncio
+async def test_preorder_list_and_one_alert(client, app):
+    radar = app.state.release_radar
+    future = (datetime.now(timezone.utc) + timedelta(days=40)).date().isoformat()
+    soon = (datetime.now(timezone.utc) + timedelta(days=5)).date().isoformat()
+    calls = []
+
+    async def notify(raffle, kind=""):
+        calls.append((raffle.title, kind, raffle_alert_text(raffle, kind=kind)[0]))
+        return True
+
+    app.state.worker_pool.raffle_scanner.notify = notify
+    payload = {"releases": [
+        {"title": "Pokemon Mega Charizard Ultra Premium Collection", "product_type": "UPC", "game": "Pokemon",
+         "release_date": future, "retailer": "Smyths", "buy_url": "https://www.smythstoys.com/p/1",
+         "preorders_open": "open now", "rrp_gbp": 120, "est_resale_low_gbp": 220, "est_resale_high_gbp": 260, "hype": "high"},
+        {"title": "LEGO Icons Future Set 10999", "product_type": "Set", "game": "LEGO", "release_date": future,
+         "retailer": "LEGO", "buy_url": "https://www.lego.com/p/2", "preorders_open": soon, "rrp_gbp": 200,
+         "est_resale_low_gbp": 330, "est_resale_high_gbp": 380, "hype": "high"},
+    ]}
+    await radar.import_items(payload)
+    pre = [c for c in calls if c[1] == "preorder"]
+    assert len(pre) == 1 and pre[0][0].startswith("Pokemon Mega Charizard") and pre[0][2].startswith("🛒 Pre-order open")
+    await radar.import_items(payload)  # the next run does not push it again
+    assert len([c for c in calls if c[1] == "preorder"]) == 1
+    page = client.get("/raffles").text
+    section = page.split('id="preorders"')[1].split("</section>")[0]
+    assert "Pokemon Mega Charizard Ultra Premium Collection" in section and "Pre-order ↗" in section
+    assert f"{soon} LEGO Icons Future Set 10999" in section
+
+
+# ---------------------------------------------------------------- cashback counts in the profit
+
+def test_cashback_raises_profit_and_roi_and_can_qualify():
+    from app.services.research import calculate_uk_roi
+
+    args = dict(buy_price_gbp=100.0, avg_sold_price_gbp=137.0, fee_pct=13.0, shipping_gbp=4.5, min_roi_pct=15.0,
+                min_net_profit_gbp=15.0)
+    plain = calculate_uk_roi(**args)
+    assert plain.net_profit_gbp == 14.69 and not plain.qualified and plain.cashback_gbp == 0
+    with_cb = calculate_uk_roi(**args, cashback_pct=5.0)
+    assert with_cb.cashback_gbp == 5.0 and with_cb.net_profit_gbp == 19.69 and with_cb.qualified
+    assert with_cb.net_roi_pct == round(19.69 / 95 * 100, 1)
+
+
+def test_worker_deal_carries_the_users_cashback(app):
+    from app.services.product_memory import ProductMemory
+
+    with app.state.session_factory() as db:
+        d = Deal(id="cb-1", guild_name="G", channel_name="online-flips", channel_id="1",
+                 raw_text=_embed("Prismatic Evolutions Elite Trainer Box", "https://www.argos.co.uk/p/1", "49.99"),
+                 title="Prismatic Evolutions Elite Trainer Box", retailer="Argos", buy_url="https://www.argos.co.uk/p/1",
+                 buy_price_gbp=49.99, avg_sold_price_gbp=110, fee_amount_gbp=14.3, net_profit_gbp=41.2, net_roi_pct=82,
+                 qualified=True, ingested_at=datetime.now(timezone.utc) - timedelta(hours=30))
+        db.add(d)
+        db.commit()
+    runtime = SimpleNamespace(**vars(RUNTIME), default_cashback_pct=4.0)
+    post = _embed("Prismatic Evolutions Elite Trainer Box", "https://www.argos.co.uk/p/1", "50.00")
+    deal = ProductMemory(app.state.session_factory).handle(_lead(post), runtime).deal
+    assert deal.cashback_gbp == 2.0 and deal.net_profit_gbp == round(110 - 50 + 2 - 14.3 - 4.5, 2)

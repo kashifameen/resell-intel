@@ -87,8 +87,8 @@ def create_app(
 
     free_screener = FreeScreener(app_settings, worker_pool, _feed_runtime)
 
-    async def _raffle_alert(raffle, closing: bool = False) -> bool:
-        title, body = raffle_alert_text(raffle, closing=closing)
+    async def _raffle_alert(raffle, kind: str = "") -> bool:
+        title, body = raffle_alert_text(raffle, kind=kind)
         sent = False
         with session_factory() as db:
             targets = users_to_alert(db, app_settings, raffle)
@@ -96,7 +96,8 @@ def create_app(
             topic = (rt.ntfy_topic or "").strip() or (app_settings.ntfy_topic if user.is_admin else "")
             sent = await send_user_alert(
                 app_settings, session_factory, user_id=user.id, topic=topic, title=title, body=body,
-                click_url=app_settings.normalized_base_url + "/raffles",
+                click_url=(raffle.entry_url if kind == "preorder" and raffle.entry_url
+                           else app_settings.normalized_base_url + "/raffles"),
             ) or sent
         return sent
 
