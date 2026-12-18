@@ -227,7 +227,7 @@ async def test_end_to_end_forwarder_to_ingest_to_worker_to_dashboard(test_settin
         assert stored.channel_name == "🧱┇lego-deals"
 
     web = login(TestClient(app))
-    html = web.get("/").text
+    html = web.get("/?hide_dq=0").text
     assert "LEGO Icons Orchid 10311" in html
     assert "Best Exit" in html
 

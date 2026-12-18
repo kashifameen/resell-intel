@@ -102,7 +102,9 @@ def test_hide_disqualified_toggle_is_remembered(app):
         db.add(dq)
         db.commit()
     web = TestClient(app)
-    assert "Overpriced Funko Pop Bundle" in web.get("/").text
+    assert "Overpriced Funko Pop Bundle" not in web.get("/").text  # winners first by default
+    assert "Overpriced Funko Pop Bundle" in web.get("/?hide_dq=0").text
+    assert "Overpriced Funko Pop Bundle" in web.get("/").text  # cookie remembers the choice
     hidden = web.get("/?hide_dq=1")
     assert "Overpriced Funko Pop Bundle" not in hidden.text and "Pokemon 151 Booster Bundle" in hidden.text
     assert "Overpriced Funko Pop Bundle" not in web.get("/").text  # cookie remembers

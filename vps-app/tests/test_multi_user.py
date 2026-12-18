@@ -115,12 +115,12 @@ def test_per_user_isolation_of_state_ledger_scans_settings_and_devices(client, a
     client.post("/deals/shared-1/bought", data={"quantity_bought": "1", "actual_buy_gbp": "200"})
     assert "Shared Switch OLED" in client.get("/?filter=bought").text
     assert "Shared Switch OLED" not in bob.get("/?filter=bought").text
-    assert "Shared Switch OLED" in bob.get("/").text
+    assert "Shared Switch OLED" in bob.get("/?hide_dq=0").text
     assert "No purchases logged yet" in bob.get("/ledger").text
 
     # Private scans are owner-only
     assert "Bob Private Scan" in bob.get("/?filter=scans").text
-    assert "Bob Private Scan" not in client.get("/").text
+    assert "Bob Private Scan" not in client.get("/?hide_dq=0").text
     assert client.get("/reports/bob-scan").status_code == 404
     assert client.post("/deals/bob-scan/status", data={"status": "watching"}).status_code == 404
     assert bob.get("/reports/bob-scan").status_code == 200

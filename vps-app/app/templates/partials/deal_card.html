@@ -112,6 +112,11 @@
       </ul>
       {% endif %}
 
+      {% if deal.also_at %}
+      <div class="also-at mt-2 text-xs text-slate-400">Also at:
+        {% for a in deal.also_at %}<a href="{{ a.url }}" target="_blank" rel="noopener noreferrer" class="text-sky-300 hover:underline">{{ a.retailer }} £{{ '%.2f'|format(a.price_gbp) }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+      </div>
+      {% endif %}
       <!-- Price Spread Strip -->
       <div class="mt-3.5 inline-flex flex-wrap items-center gap-3 rounded-xl border border-slate-800/90 bg-slate-950/75 px-3.5 py-2 font-mono text-xs sm:text-sm">
         <div>

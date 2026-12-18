@@ -89,7 +89,7 @@ def test_saturation_badges_on_card_and_report(client):
             active_listings_count=400, sold_90d_count=60, saturation_label=SATURATION_HIGH, saturation_source="ai_search",
         ))
         db.commit()
-    assert "High Dump Risk — Fast Flip Only" in client.get("/").text
+    assert "High Dump Risk — Fast Flip Only" in client.get("/?hide_dq=0").text
     report = client.get("/reports/sat-01").text
     assert "High Dump Risk — Fast Flip Only" in report
     assert "Market Saturation" in report and "400" in report and "Google Search grounding" in report

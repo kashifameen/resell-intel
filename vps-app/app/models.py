@@ -195,6 +195,16 @@ class Deal(Base):
     actual_sell_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
     realized_profit_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
     notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Other shops selling the same product for the same or more: [{"retailer", "url", "price_gbp"}]
+    also_at_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+
+    @property
+    def also_at(self) -> list[dict]:
+        try:
+            items = json.loads(self.also_at_json or "[]")
+        except ValueError:
+            return []
+        return items if isinstance(items, list) else []
 
     @property
     def bundle_items(self) -> list[dict]:

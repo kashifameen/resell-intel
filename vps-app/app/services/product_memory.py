@@ -1,0 +1,181 @@
+"""Remember products already checked, so the same product from another shop (or a restock) costs no AI call.
+
+- A product that lost at this price or lower in the last 48 hours is skipped.
+- A product that won in the last 7 days becomes a deal straight away at the new shop's price, reusing the stored
+  sold value and sales: the restock of a winner is the best alert there is, and speed is what counts.
+- The same winner from a dearer shop is added to the existing card as "also at".
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections import Counter
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload, sessionmaker
+
+from app.models import Deal, SoldComp
+from app.services.gems import is_gem
+from app.services.monitor_embed import first_shop_url, read_monitor_post, retailer_name
+from app.services.payouts import FeeConfig, compute_payout_matrix
+from app.services.research import calculate_uk_roi
+
+WINNER_DAYS = 7  # a stored sold value is reused for this long
+LOSER_HOURS = 48
+REPEAT_HOURS = 6  # the same shop at the same price inside this window is the same post again
+_STOP = {"the", "a", "an", "and", "of", "for", "with", "in", "new", "sealed", "uk", "english", "pokemon", "pokémon",
+         "tcg", "trading", "card", "game", "standard", "official", "brand", "pre", "order", "preorder", "restock"}
+_TITLE_RE = re.compile(r"^\s*Title:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
+_TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+
+def title_tokens(title: str) -> frozenset[str]:
+    t = (title or "").lower().replace("é", "e")
+    t = re.sub(r"\betb\b", "elite trainer box", t)
+    t = re.sub(r"\bupc\b", "ultra premium collection", t)
+    return frozenset(w for w in _TOKEN_RE.findall(t) if w not in _STOP and (len(w) > 1 or w.isdigit()))
+
+
+def same_product(a: frozenset[str], b: frozenset[str]) -> bool:
+    """Strict on purpose: a wrong match would reuse the wrong sold price."""
+    if len(a) < 3 or len(b) < 3:
+        return False
+    if {w for w in a if any(c.isdigit() for c in w)} != {w for w in b if any(c.isdigit() for c in w)}:
+        return False
+    return len(a & b) / len(a | b) >= 0.8
+
+
+def post_title(text: str) -> str:
+    m = _TITLE_RE.search(text or "")
+    return m.group(1).strip() if m else ""
+
+
+def _host(url: str) -> str:
+    return urlsplit(url or "").netloc.lower().removeprefix("www.")
+
+
+def _aware(dt: datetime | None) -> datetime:
+    dt = dt or datetime.now(timezone.utc)
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+@dataclass
+class MemoryResult:
+    action: str  # "skip" | "deal" | "also_at"
+    deal: Deal | None = None
+    why: str = ""
+
+
+class ProductMemory:
+    def __init__(self, session_factory: sessionmaker[Session]) -> None:
+        self.session_factory = session_factory
+        self.stats: Counter = Counter()
+
+    def _candidates(self, db: Session) -> list[Deal]:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=WINNER_DAYS)
+        return list(db.execute(
+            select(Deal).options(selectinload(Deal.comps))
+            .where(Deal.ingested_at >= cutoff, Deal.owner_user_id.is_(None), Deal.status != "passed",
+                   Deal.avg_sold_price_gbp > 0, Deal.buy_price_gbp > 0)
+            .order_by(Deal.ingested_at.desc()).limit(600)
+        ).scalars())
+
+    def _match(self, db: Session, text: str) -> Deal | None:
+        tokens = title_tokens(post_title(text))
+        if len(tokens) < 3:
+            return None
+        now = datetime.now(timezone.utc)
+        for deal in self._candidates(db):  # newest first
+            if deal.bundle_items:
+                continue
+            if not deal.qualified and now - _aware(deal.ingested_at) > timedelta(hours=LOSER_HOURS):
+                continue
+            if same_product(tokens, title_tokens(deal.title)) or \
+                    same_product(tokens, title_tokens(post_title(deal.raw_text or ""))):
+                return deal
+        return None
+
+    def knows(self, text: str) -> bool:
+        """A product checked recently: handle it from memory (no AI), whatever the channel or budget."""
+        with self.session_factory() as db:
+            return self._match(db, text) is not None
+
+    def is_recent_winner(self, text: str) -> bool:
+        with self.session_factory() as db:
+            deal = self._match(db, text)
+            return bool(deal is not None and deal.qualified)
+
+    def handle(self, lead, runtime) -> MemoryResult | None:
+        """None = unknown product, analyse as usual."""
+        from app.services.free_screen import parse_price
+
+        text, urls = lead.unified_text or "", list(lead.urls or [])
+        post = read_monitor_post(text, urls)
+        price = (post.price if post and post.price else None) or parse_price(text)
+        shop = (post.product_url if post else "") or first_shop_url(text, urls)
+        if not price:
+            return None
+        with self.session_factory() as db:
+            known = self._match(db, text)
+            if known is None:
+                return None
+            roi = calculate_uk_roi(
+                buy_price_gbp=price, avg_sold_price_gbp=known.avg_sold_price_gbp,
+                fee_pct=runtime.platform_fee_pct, shipping_gbp=runtime.default_shipping_gbp,
+                min_roi_pct=runtime.min_roi_pct, min_net_profit_gbp=runtime.min_net_profit_gbp,
+            )
+            if not roi.qualified:
+                self.stats["known_loser"] += 1
+                return MemoryResult("skip", why="checked recently: no profit at this price")
+            age = datetime.now(timezone.utc) - _aware(known.ingested_at)
+            same_shop = bool(shop) and _host(shop) == _host(known.buy_url)
+            if known.qualified and price >= known.buy_price_gbp - 0.01:
+                if same_shop and age < timedelta(hours=REPEAT_HOURS):
+                    self.stats["repeat_post"] += 1
+                    return MemoryResult("skip", why="same shop and price as a card already on the feed")
+                if not same_shop and shop and age < timedelta(hours=LOSER_HOURS):
+                    also = json.loads(known.also_at_json or "[]")
+                    if not any(_host(a.get("url", "")) == _host(shop) for a in also):
+                        also.append({"retailer": retailer_name(shop), "url": shop, "price_gbp": round(price, 2)})
+                        known.also_at_json = json.dumps(also[:6])
+                        db.commit()
+                    self.stats["also_at"] += 1
+                    return MemoryResult("also_at", why="dearer shop for a card already on the feed")
+            payout = compute_payout_matrix(roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(runtime),
+                                           cashback_pct=0.0)
+            best = payout.best
+            skip = {"id", "ingested_at", "status", "notified_at", "also_at_json", "actual_buy_gbp", "actual_sell_gbp",
+                    "realized_profit_gbp", "link_status", "link_status_detail", "link_checked_at", "link_dead_since",
+                    "link_dead_strikes", "link_unknown_streak"}
+            fields = {c.key: getattr(known, c.key) for c in Deal.__table__.columns if c.key not in skip}
+            checked = _aware(known.ingested_at).strftime("%-d %b")
+            fields.update(
+                guild_name=lead.guild_name, channel_name=lead.channel_name, channel_id=lead.channel_id, raw_text=text,
+                buy_price_gbp=roi.buy_price_gbp, buy_url=shop or "", retailer=retailer_name(shop) if shop else known.retailer,
+                stock_urgency="Restock" if same_shop else known.stock_urgency,
+                fee_pct_used=roi.fee_pct, fee_amount_gbp=roi.fee_amount_gbp, shipping_gbp=roi.shipping_gbp,
+                net_profit_gbp=roi.net_profit_gbp, net_roi_pct=roi.net_roi_pct, qualified=roi.qualified,
+                disqualification_reason=roi.disqualification_reason,
+                payout_matrix_json=json.dumps(payout.rows_as_dicts()),
+                best_exit_platform=best.platform if best else "",
+                best_exit_net_gbp=best.net_profit_gbp if best else None,
+                best_exit_roi_pct=best.roi_pct if best else None,
+                price_basis_note=(f"{known.price_basis_note or ''} Sold price reused from the same product checked on "
+                                  f"{checked} (no new lookup).").strip(),
+            )
+            deal = Deal(**fields)
+            comp_skip = {"id", "deal_id"}
+            for comp in known.comps:
+                deal.comps.append(SoldComp(**{c.key: getattr(comp, c.key) for c in SoldComp.__table__.columns
+                                              if c.key not in comp_skip}))
+            deal.is_gem = is_gem(deal)
+            db.add(deal)
+            db.commit()
+            db.refresh(deal)
+            _ = deal.comps
+            self.stats["hot_restock" if known.qualified else "cheaper_now_wins"] += 1
+            return MemoryResult("deal", deal=deal, why="reused the sold price of a product checked recently")

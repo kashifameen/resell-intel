@@ -102,6 +102,9 @@ def create_app(
 
     raffle_scanner = RaffleScanner(app_settings, session_factory, research_engine, notify=_raffle_alert)
     worker_pool.raffle_scanner = raffle_scanner
+    from app.services.product_memory import ProductMemory
+
+    worker_pool.product_memory = ProductMemory(session_factory)
     release_radar = ReleaseRadar(app_settings, session_factory, research_engine, raffle_scanner)
     ai_budget = AIBudget(app_settings, session_factory, alert=_forwarder_alert)
     if getattr(research_engine, "budget", None) is None:
@@ -227,6 +230,7 @@ def create_app(
             "discord": {k: v for k, v in forwarder_monitor.status().items() if k not in ("guild",)},
             "ebay": {"via_home_online": remote_fetch.online, "last_hour": remote_fetch.stats()},
             "pipeline": pipeline_status(worker_pool),
+            "product_memory": dict(worker_pool.product_memory.stats),
             "ai_budget": ai_budget.status(),
             "channels": channel_picker.summary(),
             "free_screen": free_screener.status(),

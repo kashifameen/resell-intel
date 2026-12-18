@@ -294,6 +294,7 @@ _REANALYZE_KEEP = {
     "id", "owner_user_id", "guild_name", "channel_name", "channel_id", "raw_text", "ingested_at", "status",
     "actual_buy_gbp", "actual_sell_gbp", "realized_profit_gbp", "notified_at",
     "link_status", "link_status_detail", "link_checked_at", "link_dead_since", "link_dead_strikes", "link_unknown_streak",
+    "also_at_json",
 }
 
 
@@ -495,6 +496,14 @@ class DealWorkerPool:
         with self.session_factory() as db:
             settings_snapshot = snapshot_settings(get_or_create_runtime_settings(db, self.settings))
 
+        memory = getattr(self, "product_memory", None)
+        known = memory.handle(lead, settings_snapshot) if memory is not None else None
+        if known is not None:  # checked recently: no AI call
+            self.stats[f"memory_{known.action}"] += 1
+            if known.deal is None:
+                return None
+            return await self._announce(known.deal)
+
         analysis = await self.research_engine.analyze_lead(lead, settings_snapshot)
         if analysis is None:
             return None
@@ -542,6 +551,9 @@ class DealWorkerPool:
             deal.qualified,
         )
 
+        return await self._announce(deal)
+
+    async def _announce(self, deal: Deal) -> Deal:
         # Row is committed (dashboard already shows it) before any push goes out
         if await dispatch_user_notifications(deal, self.settings, self.session_factory):
             with self.session_factory() as db:

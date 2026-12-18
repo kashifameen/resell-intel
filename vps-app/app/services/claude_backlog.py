@@ -62,10 +62,15 @@ def _url(value: Any) -> str:
 _JUNK_RE = re.compile(
     r"\b(?:blu-?ray|dvd|audio\s+cd|cd\s+album|paperback|hardback|hardcover|kindle\s+edition|audiobook|"
     r"phone\s+case|screen\s+protector|(?:usb|hdmi|lightning|charging|charger)\s+cable|ink\s+cartridges?|toner|"
-    r"supplements?|vitamins?|protein\s+powder|capsules|refills?|multipack\s+of|pack\s+of\s+\d{2,})\b",
+    r"supplements?|vitamins?|protein\s+powder|capsules|refills?|multipack\s+of|pack\s+of\s+\d{2,}|"
+    r"serum|moisturi[sz]er|cleanser|shampoo|conditioner|body\s+wash|shower\s+gel|deodorant|lip\s+(?:oil|balm|gloss)|"
+    r"mascara|foundation|concealer|eau\s+de\s+(?:parfum|toilette)|aftershave|fragrance|perfume|toothpaste|"
+    r"nappies|wipes|detergent|washing\s+pods|dishwasher\s+tablets|frying\s+pan|saucepan|wok|baking\s+tray|"
+    r"tea\s+towels?|pillowcases?|duvet\s+cover|socks|boxers|briefs)\b",
     re.IGNORECASE,
 )
-_KEEP_RE = re.compile(r"\bsteelbook\b|\blimited\s+edition\b|\bcollector'?s\s+edition\b", re.IGNORECASE)
+_KEEP_RE = re.compile(r"\bsteelbook\b|\blimited\s+edition\b|\bcollector'?s\s+edition\b|\bgift\s+set\b|"
+                      r"\badvent\s+calendar\b|\bdyson\b|\ble\s+creuset\b", re.IGNORECASE)
 # Brands and lines that reliably resell in the UK.
 _BRAND_RE = re.compile(
     r"\b(?:lego|pok[eé]mon|etb|elite\s+trainer|booster|nintendo|switch|playstation|ps5|xbox|apple|ipad|airpods|"

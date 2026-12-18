@@ -55,6 +55,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
 
     migrations = {
         "deals": [
+            ("also_at_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("category", "VARCHAR(64) NOT NULL DEFAULT 'retail_tech'"),
             ("source_platform", "VARCHAR(32) NOT NULL DEFAULT 'retail'"),
             ("disqualification_reason", "TEXT NOT NULL DEFAULT ''"),

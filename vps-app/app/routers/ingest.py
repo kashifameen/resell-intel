@@ -21,6 +21,8 @@ from app.services.worker import get_or_create_runtime_settings
 
 logger = logging.getLogger("resell-intel.ingest")
 
+from app.services.prefilter import no_margin_at_rrp
+
 router = APIRouter(prefix="/api", tags=["ingest"])
 
 
@@ -172,6 +174,15 @@ async def ingest_discord_message(
         if not claim_lead_if_new(db, lead):
             worker_pool.stats["ingest_duplicate_24h"] += 1
             return {"status": "ignored", "reason": "duplicate_24h"}
+
+        memory = getattr(worker_pool, "product_memory", None)
+        if memory is not None and memory.knows(lead.unified_text):
+            free_only = ""  # checked recently: the worker answers from memory, no AI or eBay lookup needed
+            worker_pool.stats["ingest_known_product"] += 1
+        elif not picker.is_proven(payload.channel_name) and \
+                no_margin_at_rrp(lead.unified_text, list(lead.urls or []), runtime_settings, payload.channel_name):
+            worker_pool.stats["ingest_no_margin_at_rrp"] += 1  # cannot clear the bar even at the shop's old price
+            return {"status": "ignored", "reason": "no_margin_at_rrp"}
 
     if free_only:
         screener = request.app.state.free_screener

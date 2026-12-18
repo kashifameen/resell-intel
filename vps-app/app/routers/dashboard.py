@@ -22,7 +22,7 @@ from app.services.worker import _new_settings_row, get_or_create_runtime_setting
 
 router = APIRouter(tags=["dashboard"])
 
-VALID_FILTERS = {"all", "gems", "high_roi", "disqualified", "bought", "passed", "watching", "scans", "gone"}
+VALID_FILTERS = {"all", "gems", "high_roi", "near_miss", "disqualified", "bought", "passed", "watching", "scans", "gone"}
 # Your own lists keep deals even after their buy link sells out or ends; the shared feed drops them
 PERSONAL_FILTERS = {"bought", "passed", "watching", "scans"}
 ADMIN_FILTERS = {"gone"}
@@ -34,7 +34,8 @@ SECTION_ORDER = ["trading_cards", "clothes", "lego_toys", "retail_tech", "other"
 
 
 def _query_deals(
-    db, user: User, *, active_filter: str, active_category: str, sort_by: str, search_q: str, hide_disqualified: bool = False
+    db, user: User, *, active_filter: str, active_category: str, sort_by: str, search_q: str, hide_disqualified: bool = False,
+    profit_bar: float = 0.0,
 ):
     query = select(Deal).options(selectinload(Deal.comps)).where(visible_to(user.id))
     if active_filter not in PERSONAL_FILTERS:
@@ -45,13 +46,17 @@ def _query_deals(
         query = query.where(Deal.link_status.in_(DEAD_STATUSES))
     elif active_filter not in PERSONAL_FILTERS:
         query = query.where(Deal.link_status.notin_(DEAD_STATUSES))
-    if hide_disqualified and active_filter not in ("disqualified", "gone"):
+    if hide_disqualified and active_filter not in ("disqualified", "gone", "near_miss") \
+            and active_filter not in PERSONAL_FILTERS:  # your own lists always show everything in them
         query = query.where(Deal.qualified.is_(True))
 
     if active_filter == "high_roi":
         query = query.where(Deal.qualified.is_(True))
     elif active_filter == "gems":
         query = query.where(Deal.is_gem.is_(True))
+    elif active_filter == "near_miss":
+        query = query.where(Deal.qualified.is_(False), Deal.net_profit_gbp > 0,
+                            Deal.net_profit_gbp >= profit_bar - NEAR_MISS_GBP)
     elif active_filter == "disqualified":
         query = query.where(Deal.qualified.is_(False))
     elif active_filter == "scans":
@@ -106,7 +111,8 @@ def _group_deals_into_sections(deals: list[Deal]) -> list[dict]:
 
 
 HIDE_DQ_COOKIE = "hide_dq"
-GUEST_FILTERS = {"all", "high_roi", "gems", "disqualified"}
+GUEST_FILTERS = {"all", "high_roi", "gems", "near_miss", "disqualified"}
+NEAR_MISS_GBP = 5.0  # within this of the profit bar: cashback or a no-fee Vinted sale can tip it over
 
 
 def _viewer(request: Request) -> tuple[User, bool]:
@@ -141,7 +147,8 @@ async def dashboard_feed(
 ):
     user, is_guest = _viewer(request)
     # "Hide disqualified" sticks between visits (cookie) until toggled back
-    hide_disqualified = (hide_dq == "1") if hide_dq in ("0", "1") else request.cookies.get(HIDE_DQ_COOKIE) == "1"
+    # Winners first: disqualified deals are hidden unless the visitor switched that off
+    hide_disqualified = (hide_dq == "1") if hide_dq in ("0", "1") else request.cookies.get(HIDE_DQ_COOKIE) != "0"
     active_filter = filter if filter in VALID_FILTERS else "all"
     if active_filter in ADMIN_FILTERS and (is_guest or not user.is_admin):
         active_filter = "all"
@@ -154,7 +161,8 @@ async def dashboard_feed(
         runtime_settings = _runtime_settings_for(db, request, user, is_guest)
         deals = list(
             _query_deals(db, user, active_filter=active_filter, active_category=active_category, sort_by=active_sort, search_q=q,
-                         hide_disqualified=hide_disqualified)
+                         hide_disqualified=hide_disqualified,
+                         profit_bar=float(getattr(runtime_settings, "min_net_profit_gbp", 0) or 0))
         )
         attach_user_state(db, user, deals)
 
