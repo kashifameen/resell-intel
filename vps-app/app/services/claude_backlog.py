@@ -85,6 +85,9 @@ _DISCOUNT_RE = re.compile(r"\b(?:discount|off)\D{0,4}(\d{2})(?:\.\d+)?\s*%|(\d{2
 def is_backlog_junk(text: str) -> bool:
     """Media, consumables and accessories rarely flip: don't spend a Claude valuation on them."""
     t = text or ""
+    from app.services.prefilter import is_bulky
+    if is_bulky(t[:300]):
+        return True
     return bool(_JUNK_RE.search(t)) and not _KEEP_RE.search(t)
 
 

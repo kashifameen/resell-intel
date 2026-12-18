@@ -171,7 +171,7 @@ class Settings(BaseSettings):
     deal_feed_tags: str = (
         "lego,lego-star-wars,lego-technic,pokemon,magic-the-gathering,nintendo-switch,nintendo-switch-2,ps5,playstation,"
         "xbox-series-x,console,controller,steam-deck,vr-headset,gaming,funko-pop,toy,hot-wheels,barbie,playmobil,disney,"
-        "star-wars,board-games,dyson,shark,ninja,air-fryer,apple,apple-airpods,headphones,sonos,dewalt,makita"
+        "star-wars,board-games,dyson,apple,apple-airpods,headphones,sonos"
     )
     deal_feed_interval_minutes: int = 60
     free_screen_per_hour: int = 60  # free eBay-only checks on channels that haven't earned AI time (0 = off)

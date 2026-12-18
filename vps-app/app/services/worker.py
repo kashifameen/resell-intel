@@ -30,6 +30,8 @@ from app.services.monitor_embed import first_shop_url, is_shop_url, read_monitor
 from app.services.payouts import FeeConfig as _FeeConfig, compute_payout_matrix as _compute_payout_matrix
 from app.services.research import MarketResearchEngine, calculate_uk_roi
 
+from app.services.prefilter import is_bulky
+
 logger = logging.getLogger("resell-intel.worker")
 
 
@@ -520,6 +522,9 @@ class DealWorkerPool:
             return None
         if is_second_hand_extract(getattr(analysis, "extracted", None)):
             self.stats["second_hand"] += 1  # brand-new stock only
+            return None
+        if is_bulky(getattr(getattr(analysis, "extracted", None), "title", "") or ""):
+            self.stats["bulky"] += 1  # small, easily posted items only
             return None
         if is_single_card_extract(getattr(analysis, "extracted", None)):
             self.stats["single_card"] += 1  # no single Pokémon/TCG cards (sealed is fine)

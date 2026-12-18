@@ -197,7 +197,7 @@ def hide_ebay_tracker_once(session_factory: sessionmaker[Session], settings: Set
     return counts
 
 
-SWEEP_FLAG = "sweep_feed_v1.done"
+SWEEP_FLAG = "sweep_feed_v2.done"  # v2 also hides bulky items
 
 
 def sweep_feed(session_factory: sessionmaker[Session]) -> dict:
@@ -207,7 +207,9 @@ def sweep_feed(session_factory: sessionmaker[Session]) -> dict:
     from app.services.monitor_embed import first_shop_url, is_shop_url, retailer_name
     from app.services.normalizer import is_ebay_tracker_post, is_second_hand, is_single_card
 
-    counts = {"checked": 0, "second_hand": 0, "single_card": 0, "tracker": 0, "listing_link": 0, "fixed_link": 0}
+    from app.services.prefilter import is_bulky
+
+    counts = {"checked": 0, "second_hand": 0, "single_card": 0, "tracker": 0, "bulky": 0, "listing_link": 0, "fixed_link": 0}
     with session_factory() as db:
         deals = db.execute(select(Deal).where(Deal.status == "new", Deal.owner_user_id.is_(None))).scalars()
         for deal in deals:
@@ -224,6 +226,8 @@ def sweep_feed(session_factory: sessionmaker[Session]) -> dict:
             elif is_ebay_tracker_post(f"{deal.title} {deal.retailer} {raw[:1500]}", [buy], deal.channel_name or "") \
                     or "tracker post" in (deal.retailer or "").lower():
                 reason = "tracker"
+            elif is_bulky(deal.title or ""):
+                reason = "bulky"
             elif buy and not is_shop_url(buy):
                 shop = first_shop_url(raw)
                 if shop:
@@ -235,7 +239,7 @@ def sweep_feed(session_factory: sessionmaker[Session]) -> dict:
                 deal.status = "passed"
                 counts[reason] += 1
         db.commit()
-    counts["hidden"] = sum(counts[k] for k in ("second_hand", "single_card", "tracker", "listing_link"))
+    counts["hidden"] = sum(counts[k] for k in ("second_hand", "single_card", "tracker", "bulky", "listing_link"))
     logger.info("Swept the feed: %s", counts)
     return counts
 

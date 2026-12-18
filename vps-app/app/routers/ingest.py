@@ -21,7 +21,8 @@ from app.services.worker import get_or_create_runtime_settings
 
 logger = logging.getLogger("resell-intel.ingest")
 
-from app.services.prefilter import no_margin_at_rrp
+from app.services.prefilter import is_bulky, no_margin_at_rrp
+from app.services.product_memory import post_title
 
 router = APIRouter(prefix="/api", tags=["ingest"])
 
@@ -179,6 +180,10 @@ async def handle_payload(app, payload: IngestPayload) -> dict:
         if not claim_lead_if_new(db, lead):
             worker_pool.stats["ingest_duplicate_24h"] += 1
             return {"status": "ignored", "reason": "duplicate_24h"}
+
+        if is_bulky(post_title(lead.unified_text) or lead.unified_text[:160]):
+            worker_pool.stats["ingest_bulky"] += 1  # furniture, big appliances: not a small postable flip
+            return {"status": "ignored", "reason": "bulky"}
 
         memory = getattr(worker_pool, "product_memory", None)
         if memory is not None and memory.knows(lead.unified_text):
