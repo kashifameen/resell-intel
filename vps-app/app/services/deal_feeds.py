@@ -1,4 +1,4 @@
-"""Free hourly deal source: HotUKDeals' public RSS feeds, read on the VPS with no AI.
+"""Free hourly deal source: HotUKDeals' public RSS feeds (trending plus product tags), read on the VPS with no AI.
 
 Each new item is turned into the same shape as a Discord monitor post (Title / URL / Price / Old Price) and goes
 through the normal pipeline: the no-margin filter, product memory (winners and radar products alert at once), then
@@ -27,6 +27,9 @@ from app.schemas import EmbedFieldPayload, EmbedPayload, IngestPayload
 logger = logging.getLogger("resell-intel.deal-feeds")
 
 FEED_URL = "https://www.hotukdeals.com/rss/tag/{tag}"
+TRENDING_URL = "https://www.hotukdeals.com/rss/trending"  # the deals the site's own users are voting up right now
+TRENDING = "trending"
+_HEAT_RE = re.compile(r"^\s*-?\d+°\s*-\s*")  # trending titles start with the vote score, e.g. "120° - "
 USER_AGENT = "resell-intel-feed-reader/1.0 (+personal deal tracker; one request per feed per hour)"
 MAX_FEED_BYTES = 2_000_000
 FIRST_RUN_HOURS = 6  # on start, only posts from the last few hours (older ones are usually expired)
@@ -54,7 +57,7 @@ def parse_feed(xml_text: str) -> list[dict[str, Any]]:
         for child in item:
             name, text = _local(child.tag), (child.text or "").strip()
             if name == "title":
-                row["title"] = html.unescape(text)[:300]
+                row["title"] = _HEAT_RE.sub("", html.unescape(text))[:300]
             elif name == "link":
                 row["link"] = text.split("?")[0][:500]
             elif name == "guid":
@@ -116,10 +119,16 @@ class DealFeeds:
 
     @property
     def tags(self) -> list[str]:
-        return [t for t in (x.strip().lower() for x in (self.settings.deal_feed_tags or "").split(",")) if _TAG_RE.match(t)]
+        """Feeds to read, most valuable first: trending, then each product tag (no duplicates)."""
+        tags = [TRENDING] if getattr(self.settings, "deal_feed_trending", True) else []
+        for t in (x.strip().lower() for x in (self.settings.deal_feed_tags or "").split(",")):
+            if _TAG_RE.match(t) and t not in tags:
+                tags.append(t)
+        return tags
 
     async def _fetch(self, client: httpx.AsyncClient, tag: str) -> str:
-        resp = await client.get(FEED_URL.format(tag=tag), headers={"User-Agent": USER_AGENT}, follow_redirects=True)
+        url = TRENDING_URL if tag == TRENDING else FEED_URL.format(tag=tag)
+        resp = await client.get(url, headers={"User-Agent": USER_AGENT}, follow_redirects=True)
         if resp.status_code != 200:
             self.stats[f"http_{resp.status_code}"] += 1
             return ""

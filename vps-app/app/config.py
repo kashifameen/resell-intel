@@ -167,7 +167,12 @@ class Settings(BaseSettings):
     free_screen_min_buy_gbp: float = 10.0  # cheaper posts rarely clear the profit bar: don't spend a lookup on them
     # Free public deal feeds (HotUKDeals RSS), read hourly on the VPS with no AI: posts go through the same filters
     deal_feeds_enabled: bool = True
-    deal_feed_tags: str = "lego,pokemon,nintendo-switch,ps5,playstation,xbox-series-x,funko-pop,dyson,ninja,apple-airpods,board-games"
+    deal_feed_trending: bool = True  # also read the site-wide "trending" feed (community-voted deals)
+    deal_feed_tags: str = (
+        "lego,lego-star-wars,lego-technic,pokemon,magic-the-gathering,nintendo-switch,nintendo-switch-2,ps5,playstation,"
+        "xbox-series-x,console,controller,steam-deck,vr-headset,gaming,funko-pop,toy,hot-wheels,barbie,playmobil,disney,"
+        "star-wars,board-games,dyson,shark,ninja,air-fryer,apple,apple-airpods,headphones,sonos,dewalt,makita"
+    )
     deal_feed_interval_minutes: int = 60
     free_screen_per_hour: int = 60  # free eBay-only checks on channels that haven't earned AI time (0 = off)
     unproven_budget_share: float = 0.6  # channels with no £30+ deal yet stop at this share of the released budget  # grounded search for active/sold counts when eBay won't answer

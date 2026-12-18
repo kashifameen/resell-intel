@@ -63,7 +63,7 @@ async def test_poll_sends_new_items_once_and_skips_old_ones_on_first_run(test_se
 
     xml = _feed(_item("a", "LEGO Icons 10311 Orchid", "Argos", "27.99", "was £44.99"),
                 _item("b", "LEGO Old Deal 99999", "Argos", "10.00", "was £20", hours_ago=30))
-    settings = test_settings.model_copy(update={"deal_feed_tags": "lego, bad tag!, pokemon"})
+    settings = test_settings.model_copy(update={"deal_feed_tags": "lego, bad tag!, pokemon", "deal_feed_trending": False})
     client = FakeClient(xml)
     feeds = DealFeeds(settings, handle, http_client=client)
     assert feeds.tags == ["lego", "pokemon"]
@@ -94,3 +94,20 @@ async def test_feed_items_use_the_free_filters_and_the_hot_list(app):
     deal = await app.state.worker_pool.process_lead(queued[0])  # answered from memory: no AI call
     assert deal is not None and deal.qualified and deal.channel_name == "hotukdeals-pokemon-deals"
     assert deal.buy_url == "https://www.hotukdeals.com/deals/e" and deal.retailer == "Smyths (via HotUKDeals)"
+
+
+@pytest.mark.asyncio
+async def test_trending_feed_is_read_first_and_vote_scores_are_stripped(test_settings):
+    seen = []
+
+    async def handle(payload):
+        seen.append(payload)
+        return {"status": "queued"}
+
+    client = FakeClient(_feed(_item("t", "120° - LEGO Icons 10311 Orchid", "Argos", "27.99", "was £44.99")))
+    feeds = DealFeeds(test_settings.model_copy(update={"deal_feed_tags": "lego,trending,lego"}), handle, http_client=client)
+    assert feeds.tags == ["trending", "lego"]
+    counts = await feeds.poll()
+    assert client.calls[0][0].endswith("/rss/trending") and client.calls[1][0].endswith("/rss/tag/lego")
+    assert counts["new_items"] == 1  # the same deal in a second feed is not sent twice
+    assert seen[0].embeds[0].title == "LEGO Icons 10311 Orchid" and seen[0].channel_name == "hotukdeals-trending-deals"
