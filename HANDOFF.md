@@ -119,6 +119,9 @@ Checks that confirmed it works:
 - The VPS `.env` names an unrecognised Gemini research model (`gemini-4-neon`), which the app ignores in favour of the default. The user said that's fine.
 
 ## What's next
+0. **Buy Now links (18 Dec, c2a3e88):** the feed audit after deploy showed 83 deals, with 0 Vinted and 0 eBay `/itm/` Buy links. Both valuer tasks (:58 and :28) now need a shop `buy_url` and never an eBay or Vinted listing.
+   - Watch `/health` → `worker.no_buy_link`, which counts leads dropped because they only linked to a listing.
+   - Next idea: a footwear-brand filter at ingest.
 0. **Second valuer run (`trig_015zhjTYT9qTqqZFjQaWYUK6`, :28) works** now that the repo is attached (17 Dec 22:43). A manual run published 40 (2 valued), and the app imported it at 22:49.
    - Seen in that run: 8 footwear leads and "SOLD" tracker posts (lego-ebay-tracker) reached the backlog. Possible next filter: footwear brands at ingest, and tracker "SOLD" posts as junk.
 0. **LEGO hunt repo access fixed (15 Dec 22:49).** A manual run at 22:50 published issue #5 (0 finds), and the app read it at 22:56. With 0 finds, `imported_at` stays empty, which is correct. The three 15 Dec runs checked about 5, 14 and more sets: none qualified (the closest was 76452 at £35.99, about £13 profit).
