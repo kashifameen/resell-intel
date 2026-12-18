@@ -286,6 +286,7 @@ async def run_link_check(
     http_client: httpx.AsyncClient | None = None,
     now: datetime | None = None,
     gap_seconds: float = PER_DOMAIN_GAP_SECONDS,
+    by_host: dict | None = None,
 ) -> Counter:
     """Check one batch of due deals. Same-domain requests run one at a time with a polite gap."""
     started = now or datetime.now(timezone.utc)
@@ -317,6 +318,8 @@ async def run_link_check(
                     after = deal.link_status
                     db.commit()
                 counts[result.status] += 1
+                if by_host is not None:  # what each shop answered, for /health
+                    by_host[_host(unwrap_affiliate(url)).removeprefix("www.")][f"{result.status}: {result.detail}"[:60]] += 1
                 if after in DEAD_STATUSES and before not in DEAD_STATUSES:
                     counts["hidden"] += 1
                     logger.info("Hid deal %s: %s (%s)", deal_id, after, result.detail)
@@ -342,6 +345,7 @@ class LinkCheckScheduler:
         self.http_client: httpx.AsyncClient | None = None  # tests inject a MockTransport client
         self.last_run_at: datetime | None = None
         self.last_counts: dict[str, int] = {}
+        self.by_host: dict[str, dict[str, int]] = {}
         self._task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
 
@@ -357,7 +361,11 @@ class LinkCheckScheduler:
 
     async def run_once(self, **kwargs) -> dict[str, int]:
         async with self._lock:  # the admin button and the timer never overlap
-            counts = await run_link_check(self.session_factory, self.settings, http_client=self.http_client, **kwargs)
+            by_host: dict = defaultdict(Counter)
+            counts = await run_link_check(self.session_factory, self.settings, http_client=self.http_client,
+                                          by_host=by_host, **kwargs)
+            for host, seen in by_host.items():  # keep the latest answer per shop across runs
+                self.by_host[host] = dict(seen)
             self.last_run_at = datetime.now(timezone.utc)
             self.last_counts = dict(counts)
             if counts:
@@ -369,6 +377,7 @@ class LinkCheckScheduler:
             "enabled": bool(self.settings.link_check_enabled and self.settings.link_check_minutes > 0),
             "last_run_at": self.last_run_at.isoformat() if self.last_run_at else None,
             "last_counts": self.last_counts,
+            "by_shop": dict(sorted(self.by_host.items())),
         }
 
     async def _loop(self) -> None:
