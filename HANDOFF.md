@@ -76,7 +76,7 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
   - no residential proxy rotation;
   - no use of the user's eBay login for scraping (it risks their seller account).
 - Don't work around permission denials. No foreground `sleep N; cmd` chains: use until-loops or background jobs.
-- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 314 pass.
+- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 315 pass.
 
 ## Fixed / built (all live on main)
 | Commit | What |
@@ -96,6 +96,7 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
 | be9fdaf | Brand-new only: second-hand/Vinted dropped at ingest and after AI; TCGdex singles off; channels judged on 30-day new-item win rate (proven/pruned), online flips always first, raffle channels never pruned; admin scorecard in Settings; one-off hid 902 of 939 open second-hand deals (status → passed) |
 | 99b0e57 | Comps labelled by their URL (no more "Vinted" badges opening eBay); eBay tracker posts (SOLD!/channel name "tracker") dropped at ingest |
 | (18 Dec) | **Buy Now fix + monitor-embed reader.** (1) The shared feed now really hides `Deal.status == "passed"`: before this, every "hide" one-off was invisible because the feed only looked at per-user state. (2) `services/monitor_embed.py` reads monitor embeds (`URL:`/`Price:`/`Old Price:`/`Discount:`/`Stock:`/`ASIN:`/`Seller:`/eBay Solds `_nkw`): Buy Now becomes the shop page, and the post's price replaces the AI's when they differ >10%. A lead whose only link is an eBay/Vinted listing is dropped (`no_buy_link`); no link at all = in-store, kept. (3) Backlog stores the shop link; Claude imports with only an eBay/Vinted link are skipped. (4) Free screen searches eBay with the monitor's own query. (5) Report shows "From the post: £x (was £y, z% off · stock · seller)". (6) One-off `sweep_feed_v1.done` (`/health` → `feed_sweep`): second-hand/single card/tracker/eBay-or-Vinted-only deals hidden, fixable eBay links swapped for the shop link |
+| 89f57c1 + next (18 Dec pm) | **ROI upgrades from a full channel review.** `GET /api/channels` (public, names + counts) lists every channel with its watch decision and record. `services/prefilter.py`: monitor posts that cannot clear the profit bar even at the shop's old price are dropped at ingest (`ingest_no_margin_at_rrp`; hype products and proven channels exempt; no old price = only judged in restock feeds). `services/product_memory.py` (`/health` → `product_memory`): a product checked in the last 7 days (winner) or 48 h (loser) is answered without AI: winner restock → new deal at once, dearer shop → "also at" on the card (`deals.also_at_json`), same loser price → skipped. Feed hides disqualified by default (cookie `hide_dq=0` to show), new "Near misses" tab (within £5 of the bar). Backlog junk list covers beauty/consumables/kitchen basics. Channel picker: hidden (`passed`) deals no longer count towards a channel's record, "tracker" channels are skipped and can never be "proven" (the eBay tracker channel had been "proven" on unbuyable wins and was taking the AI budget) |
 
 Checks that confirmed it works:
 - The hourly valuer imported 2 valued and 13 skipped, end to end.
@@ -119,6 +120,9 @@ Checks that confirmed it works:
 - The VPS `.env` names an unrecognised Gemini research model (`gemini-4-neon`), which the app ignores in favour of the default. The user said that's fine.
 
 ## What's next
+0. **Channel review (18 Dec):** 473 channels, 128 watched. The watch list is right: all 50 online-flip monitors, 15 in-store monitors, the discount and Amazon hubs, TCG scrapers and the LEGO hub. The volume we skip is the Vinted hub (second-hand), sneaker monitors, chat and bots. Winners so far are hyped sealed product at retail (Pokémon 30th UPC, Prismatic ETB); generic discount channels win about 1 in 30.
+   - Watch `/health` → `pipeline.ingest_no_margin_at_rrp`, `product_memory` and `ai_budget.blocked_today` (should fall).
+   - Re-read `/api/channels` after a few days to see which channels now win.
 0. **Buy Now links (18 Dec, c2a3e88):** the feed audit after deploy showed 83 deals, with 0 Vinted and 0 eBay `/itm/` Buy links. Both valuer tasks (:58 and :28) now need a shop `buy_url` and never an eBay or Vinted listing.
    - Watch `/health` → `worker.no_buy_link`, which counts leads dropped because they only linked to a listing.
    - Next idea: a footwear-brand filter at ingest.

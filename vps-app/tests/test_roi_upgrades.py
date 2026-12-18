@@ -172,3 +172,18 @@ def test_ingest_drops_no_margin_posts_and_queues_known_winners(client, app):
     assert ingest(_embed(title, "https://www.argos.co.uk/product/22", "49.99"))["status"] == "queued"
     assert app.state.worker_pool.stats["ingest_known_product"] == 1 and len(queued) == 1
     assert "product_memory" in client.get("/health").json()
+
+
+def test_hidden_deals_do_not_make_a_channel_proven(app):
+    with app.state.session_factory() as db:
+        for i in range(3):
+            d = _deal(f"trk-{i}", f"Tracker Item Number {i} Box", 25, 90, qualified=True)
+            d.channel_name, d.status = "some-deals", "passed"
+            db.add(d)
+        db.commit()
+    picker = app.state.channel_picker
+    picker.refresh()
+    assert picker.stats("some-deals") == (0, 0) and not picker.is_proven("some-deals")
+    assert picker.decide("9", "tcg-investments-ebay-tracker", "TCG INVESTMENTS HUB")[0] is False
+    picker._stats["tcg-investments-ebay-tracker"] = (18, 6)
+    assert not picker.is_proven("tcg-investments-ebay-tracker")

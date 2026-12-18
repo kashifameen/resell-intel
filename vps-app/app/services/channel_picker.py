@@ -22,6 +22,7 @@ TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 # Whole tokens (after splitting on anything that isn't a letter/digit). A match in the channel OR its category skips it.
 SKIP_TOKENS = {
+    "tracker",  # eBay sale trackers: price data, nothing to buy
     # footwear
     "shoe", "shoes", "sneaker", "sneakers", "trainer", "trainers", "footwear", "kicks", "nike", "jordan", "jordans",
     "dunk", "dunks", "yeezy", "yeezys", "adidas", "asics", "newbalance", "nb", "snkrs", "footlocker", "jd", "slides",
@@ -146,8 +147,9 @@ class ChannelPicker:
                     for row in db.execute(select(DiscordChannel).where(DiscordChannel.override != "")).scalars()
                 }
                 winner = (Deal.qualified.is_(True)) & (Deal.net_profit_gbp >= floor)
+                # deals taken off the feed (tracker posts, listing-only links...) are not a record of anything buyable
                 new_only = (Deal.source_platform != "vinted") & ~Deal.buy_url.ilike("%vinted.%") & \
-                    ~Deal.buy_url.ilike("%depop.com%")
+                    ~Deal.buy_url.ilike("%depop.com%") & (Deal.status != "passed")
                 rows = db.execute(
                     select(Deal.channel_name, func.count(Deal.id), func.sum(case((winner, 1), else_=0)))
                     .where(Deal.ingested_at >= cutoff, Deal.owner_user_id.is_(None), new_only)
@@ -165,7 +167,9 @@ class ChannelPicker:
                 }
                 second = db.execute(
                     select(Deal.channel_name, func.count(Deal.id))
-                    .where(Deal.ingested_at >= cutoff, Deal.owner_user_id.is_(None), ~new_only)
+                    .where(Deal.ingested_at >= cutoff, Deal.owner_user_id.is_(None), Deal.status != "passed",
+                           (Deal.source_platform == "vinted") | Deal.buy_url.ilike("%vinted.%")
+                           | Deal.buy_url.ilike("%depop.com%"))
                     .group_by(Deal.channel_name)
                 ).all()
                 self._second_hand = {name: int(n or 0) for name, n in second}
@@ -180,6 +184,8 @@ class ChannelPicker:
         """Earns the AI budget first: the online-flips channel, or 2+ new-item winners at a 5%+ win rate."""
         if is_focus_channel(name):
             return True
+        if channel_tokens(name) & SKIP_TOKENS:
+            return False  # a channel we skip by name (trackers, footwear...) never earns the AI budget
         analysed, winners = self.stats(name)
         return winners >= PROVEN_WINNERS and winners >= analysed * PROVEN_WIN_RATE
 
