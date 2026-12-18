@@ -17,3 +17,23 @@ async def backlog(request: Request, limit: int = 25) -> dict:
         "pending": pending,
         "valuation_issue": f"{store.settings.radar_feed_repo}#{store.settings.backlog_feed_issue}",
     }
+
+
+@router.get("/api/channels")
+async def channels(request: Request) -> dict:
+    """Every Discord channel the forwarder can see, with what we do with it and how it has paid (names and counts
+    only). Used to review which channels deserve the AI budget."""
+    picker = request.app.state.channel_picker
+    counts = request.app.state.worker_pool.channels.counts
+    rows = []
+    for c in picker.catalogue():
+        seen = counts.get(str(c["id"]), {})
+        rows.append({
+            "name": c["name"], "category": c["category"], "watch": c["watch"], "reason": c["reason"],
+            "proven": c["proven"], "analysed_30d": c["analysed"], "winners_30d": c["winners"],
+            "win_rate": c["win_rate"], "median_win_profit": c["median_win_profit"], "second_hand_30d": c["second_hand"],
+            "posts_since_restart": int(seen.get("received", 0)), "queued_since_restart": int(seen.get("queued", 0)),
+            "deals_since_restart": int(seen.get("deals", 0)),
+        })
+    rows.sort(key=lambda r: r["posts_since_restart"], reverse=True)
+    return {"summary": picker.summary(), "channels": rows}
