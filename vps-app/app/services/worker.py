@@ -352,6 +352,10 @@ async def reanalyze_deal(
     return True, f"Re-analysed: sold value £{fresh.avg_sold_price_gbp:.2f}, net £{fresh.net_profit_gbp:.2f} ({fresh.net_roi_pct:.1f}% ROI)."
 
 
+# Deals answered from memory: say why they matter in the push title (they sell out in minutes)
+HOT_REASONS = {"Restock": "🔥 Winner back in stock", "Hot list": "🔭 Radar product in stock"}
+
+
 async def dispatch_user_notifications(
     deal: Deal,
     env_settings: Settings,
@@ -370,6 +374,8 @@ async def dispatch_user_notifications(
                 continue
             user_settings = snapshot_settings(get_or_create_runtime_settings(db, env_settings, user.id))
             notify_now, reason = should_notify_deal(deal, user_settings)
+            if notify_now and reason == "High ROI Flip":
+                reason = HOT_REASONS.get(deal.stock_urgency or "", reason)
             if notify_now:
                 targets.append((user, user_settings, reason))
 

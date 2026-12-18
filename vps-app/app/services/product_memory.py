@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 
-from app.models import Deal, SoldComp
+from app.models import Deal, Raffle, SoldComp
 from app.services.gems import is_gem
 from app.services.monitor_embed import first_shop_url, read_monitor_post, retailer_name
 from app.services.payouts import FeeConfig, compute_payout_matrix
@@ -99,10 +99,73 @@ class ProductMemory:
                 return deal
         return None
 
+    def _radar_match(self, db: Session, text: str) -> Raffle | None:
+        """A product on the release radar (hyped, valued by Claude/AI) that a shop now has in stock."""
+        tokens = title_tokens(post_title(text))
+        if len(tokens) < 3:
+            return None
+        rows = db.execute(
+            select(Raffle).where(Raffle.status == "open", Raffle.source == "radar", Raffle.recommendation != "skip",
+                                 Raffle.retail_price_gbp > 0, Raffle.est_resale_low_gbp > 0)
+            .order_by(Raffle.created_at.desc()).limit(200)
+        ).scalars()
+        for raffle in rows:
+            wanted = title_tokens(raffle.title)
+            if len(wanted) >= 3 and (wanted <= tokens or same_product(tokens, wanted)):
+                return raffle
+        return None
+
     def knows(self, text: str) -> bool:
-        """A product checked recently: handle it from memory (no AI), whatever the channel or budget."""
+        """A product checked recently or on the release radar: handled from memory (no AI), whatever the channel
+        or budget."""
         with self.session_factory() as db:
-            return self._match(db, text) is not None
+            return self._match(db, text) is not None or self._radar_match(db, text) is not None
+
+    def _from_radar(self, db: Session, raffle: Raffle, lead, runtime, price: float, shop: str, text: str):
+        if price > float(raffle.retail_price_gbp) * 1.10:
+            self.stats["radar_over_retail"] += 1
+            return MemoryResult("skip", why="on the release radar, but priced above retail")
+        roi = calculate_uk_roi(
+            buy_price_gbp=price, avg_sold_price_gbp=float(raffle.est_resale_low_gbp),
+            fee_pct=runtime.platform_fee_pct, shipping_gbp=runtime.default_shipping_gbp,
+            min_roi_pct=runtime.min_roi_pct, min_net_profit_gbp=runtime.min_net_profit_gbp,
+        )
+        if not roi.qualified:
+            self.stats["radar_no_margin"] += 1
+            return MemoryResult("skip", why="on the release radar, but no profit at the cautious estimate")
+        from app.services.normalizer import classify_deal_category
+
+        payout = compute_payout_matrix(roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(runtime),
+                                       cashback_pct=0.0)
+        best = payout.best
+        title = post_title(text) or raffle.title
+        category, platform = classify_deal_category(lead.channel_name, title=title, buy_url=shop or "")
+        deal = Deal(
+            guild_name=lead.guild_name, channel_name=lead.channel_name, channel_id=lead.channel_id, raw_text=text,
+            category=category, source_platform=platform, title=title[:300],
+            retailer=retailer_name(shop) if shop else (raffle.retailer or "Unknown Retailer"), buy_url=shop or "",
+            buy_price_gbp=roi.buy_price_gbp, stock_urgency="Hot list", avg_sold_price_gbp=roi.avg_sold_price_gbp,
+            fee_pct_used=roi.fee_pct, fee_amount_gbp=roi.fee_amount_gbp, shipping_gbp=roi.shipping_gbp,
+            net_profit_gbp=roi.net_profit_gbp, net_roi_pct=roi.net_roi_pct, qualified=True,
+            value_driver=(raffle.verdict_note or "").split("\n")[0][:500],
+            risk_liquidity_notes="Estimate only: this is a new release with few or no sold prices yet.",
+            image_url=raffle.image_url or "", sources_json=raffle.sources_json or "[]",
+            payout_matrix_json=json.dumps(payout.rows_as_dicts()),
+            best_exit_platform=best.platform if best else "",
+            best_exit_net_gbp=best.net_profit_gbp if best else None,
+            best_exit_roi_pct=best.roi_pct if best else None,
+            price_basis="ai_estimate",
+            price_basis_note=(f"On the release radar: resale estimated at £{raffle.est_resale_low_gbp:.0f}–"
+                              f"£{raffle.est_resale_high_gbp or raffle.est_resale_low_gbp:.0f} "
+                              f"({raffle.hype or 'unknown'} hype), priced here at the low end. No sold prices yet: "
+                              "check before buying."),
+        )
+        db.add(deal)
+        db.commit()
+        db.refresh(deal)
+        _ = deal.comps
+        self.stats["radar_in_stock"] += 1
+        return MemoryResult("deal", deal=deal, why="a release-radar product is in stock at retail")
 
     def is_recent_winner(self, text: str) -> bool:
         with self.session_factory() as db:
@@ -122,7 +185,8 @@ class ProductMemory:
         with self.session_factory() as db:
             known = self._match(db, text)
             if known is None:
-                return None
+                raffle = self._radar_match(db, text)
+                return self._from_radar(db, raffle, lead, runtime, price, shop, text) if raffle is not None else None
             roi = calculate_uk_roi(
                 buy_price_gbp=price, avg_sold_price_gbp=known.avg_sold_price_gbp,
                 fee_pct=runtime.platform_fee_pct, shipping_gbp=runtime.default_shipping_gbp,

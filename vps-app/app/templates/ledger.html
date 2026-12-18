@@ -47,6 +47,23 @@
   </div>
 </section>
 
+{% if by_channel %}
+<section id="profit-by-channel" class="glass-card mt-6 rounded-2xl border border-slate-800/90 p-4 sm:p-5">
+  <h2 class="text-sm font-bold text-white">What you actually made, by channel</h2>
+  <p class="mt-1 text-xs text-slate-400">Sold items only. This is your real profit, not the app's estimate.</p>
+  <table class="mt-3 w-full text-left text-sm">
+    <thead class="text-[11px] uppercase text-slate-500"><tr><th class="py-1.5">Channel</th><th>Items sold</th><th>Profit</th><th>ROI</th></tr></thead>
+    <tbody class="divide-y divide-slate-800/70">
+      {% for r in by_channel %}
+      <tr><td class="py-1.5 text-slate-200">{{ r.channel }}</td><td class="text-slate-300">{{ r.items }}</td>
+        <td class="font-semibold {% if r.profit >= 0 %}text-emerald-300{% else %}text-rose-300{% endif %}">£{{ "%.2f"|format(r.profit) }}</td>
+        <td class="text-slate-300">{% if r.roi_pct is not none %}{{ r.roi_pct }}%{% else %}—{% endif %}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+
 <section class="glass-card mt-6 rounded-2xl border border-slate-800/90 p-4 sm:p-5">
   {% if entries %}
   <div class="overflow-x-auto">

@@ -292,6 +292,9 @@ async def _send_ntfy(
         title = f"+{deal.net_roi_pct:.0f}% ROI (GBP {deal.net_profit_gbp:.2f} Net) - {deal.retailer}"
     else:
         title = f"{alert_reason}: GBP {deal.buy_price_gbp:.2f} at {deal.retailer}"
+    urgent = (deal.stock_urgency or "") in ("Restock", "Hot list")
+    if urgent:
+        title = f"{alert_reason}: +GBP {deal.net_profit_gbp:.0f} - GBP {deal.buy_price_gbp:.2f} at {deal.retailer}"
     best_line = best_exit_summary(deal.best_exit_platform, deal.best_exit_net_gbp, deal.best_exit_roi_pct)
     body = (
         f"{deal.title}\n"
@@ -308,9 +311,9 @@ async def _send_ntfy(
 
     headers = {
         "Title": title[:200].encode("ascii", "ignore").decode("ascii") or "Qualifying UK Flip",
-        "Priority": "4",
+        "Priority": "5" if urgent else "4",
         "Tags": "fire,moneybag",
-        "Click": report_url,
+        "Click": (deal.buy_url or report_url) if urgent else report_url,  # one tap to the shop when speed matters
         "Actions": "; ".join(actions),
     }
     if settings.ntfy_token:

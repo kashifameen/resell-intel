@@ -112,6 +112,12 @@
       </ul>
       {% endif %}
 
+      {% set bq = buy_quantity(deal) %}
+      {% if bq %}
+      <div class="buy-qty mt-2 text-xs text-emerald-200/90">Suggested: buy up to <span class="font-bold">{{ bq.qty }}</span>
+        <span class="text-slate-400">(about {{ bq.weekly }} sold a week{% if bq.active is not none %}, {{ bq.active }} listed{% endif %}{% if bq.note %}; {{ bq.note }}{% endif %})</span>
+      </div>
+      {% endif %}
       {% if deal.also_at %}
       <div class="also-at mt-2 text-xs text-slate-400">Also at:
         {% for a in deal.also_at %}<a href="{{ a.url }}" target="_blank" rel="noopener noreferrer" class="text-sky-300 hover:underline">{{ a.retailer }} £{{ '%.2f'|format(a.price_gbp) }}</a>{% if not loop.last %}, {% endif %}{% endfor %}

@@ -83,6 +83,30 @@ def _selected_tax_year(raw: str) -> int:
     return parsed if parsed is not None else tax_year_start_year(date.today())
 
 
+def profit_by_channel(request: Request, entries: list[LedgerEntry]) -> list[dict]:
+    """What the user actually made, by the Discord channel the deal came from (sold items only)."""
+    from app.models import Deal
+
+    sold = [e for e in entries if e.is_sold and e.realized_profit_gbp is not None]
+    ids = {e.deal_id for e in sold if e.deal_id}
+    channels: dict[str, str] = {}
+    if ids:
+        with request.app.state.session_factory() as db:
+            channels = dict(db.execute(select(Deal.id, Deal.channel_name).where(Deal.id.in_(ids))).all())
+    rows: dict[str, dict] = {}
+    for e in sold:
+        name = channels.get(e.deal_id or "", "") or "Other (scans, email imports)"
+        row = rows.setdefault(name, {"channel": name, "items": 0, "profit": 0.0, "capital": 0.0})
+        row["items"] += e.quantity_bought
+        row["profit"] += float(e.realized_profit_gbp or 0)
+        row["capital"] += e.capital_gbp
+    out = sorted(rows.values(), key=lambda r: r["profit"], reverse=True)
+    for r in out:
+        r["roi_pct"] = round(r["profit"] / r["capital"] * 100, 1) if r["capital"] > 0 else None
+        r["profit"], r["capital"] = round(r["profit"], 2), round(r["capital"], 2)
+    return out
+
+
 @router.get("/ledger", response_class=HTMLResponse)
 async def ledger_page(request: Request, tax_year: str = ""):
     user = get_current_user(request)
@@ -102,6 +126,7 @@ async def ledger_page(request: Request, tax_year: str = ""):
         context={
             "entries": entries,
             "summary": compute_ledger_summary(entries, ty_start),
+            "by_channel": profit_by_channel(request, entries),
             "tax_years": [f"{y}/{str(y + 1)[-2:]}" for y in years],
             "exit_platforms": PLATFORMS,
             "current_user": user,

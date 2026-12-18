@@ -381,11 +381,42 @@ Return ONLY a raw JSON object:
                     row.notified_at = datetime.now(timezone.utc)
                     db.commit()
 
+    async def remind_closing(self, within_hours: float = 24.0) -> int:
+        """One "closes soon" push for each worthwhile raffle in its last day (entering is the only way to win)."""
+        if self.notify is None:
+            return 0
+        now = datetime.now(timezone.utc)
+        with self.session_factory() as db:
+            rows = [r for r in db.execute(
+                select(Raffle).where(Raffle.status == "open", Raffle.source != "radar", Raffle.closes_at.is_not(None),
+                                     Raffle.closing_alert_at.is_(None), Raffle.recommendation != "skip")
+            ).scalars() if now < _aware(r.closes_at) <= now + timedelta(hours=within_hours)
+                and (r.est_profit_gbp or 0) > 0]
+            for raffle in rows:
+                db.expunge(raffle)
+        sent_n = 0
+        for raffle in rows:
+            try:
+                sent = await self.notify(raffle, closing=True)
+            except Exception as exc:
+                logger.warning("Raffle closing alert failed: %s", exc)
+                continue
+            if sent:
+                sent_n += 1
+                with self.session_factory() as db:
+                    row = db.get(Raffle, raffle.id)
+                    if row is not None:
+                        row.closing_alert_at = now
+                        db.commit()
+        self.stats["closing_alerts"] = self.stats.get("closing_alerts", 0) + sent_n
+        return sent_n
+
     async def _loop(self) -> None:
         while True:
             try:
                 self.close_finished()
                 await self.revalue_pending()
+                await self.remind_closing()
             except Exception as exc:
                 logger.warning("Raffle maintenance failed: %s", exc)
             await asyncio.sleep(900)
@@ -411,7 +442,12 @@ def _aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
-def raffle_alert_text(raffle: Raffle) -> tuple[str, str]:
+def raffle_alert_text(raffle: Raffle, closing: bool = False) -> tuple[str, str]:
+    if closing:
+        _, body = raffle_alert_text(raffle)
+        when = _aware(raffle.closes_at).astimezone(LONDON).strftime("%a %H:%M") if raffle.closes_at else "soon"
+        return (f"⏰ Closes {when}{_rec_label(raffle)}: {raffle.title[:70]}, ~£{raffle.est_profit_gbp or 0:.0f} profit",
+                "Last chance to enter. " + body)
     if (raffle.source or "") == "radar":
         title = f"🔭 Upcoming{_rec_label(raffle, buy=True)}: {raffle.title[:70]} ({raffle.release_date}), ~£{raffle.est_profit_gbp:.0f} profit"
         body = (

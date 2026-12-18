@@ -87,8 +87,8 @@ def create_app(
 
     free_screener = FreeScreener(app_settings, worker_pool, _feed_runtime)
 
-    async def _raffle_alert(raffle) -> bool:
-        title, body = raffle_alert_text(raffle)
+    async def _raffle_alert(raffle, closing: bool = False) -> bool:
+        title, body = raffle_alert_text(raffle, closing=closing)
         sent = False
         with session_factory() as db:
             targets = users_to_alert(db, app_settings, raffle)
@@ -206,6 +206,9 @@ def create_app(
     application.state.templates.env.filters["marketplace_label"] = marketplace_from_url
     from app.services.monitor_embed import read_monitor_post
 
+    from app.services.quantity import buy_quantity
+
+    application.state.templates.env.globals["buy_quantity"] = buy_quantity
     application.state.templates.env.globals["monitor_post"] = lambda text: read_monitor_post(text or "")
 
     @application.head("/health")

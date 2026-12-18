@@ -56,7 +56,8 @@ def _query_deals(
         query = query.where(Deal.is_gem.is_(True))
     elif active_filter == "near_miss":
         query = query.where(Deal.qualified.is_(False), Deal.net_profit_gbp > 0,
-                            Deal.net_profit_gbp >= profit_bar - NEAR_MISS_GBP)
+                            or_(Deal.net_profit_gbp >= profit_bar - NEAR_MISS_GBP,
+                                Deal.best_exit_net_gbp >= profit_bar))  # e.g. clears it on Vinted (no seller fee)
     elif active_filter == "disqualified":
         query = query.where(Deal.qualified.is_(False))
     elif active_filter == "scans":

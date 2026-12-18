@@ -1,0 +1,152 @@
+"""Radar products in stock, urgent alerts, quantity guidance, real profit by channel, raffle closing reminders."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from app.models import Deal, LedgerEntry, Raffle
+from app.services.product_memory import ProductMemory
+from app.services.quantity import buy_quantity
+from app.services.raffles import raffle_alert_text
+from app.services.worker import HOT_REASONS
+
+RUNTIME = SimpleNamespace(platform_fee_pct=13.0, default_shipping_gbp=4.5, min_roi_pct=25.0, min_net_profit_gbp=15.0)
+
+
+def _embed(title, url, price):
+    return f"[Embed 1]\nTitle: {title}\nURL: {url}\nPrice: £{price}"
+
+
+def _lead(text, channel="argos-online"):
+    return SimpleNamespace(unified_text=text, urls=[], guild_name="G", channel_name=channel, channel_id="1")
+
+
+def _radar(app, **kw):
+    fields = dict(id="rad-1", title="Pokémon 30th Celebration Ultra Premium Collection", retailer="Argos",
+                  retail_price_gbp=169.99, est_resale_low_gbp=290.0, est_resale_high_gbp=340.0, est_profit_gbp=78.0,
+                  hype="high", recommendation="enter", source="radar", status="open", valuation_state="valued",
+                  verdict_note="Sells out on release.\nLimited print run.")
+    fields.update(kw)
+    with app.state.session_factory() as db:
+        db.add(Raffle(**fields))
+        db.commit()
+
+
+# ---------------------------------------------------------------- release-radar products in stock
+
+def test_radar_product_in_stock_at_retail_becomes_a_deal_without_ai(app):
+    _radar(app)
+    memory = ProductMemory(app.state.session_factory)
+    post = _embed("Pokemon TCG 30th Celebration Ultra Premium Collection Day", "https://www.argos.co.uk/product/55", "169.99")
+    assert memory.knows(post)
+    result = memory.handle(_lead(post), RUNTIME)
+    deal = result.deal
+    assert result.action == "deal" and deal.qualified and deal.stock_urgency == "Hot list"
+    assert deal.avg_sold_price_gbp == 290.0 and deal.price_basis == "ai_estimate" and deal.retailer == "Argos"
+    assert "release radar" in deal.price_basis_note and memory.stats["radar_in_stock"] == 1
+    # the same post again is now a known winner at the same shop and price: no second card
+    assert memory.handle(_lead(post), RUNTIME).action == "skip"
+
+
+def test_radar_product_above_retail_or_skipped_is_not_a_deal(app):
+    _radar(app)
+    _radar(app, id="rad-2", title="LEGO Icons Retired Castle 10305", recommendation="skip")
+    memory = ProductMemory(app.state.session_factory)
+    scalped = _embed("Pokemon 30th Celebration Ultra Premium Collection", "https://www.shop.co.uk/p/1", "260.00")
+    assert memory.handle(_lead(scalped), RUNTIME).action == "skip"
+    assert not memory.knows(_embed("LEGO Icons Retired Castle 10305", "https://www.lego.com/p/1", "300"))
+    assert not memory.knows(_embed("Pokemon 30th Celebration Binder Collection", "https://www.argos.co.uk/p/2", "30"))
+
+
+# ---------------------------------------------------------------- urgent alerts
+
+@pytest.mark.asyncio
+async def test_urgent_alert_opens_the_shop_at_top_priority(test_settings):
+    from app.services.notifier import _send_ntfy
+
+    sent = {}
+
+    class Client:
+        async def post(self, url, content, headers):
+            sent.update(headers)
+            return SimpleNamespace(status_code=200, text="")
+
+    deal = Deal(id="u1", title="Prismatic ETB", retailer="Argos", buy_url="https://www.argos.co.uk/p/1",
+                buy_price_gbp=49.99, avg_sold_price_gbp=110, net_profit_gbp=41.2, net_roi_pct=82.4,
+                stock_urgency="Restock")
+    settings = test_settings.model_copy(update={"ntfy_base_url": "https://ntfy.example", "ntfy_topic": "t"})
+    assert await _send_ntfy(Client(), deal, "https://x/reports/u1", settings, alert_reason=HOT_REASONS["Restock"], topic="t")
+    assert sent["Priority"] == "5" and sent["Click"] == "https://www.argos.co.uk/p/1"
+    assert "back in stock" in sent["Title"] and "49.99" in sent["Title"]
+    deal.stock_urgency = "Price Drop"
+    await _send_ntfy(Client(), deal, "https://x/reports/u1", settings, topic="t")
+    assert sent["Priority"] == "4" and sent["Click"] == "https://x/reports/u1"
+
+
+# ---------------------------------------------------------------- how many to buy
+
+def test_buy_quantity():
+    d = SimpleNamespace(qualified=True, sold_90d_count=260, active_listings_count=40, price_basis="verified")
+    assert buy_quantity(d)["qty"] == 5 and buy_quantity(d)["weekly"] == 20.0
+    d.active_listings_count = 400
+    assert buy_quantity(d)["qty"] == 1 and "crowded" in buy_quantity(d)["note"]
+    d.active_listings_count, d.price_basis = 40, "ai_estimate"
+    assert buy_quantity(d)["qty"] == 2
+    d.sold_90d_count = None
+    assert buy_quantity(d) is None
+    assert buy_quantity(SimpleNamespace(qualified=False, sold_90d_count=260, active_listings_count=1)) is None
+
+
+def test_card_shows_quantity(client, app):
+    with app.state.session_factory() as db:
+        db.add(Deal(id="q1", guild_name="G", channel_name="online-flips", channel_id="1", raw_text="x",
+                    title="LEGO Qty Set 44444", retailer="Argos", buy_url="https://www.argos.co.uk/p/1",
+                    buy_price_gbp=40, avg_sold_price_gbp=100, fee_amount_gbp=13, net_profit_gbp=42.5, net_roi_pct=106,
+                    qualified=True, sold_90d_count=260, active_listings_count=40, price_basis="verified"))
+        db.commit()
+    assert "Suggested: buy up to" in client.get("/").text
+
+
+# ---------------------------------------------------------------- what you actually made
+
+def test_ledger_shows_real_profit_by_channel(client, app):
+    with app.state.session_factory() as db:
+        db.add(Deal(id="l1", guild_name="G", channel_name="pokemon-aio-scraper", channel_id="1", raw_text="x",
+                    title="ETB", retailer="Argos", buy_url="https://www.argos.co.uk/p/1", buy_price_gbp=50,
+                    avg_sold_price_gbp=110, fee_amount_gbp=14, net_profit_gbp=41, net_roi_pct=82, qualified=True))
+        now = datetime.now(timezone.utc)
+        db.add(LedgerEntry(user_id=1, deal_id="l1", title="ETB", quantity_bought=2, actual_buy_gbp=50.0,
+                           actual_sell_gbp=105.0, sold_at=now, realized_profit_gbp=72.0, bought_at=now))
+        db.commit()
+    page = client.get("/ledger").text
+    assert 'id="profit-by-channel"' in page and "pokemon-aio-scraper" in page and "£72.00" in page and "72.0%" in page
+
+
+# ---------------------------------------------------------------- raffles closing soon
+
+@pytest.mark.asyncio
+async def test_raffle_closing_reminder_goes_once(app):
+    now = datetime.now(timezone.utc)
+    with app.state.session_factory() as db:
+        db.add_all([
+            Raffle(id="r-soon", title="Pokemon Centre UPC raffle", retailer="Pokemon Center", source="discord",
+                   status="open", closes_at=now + timedelta(hours=5), est_profit_gbp=80.0, recommendation="enter",
+                   retail_price_gbp=120.0, est_resale_low_gbp=230.0, est_resale_high_gbp=260.0),
+            Raffle(id="r-later", title="Later raffle", source="discord", status="open",
+                   closes_at=now + timedelta(days=4), est_profit_gbp=80.0, recommendation="enter"),
+            Raffle(id="r-skip", title="Skip raffle", source="discord", status="open",
+                   closes_at=now + timedelta(hours=5), est_profit_gbp=80.0, recommendation="skip"),
+        ])
+        db.commit()
+    scanner, calls = app.state.worker_pool.raffle_scanner, []
+
+    async def notify(raffle, closing=False):
+        calls.append((raffle.id, closing, raffle_alert_text(raffle, closing=closing)[0]))
+        return True
+
+    scanner.notify = notify
+    assert await scanner.remind_closing() == 1 and await scanner.remind_closing() == 0
+    assert calls[0][:2] == ("r-soon", True) and calls[0][2].startswith("⏰ Closes")
