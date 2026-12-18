@@ -9,7 +9,8 @@ import httpx
 from fastapi.testclient import TestClient
 
 from app.models import Deal, User, UserDealState
-from app.services.link_checker import LinkCheck, apply_check, classify_page, run_link_check
+from app.services.link_checker import (LinkCheck, apply_check, classify_buy_link, classify_page, classify_product_json,
+                                       due_deal_ids, run_link_check)
 
 from conftest import login
 
@@ -22,7 +23,7 @@ def _deal(deal_id: str, *, title: str = "Pokemon 151 Booster Bundle", buy_url: s
         id=deal_id, guild_name="UK Cooks", channel_name="tcg", channel_id="1", raw_text=title, title=title,
         retailer="Smyths", buy_url=buy_url, buy_price_gbp=30.0, avg_sold_price_gbp=55.0,
         fee_pct_used=13.0, fee_amount_gbp=7.15, shipping_gbp=3.0, net_profit_gbp=14.85, net_roi_pct=49.5,
-        qualified=True, link_status=link_status, ingested_at=ingested_at or datetime.now(timezone.utc), **extra,
+        link_status=link_status, ingested_at=ingested_at or datetime.now(timezone.utc), **{"qualified": True, **extra},
     )
 
 
@@ -160,12 +161,12 @@ def test_run_link_check_respects_due_age_and_batch(app, test_settings):
             return await run_link_check(app.state.session_factory, test_settings, http_client=http, now=now, gap_seconds=0)
 
     counts = asyncio.run(go(NOW))
-    assert counts["checked"] == 2 and counts["expired"] == 2 and counts.get("hidden", 0) == 0
+    assert counts["checked"] == 2 and counts["expired"] == 2 and counts["hidden"] == 2  # a 404 is certain: no second strike
     assert not any("old.example.com" in h or "f.example.com" in h for h in hits)
 
-    # second pass 25 min later: c (never checked) first, then a struck deal is due again
+    # second pass 25 min later: only c is left (a and b are hidden and re-checked once a day)
     counts = asyncio.run(go(NOW + timedelta(minutes=25)))
-    assert counts["checked"] == 2
+    assert counts["checked"] == 1
     counts = asyncio.run(go(NOW + timedelta(minutes=50)))
     with app.state.session_factory() as db:
         statuses = {d.id: d.link_status for d in db.query(Deal).all()}
@@ -184,3 +185,61 @@ def test_admin_link_check_button(client: TestClient, app):
     assert "Checked 1: 1 live" in resp.text
     assert hits == ["https://btn.example.com/p/1"]
     assert client.get("/health").json()["link_checker"]["last_counts"]["checked"] == 1
+
+
+# ---------------------------------------------------------------- faster, stricter checks
+
+def test_shop_product_data_gives_sold_out_and_price_rises():
+    assert classify_product_json({"available": False, "price": 4499}, 44.99) == LinkCheck("sold", "sold out", certain=True)
+    dearer = classify_product_json({"available": True, "price": 8999}, 44.99)
+    assert dearer.status == "expired" and "£89.99" in dearer.detail and dearer.certain
+    assert classify_product_json({"available": True, "price": 4499}, 44.99).status == "live"
+    assert classify_product_json({"available": True, "price": 3999}, 44.99).status == "live"  # cheaper is fine
+    assert classify_product_json({"title": "not product data"}, 44.99) is None
+
+
+def test_shop_product_link_is_checked_through_its_product_data():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(".js"):
+            return httpx.Response(200, json={"available": False, "price": 4499})
+        return httpx.Response(200, text="<html>add to basket</html>")
+
+    async def go(url):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True) as http:
+            return await classify_buy_link(url, http, 44.99)
+
+    assert asyncio.run(go("https://cards.example.com/products/prismatic-etb")).status == "sold"
+    assert asyncio.run(go("https://www.argos.example.com/product/123")).status == "live"  # not a shop product path
+
+
+def test_certain_result_hides_at_once_and_unverifiable_deals_go_stale():
+    deal = _deal("x", ingested_at=NOW - timedelta(hours=1))
+    apply_check(deal, LinkCheck("expired", "HTTP 404", certain=True), NOW)
+    assert deal.link_status == "expired"
+
+    blocked = _deal("y", ingested_at=NOW - timedelta(hours=60))
+    apply_check(blocked, LinkCheck("unknown", "HTTP 403"), NOW)
+    assert blocked.link_status == "unknown"  # one blocked check is not enough
+    apply_check(blocked, LinkCheck("unknown", "HTTP 403"), NOW + timedelta(hours=2))
+    assert blocked.link_status == "expired" and "2 days" in blocked.link_status_detail
+
+    recent = _deal("z", ingested_at=NOW - timedelta(hours=5))
+    for i in range(3):
+        apply_check(recent, LinkCheck("unknown", "HTTP 403"), NOW + timedelta(hours=i))
+    assert recent.link_status == "unknown"  # still fresh: stays on the feed
+
+    old_page = _deal("w", ingested_at=NOW - timedelta(days=6))
+    apply_check(old_page, LinkCheck("live", "page reachable"), NOW)
+    assert old_page.link_status == "expired"
+    confirmed = _deal("v", ingested_at=NOW - timedelta(days=6))
+    apply_check(confirmed, LinkCheck("live", "in stock"), NOW)
+    assert confirmed.link_status == "live"  # confirmed in stock: age does not matter
+
+
+def test_checker_skips_hidden_deals_and_takes_winners_first(app, test_settings):
+    with app.state.session_factory() as db:
+        db.add(_deal("loser", ingested_at=NOW - timedelta(hours=3), qualified=False))
+        db.add(_deal("winner", ingested_at=NOW - timedelta(hours=1)))
+        db.add(_deal("hidden", ingested_at=NOW - timedelta(hours=1), status="passed"))
+        db.commit()
+    assert [row[0] for row in due_deal_ids(app.state.session_factory, test_settings, NOW)] == ["winner", "loser"]

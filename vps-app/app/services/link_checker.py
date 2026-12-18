@@ -1,8 +1,9 @@
 """Periodic buy-link checker: sold / expired deals drop out of the feed.
 
 The rules are conservative. Anything that might be a bot wall, rate limit or network blip counts as "unknown"
-and changes nothing. A deal is hidden only after two dead results in a row, and a later "live" result
-(e.g. a restock) brings it back.
+and changes nothing. A deal is hidden after two dead results in a row (one is enough for a certain answer: a 404, or a
+shop's own product data saying sold out or dearer), and a later "live" result (e.g. a restock) brings it back.
+Deals nobody can confirm go stale: blocked checks hide a deal after 2 days, a merely reachable page after 5.
 """
 
 from __future__ import annotations
@@ -30,6 +31,10 @@ STRIKES_TO_HIDE = 2
 RECHECK_LIVE = timedelta(hours=2)
 RECHECK_STRUCK = timedelta(minutes=20)
 RECHECK_DEAD = timedelta(hours=24)
+UNVERIFIED_MAX_AGE = timedelta(hours=48)  # the shop blocks the check: after this the deal is assumed gone
+WEAK_LIVE_MAX_AGE = timedelta(days=5)  # page loads but stock/price can't be confirmed
+PRICE_RISE_TOLERANCE = 1.10
+_SHOPIFY_PRODUCT_RE = re.compile(r"^(/[a-z]{2}(?:-[a-z]{2})?)?/(?:collections/[^/]+/)?products/[^/]+/?$", re.IGNORECASE)
 PER_DOMAIN_GAP_SECONDS = 1.5
 MAX_PARALLEL_DOMAINS = 4
 
@@ -70,6 +75,7 @@ DEAD_AVAILABILITY = {"outofstock", "soldout", "discontinued"}
 class LinkCheck:
     status: str  # live | sold | expired | unknown | skip
     detail: str = ""
+    certain: bool = False  # a definite answer: hide on the first result, no second strike needed
 
 
 def _host(url: str) -> str:
@@ -104,7 +110,7 @@ def _availability_signals(body: str) -> set[str]:
 def classify_page(original_url: str, final_url: str, status_code: int, body: str) -> LinkCheck:
     """Pure classification of a fetched page (kept separate so it can be unit-tested without HTTP)."""
     if status_code in (404, 410):
-        return LinkCheck("expired", f"HTTP {status_code}")
+        return LinkCheck("expired", f"HTTP {status_code}", certain=True)
     if status_code in (401, 403, 429) or status_code >= 500:
         return LinkCheck("unknown", f"HTTP {status_code}")
     if status_code != 200:
@@ -149,13 +155,45 @@ def classify_page(original_url: str, final_url: str, status_code: int, body: str
     return LinkCheck("live", "page reachable")
 
 
-async def classify_buy_link(url: str, client: httpx.AsyncClient) -> LinkCheck:
+def classify_product_json(data, buy_price: float | None) -> LinkCheck | None:
+    """A shop's own product data (the public /products/<name>.js that Shopify stores publish)."""
+    if not isinstance(data, dict) or "available" not in data:
+        return None
+    if not data.get("available"):
+        return LinkCheck("sold", "sold out", certain=True)
+    try:
+        price = float(data.get("price")) / 100
+    except (TypeError, ValueError):
+        return LinkCheck("live", "in stock")
+    if buy_price and price > buy_price * PRICE_RISE_TOLERANCE + 0.5:
+        return LinkCheck("expired", f"price is now £{price:.2f}", certain=True)
+    return LinkCheck("live", f"in stock at £{price:.2f}")
+
+
+async def _shop_product_check(url: str, client: httpx.AsyncClient, buy_price: float | None) -> LinkCheck | None:
+    parts = urlsplit(url)
+    if not _SHOPIFY_PRODUCT_RE.match(parts.path or ""):
+        return None
+    try:
+        resp = await client.get(f"{parts.scheme}://{parts.netloc}{parts.path.rstrip('/')}.js",
+                                headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+        if resp.status_code != 200 or "json" not in (resp.headers.get("content-type") or "").lower():
+            return None
+        return classify_product_json(resp.json(), buy_price)
+    except (httpx.HTTPError, ValueError):
+        return None
+
+
+async def classify_buy_link(url: str, client: httpx.AsyncClient, buy_price: float | None = None) -> LinkCheck:
     url = (url or "").strip()
     if not url.lower().startswith(("http://", "https://")):
         return LinkCheck("skip", "no buy link")
     url = unwrap_affiliate(url)
     if _host_is(_host(url), *SKIP_HOSTS):
         return LinkCheck("skip", "not a shop link")
+    product = await _shop_product_check(url, client, buy_price)
+    if product is not None:
+        return product
     try:
         resp = await client.get(url, headers={"User-Agent": USER_AGENT, "Accept-Language": "en-GB,en;q=0.9", "Accept": "text/html,*/*"})
     except (httpx.HTTPError, ValueError) as exc:
@@ -177,8 +215,17 @@ def apply_check(deal: Deal, result: LinkCheck, now: datetime) -> None:
             deal.link_status = "unknown"
         if deal.link_status not in DEAD_STATUSES:
             deal.link_status_detail = result.detail
+            if deal.link_unknown_streak >= 2 and _age(deal, now) > UNVERIFIED_MAX_AGE:
+                deal.link_status = "expired"  # nobody can confirm it and monitor deals rarely last this long
+                deal.link_status_detail = "could not be checked for 2 days"
+                deal.link_dead_since = now
         return
     deal.link_unknown_streak = 0
+    if result.status == "live" and result.detail == "page reachable" and _age(deal, now) > WEAK_LIVE_MAX_AGE:
+        deal.link_status = "expired"  # the page loads but nothing confirms the stock or the price any more
+        deal.link_status_detail = "older than 5 days, price not confirmed"
+        deal.link_dead_since = deal.link_dead_since or now
+        return
     if result.status == "live":
         deal.link_status = "live"
         deal.link_status_detail = result.detail
@@ -190,7 +237,7 @@ def apply_check(deal: Deal, result: LinkCheck, now: datetime) -> None:
     deal.link_status_detail = result.detail
     if deal.link_status in DEAD_STATUSES:
         deal.link_status = result.status
-    elif deal.link_dead_strikes >= STRIKES_TO_HIDE:
+    elif result.certain or deal.link_dead_strikes >= STRIKES_TO_HIDE:
         deal.link_status = result.status
         deal.link_dead_since = now
 
@@ -199,6 +246,11 @@ def _as_utc(value: datetime | None) -> datetime | None:
     if value is None:
         return None
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def _age(deal: Deal, now: datetime) -> timedelta:
+    born = _as_utc(getattr(deal, "ingested_at", None))
+    return (_as_utc(now) - born) if born else timedelta(0)
 
 
 def is_due(deal: Deal, now: datetime) -> bool:
@@ -212,17 +264,18 @@ def is_due(deal: Deal, now: datetime) -> bool:
     return now - checked >= RECHECK_LIVE
 
 
-def due_deal_ids(session_factory: sessionmaker[Session], settings: Settings, now: datetime) -> list[tuple[str, str]]:
+def due_deal_ids(session_factory: sessionmaker[Session], settings: Settings, now: datetime) -> list[tuple[str, str, float | None]]:
+    """Deals on show first: hidden (Passed) deals are never checked, and winners go before the rest."""
     cutoff = now - timedelta(days=max(1, settings.link_check_max_age_days))
     batch = max(1, settings.link_check_batch)
     with session_factory() as db:
         rows = db.execute(
             select(Deal)
-            .where(Deal.buy_url != "", Deal.ingested_at >= cutoff)
-            .order_by(Deal.link_checked_at.is_(None).desc(), Deal.link_checked_at.asc())
-            .limit(batch * 4)
+            .where(Deal.buy_url != "", Deal.ingested_at >= cutoff, Deal.status != "passed")
+            .order_by(Deal.qualified.desc(), Deal.link_checked_at.is_(None).desc(), Deal.link_checked_at.asc())
+            .limit(batch * 6)
         ).scalars().all()
-        due = [(d.id, d.buy_url) for d in rows if is_due(d, now)]
+        due = [(d.id, d.buy_url, d.buy_price_gbp) for d in rows if is_due(d, now)]
     return due[:batch]
 
 
@@ -241,20 +294,20 @@ async def run_link_check(
     if not todo:
         return counts
 
-    by_domain: dict[str, list[tuple[str, str]]] = defaultdict(list)
-    for deal_id, url in todo:
-        by_domain[_host(unwrap_affiliate(url))].append((deal_id, url))
+    by_domain: dict[str, list[tuple[str, str, float | None]]] = defaultdict(list)
+    for deal_id, url, price in todo:
+        by_domain[_host(unwrap_affiliate(url))].append((deal_id, url, price))
 
     owns_client = http_client is None
     client = http_client or httpx.AsyncClient(timeout=8.0, follow_redirects=True)
     sem = asyncio.Semaphore(MAX_PARALLEL_DOMAINS)
 
-    async def _domain_worker(items: list[tuple[str, str]]) -> None:
+    async def _domain_worker(items: list[tuple[str, str, float | None]]) -> None:
         async with sem:
-            for i, (deal_id, url) in enumerate(items):
+            for i, (deal_id, url, price) in enumerate(items):
                 if i and gap_seconds:
                     await asyncio.sleep(gap_seconds)
-                result = await classify_buy_link(url, client)
+                result = await classify_buy_link(url, client, price)
                 with session_factory() as db:
                     deal = db.get(Deal, deal_id)
                     if deal is None:
