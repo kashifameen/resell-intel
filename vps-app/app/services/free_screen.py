@@ -79,6 +79,11 @@ def parse_price(text: str) -> float | None:
 
 def search_phrase(text: str, max_words: int = 9) -> str:
     """A short eBay search from the post's title (embed "Title:" line, else the first meaningful line)."""
+    from app.services.monitor_embed import read_monitor_post
+
+    post = read_monitor_post(text or "")
+    if post and post.ebay_query:  # the monitor already built a good eBay search
+        return " ".join(re.findall(r"[A-Za-z0-9][A-Za-z0-9'&+-]*", post.ebay_query)[:max_words])
     m = _TITLE_LINE_RE.search(text or "")
     if m:
         line = m.group(1)

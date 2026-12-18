@@ -194,3 +194,62 @@ def hide_ebay_tracker_once(session_factory: sessionmaker[Session], settings: Set
     except OSError as exc:
         logger.warning("Could not write %s: %s", flag, exc)
     return counts
+
+
+SWEEP_FLAG = "sweep_feed_v1.done"
+
+
+def sweep_feed(session_factory: sessionmaker[Session]) -> dict:
+    """Re-check every open shared deal with today's rules. Second-hand, single cards and eBay tracker posts go to
+    Passed. A Buy link that points at an eBay/Vinted listing is swapped for the shop link in the post when there is
+    one, and the deal is hidden when there is not (it was price data, not something to buy)."""
+    from app.services.monitor_embed import first_shop_url, is_shop_url, retailer_name
+    from app.services.normalizer import is_ebay_tracker_post, is_second_hand, is_single_card
+
+    counts = {"checked": 0, "second_hand": 0, "single_card": 0, "tracker": 0, "listing_link": 0, "fixed_link": 0}
+    with session_factory() as db:
+        deals = db.execute(select(Deal).where(Deal.status == "new", Deal.owner_user_id.is_(None))).scalars()
+        for deal in deals:
+            counts["checked"] += 1
+            raw = (deal.raw_text or "")[:4000]
+            items = json.loads(deal.bundle_items_json or "[]")
+            conditions = " ".join(str(i.get("condition") or "") for i in items if isinstance(i, dict))
+            buy = deal.buy_url or ""
+            reason = None
+            if deal.source_platform == "vinted" or is_second_hand(f"{deal.title} {conditions}", [buy]):
+                reason = "second_hand"
+            elif is_single_card(deal.title or "", [buy]):
+                reason = "single_card"
+            elif is_ebay_tracker_post(f"{deal.title} {deal.retailer} {raw[:1500]}", [buy], deal.channel_name or "") \
+                    or "tracker post" in (deal.retailer or "").lower():
+                reason = "tracker"
+            elif buy and not is_shop_url(buy):
+                shop = first_shop_url(raw)
+                if shop:
+                    deal.buy_url, deal.retailer = shop, retailer_name(shop)
+                    counts["fixed_link"] += 1
+                else:
+                    reason = "listing_link"
+            if reason:
+                deal.status = "passed"
+                counts[reason] += 1
+        db.commit()
+    counts["hidden"] = sum(counts[k] for k in ("second_hand", "single_card", "tracker", "listing_link"))
+    logger.info("Swept the feed: %s", counts)
+    return counts
+
+
+def sweep_feed_once(session_factory: sessionmaker[Session], settings: Settings) -> dict | None:
+    flag = Path(settings.version_file_path).with_name(SWEEP_FLAG)
+    if flag.exists():
+        try:
+            return json.loads(flag.read_text() or "null")
+        except (OSError, ValueError):
+            return None
+    counts = sweep_feed(session_factory)
+    try:
+        flag.parent.mkdir(parents=True, exist_ok=True)
+        flag.write_text(json.dumps({**counts, "at": datetime.now(timezone.utc).isoformat()}))
+    except OSError as exc:
+        logger.warning("Could not write %s: %s", flag, exc)
+    return counts

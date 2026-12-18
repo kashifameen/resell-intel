@@ -76,7 +76,7 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
   - no residential proxy rotation;
   - no use of the user's eBay login for scraping (it risks their seller account).
 - Don't work around permission denials. No foreground `sleep N; cmd` chains: use until-loops or background jobs.
-- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 294 pass.
+- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 304 pass.
 
 ## Fixed / built (all live on main)
 | Commit | What |
@@ -94,6 +94,8 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
 | (14 Dec pm) | Re-price v2 of **all** deals (`reprice_realistic_v2.done`): one stored sale caps the AI figure; AI-only deals get a "check before buying" note; bundles skipped. A single comp also caps the AI figure in research and in Claude imports |
 | c0f481c | Sealed-LEGO-only filter (ingest + after AI), LEGO priced on New sales, daily Claude LEGO hunt feed (issue #5) |
 | be9fdaf | Brand-new only: second-hand/Vinted dropped at ingest and after AI; TCGdex singles off; channels judged on 30-day new-item win rate (proven/pruned), online flips always first, raffle channels never pruned; admin scorecard in Settings; one-off hid 902 of 939 open second-hand deals (status → passed) |
+| 99b0e57 | Comps labelled by their URL (no more "Vinted" badges opening eBay); eBay tracker posts (SOLD!/channel name "tracker") dropped at ingest |
+| (18 Dec) | **Buy Now fix + monitor-embed reader.** (1) The shared feed now really hides `Deal.status == "passed"`: before this, every "hide" one-off was invisible because the feed only looked at per-user state. (2) `services/monitor_embed.py` reads monitor embeds (`URL:`/`Price:`/`Old Price:`/`Discount:`/`Stock:`/`ASIN:`/`Seller:`/eBay Solds `_nkw`): Buy Now becomes the shop page, and the post's price replaces the AI's when they differ >10%. A lead whose only link is an eBay/Vinted listing is dropped (`no_buy_link`); no link at all = in-store, kept. (3) Backlog stores the shop link; Claude imports with only an eBay/Vinted link are skipped. (4) Free screen searches eBay with the monitor's own query. (5) Report shows "From the post: £x (was £y, z% off · stock · seller)". (6) One-off `sweep_feed_v1.done` (`/health` → `feed_sweep`): second-hand/single card/tracker/eBay-or-Vinted-only deals hidden, fixable eBay links swapped for the shop link |
 
 Checks that confirmed it works:
 - The hourly valuer imported 2 valued and 13 skipped, end to end.

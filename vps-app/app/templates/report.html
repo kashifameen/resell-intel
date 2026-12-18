@@ -108,6 +108,13 @@
     </div>
   </div>
 
+  {% set mp = monitor_post(deal.raw_text) %}
+  {% if mp and mp.summary() %}
+  <div id="from-post" class="mt-4 rounded-xl border border-sky-500/30 bg-sky-500/5 px-4 py-2.5 text-sm text-slate-200">
+    <span class="text-[11px] font-bold uppercase tracking-wider text-sky-300">From the post:</span> {{ mp.summary() }}{% if mp.asin %} · ASIN {{ mp.asin }}{% endif %}
+  </div>
+  {% endif %}
+
   <div id="price-basis" class="mt-4 rounded-xl border px-4 py-3 text-sm {% if pb.tone == 'verified' %}border-emerald-500/30 bg-emerald-500/5 text-slate-200{% else %}border-amber-500/40 bg-amber-500/10 text-amber-50{% endif %}">
     <div class="text-[11px] font-bold uppercase tracking-wider {% if pb.tone == 'verified' %}text-emerald-300{% else %}text-amber-300{% endif %}">How the sold price was worked out</div>
     <p class="mt-1 leading-relaxed">{{ pb.note }}</p>

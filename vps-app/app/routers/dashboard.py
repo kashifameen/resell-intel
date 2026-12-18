@@ -37,6 +37,10 @@ def _query_deals(
     db, user: User, *, active_filter: str, active_category: str, sort_by: str, search_q: str, hide_disqualified: bool = False
 ):
     query = select(Deal).options(selectinload(Deal.comps)).where(visible_to(user.id))
+    if active_filter not in PERSONAL_FILTERS:
+        # deals taken off the shared feed (second-hand, single cards, tracker posts, no real buy link) stay off it;
+        # the user's own bought/watching/passed tabs still show them
+        query = query.where(Deal.status != "passed")
     if active_filter == "gone":
         query = query.where(Deal.link_status.in_(DEAD_STATUSES))
     elif active_filter not in PERSONAL_FILTERS:
@@ -154,7 +158,7 @@ async def dashboard_feed(
         )
         attach_user_state(db, user, deals)
 
-        vis = and_(visible_to(user.id), Deal.link_status.notin_(DEAD_STATUSES))
+        vis = and_(visible_to(user.id), Deal.link_status.notin_(DEAD_STATUSES), Deal.status != "passed")
         gone_count = (
             db.execute(select(func.count(Deal.id)).where(Deal.link_status.in_(DEAD_STATUSES))).scalar_one()
             if (not is_guest and user.is_admin) else 0

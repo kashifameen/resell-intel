@@ -1,0 +1,147 @@
+"""Read the structured embeds that deal monitors post (Amazon price drops, restock monitors, AIO scrapers).
+
+Monitors put the real product page in the embed's "URL:" field and the price in "Price:"/"Current Price:". Reading
+those directly gives the right Buy Now link and price, where the AI sometimes picked an "eBay Solds" helper link or an
+eBay listing and quoted the retail price against it.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from urllib.parse import parse_qs, urlsplit
+
+# Never a place to buy: resale marketplaces, Discord, link shorteners/monitor redirects, add-to-cart/checkout links.
+_NOT_A_SHOP = ("ebay.", "vinted.", "depop.", "discord", "bit.ly", "tinyurl.", "neptun-monitors", "stockx.", "cdn.",
+               "twitter.com", "x.com", "instagram.", "tiktok.", "youtube.", "keepa.", "camelcamelcamel", "pricespy")
+_URL_RE = re.compile(r"https?://[^\s)\]>|\"']+", re.IGNORECASE)
+_EMBED_URL_RE = re.compile(r"^\s*URL:\s*(https?://\S+)", re.IGNORECASE | re.MULTILINE)
+_TITLE_RE = re.compile(r"^\s*Title:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
+_PRICE_RE = re.compile(r"^\s*(?:Current\s+Price|Price|Now|Sale\s+Price|Our\s+Price)\s*:\s*£\s*(\d[\d,]*(?:\.\d{1,2})?)",
+                       re.IGNORECASE | re.MULTILINE)
+_WAS_RE = re.compile(r"^\s*(?:Old\s+Price|Was|RRP|Previous\s+Price)\s*:\s*£\s*(\d[\d,]*(?:\.\d{1,2})?)|~~\s*£\s*(\d[\d,]*(?:\.\d{1,2})?)\s*~~",
+                     re.IGNORECASE | re.MULTILINE)
+_DISCOUNT_RE = re.compile(r"(?:Discount\s*:\s*(\d{1,2}(?:\.\d+)?)\s*%|\((\d{1,2})%\s*off\))", re.IGNORECASE)
+_STOCK_RE = re.compile(r"^\s*Stock\s*:\s*(\d+)", re.IGNORECASE | re.MULTILINE)
+_ASIN_RE = re.compile(r"^\s*ASIN\s*:\s*([A-Z0-9]{10})\b", re.MULTILINE)
+_SELLER_RE = re.compile(r"^\s*Seller\s*:\s*([^\n]+)", re.IGNORECASE | re.MULTILINE)
+_AMAZON_DP_RE = re.compile(r"/(?:dp|gp/product)/([A-Z0-9]{10})", re.IGNORECASE)
+_CART_RE = re.compile(r"/cart/|/checkout|/gp/aws/cart|addtobasket|add-to-cart|/basket", re.IGNORECASE)
+_SOLD_POST_RE = re.compile(r"\bSOLD\s*!", re.IGNORECASE)
+
+
+@dataclass
+class MonitorPost:
+    title: str = ""
+    product_url: str = ""
+    retailer: str = ""
+    price: float | None = None
+    was_price: float | None = None
+    discount_pct: float | None = None
+    stock: int | None = None
+    asin: str = ""
+    seller: str = ""
+    ebay_query: str = ""
+
+    def summary(self) -> str:
+        """"£17.80 (was £46.86, 62% off · stock 3 · seller FBA)"."""
+        if self.price is None:
+            return ""
+        bits = []
+        if self.was_price:
+            bits.append(f"was £{self.was_price:.2f}")
+        if self.discount_pct:
+            bits.append(f"{self.discount_pct:.0f}% off")
+        extra = [f"stock {self.stock}"] if self.stock is not None else []
+        if self.seller:
+            extra.append(f"seller {self.seller}")
+        tail = ", ".join(bits)
+        if extra:
+            tail = f"{tail} · {' · '.join(extra)}" if tail else " · ".join(extra)
+        return f"£{self.price:.2f}" + (f" ({tail})" if tail else "")
+
+
+def _num(value: str | None) -> float | None:
+    try:
+        return float((value or "").replace(",", "")) if value else None
+    except ValueError:
+        return None
+
+
+def is_shop_url(url: str) -> bool:
+    """A page you can buy from: not eBay/Vinted/Discord/shorteners/monitor redirects and not a cart/checkout link."""
+    low = (url or "").lower()
+    if not low.startswith(("https://", "http://")):
+        return False
+    host = (urlsplit(low).hostname or "")
+    if not host or any(n in host for n in _NOT_A_SHOP):
+        return False
+    return not _CART_RE.search(low)
+
+
+def canonical_shop_url(url: str) -> str:
+    """Amazon product links reduced to amazon.co.uk/dp/<ASIN> (no affiliate tag); others unchanged."""
+    host = (urlsplit(url).hostname or "").lower()
+    if "amazon." in host:
+        m = _AMAZON_DP_RE.search(url)
+        if m:
+            return f"https://www.amazon.co.uk/dp/{m.group(1).upper()}"
+    return url.rstrip(".,")
+
+
+def retailer_name(url: str) -> str:
+    host = (urlsplit(url).hostname or "").lower()
+    for prefix in ("www.", "uk.", "direct.", "en-gb.", "shop."):
+        if host.startswith(prefix):
+            host = host[len(prefix):]
+    name = host.split(".")[0] if host else ""
+    known = {"argos": "Argos", "amazon": "Amazon UK", "johnlewis": "John Lewis", "lego": "LEGO", "currys": "Currys",
+             "smyths": "Smyths", "smythstoys": "Smyths", "boots": "Boots", "very": "Very", "asda": "Asda",
+             "playstation": "PlayStation Direct", "houseoffraser": "House of Fraser", "ao": "AO", "diy": "B&Q",
+             "topps": "Topps", "zavvi": "Zavvi", "game": "GAME", "selfridges": "Selfridges", "tesco": "Tesco"}
+    return known.get(name, name.capitalize())
+
+
+def first_shop_url(text: str, urls: list[str] | None = None) -> str:
+    """The embed's URL: field if it is a shop page, else the first shop link in the post."""
+    for m in _EMBED_URL_RE.finditer(text or ""):
+        if is_shop_url(m.group(1)):
+            return canonical_shop_url(m.group(1))
+    for u in list(urls or []) + _URL_RE.findall(text or ""):
+        if is_shop_url(u):
+            return canonical_shop_url(u)
+    return ""
+
+
+def read_monitor_post(text: str, urls: list[str] | None = None) -> MonitorPost | None:
+    """The structured fields of a monitor embed, or None when the post isn't one (no Title:/URL: embed)."""
+    text = text or ""
+    if "Title:" not in text and "URL:" not in text:
+        return None
+    post = MonitorPost()
+    m = _TITLE_RE.search(text)
+    post.title = m.group(1).strip()[:300] if m else ""
+    if not _SOLD_POST_RE.search(post.title):  # a "… SOLD!" tracker post has nothing to buy
+        post.product_url = first_shop_url(text, urls)
+        post.retailer = retailer_name(post.product_url) if post.product_url else ""
+    m = _PRICE_RE.search(text)
+    post.price = _num(m.group(1)) if m else None
+    m = _WAS_RE.search(text)
+    post.was_price = _num((m.group(1) or m.group(2))) if m else None
+    m = _DISCOUNT_RE.search(text)
+    post.discount_pct = _num(m.group(1) or m.group(2)) if m else None
+    if post.discount_pct is None and post.price and post.was_price and post.was_price > post.price:
+        post.discount_pct = round((1 - post.price / post.was_price) * 100, 1)
+    m = _STOCK_RE.search(text)
+    post.stock = int(m.group(1)) if m else None
+    m = _ASIN_RE.search(text)
+    post.asin = m.group(1) if m else ""
+    m = _SELLER_RE.search(text)
+    post.seller = m.group(1).strip()[:40] if m else ""
+    for u in _URL_RE.findall(text):
+        if "ebay." in u.lower() and "/sch/" in u.lower():
+            q = parse_qs(urlsplit(u).query).get("_nkw", [""])[0].strip()
+            if q:
+                post.ebay_query = q[:120]
+                break
+    return post

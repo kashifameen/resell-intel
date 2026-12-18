@@ -129,6 +129,7 @@ def create_app(
     repriced: dict = {}
     hidden_second_hand: dict = {}
     hidden_ebay_tracker: dict = {}
+    feed_sweep: dict = {}
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -142,6 +143,9 @@ def create_app(
             from app.services.reprice import hide_ebay_tracker_once
 
             hidden_ebay_tracker.update(hide_ebay_tracker_once(session_factory, app_settings) or {})
+            from app.services.reprice import sweep_feed_once
+
+            feed_sweep.update(sweep_feed_once(session_factory, app_settings) or {})
         except Exception as exc:
             logging.getLogger("resell-intel").warning("Re-pricing recent deals failed: %s", exc)
         await worker_pool.start()
@@ -197,6 +201,9 @@ def create_app(
     application.state.templates.env.globals["price_basis"] = price_basis
     application.state.templates.env.globals["link_badge"] = link_badge
     application.state.templates.env.filters["marketplace_label"] = marketplace_from_url
+    from app.services.monitor_embed import read_monitor_post
+
+    application.state.templates.env.globals["monitor_post"] = lambda text: read_monitor_post(text or "")
 
     @application.head("/health")
     async def healthcheck_head():
@@ -230,6 +237,7 @@ def create_app(
             "repriced": repriced or None,
             "hidden_second_hand": hidden_second_hand or None,
             "hidden_ebay_tracker": hidden_ebay_tracker or None,
+            "feed_sweep": feed_sweep or None,
             "version": "2.2.0",
         }
 

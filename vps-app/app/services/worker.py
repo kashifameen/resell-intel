@@ -26,7 +26,9 @@ from app.services.normalizer import (
 from app.services.notifier import send_deal_notifications
 from app.services.ai_budget import AIBudgetExceeded
 from app.services.gems import is_gem
-from app.services.research import MarketResearchEngine
+from app.services.monitor_embed import first_shop_url, is_shop_url, read_monitor_post, retailer_name
+from app.services.payouts import FeeConfig as _FeeConfig, compute_payout_matrix as _compute_payout_matrix
+from app.services.research import MarketResearchEngine, calculate_uk_roi
 
 logger = logging.getLogger("resell-intel.worker")
 
@@ -178,6 +180,34 @@ def is_single_card_extract(extracted) -> bool:
     items = getattr(extracted, "items", None) or []
     text = " ".join([getattr(extracted, "title", "") or ""] + [f"{i.name or ''} {i.condition or ''}" for i in items])
     return is_single_card(text, [getattr(extracted, "buy_url", "") or ""])
+
+
+def apply_monitor_post(analysis, lead_text: str, lead_urls: list[str], runtime) -> bool:
+    """Make Buy Now a real shop page at the post's price. False when the post has nothing to buy (eBay/Vinted only).
+
+    Monitors put the product page in the embed's URL: field and the price in Price:. The AI sometimes picks an eBay
+    listing or "eBay Solds" helper link as where to buy and quotes the retail price against it.
+    """
+    extracted = analysis.extracted
+    post = read_monitor_post(lead_text, lead_urls)
+    shop = (post.product_url if post else "") or first_shop_url(lead_text, lead_urls)
+    if not is_shop_url(extracted.buy_url or ""):
+        if shop:
+            extracted.buy_url = shop
+            extracted.retailer = retailer_name(shop)
+        elif extracted.buy_url:
+            return False  # only an eBay/Vinted listing: price data, not a buy (no link at all = in-store, kept)
+    if post and post.price and analysis.roi.buy_price_gbp and \
+            abs(post.price - analysis.roi.buy_price_gbp) > 0.10 * post.price:
+        roi = calculate_uk_roi(
+            buy_price_gbp=post.price, avg_sold_price_gbp=analysis.roi.avg_sold_price_gbp,
+            fee_pct=runtime.platform_fee_pct, shipping_gbp=runtime.default_shipping_gbp,
+            min_roi_pct=runtime.min_roi_pct, min_net_profit_gbp=runtime.min_net_profit_gbp,
+        )
+        analysis.roi = roi
+        analysis.payout = _compute_payout_matrix(roi.buy_price_gbp, roi.avg_sold_price_gbp,
+                                                 _FeeConfig.from_settings(runtime), cashback_pct=0.0)
+    return True
 
 
 def build_deal_from_analysis(analysis, *, lead_meta: dict, owner_user_id: int | None = None) -> Deal:
@@ -476,6 +506,9 @@ class DealWorkerPool:
             return None
         if is_single_card_extract(getattr(analysis, "extracted", None)):
             self.stats["single_card"] += 1  # no single Pokémon/TCG cards (sealed is fine)
+            return None
+        if not apply_monitor_post(analysis, lead.unified_text, list(lead.urls or []), settings_snapshot):
+            self.stats["no_buy_link"] += 1  # only an eBay/Vinted listing: nothing to buy at this price
             return None
 
         deal = build_deal_from_analysis(

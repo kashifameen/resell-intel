@@ -23,6 +23,7 @@ from app.config import Settings
 from app.models import BacklogLead, Deal
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
 from app.services.links import marketplace_from_url
+from app.services.monitor_embed import first_shop_url, is_shop_url
 from app.services.normalizer import is_second_hand, is_single_card, is_unsealed_lego
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.price_basis import classify_single, realistic_price, verified_median
@@ -153,7 +154,8 @@ class ClaudeBacklog:
                 channel_name=lead.channel_name[:160],
                 channel_id=lead.channel_id[:64],
                 raw_text=(lead.unified_text or "")[:4000],
-                buy_url=_url(lead.canonical_url or (lead.urls[0] if lead.urls else "")),
+                buy_url=_url(first_shop_url(lead.unified_text or "", list(lead.urls or []))
+                             or lead.canonical_url or (lead.urls[0] if lead.urls else "")),
                 image_url=_url(lead.image_urls[0] if lead.image_urls else ""),
                 search_query=query[:200],
                 buy_price_gbp=round(buy_price, 2),
@@ -226,6 +228,11 @@ class ClaudeBacklog:
         if is_single_card(f"{title} {row.search_query} {v.get('condition') or ''}",
                           [str(v.get("buy_url") or row.buy_url or "")]):
             return None  # no single cards (sealed TCG is fine)
+        # Buy Now must be a shop page: Claude's link if it is one, else the one stored from the post
+        links = [u for u in (_url(v.get("buy_url")), row.buy_url, first_shop_url(row.raw_text or "")) if u]
+        buy_url = next((u for u in links if is_shop_url(u)), "")
+        if links and not buy_url:
+            return None  # only an eBay/Vinted listing: nothing to buy at this price (no link at all = in-store)
         comps = []
         for c in (v.get("comps") or [])[:MAX_COMPS]:
             if not isinstance(c, dict) or not _num(c.get("price_gbp")):
@@ -252,7 +259,7 @@ class ClaudeBacklog:
             sku=str(v.get("sku") or "N/A")[:120],
             buy_price_gbp=buy,
             retailer=str(v.get("retailer") or "Unknown Retailer")[:160],
-            buy_url=_url(v.get("buy_url")) or row.buy_url,
+            buy_url=buy_url,
             search_query=row.search_query,
             category=str(v.get("category") or "")[:40],
             image_url=row.image_url,
