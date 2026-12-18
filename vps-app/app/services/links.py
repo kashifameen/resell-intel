@@ -2,7 +2,32 @@
 
 from __future__ import annotations
 
-from urllib.parse import urlencode, quote_plus
+from urllib.parse import quote_plus, urlencode, urlsplit
+
+# Where a sold comparable really sold, read from its link: the AI sometimes labels an eBay sale "Vinted UK".
+_MARKETPLACE_HOSTS = (
+    ("ebay.", "eBay UK"),
+    ("vinted.", "Vinted UK"),
+    ("cardmarket.", "Cardmarket"),
+    ("bricklink.", "BrickLink"),
+    ("stockx.", "StockX"),
+    ("depop.", "Depop"),
+    ("amazon.", "Amazon UK"),
+)
+
+
+def marketplace_from_url(url: str | None, label: str | None = "") -> str:
+    """The marketplace a sale's link points to; the given label when there is no link or the host is unknown."""
+    host = ""
+    try:
+        host = (urlsplit((url or "").strip()).hostname or "").lower()
+    except ValueError:
+        host = ""
+    if host:
+        for needle, name in _MARKETPLACE_HOSTS:
+            if needle in host:
+                return name
+    return (label or "").strip() or "eBay UK"
 
 
 def _search_query(deal) -> str:

@@ -150,3 +150,47 @@ def hide_second_hand_once(session_factory: sessionmaker[Session], settings: Sett
         logger.warning("Could not write %s: %s", flag, exc)
     return counts
 
+
+
+TRACKER_FLAG = "hide_ebay_tracker_v1.done"
+
+
+def hide_ebay_tracker(session_factory: sessionmaker[Session]) -> dict:
+    """eBay tracker posts (a sale on eBay, retail price quoted) are not buyable: move open ones to Passed and drop
+    them from the Claude backlog."""
+    from app.models import BacklogLead
+    from app.services.normalizer import is_ebay_tracker_post
+
+    counts = {"checked": 0, "hidden": 0, "backlog_dropped": 0}
+    now = datetime.now(timezone.utc)
+    with session_factory() as db:
+        for deal in db.execute(select(Deal).where(Deal.status == "new")).scalars():
+            counts["checked"] += 1
+            text = f"{deal.title} {deal.retailer} {(deal.raw_text or '')[:1500]}"
+            if is_ebay_tracker_post(text, [deal.buy_url or ""], deal.channel_name or "") or \
+                    "tracker post" in (deal.retailer or "").lower():
+                deal.status = "passed"
+                counts["hidden"] += 1
+        for row in db.execute(select(BacklogLead).where(BacklogLead.status == "pending")).scalars():
+            if is_ebay_tracker_post(f"{row.search_query} {row.raw_text[:1500]}", [row.buy_url or ""], row.channel_name):
+                row.status, row.resolved_at, row.note = "expired", now, "eBay tracker post: nothing to buy"
+                counts["backlog_dropped"] += 1
+        db.commit()
+    logger.info("Hid eBay tracker deals: %s", counts)
+    return counts
+
+
+def hide_ebay_tracker_once(session_factory: sessionmaker[Session], settings: Settings) -> dict | None:
+    flag = Path(settings.version_file_path).with_name(TRACKER_FLAG)
+    if flag.exists():
+        try:
+            return json.loads(flag.read_text() or "null")
+        except (OSError, ValueError):
+            return None
+    counts = hide_ebay_tracker(session_factory)
+    try:
+        flag.parent.mkdir(parents=True, exist_ok=True)
+        flag.write_text(json.dumps({**counts, "at": datetime.now(timezone.utc).isoformat()}))
+    except OSError as exc:
+        logger.warning("Could not write %s: %s", flag, exc)
+    return counts

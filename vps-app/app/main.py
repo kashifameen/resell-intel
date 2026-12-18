@@ -16,7 +16,7 @@ from app.routers import auth_routes, dashboard, devices, ingest, integrations as
 from app.routers import backlog as backlog_router
 from app.routers import raffles as raffles_router
 from app.services.inbound_mail import InboundSMTPServer
-from app.services.links import ebay_sold_query_url, ebay_sold_url
+from app.services.links import ebay_sold_query_url, ebay_sold_url, marketplace_from_url
 from app.services.integrations import apply_overrides, capture_env_defaults
 from app.services.forwarder_status import ForwarderMonitor
 from app.services.link_checker import LinkCheckScheduler, link_badge
@@ -128,6 +128,7 @@ def create_app(
 
     repriced: dict = {}
     hidden_second_hand: dict = {}
+    hidden_ebay_tracker: dict = {}
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -138,6 +139,9 @@ def create_app(
             from app.services.reprice import hide_second_hand_once
 
             hidden_second_hand.update(hide_second_hand_once(session_factory, app_settings) or {})
+            from app.services.reprice import hide_ebay_tracker_once
+
+            hidden_ebay_tracker.update(hide_ebay_tracker_once(session_factory, app_settings) or {})
         except Exception as exc:
             logging.getLogger("resell-intel").warning("Re-pricing recent deals failed: %s", exc)
         await worker_pool.start()
@@ -192,6 +196,7 @@ def create_app(
     application.state.templates.env.globals["ebay_sold_query_url"] = ebay_sold_query_url
     application.state.templates.env.globals["price_basis"] = price_basis
     application.state.templates.env.globals["link_badge"] = link_badge
+    application.state.templates.env.filters["marketplace_label"] = marketplace_from_url
 
     @application.head("/health")
     async def healthcheck_head():
@@ -224,6 +229,7 @@ def create_app(
             "apify": apify_sold.status(),
             "repriced": repriced or None,
             "hidden_second_hand": hidden_second_hand or None,
+            "hidden_ebay_tracker": hidden_ebay_tracker or None,
             "version": "2.2.0",
         }
 

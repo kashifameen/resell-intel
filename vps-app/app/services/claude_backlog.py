@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import Settings
 from app.models import BacklogLead, Deal
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
+from app.services.links import marketplace_from_url
 from app.services.normalizer import is_second_hand, is_single_card, is_unsealed_lego
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.price_basis import classify_single, realistic_price, verified_median
@@ -230,7 +231,7 @@ class ClaudeBacklog:
             if not isinstance(c, dict) or not _num(c.get("price_gbp")):
                 continue
             comps.append(SoldCompItem(
-                marketplace=str(c.get("marketplace") or "eBay UK")[:40],
+                marketplace=marketplace_from_url(_url(c.get("url")), str(c.get("marketplace") or "eBay UK"))[:40],
                 sold_date=str(c.get("sold_date") or "Recent")[:40],
                 condition=str(c.get("condition") or "New")[:40],
                 price_gbp=round(float(c["price_gbp"]), 2),

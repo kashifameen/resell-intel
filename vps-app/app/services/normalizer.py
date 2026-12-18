@@ -432,6 +432,20 @@ def is_single_card(text: str, urls: list[str] | None = None) -> bool:
     return has_number or bool(_SINGLE_WORD_RE.search(t))
 
 
+# eBay "tracker" posts ("Pokemon 30th Booster Bundle SOLD!") report what just sold on eBay: the only link is that eBay
+# listing and the price quoted is retail, so there is nothing to buy at that price. They are price data, not deals.
+_TRACKER_SOLD_RE = re.compile(r"\bSOLD\s*!|\bjust\s+sold\b|\bsold\s+for\b", re.IGNORECASE)
+
+
+def is_ebay_tracker_post(text: str, urls: list[str], channel_name: str = "") -> bool:
+    """A post whose product links are all eBay listings and which reports a sale (or comes from a *tracker* channel)."""
+    product = [u for u in urls or [] if "discord" not in (u or "").lower()]
+    if not product or not all("ebay." in (u or "").lower() for u in product):
+        return False
+    channel = (channel_name or "").lower()
+    return bool(_TRACKER_SOLD_RE.search(text or "")) or "tracker" in channel
+
+
 def is_excluded_category(unified_text: str, urls: list[str]) -> bool:
     """Filter out show/event tickets and footwear leads."""
     for u in urls:
@@ -480,6 +494,8 @@ def normalize_ingest_payload(payload: IngestPayload) -> tuple[NormalizedLead | N
         return None, "second_hand"
     if is_single_card(unified_text, urls):
         return None, "single_card"
+    if is_ebay_tracker_post(unified_text, urls, payload.channel_name):
+        return None, "ebay_tracker"
     if is_likely_chatter(unified_text, urls, has_embeds=bool(payload.embeds)):
         return None, "non_product_chatter"
     image_urls = collect_image_urls(payload)

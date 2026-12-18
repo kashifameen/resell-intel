@@ -35,6 +35,7 @@ from app.models import AppSettings
 from app.services.ai_budget import AIBudget, AIBudgetExceeded
 from app.schemas import BundleItem, ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
 from app.services.ebay_uk import fetch_ebay_uk_listing_counts, fetch_ebay_uk_sold_comps, verify_listing_url
+from app.services.links import marketplace_from_url
 from app.services.listing_images import ListingImage, fetch_listing_images
 from app.services.payouts import FeeConfig, PayoutMatrix, compute_payout_matrix
 from app.services.price_basis import classify_bundle, classify_single, realistic_price, verified_median
@@ -1017,12 +1018,12 @@ def _merge_comps(
             continue
         if price <= 0:
             continue
-        mp = str(item.get("marketplace") or "eBay UK")[:64]
         # Keep only a URL the model gave for this exact sale. Search-grounding redirects are the same for every
         # row and don't open the sale, so they are dropped and the row is shown as an unverified estimate.
         raw_url = str(item.get("url") or "").strip()
         if not raw_url.startswith("http") or "vertexaisearch" in raw_url or "/sch/" in raw_url:
             raw_url = ""
+        mp = marketplace_from_url(raw_url, str(item.get("marketplace") or "eBay UK"))[:64]  # label follows the link
         comp = SoldCompItem(
             marketplace=mp,
             sold_date=str(item.get("sold_date") or "Recent")[:96],

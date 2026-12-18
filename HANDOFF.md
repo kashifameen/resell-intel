@@ -22,6 +22,10 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
   - The hourly valuer takes 40 leads per run, at :58, plus a second run at :28. If the plan hits its usage limits, drop the :28 run.
   - `/api/backlog` is ranked by screened profit, then `lead_priority`: proven/focus channel +3, a brand that resells +2, 50%+ off +1, £20–£400 +1. Then newest.
   - Junk never enters the backlog (`is_backlog_junk`: Blu-ray/DVD/books/cables/supplements/refills…, except steelbooks and limited editions). `/health` → `backlog.junk_skipped`.
+- **eBay tracker posts are not deals** (user, 18 Dec: "Buy Now leads to a full-price listing, not the £25"). Posts like "Pokémon 30th Booster Bundle SOLD!" from *-ebay-tracker channels report an eBay sale and quote retail; their only link is that eBay listing.
+  - Dropped at ingest (`ebay_tracker`: every product link is eBay, and the post says SOLD! or the channel name has "tracker").
+  - Open ones moved to Passed once (`hide_ebay_tracker_v1.done`, `/health` → `hidden_ebay_tracker`).
+- **Sold comparables are labelled by their link** (`links.marketplace_from_url`): the AI used to call eBay sales "Vinted UK". It applies to new comps and, through the `marketplace_label` filter, to old ones. The Vinted UK button is a Vinted search.
 - **Busiest channels we skip:** Settings → channels (admin) lists skipped channels by posts since restart, each with a Watch button.
 - **Channels earn their place on new-item deals, last 30 days:**
   - **proven** = 2+ winners at a 5%+ win rate: watched, and AI first;
@@ -72,7 +76,7 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
   - no residential proxy rotation;
   - no use of the user's eBay login for scraping (it risks their seller account).
 - Don't work around permission denials. No foreground `sleep N; cmd` chains: use until-loops or background jobs.
-- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 282 pass.
+- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 294 pass.
 
 ## Fixed / built (all live on main)
 | Commit | What |
