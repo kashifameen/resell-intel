@@ -22,8 +22,13 @@ LARGE_PARCEL_GBP = 9.99
 
 LABELS = {"large_letter": "Large letter", "small": "Small parcel", "medium": "Medium parcel", "large": "Large parcel"}
 
-_MULTI_RE = re.compile(r"\b(?:box|bundle|display|case|collection|set\s+of|multi-?pack|\d+\s*x|x\s*\d+|\d+\s*-?\s*packs?)\b",
-                       re.IGNORECASE)
+_MULTI_RE = re.compile(r"\b(?:box|bundle|display|case|collection|set\s+of|multi-?pack|\d+\s*x|x\s*\d+|\d+\s*-?\s*packs?|"
+                       r"tin|deck|triple|blister|binder|portfolio|figure|plush)\b", re.IGNORECASE)
+# A physical video game: names a platform but isn't the console or kit. A game case fits a large letter.
+_PLATFORM_RE = re.compile(r"\b(?:nintendo\s+switch(?:\s*2)?|switch\s*2|ps[45]|playstation\s*[45]|xbox\s+(?:series\s+[xs]|one))\b",
+                          re.IGNORECASE)
+_NOT_A_GAME_RE = re.compile(r"\b(?:console|bundle|controller|headset|charger|dock|collector'?s|limited\s+edition|"
+                            r"amiibo|steelbook\s+edition|vr|camera|portal)\b", re.IGNORECASE)
 _LETTER_RE = re.compile(
     r"\b(?:booster\s+pack|sleeved\s+booster|single\s+booster|minifigures?\s+(?:series|blind|bag)|blind\s+bag|"
     r"keyrings?|key\s*chains?|enamel\s+pins?|pin\s+badges?|stickers?|(?:digital|download|game)\s+code|"
@@ -46,7 +51,8 @@ _NOT_THE_THING_RE = re.compile(r"\b(?:controller|charger|case\s+for|cover|stand|
 def parcel_size(title: str, price_gbp: float | None = None, category: str = "") -> str:
     t = (title or "")[:300]
     price = float(price_gbp or 0)
-    if (category or "").lower() == "trading_cards" and not _MULTI_RE.search(t):
+    if (category or "").lower() == "trading_cards" and not _LEGO_RE.search(t) and _LETTER_RE.search(t) \
+            and not _MULTI_RE.search(t):
         return "large_letter"
     if _LARGE_RE.search(t):
         return "large"
@@ -58,6 +64,8 @@ def parcel_size(title: str, price_gbp: float | None = None, category: str = "") 
         if price < 8 and _LETTER_RE.search(t):
             return "large_letter"
         return "small"
+    if _PLATFORM_RE.search(t) and not _NOT_A_GAME_RE.search(t) and price and price < 90:
+        return "large_letter"  # a physical game
     if _MEDIUM_RE.search(t) and not _NOT_THE_THING_RE.search(t):
         return "medium"
     if _LETTER_RE.search(t) and not _MULTI_RE.search(t):

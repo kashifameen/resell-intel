@@ -305,7 +305,7 @@ def hide_reported_dead_once(session_factory: sessionmaker[Session], settings: Se
     return counts
 
 
-POSTAGE_FLAG = "postage_by_size_v1.done"
+POSTAGE_FLAG = "postage_by_size_v2.done"  # v2: games are letters; Pokémon tins, decks and LEGO are parcels
 
 
 def reprice_postage(session_factory: sessionmaker[Session], settings: Settings) -> dict:

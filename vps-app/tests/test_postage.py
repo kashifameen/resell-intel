@@ -29,9 +29,30 @@ RUNTIME = SimpleNamespace(platform_fee_pct=13.0, default_shipping_gbp=4.5, min_r
     ("LEGO Star Wars UCS Millennium Falcon 75192", 734.99, "large"),
     ("Apple AirPods Pro 2", 179.0, "small"),
     ("Funko Pop! Stitch 1460", 12.0, "small"),
+    # seen wrong on the live feed
+    ("WWE 2K26 (Nintendo Switch 2)", 59.99, "large_letter"),
+    ("NBA 2K27 Xbox Series X Game", 49.99, "large_letter"),
+    ("Mafia: The Old Country - PS5 (physical)", 39.99, "large_letter"),
+    ("Nex Playground Console (UK, 5 starter games)", 249.0, "medium"),
+    ("Nintendo Switch 2 Console", 395.99, "medium"),
 ])
+
 def test_parcel_size_from_the_title(title, price, size):
     assert parcel_size(title, price) == size
+
+
+@pytest.mark.parametrize("title,price", [
+    ("LEGO Pokémon 72154 Iconic Trainer Moments Poké Ball", 34.99),
+    ("Pokémon TCG: Greninja ex League Battle Deck", 24.99),
+    ("Pokemon TCG 30th Celebration ex Tin - Sylveon ex", 22.99),
+    ("Pokemon TCG: Mega Evolution - Pitch Black Triple Pack (3 boosters)", 14.99),
+])
+def test_pokemon_boxes_tins_and_decks_are_parcels_not_letters(title, price):
+    assert parcel_size(title, price, "trading_cards") == "small"
+
+
+def test_a_single_sealed_booster_in_the_card_category_is_a_letter():
+    assert parcel_size("Pokemon TCG Prismatic Evolutions Booster Pack", 5.99, "trading_cards") == "large_letter"
 
 
 def test_postage_never_moves_the_wrong_way_from_your_own_rate():
