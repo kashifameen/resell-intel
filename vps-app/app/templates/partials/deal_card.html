@@ -52,6 +52,10 @@
         <span class="rounded-full bg-slate-900/90 border border-slate-800 px-2.5 py-0.5 text-slate-400">
           #{{ deal.channel_name }}
         </span>
+        {% if time_ago is defined and deal.ingested_at %}
+        {% set _age = time_ago(deal.ingested_at) %}
+        <span data-age class="rounded-full border px-2.5 py-0.5 {% if _age.endswith('m ago') or (_age.endswith('h ago') and _age[:-5]|int < 6) %}border-emerald-500/30 bg-emerald-500/10 text-emerald-300{% elif _age.endswith('d ago') %}border-slate-800 bg-slate-900/90 text-slate-500{% else %}border-slate-700/60 bg-slate-800/90 text-slate-300{% endif %}" title="When the deal was posted">🕒 {{ _age }}</span>
+        {% endif %}
         {% include "partials/saturation_badge.html" %}
         {% if deal.owner_user_id %}
         <span class="rounded-full bg-fuchsia-500/15 border border-fuchsia-500/30 px-2.5 py-0.5 font-semibold text-fuchsia-300">📷 My Scan</span>
@@ -211,6 +215,20 @@
           {{ label }}
         </button>
         {% endfor %}
+        {% if deal.buy_url and deal.link_status not in ('sold', 'expired') and current_user is defined and current_user and (current_user.is_admin or (deal.owner_user_id and deal.owner_user_id == current_user.id)) %}
+        <button
+          type="button"
+          data-dead-link
+          hx-post="/deals/{{ deal.id }}/dead"
+          hx-target="#deal-{{ deal.id }}"
+          hx-swap="outerHTML"
+          hx-confirm="Buy link dead? This moves the deal to another shop that had it, or takes it off the feed for everyone."
+          title="The Buy link doesn't work"
+          class="rounded-lg px-2.5 py-1 text-xs font-semibold transition border border-rose-900/60 bg-slate-950/70 text-rose-300/80 hover:text-rose-200 hover:border-rose-500/60"
+        >
+          ⛔ Dead link
+        </button>
+        {% endif %}
       </div>
 
       <!-- Manual realized profit tracking -->

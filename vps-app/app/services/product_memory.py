@@ -202,7 +202,8 @@ class ProductMemory:
                 return MemoryResult("skip", why="checked recently: no profit at this price")
             age = datetime.now(timezone.utc) - _aware(known.ingested_at)
             same_shop = bool(shop) and _host(shop) == _host(known.buy_url)
-            if known.qualified and price >= known.buy_price_gbp - 0.01:
+            known_dead = (known.link_status or "") in ("sold", "expired")  # its link died: this post is a restock
+            if known.qualified and not known_dead and price >= known.buy_price_gbp - 0.01:
                 if same_shop and age < timedelta(hours=REPEAT_HOURS):
                     self.stats["repeat_post"] += 1
                     return MemoryResult("skip", why="same shop and price as a card already on the feed")
@@ -225,7 +226,7 @@ class ProductMemory:
             fields.update(
                 guild_name=lead.guild_name, channel_name=lead.channel_name, channel_id=lead.channel_id, raw_text=text,
                 buy_price_gbp=roi.buy_price_gbp, buy_url=shop or "", retailer=shop_name or known.retailer,
-                stock_urgency="Restock" if same_shop else known.stock_urgency,
+                stock_urgency="Restock" if (same_shop or known_dead) else known.stock_urgency,
                 fee_pct_used=roi.fee_pct, fee_amount_gbp=roi.fee_amount_gbp, shipping_gbp=roi.shipping_gbp,
                 net_profit_gbp=roi.net_profit_gbp, net_roi_pct=roi.net_roi_pct, qualified=roi.qualified,
                 cashback_gbp=roi.cashback_gbp,

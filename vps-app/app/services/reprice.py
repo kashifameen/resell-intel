@@ -258,3 +258,46 @@ def sweep_feed_once(session_factory: sessionmaker[Session], settings: Settings) 
     except OSError as exc:
         logger.warning("Could not write %s: %s", flag, exc)
     return counts
+
+
+# Buy links found dead by hand (each returned 404 from outside; the shop refuses the VPS's own checks with HTTP 429).
+REPORTED_DEAD_FLAG = "reported_dead_v1.done"
+REPORTED_DEAD_URLS = (
+    "https://www.character.com/products/pokemon-collector-cards-figure-collection-mewtwo-30th-celebration",
+    "https://www.character.com/products/pokemon-collector-cards-figure-collection-mew-30th-celebration",
+    "https://www.character.com/products/pokemon-tcg-30th-celebration-binder-collection",
+    "https://www.character.com/products/pokemon-tcg-30th-celebration-ultra-premium-collection-day-collection",
+)
+
+
+def hide_reported_dead(session_factory: sessionmaker[Session], settings: Settings, urls=REPORTED_DEAD_URLS) -> dict:
+    """Retire deals whose Buy link is on the list: moved to another shop when one had it, else marked gone."""
+    from app.services.dead_links import retire
+    from app.services.worker import get_or_create_runtime_settings
+
+    wanted = {u.split("?")[0].rstrip("/") for u in urls}
+    counts = {"moved": 0, "gone": 0}
+    with session_factory() as db:
+        runtime = get_or_create_runtime_settings(db, settings)
+        for deal in db.execute(select(Deal).where(Deal.buy_url != "")).scalars():
+            if (deal.buy_url or "").split("?")[0].rstrip("/") in wanted and deal.link_status not in ("sold", "expired"):
+                counts[retire(deal, "page not found (HTTP 404, checked by hand)", runtime)] += 1
+        db.commit()
+    logger.info("Reported dead links: %s", counts)
+    return counts
+
+
+def hide_reported_dead_once(session_factory: sessionmaker[Session], settings: Settings) -> dict | None:
+    flag = Path(settings.version_file_path).with_name(REPORTED_DEAD_FLAG)
+    if flag.exists():
+        try:
+            return json.loads(flag.read_text() or "null")
+        except (OSError, ValueError):
+            return None
+    counts = hide_reported_dead(session_factory, settings)
+    try:
+        flag.parent.mkdir(parents=True, exist_ok=True)
+        flag.write_text(json.dumps({**counts, "at": datetime.now(timezone.utc).isoformat()}))
+    except OSError as exc:
+        logger.warning("Could not write %s: %s", flag, exc)
+    return counts

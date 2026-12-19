@@ -1,9 +1,9 @@
 {% set lb = link_badge(deal) %}
 {% if lb %}
 <span
-  class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold {% if lb.tone == 'dead' %}border border-rose-500/40 bg-rose-500/15 text-rose-200{% else %}border border-amber-500/40 bg-amber-500/10 text-amber-200{% endif %}"
+  class="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold {% if lb.tone == 'dead' %}border border-rose-500/40 bg-rose-500/15 text-rose-200{% elif lb.tone == 'ok' %}border border-emerald-500/40 bg-emerald-500/10 text-emerald-200{% else %}border border-amber-500/40 bg-amber-500/10 text-amber-200{% endif %}"
   title="{{ lb.detail or '' }}"
 >
-  {% if lb.tone == 'dead' %}⛔{% else %}⚠{% endif %} {{ lb.label }}{% if lb.when %} · checked {{ lb.when }}{% endif %}
+  {% if lb.tone == 'dead' %}⛔{% elif lb.tone == 'ok' %}✓{% else %}⚠{% endif %} {{ lb.label }}{% if lb.when %} · checked {{ lb.when }}{% endif %}
 </span>
 {% endif %}

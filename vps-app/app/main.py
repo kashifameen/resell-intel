@@ -19,7 +19,7 @@ from app.services.inbound_mail import InboundSMTPServer
 from app.services.links import ebay_sold_query_url, ebay_sold_url, marketplace_from_url
 from app.services.integrations import apply_overrides, capture_env_defaults
 from app.services.forwarder_status import ForwarderMonitor
-from app.services.link_checker import LinkCheckScheduler, link_badge
+from app.services.link_checker import LinkCheckScheduler, link_badge, time_ago
 from app.services.price_basis import price_basis
 from app.services.remote_fetch import RemoteFetchBroker, set_remote_fetcher
 from app.services.notifier import send_admin_alert, send_user_alert
@@ -134,6 +134,7 @@ def create_app(
     hidden_second_hand: dict = {}
     hidden_ebay_tracker: dict = {}
     feed_sweep: dict = {}
+    reported_dead: dict = {}
 
     from app.routers.ingest import handle_payload
     from app.services.deal_feeds import DealFeeds
@@ -158,6 +159,9 @@ def create_app(
             from app.services.reprice import sweep_feed_once
 
             feed_sweep.update(sweep_feed_once(session_factory, app_settings) or {})
+            from app.services.reprice import hide_reported_dead_once
+
+            reported_dead.update(hide_reported_dead_once(session_factory, app_settings) or {})
         except Exception as exc:
             logging.getLogger("resell-intel").warning("Re-pricing recent deals failed: %s", exc)
         await worker_pool.start()
@@ -215,6 +219,7 @@ def create_app(
     application.state.templates.env.globals["ebay_sold_query_url"] = ebay_sold_query_url
     application.state.templates.env.globals["price_basis"] = price_basis
     application.state.templates.env.globals["link_badge"] = link_badge
+    application.state.templates.env.globals["time_ago"] = time_ago
     application.state.templates.env.filters["marketplace_label"] = marketplace_from_url
     from app.services.monitor_embed import read_monitor_post
 
@@ -258,6 +263,7 @@ def create_app(
             "hidden_second_hand": hidden_second_hand or None,
             "hidden_ebay_tracker": hidden_ebay_tracker or None,
             "feed_sweep": feed_sweep or None,
+            "reported_dead": reported_dead or None,
             "version": "2.2.0",
         }
 

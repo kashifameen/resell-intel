@@ -205,8 +205,11 @@ async def classify_buy_link(url: str, client: httpx.AsyncClient, buy_price: floa
     return classify_page(url, str(resp.url), resp.status_code, body)
 
 
-def apply_check(deal: Deal, result: LinkCheck, now: datetime) -> None:
-    """Update a deal's link state. Two dead results in a row hide it; a live result restores it."""
+def apply_check(deal: Deal, result: LinkCheck, now: datetime, fallback=None) -> None:
+    """Update a deal's link state. Two dead results in a row hide it; a live result restores it.
+
+    fallback(deal) -> bool is tried before a definite dead result hides a deal: it can move the deal to another shop
+    that had the same product (see dead_links.switch_to_other_shop)."""
     deal.link_checked_at = now
     if result.status == "skip":
         deal.link_status = "live" if deal.link_status == "unchecked" else deal.link_status
@@ -241,6 +244,8 @@ def apply_check(deal: Deal, result: LinkCheck, now: datetime) -> None:
     if deal.link_status in DEAD_STATUSES:
         deal.link_status = result.status
     elif result.certain or deal.link_dead_strikes >= STRIKES_TO_HIDE:
+        if fallback is not None and fallback(deal):
+            return  # another shop took over; its link is checked on the next run
         deal.link_status = result.status
         deal.link_dead_since = now
 
@@ -302,6 +307,19 @@ async def run_link_check(
     for deal_id, url, price in todo:
         by_domain[_host(unwrap_affiliate(url))].append((deal_id, url, price))
 
+    from app.services.dead_links import switch_to_other_shop
+    from app.services.worker import get_or_create_runtime_settings
+
+    with session_factory() as db:
+        runtime = get_or_create_runtime_settings(db, settings)
+        db.expunge(runtime)
+
+    def _fallback(deal: Deal) -> bool:
+        moved = switch_to_other_shop(deal, runtime)
+        if moved:
+            counts["moved_to_other_shop"] += 1
+        return moved
+
     owns_client = http_client is None
     client = http_client or httpx.AsyncClient(timeout=8.0, follow_redirects=True)
     sem = asyncio.Semaphore(MAX_PARALLEL_DOMAINS)
@@ -318,7 +336,7 @@ async def run_link_check(
                     if deal is None:
                         continue
                     before = deal.link_status
-                    apply_check(deal, result, now or datetime.now(timezone.utc))
+                    apply_check(deal, result, now or datetime.now(timezone.utc), fallback=_fallback)
                     after = deal.link_status
                     db.commit()
                 counts[result.status] += 1
@@ -408,6 +426,24 @@ def link_badge(deal: Deal) -> dict | None:
         return {"tone": "dead", "label": "Sold out", "detail": deal.link_status_detail, "when": when}
     if status == "expired":
         return {"tone": "dead", "label": "Listing ended", "detail": deal.link_status_detail, "when": when}
-    if status in ("unknown", "live") and (getattr(deal, "link_unknown_streak", 0) or 0) >= 3:
-        return {"tone": "warn", "label": "Link check blocked", "detail": deal.link_status_detail, "when": when}
+    if status in ("unknown", "live") and (getattr(deal, "link_unknown_streak", 0) or 0) >= 1:
+        return {"tone": "warn", "label": "Unverified link", "when": when,
+                "detail": f"The shop won't let us check this page ({deal.link_status_detail}). Treat it as unconfirmed."}
+    detail = (deal.link_status_detail or "").lower()
+    if status == "live" and checked and detail.startswith("in stock") \
+            and datetime.now(timezone.utc) - checked < timedelta(hours=6):
+        return {"tone": "ok", "label": "In stock", "detail": deal.link_status_detail, "when": when}
     return None
+
+
+def time_ago(value: datetime | None, now: datetime | None = None) -> str:
+    """'5m ago', '3h ago', '2d ago' for a card's post time ('' when unknown)."""
+    when = _as_utc(value)
+    if when is None:
+        return ""
+    seconds = max(0, int(((now or datetime.now(timezone.utc)) - when).total_seconds()))
+    if seconds < 3600:
+        return f"{max(1, seconds // 60)}m ago"
+    if seconds < 86400:
+        return f"{seconds // 3600}h ago"
+    return f"{seconds // 86400}d ago"
