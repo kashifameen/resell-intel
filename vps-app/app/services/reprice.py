@@ -64,7 +64,9 @@ def reprice_recent(session_factory: sessionmaker[Session], settings: Settings, *
                 runtimes[deal.owner_user_id] = snapshot_settings(
                     get_or_create_runtime_settings(db, settings, deal.owner_user_id)
                 )
-            rt = runtimes[deal.owner_user_id]
+            from app.services.postage import with_postage
+
+            rt = with_postage(runtimes[deal.owner_user_id], deal.title, deal.buy_price_gbp, deal.category)
             roi = calculate_uk_roi(
                 buy_price_gbp=deal.buy_price_gbp, avg_sold_price_gbp=value,
                 fee_pct=rt.platform_fee_pct, shipping_gbp=rt.default_shipping_gbp,
@@ -295,6 +297,72 @@ def hide_reported_dead_once(session_factory: sessionmaker[Session], settings: Se
         except (OSError, ValueError):
             return None
     counts = hide_reported_dead(session_factory, settings)
+    try:
+        flag.parent.mkdir(parents=True, exist_ok=True)
+        flag.write_text(json.dumps({**counts, "at": datetime.now(timezone.utc).isoformat()}))
+    except OSError as exc:
+        logger.warning("Could not write %s: %s", flag, exc)
+    return counts
+
+
+POSTAGE_FLAG = "postage_by_size_v1.done"
+
+
+def reprice_postage(session_factory: sessionmaker[Session], settings: Settings) -> dict:
+    """Open deals re-worked with postage sized to the item (they were priced with one flat parcel rate)."""
+    from app.services.postage import with_postage
+    from app.services.worker import get_or_create_runtime_settings, snapshot_settings
+
+    counts = {"checked": 0, "changed": 0, "now_qualified": 0, "now_disqualified": 0}
+    runtimes: dict = {}
+    with session_factory() as db:
+        deals = db.execute(select(Deal).where(Deal.status == "new", Deal.avg_sold_price_gbp > 0,
+                                              Deal.buy_price_gbp > 0)).scalars()
+        for deal in deals:
+            if deal.bundle_items:
+                continue  # bundles have their own per-item postage
+            counts["checked"] += 1
+            if deal.owner_user_id not in runtimes:
+                runtimes[deal.owner_user_id] = snapshot_settings(
+                    get_or_create_runtime_settings(db, settings, deal.owner_user_id))
+            rt = with_postage(runtimes[deal.owner_user_id], deal.title, deal.buy_price_gbp, deal.category)
+            if abs(float(rt.default_shipping_gbp) - float(deal.shipping_gbp or 0)) < 0.01:
+                continue
+            cashback_pct = getattr(rt, "default_cashback_pct", 0.0) or 0.0
+            roi = calculate_uk_roi(
+                buy_price_gbp=deal.buy_price_gbp, avg_sold_price_gbp=deal.avg_sold_price_gbp,
+                fee_pct=rt.platform_fee_pct, shipping_gbp=rt.default_shipping_gbp,
+                min_roi_pct=rt.min_roi_pct, min_net_profit_gbp=rt.min_net_profit_gbp, cashback_pct=cashback_pct,
+            )
+            payout = compute_payout_matrix(roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(rt),
+                                           cashback_pct=cashback_pct)
+            best = payout.best
+            if roi.qualified and not deal.qualified:
+                counts["now_qualified"] += 1
+            elif deal.qualified and not roi.qualified:
+                counts["now_disqualified"] += 1
+            deal.shipping_gbp, deal.fee_amount_gbp = roi.shipping_gbp, roi.fee_amount_gbp
+            deal.net_profit_gbp, deal.net_roi_pct, deal.qualified = roi.net_profit_gbp, roi.net_roi_pct, roi.qualified
+            deal.cashback_gbp, deal.disqualification_reason = roi.cashback_gbp, roi.disqualification_reason
+            deal.payout_matrix_json = json.dumps(payout.rows_as_dicts())
+            deal.best_exit_platform = best.platform if best else ""
+            deal.best_exit_net_gbp = best.net_profit_gbp if best else None
+            deal.best_exit_roi_pct = best.roi_pct if best else None
+            deal.is_gem = is_gem(deal)
+            counts["changed"] += 1
+        db.commit()
+    logger.info("Postage by size: %s", counts)
+    return counts
+
+
+def reprice_postage_once(session_factory: sessionmaker[Session], settings: Settings) -> dict | None:
+    flag = Path(settings.version_file_path).with_name(POSTAGE_FLAG)
+    if flag.exists():
+        try:
+            return json.loads(flag.read_text() or "null")
+        except (OSError, ValueError):
+            return None
+    counts = reprice_postage(session_factory, settings)
     try:
         flag.parent.mkdir(parents=True, exist_ok=True)
         flag.write_text(json.dumps({**counts, "at": datetime.now(timezone.utc).isoformat()}))

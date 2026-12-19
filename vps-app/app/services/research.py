@@ -706,6 +706,10 @@ Return ONLY a single raw JSON object with this exact schema:
     ) -> LeadAnalysis:
         if extracted.is_bundle:
             return await self.analyze_bundle(extracted, runtime_settings, images=images)
+        from app.services.postage import with_postage
+
+        # postage sized to the item: a booster pack goes as a large letter, an Ultra Premium Collection as a parcel
+        runtime_settings = with_postage(runtime_settings, extracted.title, extracted.buy_price_gbp, extracted.category)
         ebay_query = extracted.search_query or f"{extracted.brand} {extracted.title} {extracted.sku}".strip()
         # The Apify allowance (real sold prices when home can't read eBay) goes on leads worth checking
         ebay_comps = await fetch_ebay_uk_sold_comps(

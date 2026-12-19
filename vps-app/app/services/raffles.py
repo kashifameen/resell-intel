@@ -290,7 +290,9 @@ Return ONLY a raw JSON object:
             from app.services.worker import get_or_create_runtime_settings
 
             rt = get_or_create_runtime_settings(db, self.settings)
-            fee, ship = rt.platform_fee_pct, rt.default_shipping_gbp
+            from app.services.postage import with_postage
+
+            fee, ship = rt.platform_fee_pct, with_postage(rt, raffle.title, raffle.retail_price_gbp).default_shipping_gbp
         low = raffle.est_resale_low_gbp
         return round(low - low * fee / 100 - ship - raffle.retail_price_gbp, 2)
 

@@ -253,6 +253,9 @@ class ClaudeBacklog:
                 title=str(c.get("title") or "")[:300],
                 url=_url(c.get("url")),
             ))
+        from app.services.postage import with_postage
+
+        runtime = with_postage(runtime, title, buy)  # postage sized to the item
         real_median, _ = verified_median(comps)
         if real_median is not None:
             avg = real_median  # sales the user can open beat a stated average

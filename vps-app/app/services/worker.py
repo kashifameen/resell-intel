@@ -201,6 +201,9 @@ def apply_monitor_post(analysis, lead_text: str, lead_urls: list[str], runtime) 
             return False  # only an eBay/Vinted listing: price data, not a buy (no link at all = in-store, kept)
     if post and post.price and analysis.roi.buy_price_gbp and \
             abs(post.price - analysis.roi.buy_price_gbp) > 0.10 * post.price:
+        from app.services.postage import with_postage
+
+        runtime = with_postage(runtime, getattr(extracted, "title", ""), post.price, getattr(extracted, "category", ""))
         roi = calculate_uk_roi(
             buy_price_gbp=post.price, avg_sold_price_gbp=analysis.roi.avg_sold_price_gbp,
             fee_pct=runtime.platform_fee_pct, shipping_gbp=runtime.default_shipping_gbp,

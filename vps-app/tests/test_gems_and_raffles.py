@@ -172,7 +172,7 @@ def test_raffle_valued_from_hype_and_asks_not_sales(app, test_settings, no_sold_
     assert raffle.ask_count == 7 and raffle.ask_median_gbp == 200.0
     assert raffle.hype == "high" and raffle.est_resale_low_gbp == 160.0
     # Profit from the LOW end: 160 - 13% fee - postage - retail
-    rt_ship = 4.5
+    rt_ship = 6.5  # an Ultra Premium Collection goes as a medium parcel
     assert raffle.est_profit_gbp == pytest.approx(160 - 160 * 0.13 - rt_ship - 119.99, abs=0.01)
     assert raffle.closes_at is not None
 

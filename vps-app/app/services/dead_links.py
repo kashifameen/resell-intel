@@ -58,7 +58,10 @@ def switch_to_other_shop(deal: Deal, runtime) -> bool:
     deal.fee_amount_gbp, deal.net_profit_gbp, deal.net_roi_pct = roi.fee_amount_gbp, roi.net_profit_gbp, roi.net_roi_pct
     deal.cashback_gbp, deal.qualified = roi.cashback_gbp, roi.qualified
     deal.disqualification_reason = roi.disqualification_reason
-    payout = compute_payout_matrix(roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(runtime),
+    from app.services.postage import with_postage
+
+    sized = with_postage(runtime, deal.title, price, deal.category)
+    payout = compute_payout_matrix(roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(sized),
                                    cashback_pct=cashback_pct)
     best = payout.best
     deal.payout_matrix_json = json.dumps(payout.rows_as_dicts())

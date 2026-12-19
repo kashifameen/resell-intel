@@ -222,7 +222,9 @@ class FreeScreener:
                 return self._keep_unscreened(backlog, lead, buy, query) if backlog is not None else False
             self.stats["priced_from_asks"] += 1
             prices = [resale]
-        runtime = self.runtime_getter()
+        from app.services.postage import with_postage
+
+        runtime = with_postage(self.runtime_getter(), query, buy)
         profit = potential_profit(buy, prices, fee_pct=runtime.platform_fee_pct, shipping=runtime.default_shipping_gbp)
         if profit < runtime.min_net_profit_gbp:
             self.stats["below_bar"] += 1

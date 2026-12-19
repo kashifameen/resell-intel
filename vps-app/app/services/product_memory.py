@@ -22,6 +22,7 @@ from app.models import Deal, Raffle, SoldComp
 from app.services.gems import is_gem
 from app.services.monitor_embed import first_shop_url, read_monitor_post, retailer_name
 from app.services.payouts import FeeConfig, compute_payout_matrix
+from app.services.postage import with_postage
 from app.services.research import calculate_uk_roi
 
 WINNER_DAYS = 7  # a stored sold value is reused for this long
@@ -126,6 +127,7 @@ class ProductMemory:
         if price > float(raffle.retail_price_gbp) * 1.10:
             self.stats["radar_over_retail"] += 1
             return MemoryResult("skip", why="on the release radar, but priced above retail")
+        runtime = with_postage(runtime, raffle.title, price)
         roi = calculate_uk_roi(
             buy_price_gbp=price, avg_sold_price_gbp=float(raffle.est_resale_low_gbp),
             fee_pct=runtime.platform_fee_pct, shipping_gbp=runtime.default_shipping_gbp,
@@ -191,6 +193,7 @@ class ProductMemory:
             if known is None:
                 raffle = self._radar_match(db, text)
                 return self._from_radar(db, raffle, lead, runtime, price, shop, text, shop_name) if raffle is not None else None
+            runtime = with_postage(runtime, known.title, price, known.category)
             roi = calculate_uk_roi(
                 buy_price_gbp=price, avg_sold_price_gbp=known.avg_sold_price_gbp,
                 fee_pct=runtime.platform_fee_pct, shipping_gbp=runtime.default_shipping_gbp,

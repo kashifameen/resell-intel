@@ -135,6 +135,7 @@ def create_app(
     hidden_ebay_tracker: dict = {}
     feed_sweep: dict = {}
     reported_dead: dict = {}
+    postage_repriced: dict = {}
 
     from app.routers.ingest import handle_payload
     from app.services.deal_feeds import DealFeeds
@@ -162,6 +163,9 @@ def create_app(
             from app.services.reprice import hide_reported_dead_once
 
             reported_dead.update(hide_reported_dead_once(session_factory, app_settings) or {})
+            from app.services.reprice import reprice_postage_once
+
+            postage_repriced.update(reprice_postage_once(session_factory, app_settings) or {})
         except Exception as exc:
             logging.getLogger("resell-intel").warning("Re-pricing recent deals failed: %s", exc)
         await worker_pool.start()
@@ -220,6 +224,9 @@ def create_app(
     application.state.templates.env.globals["price_basis"] = price_basis
     application.state.templates.env.globals["link_badge"] = link_badge
     application.state.templates.env.globals["time_ago"] = time_ago
+    from app.services.postage import deal_parcel
+
+    application.state.templates.env.globals["deal_parcel"] = deal_parcel
     application.state.templates.env.filters["marketplace_label"] = marketplace_from_url
     from app.services.monitor_embed import read_monitor_post
 
@@ -264,6 +271,7 @@ def create_app(
             "hidden_ebay_tracker": hidden_ebay_tracker or None,
             "feed_sweep": feed_sweep or None,
             "reported_dead": reported_dead or None,
+            "postage_repriced": postage_repriced or None,
             "version": "2.2.0",
         }
 

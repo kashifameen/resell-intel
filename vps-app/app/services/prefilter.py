@@ -46,6 +46,9 @@ def no_margin_at_rrp(text: str, urls: list[str] | None, runtime, channel_name: s
         was = post.price / (1 - post.discount_pct / 100)
     if not was and not _RESTOCK_CHANNEL_RE.search(channel_name or ""):
         return False
+    from app.services.postage import with_postage
+
+    runtime = with_postage(runtime, post.title or "", post.price)
     best = best_case_profit(post.price, was, fee_pct=float(runtime.platform_fee_pct),
                             shipping=float(runtime.default_shipping_gbp))
     return best < float(runtime.min_net_profit_gbp)
