@@ -328,6 +328,8 @@ def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High R
         + (f" on {deal.best_exit_platform}" if deal.best_exit_platform else ""),
         f"Stock: {_stock_line(deal)}" + (f" · {tier.why}" if tier.why else ""),
     ]
+    if getattr(deal, "price_signal", ""):
+        lines.append(deal.price_signal)
     return DealAlert(tier=tier.name, headline=headline, lines=lines, buy_url=deal.buy_url or "",
                      sold_url=ebay_sold_url(deal), history_url=price_history_url(deal), report_url=report_url,
                      urgent=urgent)

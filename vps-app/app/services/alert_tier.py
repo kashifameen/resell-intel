@@ -5,7 +5,8 @@ A pure function of the stored deal, so the feed, the report and every alert agre
 * IGNORE: the deal does not clear the profit bar, or its buy link is dead.
 * HIGH PRIORITY: a winner that is back in stock, a product on the release radar, or a deal
   with a strong margin (``HIGH_MIN_PROFIT_GBP`` and ``HIGH_MIN_ROI_PCT``) plus at least one reason to trust it:
-  three or more real sold prices, the same offer seen at a second shop, a proven or priority channel, or a gem.
+  three or more real sold prices, the same offer seen at a second shop, a proven or priority channel, a gem,
+  or a price well under what the same shop charged before.
 * WATCHLIST: everything else that qualifies: a moderate margin, or a strong one we can't yet back up.
 """
 
@@ -79,6 +80,8 @@ def confidence_reasons(deal: Any) -> list[str]:
         pass
     if getattr(deal, "is_gem", False):
         reasons.append("gem")
+    if (getattr(deal, "price_signal", "") or "").startswith("📉"):
+        reasons.append("price well under its usual")
     return reasons
 
 

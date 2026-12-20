@@ -35,6 +35,8 @@ INTEGRATION_FIELDS: tuple[IntegrationField, ...] = (
     IntegrationField("telegram_bot_token", "Telegram bot token", True, "Optional alerts in Telegram: message @BotFather, send /newbot, and paste the token it gives you."),
     IntegrationField("telegram_chat_id", "Telegram chat ID", False, "Your chat with the bot (send it a message first, then look up your id with @userinfobot)."),
     IntegrationField("discord_webhook_url", "Discord webhook for alerts", True, "Optional alerts in your own Discord server: channel → Edit → Integrations → Webhooks → New webhook → Copy URL."),
+    IntegrationField("reddit_client_id", "Reddit app ID", False, "Optional Reddit deals: reddit.com/prefs/apps → create app → type 'script'. The ID is under the app's name."),
+    IntegrationField("reddit_client_secret", "Reddit app secret", True, "The 'secret' shown on the same Reddit app. Reddit is only read once both are set."),
     IntegrationField("inbound_email_secret", "Inbound email webhook secret", True, "Only for an external email router (X-Webhook-Secret). Not needed for the built-in receiver."),
 )
 FIELD_KEYS = {f.key for f in INTEGRATION_FIELDS}

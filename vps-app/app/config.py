@@ -184,6 +184,18 @@ class Settings(BaseSettings):
     )
     deal_feed_interval_minutes: int = 60
     deal_feed_trending_minutes: int = 15  # the trending feed alone is read this often (minimum 10)
+    # Shop watchers (services/shop_watch.py): public product lists / sitemaps, one polite request an hour each
+    shop_watch_totalcards: bool = True
+    shop_watch_magicmadhouse: bool = True
+    shop_watch_interval_minutes: int = 60
+    # Reddit through its official API only (services/reddit_feed.py). Off until you add your own free keys.
+    reddit_enabled: bool = True
+    reddit_client_id: str = ""
+    reddit_client_secret: str = ""
+    reddit_subreddits: str = "hotukdeals,UKDeals,GameDealsUK,legodeal,PokemonTCGDeals"
+    reddit_interval_minutes: int = 30
+    watchlist_enabled: bool = True
+    price_drop_pct: float = 30.0  # a price this far under its own average (or the shop's was-price) is flagged
     free_screen_per_hour: int = 60  # free eBay-only checks on channels that haven't earned AI time (0 = off)
     unproven_budget_share: float = 0.6  # channels with no £30+ deal yet stop at this share of the released budget  # grounded search for active/sold counts when eBay won't answer
 

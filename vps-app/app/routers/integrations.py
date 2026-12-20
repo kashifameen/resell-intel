@@ -16,6 +16,8 @@ from app.services.integrations import (
     save_integrations,
 )
 
+from app.services.sources import KEYS as SOURCE_KEYS, save_switches, source_status
+
 logger = logging.getLogger("resell-intel.integrations")
 router = APIRouter(tags=["integrations"])
 
@@ -51,6 +53,7 @@ def _render(request: Request, user, *, message: str = "", status_code: int = 200
             "current_user": user,
             "active_nav": "settings",
             "fields": integration_status(state.settings, overrides, state.env_integration_defaults),
+            "sources": source_status(state.settings),
             "message": message,
             "microsoft_configured": state.settings.microsoft_configured,
             "public_base_url": state.settings.public_base_url.rstrip("/"),
@@ -82,3 +85,16 @@ async def integrations_save(request: Request):
     logger.info("Admin %s updated integrations: %s", user.id, ", ".join(changed) or "nothing")
     message = f"Saved: {', '.join(changed)}." if changed else "Nothing changed (blank fields keep their current value)."
     return _render(request, user, message=message)
+
+
+@router.post("/settings/sources", response_class=HTMLResponse)
+async def sources_save(request: Request):
+    """Turn deal sources and alert channels on or off (admin). Applies at once, no restart."""
+    user, redirect = _admin_or_redirect(request)
+    if redirect is not None:
+        return redirect
+    form = await request.form()
+    wanted = {key: form.get(key) in ("1", "on", "true", "yes") for key in SOURCE_KEYS}
+    changed = save_switches(request.app.state.session_factory, request.app.state.settings, wanted)
+    logger.info("Admin %s changed sources: %s", user.id, ", ".join(changed) or "nothing")
+    return _render(request, user, message=f"Sources updated: {', '.join(changed)}." if changed else "No source changed.")

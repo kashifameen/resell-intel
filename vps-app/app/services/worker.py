@@ -305,7 +305,7 @@ _REANALYZE_KEEP = {
     "id", "owner_user_id", "guild_name", "channel_name", "channel_id", "raw_text", "ingested_at", "status",
     "actual_buy_gbp", "actual_sell_gbp", "realized_profit_gbp", "notified_at",
     "link_status", "link_status_detail", "link_checked_at", "link_dead_since", "link_dead_strikes", "link_unknown_streak",
-    "also_at_json",
+    "also_at_json", "price_signal",
 }
 
 
@@ -601,6 +601,7 @@ class DealWorkerPool:
                 "raw_text": lead.unified_text,
             },
         )
+        deal.price_signal = (getattr(lead, "price_signal", "") or "")[:160]
         with self.session_factory() as db:
             db.add(deal)
             db.commit()

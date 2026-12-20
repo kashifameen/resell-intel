@@ -23,6 +23,7 @@ from app.services.worker import get_or_create_runtime_settings
 
 logger = logging.getLogger("resell-intel.ingest")
 
+from app.services.monitor_embed import read_monitor_post
 from app.services.prefilter import is_bulky, no_margin_at_rrp
 from app.services.product_memory import post_title
 
@@ -140,7 +141,7 @@ async def handle_payload(app, payload: IngestPayload) -> dict:
 def _check_watchlist(app, payload: IngestPayload) -> None:
     """Alert users whose watchlist this post matches. No AI, no lookups; brand-new retail posts only."""
     watch = getattr(app.state, "watchlist", None)
-    if watch is None:
+    if watch is None or not getattr(app.state.settings, "watchlist_enabled", True):
         return
     try:
         lead, reason = normalize_ingest_payload(payload)
@@ -218,11 +219,23 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             worker_pool.stats["ingest_bulky"] += 1  # furniture, big appliances: not a small postable flip
             return {"status": "ignored", "reason": "bulky"}
 
+        price_drop = False
+        history = getattr(app.state, "price_history", None)
+        post = read_monitor_post(lead.unified_text, list(lead.urls or [])) if history is not None else None
+        if post is not None and post.product_url and post.price:
+            signal = history.observe(post.product_url, post.title, post.retailer, post.price, post.was_price)
+            if signal is not None:
+                lead.price_signal = signal.text[:160]
+                price_drop = signal.kind == "drop"  # the shop itself charged more before: worth a proper look
+                if price_drop:
+                    worker_pool.stats["ingest_price_drop"] += 1
+                    free_only = ""
+
         memory = getattr(worker_pool, "product_memory", None)
         if memory is not None and memory.knows(lead.unified_text):
             free_only = ""  # checked recently: the worker answers from memory, no AI or eBay lookup needed
             worker_pool.stats["ingest_known_product"] += 1
-        elif not picker.is_proven(payload.channel_name) and \
+        elif not price_drop and not picker.is_proven(payload.channel_name) and \
                 no_margin_at_rrp(lead.unified_text, list(lead.urls or []), runtime_settings, payload.channel_name):
             worker_pool.stats["ingest_no_margin_at_rrp"] += 1  # cannot clear the bar even at the shop's old price
             return {"status": "ignored", "reason": "no_margin_at_rrp"}

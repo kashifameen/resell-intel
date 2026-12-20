@@ -156,6 +156,7 @@
             <span class="text-xs font-semibold">({{ "%.1f"|format(deal.net_roi_pct) }}%)</span>
           </span>
           {% if deal.cashback_gbp %}<span class="cashback-note block text-[10px] text-emerald-300/80">incl. £{{ "%.2f"|format(deal.cashback_gbp) }} cashback</span>{% endif %}
+          {% if deal.price_signal %}<span data-price-signal class="block text-[10px] font-semibold text-amber-300">{{ deal.price_signal }}</span>{% endif %}
           {% if deal_parcel is defined and deal.shipping_gbp is not none and not deal.bundle_items %}{% set parcel = deal_parcel(deal) %}
           <span data-parcel="{{ parcel.size }}" class="block text-[10px] text-slate-400" title="Postage counted in the profit, estimated from the item's size">📦 {{ parcel.label }} · £{{ "%.2f"|format(deal.shipping_gbp) }} post</span>
           {% endif %}

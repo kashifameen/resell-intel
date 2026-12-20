@@ -170,6 +170,15 @@ def create_app(
         return await handle_payload(application, payload)
 
     deal_feeds = DealFeeds(app_settings, _feed_handle)
+    from app.services.price_history import PriceHistory
+    from app.services.reddit_feed import RedditFeed
+    from app.services.shop_watch import ShopWatch
+    from app.services.sources import apply_switches
+
+    apply_switches(session_factory, app_settings)  # the admin's on/off choices beat .env
+    price_history = PriceHistory(session_factory, drop_pct=app_settings.price_drop_pct)
+    shop_watch = ShopWatch(app_settings, _feed_handle, watchlist=watchlist)
+    reddit_feed = RedditFeed(app_settings, _feed_handle)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -203,10 +212,15 @@ def create_app(
         await claude_backlog.start()
         await forwarder_monitor.start()
         await deal_feeds.start()
+        await shop_watch.start()
+        await reddit_feed.start()
         try:
             yield
         finally:
             await deal_feeds.stop()
+            await shop_watch.stop()
+            await reddit_feed.stop()
+            worker_pool.channels.flush()
             await link_checker.stop()
             await raffle_scanner.stop()
             await release_radar.stop()
@@ -237,6 +251,9 @@ def create_app(
     application.state.ai_budget = ai_budget
     application.state.channel_picker = channel_picker
     application.state.watchlist = watchlist
+    application.state.price_history = price_history
+    application.state.shop_watch = shop_watch
+    application.state.reddit_feed = reddit_feed
     application.state.deal_feeds = deal_feeds
     application.state.free_screener = free_screener
     application.state.raffle_scanner = raffle_scanner
@@ -293,6 +310,9 @@ def create_app(
             "product_memory": dict(worker_pool.product_memory.stats),
             "deal_feeds": deal_feeds.status(),
             "watchlist": watchlist.status(),
+            "price_history": price_history.status(),
+            "shop_watch": shop_watch.status(),
+            "reddit": reddit_feed.status(),
             "ai_budget": ai_budget.status(),
             "channels": channel_picker.summary(),
             "free_screen": free_screener.status(),

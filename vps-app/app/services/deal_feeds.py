@@ -188,19 +188,23 @@ class DealFeeds:
         loop = asyncio.get_running_loop()
         while True:
             full = loop.time() >= next_full
+            if not self.settings.deal_feeds_enabled:  # switched off on the Integrations page
+                await asyncio.sleep(fast_every)
+                continue
             try:
-                await self.poll(None if full else [TRENDING])
-                if not full:
-                    self.stats["trending_only_runs"] += 1
+                if full or TRENDING in self.tags:
+                    await self.poll(None if full else [TRENDING])
+                    if not full:
+                        self.stats["trending_only_runs"] += 1
             except Exception as exc:
                 self.last_error = exc.__class__.__name__
                 logger.warning("Deal feed run failed: %s", exc)
             if full:
                 next_full = loop.time() + full_every - 30
-            await asyncio.sleep(fast_every if TRENDING in self.tags else full_every)
+            await asyncio.sleep(fast_every)
 
     async def start(self) -> None:
-        if self._task is None and self.settings.deal_feeds_enabled and self.tags:
+        if self._task is None:
             self._task = asyncio.create_task(self._loop(), name="deal-feeds")
 
     async def stop(self) -> None:

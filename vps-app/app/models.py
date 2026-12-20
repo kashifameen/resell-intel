@@ -200,6 +200,7 @@ class Deal(Base):
     cashback_gbp: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)  # counted inside net profit
     # Other shops selling the same product for the same or more: [{"retailer", "url", "price_gbp"}]
     also_at_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    price_signal: Mapped[str] = mapped_column(String(160), default="", nullable=False)  # services/price_history.py
 
     @property
     def also_at(self) -> list[dict]:
@@ -415,6 +416,15 @@ class PricePoint(Base):
     price_gbp: Mapped[float] = mapped_column(Float, nullable=False)
     was_price_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
     seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
+
+
+class SourceSwitch(Base):
+    """An admin's on/off choice for one deal source or alert channel (services/sources.py)."""
+
+    __tablename__ = "source_switches"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
 class DiscordChannel(Base):

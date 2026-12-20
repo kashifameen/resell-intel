@@ -69,6 +69,29 @@ def compute_ledger_summary(entries: list[LedgerEntry], tax_year_start: int) -> d
     }
 
 
+def monthly_real_roi(entries: list[LedgerEntry], months: int = 12) -> list[dict]:
+    """What was really spent and made on items SOLD in each month, newest first: the app's true hit rate."""
+    rows: dict[str, dict] = {}
+    for e in entries:
+        if not e.is_sold or e.sold_at is None:
+            continue
+        key = _aware(e.sold_at).strftime("%Y-%m")
+        row = rows.setdefault(key, {"month": key, "items": 0, "spent": 0.0, "sales": 0.0, "profit": 0.0})
+        row["items"] += e.quantity_bought or 1
+        row["spent"] += (e.actual_buy_gbp or 0.0) * (e.quantity_bought or 1)
+        row["sales"] += e.gross_sales_gbp
+        row["profit"] += e.realized_profit_gbp or 0.0
+    out = []
+    for key in sorted(rows, reverse=True)[:months]:
+        row = rows[key]
+        row["label"] = datetime.strptime(key, "%Y-%m").strftime("%b %Y")
+        row["roi_pct"] = round(row["profit"] / row["spent"] * 100, 1) if row["spent"] > 0 else None
+        for k in ("spent", "sales", "profit"):
+            row[k] = round(row[k], 2)
+        out.append(row)
+    return out
+
+
 def _user_entries(request: Request, user: User) -> list[LedgerEntry]:
     with request.app.state.session_factory() as db:
         return list(
@@ -127,6 +150,7 @@ async def ledger_page(request: Request, tax_year: str = ""):
             "entries": entries,
             "summary": compute_ledger_summary(entries, ty_start),
             "by_channel": profit_by_channel(request, entries),
+            "by_month": monthly_real_roi(entries),
             "tax_years": [f"{y}/{str(y + 1)[-2:]}" for y in years],
             "exit_platforms": PLATFORMS,
             "current_user": user,
