@@ -166,6 +166,8 @@ class Settings(BaseSettings):
     eur_to_gbp: float = 0.86
     free_screen_min_buy_gbp: float = 10.0  # cheaper posts rarely clear the profit bar: don't spend a lookup on them
     # Free public deal feeds (HotUKDeals RSS), read hourly on the VPS with no AI: posts go through the same filters
+    # Channels always watched and first for the AI budget (comma-separated names, emoji ignored)
+    priority_channels: str = "restock-oos-monitor"
     deal_feeds_enabled: bool = True
     deal_feed_trending: bool = True  # also read the site-wide "trending" feed (community-voted deals)
     deal_feed_tags: str = (

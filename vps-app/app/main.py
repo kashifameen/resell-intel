@@ -80,6 +80,9 @@ def create_app(
         with session_factory() as db:
             return float(get_or_create_runtime_settings(db, app_settings).min_net_profit_gbp or 0.0)
 
+    from app.services.channel_picker import set_priority_channels
+
+    set_priority_channels(app_settings.priority_channels)
     channel_picker = ChannelPicker(session_factory, enabled=app_settings.channel_auto_select, min_profit=_feed_min_profit)
     def _feed_runtime():
         with session_factory() as db:

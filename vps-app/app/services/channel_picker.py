@@ -86,8 +86,28 @@ NEVER_PRUNE_TOKENS = {"raffle", "raffles", "ballot", "ballots", "draw", "draws",
                       "drops", "drop", "preorder", "preorders"}
 
 
+# Channels the user picked as priority: always watched and first for the AI budget, like the online-flips hub.
+# Matched on the channel name with emoji and separators removed (e.g. "⚡┇restock-oos-monitor" -> "restock-oos-monitor").
+PRIORITY_CHANNELS: set[str] = {"restock-oos-monitor"}
+
+
+def plain_channel_name(name: str) -> str:
+    return "-".join(TOKEN_RE.findall((name or "").lower()))
+
+
+def set_priority_channels(names: str) -> None:
+    PRIORITY_CHANNELS.clear()
+    PRIORITY_CHANNELS.update(plain_channel_name(n) for n in (names or "").split(",") if plain_channel_name(n))
+
+
+def is_priority_channel(name: str) -> bool:
+    return plain_channel_name(name) in PRIORITY_CHANNELS
+
+
 def is_focus_channel(name: str, category: str = "") -> bool:
-    """The user's online-flips channel: always watched and treated as proven."""
+    """The user's online-flips channel or a priority channel they picked: always watched and treated as proven."""
+    if is_priority_channel(name):
+        return True
     tokens = channel_tokens(name, category)
     return "online" in tokens and bool(tokens & {"flip", "flips", "flipping"})
 REFRESH_SECONDS = 3600
@@ -207,7 +227,9 @@ class ChannelPicker:
                 self._cache.clear()
             analysed, winners = self.stats(name)
             if is_focus_channel(name, category):
-                self._cache[key] = (True, "focus channel (online flips): always watched, AI first")
+                self._cache[key] = (True, "priority channel (your pick): always watched, AI first"
+                                    if is_priority_channel(name) else
+                                    "focus channel (online flips): always watched, AI first")
                 return self._cache[key]
             watch, reason = score_channel(name, category, produced_deals=winners > 0)
             never_prune = bool(channel_tokens(name, category) & NEVER_PRUNE_TOKENS)

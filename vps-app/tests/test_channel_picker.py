@@ -204,3 +204,14 @@ def test_free_screen_reads_post_and_uses_ebay_only(app, monkeypatch):
     sold["price"] = 470.0
     assert asyncio.run(screener.screen(lead)) is False  # ~£4 profit: stays free, no AI call
     assert screener.stats["escalated_to_ai"] == 1 and screener.stats["below_bar"] == 1
+
+
+def test_priority_channel_is_watched_and_first_for_the_ai_budget(app):
+    from app.services.channel_picker import ChannelPicker, is_priority_channel, set_priority_channels
+
+    set_priority_channels("restock-oos-monitor")
+    picker = ChannelPicker(app.state.session_factory, min_profit=lambda: 30.0)
+    assert is_priority_channel("⚡┇restock-oos-monitor") and not is_priority_channel("⚡┇restock-monitor")
+    assert picker.is_proven("⚡┇restock-oos-monitor") and not picker.is_proven("⚡┇restock-monitor")
+    watch, reason = picker.decide("99", "⚡┇restock-oos-monitor", "🧩LEGO INVESTING HUB 🧩")
+    assert watch and reason.startswith("priority channel")
