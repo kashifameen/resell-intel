@@ -76,7 +76,7 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
   - no residential proxy rotation;
   - no use of the user's eBay login for scraping (it risks their seller account).
 - Don't work around permission denials. No foreground `sleep N; cmd` chains: use until-loops or background jobs.
-- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 422 pass.
+- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 427 pass.
 
 ## Fixed / built (all live on main)
 | Commit | What |
@@ -113,6 +113,8 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
 Checks that confirmed it works:
 - The hourly valuer imported 2 valued and 13 skipped, end to end.
 - A single Gemini + Apify test on the VPS found 4 sold comps. Net £77, ROI 106%: qualified.
+| (20 Dec late) | **Trims after the user's review of the roadmap.** (a) **AI budget carry-forward OFF** (`ai_carry_forward_share = 0.0`; the code stays, don't turn it back on unasked) and the default cap is **$6** (`ai_monthly_budget_usd`), kept as the hard guard. (b) **Lean pushes:** alerts carry only Buy and eBay-sold links; price history is our own page `/price-history?url=` linked from watchlist and ledger rows only when that page has 2+ stored prices (`price_points` template global). (c) **Second-source confidence:** `Deal.seen_in`; when product memory sees a known product posted by a different source (Discord vs HotUKDeals) it records it, and "also posted on X" is a tier confidence reason. (d) **Shop watchers gated:** Total Cards events go to the pipeline only for products product memory already knows (`ShopWatch(known=...)`); everything else is checked against the watchlist and dropped, so no raw catalogue diffs. (e) **Reddit parked** (`reddit_enabled = False`; user: "drop it for now"). (f) **Packaging in all four selling routes** (`FeeConfig.packaging_gbp` in `payouts.platform_fees`: eBay private, eBay business, Vinted, StockX), not double counted with sized postage. |
+| (20 Dec late) | **Order-forwarding address bounces: DNS missing, not a code bug.** `/health` → `inbound_smtp_listening: true`, but `orders.kashjelly.vip` and `mx.kashjelly.vip` return NXDOMAIN. The user must add in Cloudflare: `A mx → 192.255.232.91` (DNS only) and `MX orders → mx.kashjelly.vip` priority 10 (README "forwarding" section). After that, check the VPS accepts port 25 (provider firewalls often block it). |
 
 ## Tried and failed / dropped
 - **eBay blocks datacenter IPs:** the VPS and cloud sessions get 403 "Error Page".
@@ -133,7 +135,7 @@ Checks that confirmed it works:
 - The VPS `.env` names an unrecognised Gemini research model (`gemini-4-neon`), which the app ignores in favour of the default. The user said that's fine.
 
 ## What's next
-0. **After the 20 Dec upgrade:** check `/health` → `watchlist`, `price_history`, `shop_watch`, `reddit`, and `ai_budget.carry_forward_usd`. Price drops need 2 earlier prices per page, so they start appearing after a few days of history.
+0. **After the 20 Dec upgrade:** check `/health` → `watchlist`, `price_history`, `shop_watch`, `reddit`, and `ai_budget.carry_forward_usd` (should be 0 since the late trim). Price drops need 2 earlier prices per page, so they start appearing after a few days of history.
    - **Channel question (20 Dec):** the user asked about Lorcana, the discount channels, nintendo / shop-disney / smythstoys / shopify-restocks / ps-direct-uk online. All are already always-watched. In the hours since restart they had posted nothing; over 30 days only amazon-uk-online (1 win), ps-direct-uk-online (2 wins of 5), argos-online and currys-online produced deals. Re-read `/api/channels` → `posts_7d` and `left_out_7d` after a few days to tell quiet channels from filtered ones.
    - **User is considering a second group (Paragon Network) and a second Discord account.** Not built. Options: one forwarder listening to two servers (same account), or a second forwarder copy with its own token in its own `.env` on the LXC. The token must never be sent in chat. Self-bot tokens risk a Discord ban.
    - Reddit, Telegram and Discord alerts stay off until the user adds keys on Settings → Integrations.

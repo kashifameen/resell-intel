@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
 from app.models import AppSettings, Deal, DeviceToken, User
-from app.services.alert_tier import HIGH, HOT_URGENCY, IGNORE, alert_tier, price_history_url, rrp_of
+from app.services.alert_tier import HIGH, HOT_URGENCY, IGNORE, alert_tier, rrp_of
 from app.services.link_checker import link_badge
 from app.services.links import ebay_sold_url
 from app.services.payouts import best_exit_summary
@@ -135,7 +135,6 @@ async def _send_fcm(
         "alert_reason": alert_reason,
         "alert_tier": alert.tier,
         "ebay_sold_url": alert.sold_url,
-        "price_history_url": alert.history_url,
         "category": str(deal.category),
         "report_id": str(deal.id),
         "report_url": report_url,
@@ -289,13 +288,12 @@ class DealAlert:
     lines: list[str]
     buy_url: str
     sold_url: str
-    history_url: str
     report_url: str
     urgent: bool = False
 
     @property
     def links(self) -> list[tuple[str, str]]:
-        out = [("Buy", self.buy_url), ("eBay sold", self.sold_url), ("Price history", self.history_url)]
+        out = [("Buy", self.buy_url), ("eBay sold", self.sold_url)]
         return [(label, url) for label, url in out if url]
 
 
@@ -308,7 +306,7 @@ def _stock_line(deal: Deal) -> str:
 
 
 def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High ROI Flip") -> DealAlert:
-    """Name, price, RRP, estimated profit and stock in four short lines, plus buy / eBay-sold / price-history links."""
+    """Name, price, RRP, estimated profit and stock in four short lines, plus buy and eBay-sold links."""
     tier = alert_tier(deal)
     net = deal.best_exit_net_gbp if deal.best_exit_net_gbp is not None else deal.net_profit_gbp
     roi = deal.best_exit_roi_pct if deal.best_exit_roi_pct is not None else deal.net_roi_pct
@@ -331,7 +329,7 @@ def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High R
     if getattr(deal, "price_signal", ""):
         lines.append(deal.price_signal)
     return DealAlert(tier=tier.name, headline=headline, lines=lines, buy_url=deal.buy_url or "",
-                     sold_url=ebay_sold_url(deal), history_url=price_history_url(deal), report_url=report_url,
+                     sold_url=ebay_sold_url(deal), report_url=report_url,
                      urgent=urgent)
 
 
@@ -351,7 +349,6 @@ async def _send_ntfy(
     topic = topic or settings.ntfy_topic
     url = f"{settings.ntfy_base_url.rstrip('/')}/{topic.lstrip('/')}"
     alert = build_deal_alert(deal, report_url, alert_reason=alert_reason)
-    # ntfy shows at most three buttons: the three checks a buyer makes
     actions = [f"view, {label}, {link}" for label, link in alert.links][:3]
     headers = {
         "Title": _ascii(alert.headline)[:200] or "Qualifying UK Flip",

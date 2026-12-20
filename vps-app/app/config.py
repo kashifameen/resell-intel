@@ -116,7 +116,7 @@ class Settings(BaseSettings):
 
     # Gemini spend control. Google Search grounding is billed per search, so it is the expensive part:
     # it only runs when eBay's own sold results can't price the item, and never past the budget.
-    ai_monthly_budget_usd: float = 10.0  # hard cap per calendar month (0 = no cap); the full $10 Pro credit
+    ai_monthly_budget_usd: float = 6.0  # hard cap per calendar month (0 = no cap); the full $10 Pro credit
     # Per-month caps that replace the one above, "YYYY-MM=USD" comma-separated. December 2026 runs on ~£6 of
     # prepaid credit (not the Pro credit), so it is capped lower with headroom for estimate error.
     ai_budget_month_overrides: str = "2026-12=6"
@@ -140,7 +140,8 @@ class Settings(BaseSettings):
     backlog_max_pending: int = 200
     backlog_expire_hours: int = 24
     backlog_unscreened_min_buy_gbp: float = 10.0  # eBay-unscreened leads cheaper than this rarely clear the bar
-    ai_carry_forward_share: float = 0.34  # share of earlier days' unspent money usable today at any hour (0 = off)
+    # Off (user, 20 Dec): spending earlier days' unspent money mostly buys marginal valuations. >0 turns it back on.
+    ai_carry_forward_share: float = 0.0
     ai_search_budget_share: float = 0.5  # search fees may use at most this share of the day's allowance
     ai_input_usd_per_m: float = 0.10  # flash-lite input $/1M tokens (check your AI Studio pricing page)
     ai_output_usd_per_m: float = 0.40  # flash-lite output $/1M tokens
@@ -189,7 +190,7 @@ class Settings(BaseSettings):
     shop_watch_magicmadhouse: bool = True
     shop_watch_interval_minutes: int = 60
     # Reddit through its official API only (services/reddit_feed.py). Off until you add your own free keys.
-    reddit_enabled: bool = True
+    reddit_enabled: bool = False  # parked (user, 20 Dec): low signal next to Discord + HotUKDeals
     reddit_client_id: str = ""
     reddit_client_secret: str = ""
     reddit_subreddits: str = "hotukdeals,UKDeals,GameDealsUK,legodeal,PokemonTCGDeals"

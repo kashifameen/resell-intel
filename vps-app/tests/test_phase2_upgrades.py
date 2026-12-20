@@ -200,7 +200,7 @@ async def test_reddit_stays_silent_without_keys_and_uses_only_the_official_api(t
         no_keys = RedditFeed(test_settings.model_copy(update={"reddit_client_id": "", "reddit_client_secret": ""}), handle, http_client=client)
         assert await no_keys.poll() == {} and seen == []  # nothing is requested until the user adds their keys
 
-        feed = RedditFeed(test_settings.model_copy(update={"reddit_client_id": "id", "reddit_client_secret": "s",
+        feed = RedditFeed(test_settings.model_copy(update={"reddit_client_id": "id", "reddit_client_secret": "s", "reddit_enabled": True,
                                                              "reddit_subreddits": "hotukdeals, r/UKDeals, bad name!"}),
                           handle, http_client=client)
         assert feed.subreddits == ["hotukdeals", "UKDeals"]
@@ -239,3 +239,106 @@ def test_real_roi_by_month():
     assert [r["label"] for r in rows] == ["Dec 2026", "Nov 2026"]
     assert rows[0]["items"] == 3 and rows[0]["spent"] == 200.0 and rows[0]["profit"] == 45.0 and rows[0]["roi_pct"] == 22.5
     assert rows[1]["roi_pct"] == 60.0
+
+
+# ----------------------------------------------------------------------- the 20 Dec trims (user's review)
+def test_budget_carry_forward_and_reddit_are_off_and_the_cap_is_six_dollars_by_default():
+    from app.config import Settings
+    from app.services.ai_budget import AIBudget
+
+    s = Settings(_env_file=None)
+    assert s.ai_carry_forward_share == 0.0 and s.reddit_enabled is False and s.ai_monthly_budget_usd == 6.0
+    budget = AIBudget(s.model_copy(update={"ai_budget_month_overrides": ""}),
+                      clock=lambda: datetime(2026, 11, 21, 0, 0, tzinfo=timezone.utc))
+    assert budget.carry_forward() == 0.0 and budget.allowance_today() == pytest.approx(6.0 / 10)  # spread, not released
+    assert budget.allowance_so_far() == pytest.approx(0.6 / 24)
+
+
+def test_packaging_is_in_all_four_selling_routes():
+    from app.services.payouts import FeeConfig, compute_payout_matrix
+
+    plain = SimpleNamespace(default_shipping_gbp=4.5, packaging_gbp=0.0)
+    packed = SimpleNamespace(default_shipping_gbp=4.5, packaging_gbp=1.0)
+    before = {r.platform: r.net_profit_gbp for r in compute_payout_matrix(50, 100, FeeConfig.from_settings(plain)).rows}
+    after = compute_payout_matrix(50, 100, FeeConfig.from_settings(packed)).rows
+    assert len(after) == 4
+    for row in after:  # eBay private, eBay business, Vinted (buyer pays postage, you still pay the box), StockX
+        assert row.net_profit_gbp == pytest.approx(before[row.platform] - 1.0) and "packaging" in row.fee_breakdown
+
+    sized = with_postage(packed, "Funko Pop", 12.0)  # sized settings already carry packaging inside the postage figure
+    cfg = FeeConfig.from_settings(sized)
+    assert cfg.postage_gbp == 4.5 and cfg.packaging_gbp == 1.0  # not counted twice
+
+
+@pytest.mark.asyncio
+async def test_shop_watcher_only_feeds_products_already_tracked(test_settings):
+    handled, watched = [], []
+
+    async def handle(payload):
+        handled.append(payload.embeds[0].title)
+        return {"status": "queued"}
+
+    class Watch:
+        notify = None
+
+        def check(self, text, urls, channel):
+            watched.append(urls[0])
+            return []
+
+    bodies = iter([_products((1, "Pokemon ETB", "etb", "Box", "49.99", None, False), (2, "Random Sleeves", "sleeves", "Acc", "4.99", None, False)),
+                   _products((1, "Pokemon ETB", "etb", "Box", "49.99", None, True), (2, "Random Sleeves", "sleeves", "Acc", "4.99", None, True))])
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if "totalcards" in request.url.host:
+            return httpx.Response(200, text=next(bodies))
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        watch = ShopWatch(test_settings, handle, watchlist=Watch(), http_client=client, known=lambda text: "Pokemon ETB" in text)
+        await watch.poll()
+        counts = await watch.poll()
+    assert handled == ["Pokemon ETB"]  # the tracked product restocked: it goes to the feed
+    assert watched == ["https://totalcards.net/products/sleeves"]  # the rest is only checked against the watchlist
+    assert counts["Total Cards: not tracked, watchlist only"] == 1
+
+
+def test_a_second_source_posting_the_same_product_raises_confidence(app):
+    from app.models import Deal
+    from app.services import alert_tier as tiers
+    from app.services.product_memory import ProductMemory
+
+    tiers.configure(SimpleNamespace(), lambda name: False)
+    title = "LEGO Icons 10300 Back to the Future Time Machine"
+    with app.state.session_factory() as db:
+        db.add(Deal(id="s1", guild_name="Discord group", channel_name="lego-online", channel_id="1",
+                    raw_text=f"[Embed 1]\nTitle: {title}\nURL: https://www.argos.co.uk/product/1\nPrice: £119.99",
+                    title=title, retailer="Argos", buy_url="https://www.argos.co.uk/product/1", buy_price_gbp=119.99,
+                    avg_sold_price_gbp=230.0, fee_pct_used=13.0, fee_amount_gbp=29.9, shipping_gbp=6.5,
+                    net_profit_gbp=73.0, net_roi_pct=61.0, qualified=True))
+        db.commit()
+        assert tiers.alert_tier(db.get(Deal, "s1")).name == tiers.WATCH
+    runtime = SimpleNamespace(platform_fee_pct=13.0, default_shipping_gbp=4.5, min_roi_pct=25.0, min_net_profit_gbp=15.0)
+    lead = SimpleNamespace(guild_name="HotUKDeals", channel_name="hotukdeals-lego-deals", channel_id="2",
+                           unified_text=f"[Embed 1]\nTitle: {title}\nURL: https://www.argos.co.uk/product/1\nPrice: £119.99",
+                           urls=["https://www.argos.co.uk/product/1"])
+    memory = ProductMemory(app.state.session_factory)
+    assert memory.handle(lead, runtime).action == "skip"  # same shop and price: no second card
+    with app.state.session_factory() as db:
+        deal = db.get(Deal, "s1")
+        assert deal.seen_in == "HotUKDeals"
+        tier = tiers.alert_tier(deal)
+        assert tier.name == tiers.HIGH and "also posted on HotUKDeals" in tier.why
+
+
+def test_price_history_link_only_appears_once_a_page_has_history(client, app):
+    url = "https://www.debenhams.com/product/lego-76178"
+    client.post("/watchlist", data={"term": "76178"}, follow_redirects=False)
+    app.state.watchlist.check(f"[Embed 1]\nTitle: LEGO 76178 Daily Bugle\nURL: {url}\nPrice: £104.99", [url], "x")
+    assert "data-price-history" not in client.get("/watchlist").text  # nothing stored yet: no link
+    now = datetime.now(timezone.utc)
+    app.state.price_history.observe(url, "LEGO 76178", "Debenhams", 299.99, now=now - timedelta(days=5))
+    app.state.price_history.observe(url, "LEGO 76178", "Debenhams", 104.99, now=now)
+    assert "data-price-history" in client.get("/watchlist").text
+    page = client.get("/price-history", params={"url": url})
+    assert page.status_code == 200 and "£104.99" in page.text and "£299.99" in page.text
+    assert client.get("/price-history", params={"url": "javascript:alert(1)"}).status_code == 400

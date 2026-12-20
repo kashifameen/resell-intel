@@ -11,7 +11,7 @@ import pytest
 
 from app.models import Deal, LedgerEntry, SoldComp, WatchItem
 from app.services import alert_tier as tiers
-from app.services.alert_tier import HIGH, IGNORE, WATCH, alert_tier, price_history_url, rrp_of
+from app.services.alert_tier import HIGH, IGNORE, WATCH, alert_tier, rrp_of
 from app.services.deal_feeds import TRENDING, DealFeeds
 from app.services.notifier import build_deal_alert, discord_webhook_ok, send_discord_text
 from app.services.watchlist import Watchlist, detect_kind, hit_alert, term_matches
@@ -60,19 +60,16 @@ def test_tiers_follow_margin_and_confidence():
     tiers.configure(SimpleNamespace(), lambda name: False)
 
 
-def test_alert_is_four_short_lines_with_the_three_check_links():
+def test_alert_is_four_short_lines_with_buy_and_sold_links():
     alert = build_deal_alert(_deal(stock_urgency="Restock"), "https://app/reports/t1")
     assert alert.tier == HIGH and alert.urgent
     assert alert.headline.startswith("HIGH PRIORITY: +£258 (246%) buy £104.99")
     assert alert.lines[1] == "Buy £104.99 at Debenhams · RRP £299.99 (65% off)"
     assert alert.lines[2].startswith("Est. profit £258.26 (246% ROI) · sells about £425.00")
     assert alert.lines[3].startswith("Stock: Back in stock")
-    assert [label for label, _ in alert.links] == ["Buy", "eBay sold", "Price history"]
-    assert "LH_Sold=1" in alert.sold_url and "pricespy.co.uk/search?search=LEGO+76178" in alert.history_url
+    assert [label for label, _ in alert.links] == ["Buy", "eBay sold"]  # pushes stay lean
+    assert "LH_Sold=1" in alert.sold_url
     assert rrp_of(_deal()) == 299.99 and rrp_of(_deal(raw_text="Title: x\nPrice: £104.99")) is None
-
-    amazon = _deal(buy_url="https://www.amazon.co.uk/dp/B0ABCDE123", raw_text="Title: x\nURL: https://www.amazon.co.uk/dp/B0ABCDE123\nPrice: £10\nASIN: B0ABCDE123")
-    assert price_history_url(amazon) == "https://keepa.com/#!product/2-B0ABCDE123"
 
 
 def test_feed_card_shows_the_tier(client, app):

@@ -193,6 +193,13 @@ class ProductMemory:
             if known is None:
                 raffle = self._radar_match(db, text)
                 return self._from_radar(db, raffle, lead, runtime, price, shop, text, shop_name) if raffle is not None else None
+            source = (lead.guild_name or "").strip()
+            if source and source != (known.guild_name or "").strip():
+                seen = [s for s in (known.seen_in or "").split(", ") if s]
+                if source not in seen and len(seen) < 6:  # e.g. Discord and HotUKDeals both posted it: more trust
+                    known.seen_in = ", ".join([*seen, source])[:300]
+                    db.commit()
+                    self.stats["second_source"] += 1
             runtime = with_postage(runtime, known.title, price, known.category)
             roi = calculate_uk_roi(
                 buy_price_gbp=price, avg_sold_price_gbp=known.avg_sold_price_gbp,

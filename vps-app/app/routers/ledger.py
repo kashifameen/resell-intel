@@ -11,7 +11,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy import select
 
 from app.auth import get_current_user, login_redirect
-from app.models import LedgerEntry, User
+from app.models import Deal, LedgerEntry, User
 from app.services.payouts import PLATFORMS, FeeConfig, net_profit_for_platform
 from app.services.tax import (
     parse_tax_year_label,
@@ -67,6 +67,18 @@ def compute_ledger_summary(entries: list[LedgerEntry], tax_year_start: int) -> d
         "sold_count": sold_count,
         "open_count": open_count,
     }
+
+
+def _history_links(request: Request, entries: list[LedgerEntry]) -> dict[int, str]:
+    """{entry id: product page} for entries whose deal's page has at least two stored prices."""
+    history = getattr(request.app.state, "price_history", None)
+    deal_ids = [e.deal_id for e in entries if e.deal_id]
+    if history is None or not deal_ids:
+        return {}
+    with request.app.state.session_factory() as db:
+        urls = dict(db.execute(select(Deal.id, Deal.buy_url).where(Deal.id.in_(deal_ids[:300]))).all())
+    return {e.id: urls[e.deal_id] for e in entries
+            if e.deal_id in urls and urls[e.deal_id] and history.count(urls[e.deal_id]) >= 2}
 
 
 def monthly_real_roi(entries: list[LedgerEntry], months: int = 12) -> list[dict]:
@@ -151,6 +163,7 @@ async def ledger_page(request: Request, tax_year: str = ""):
             "summary": compute_ledger_summary(entries, ty_start),
             "by_channel": profit_by_channel(request, entries),
             "by_month": monthly_real_roi(entries),
+            "history_links": _history_links(request, entries),
             "tax_years": [f"{y}/{str(y + 1)[-2:]}" for y in years],
             "exit_platforms": PLATFORMS,
             "current_user": user,

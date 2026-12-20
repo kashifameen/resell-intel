@@ -201,6 +201,7 @@ class Deal(Base):
     # Other shops selling the same product for the same or more: [{"retailer", "url", "price_gbp"}]
     also_at_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     price_signal: Mapped[str] = mapped_column(String(160), default="", nullable=False)  # services/price_history.py
+    seen_in: Mapped[str] = mapped_column(String(300), default="", nullable=False)  # other sources that posted it too
 
     @property
     def also_at(self) -> list[dict]:

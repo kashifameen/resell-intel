@@ -5,7 +5,8 @@ A pure function of the stored deal, so the feed, the report and every alert agre
 * IGNORE: the deal does not clear the profit bar, or its buy link is dead.
 * HIGH PRIORITY: a winner that is back in stock, a product on the release radar, or a deal
   with a strong margin (``HIGH_MIN_PROFIT_GBP`` and ``HIGH_MIN_ROI_PCT``) plus at least one reason to trust it:
-  three or more real sold prices, the same offer seen at a second shop, a proven or priority channel, a gem,
+  three or more real sold prices, the same offer seen at a second shop or posted by a second source (Discord and
+  HotUKDeals both carrying it), a proven or priority channel, a gem,
   or a price well under what the same shop charged before.
 * WATCHLIST: everything else that qualifies: a moderate margin, or a strong one we can't yet back up.
 """
@@ -15,7 +16,6 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import quote_plus
 
 from app.services.monitor_embed import read_monitor_post
 
@@ -73,6 +73,9 @@ def confidence_reasons(deal: Any) -> list[str]:
     shops = _shops(deal)
     if shops >= 2:
         reasons.append(f"seen at {shops} shops")
+    also_in = [s for s in (getattr(deal, "seen_in", "") or "").split(", ") if s]
+    if also_in:
+        reasons.append(f"also posted on {also_in[0]}" + (f" +{len(also_in) - 1}" if len(also_in) > 1 else ""))
     try:
         if _trusted_channel(getattr(deal, "channel_name", "") or ""):
             reasons.append("proven channel")
@@ -109,15 +112,3 @@ def rrp_of(deal: Any) -> float | None:
     was = post.was_price if post is not None else None
     price = float(getattr(deal, "buy_price_gbp", 0) or 0)
     return was if was and was > price else None
-
-
-def price_history_url(deal: Any) -> str:
-    """A page where the user can check the price over time: Keepa for Amazon, a UK price-comparison search else."""
-    post = read_monitor_post(getattr(deal, "raw_text", "") or "")
-    url = getattr(deal, "buy_url", "") or ""
-    if post is not None and post.asin and "amazon." in url.lower():
-        return f"https://keepa.com/#!product/2-{post.asin}"
-    sku = (getattr(deal, "sku", "") or "").strip()
-    query = (getattr(deal, "search_query", "") or "").strip() or (
-        f"{getattr(deal, 'brand', '')} {sku}".strip() if sku and sku.upper() != "N/A" else (getattr(deal, "title", "") or "")[:70])
-    return "https://pricespy.co.uk/search?search=" + quote_plus(query)

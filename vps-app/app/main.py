@@ -177,7 +177,7 @@ def create_app(
 
     apply_switches(session_factory, app_settings)  # the admin's on/off choices beat .env
     price_history = PriceHistory(session_factory, drop_pct=app_settings.price_drop_pct)
-    shop_watch = ShopWatch(app_settings, _feed_handle, watchlist=watchlist)
+    shop_watch = ShopWatch(app_settings, _feed_handle, watchlist=watchlist, known=worker_pool.product_memory.knows)
     reddit_feed = RedditFeed(app_settings, _feed_handle)
 
     @asynccontextmanager
@@ -273,7 +273,7 @@ def create_app(
 
     _alert_tier.configure(app_settings, lambda name: channel_picker.is_proven(name) or _is_priority(name))
     application.state.templates.env.globals["alert_tier"] = _alert_tier.alert_tier
-    application.state.templates.env.globals["price_history_url"] = _alert_tier.price_history_url
+    application.state.templates.env.globals["price_points"] = price_history.count
     from app.services.postage import deal_parcel
 
     application.state.templates.env.globals["deal_parcel"] = deal_parcel

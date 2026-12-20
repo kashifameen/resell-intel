@@ -102,7 +102,7 @@
         <tr class="align-top" id="ledger-{{ e.id }}">
           <td class="py-2.5 pr-3">
             <div class="font-semibold text-slate-100">{% if e.deal_id %}<a href="/reports/{{ e.deal_id }}" class="hover:text-emerald-300">{{ e.title }}</a>{% else %}{{ e.title }}{% endif %}</div>
-            <div class="text-[11px] text-slate-500">{{ e.retailer }}{% if e.order_number %} · #{{ e.order_number }}{% endif %} · <span class="uppercase">{{ e.source }}</span></div>
+            <div class="text-[11px] text-slate-500">{{ e.retailer }}{% if e.order_number %} · #{{ e.order_number }}{% endif %} · <span class="uppercase">{{ e.source }}</span>{% if history_links and history_links.get(e.id) %} · <a href="/price-history?url={{ history_links[e.id]|urlencode }}" data-price-history class="text-cyan-300 hover:underline">📈 price history</a>{% endif %}</div>
           </td>
           <td class="py-2.5 pr-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">{{ e.bought_at.strftime('%d %b %Y') if e.bought_at else '' }}</td>
           <td class="py-2.5 pr-3 text-right font-mono whitespace-nowrap">{{ e.quantity_bought }} × £{{ "%.2f"|format(e.actual_buy_gbp) }}</td>

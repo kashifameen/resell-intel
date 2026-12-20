@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Price history — Resell Intel UK{% endblock %}
+{% block content %}
+<div class="mx-auto max-w-2xl space-y-4">
+  <div>
+    <h1 class="text-xl font-bold text-white">📈 Price history</h1>
+    <p class="mt-1 text-sm text-slate-400 break-words">{{ title or "This product page" }}{% if shop %} · {{ shop }}{% endif %}</p>
+    <p class="mt-1 text-xs text-slate-500">Every price the app has seen posted for this page, newest first.</p>
+  </div>
+  {% if points %}
+  <div class="glass-card rounded-2xl border border-slate-800/90 p-4">
+    <div class="grid grid-cols-3 gap-2 text-center text-xs">
+      <div class="rounded-xl bg-slate-900/70 p-2"><div class="text-[10px] uppercase text-slate-500">Lowest</div><div class="font-mono text-sm text-emerald-300">£{{ "%.2f"|format(low) }}</div></div>
+      <div class="rounded-xl bg-slate-900/70 p-2"><div class="text-[10px] uppercase text-slate-500">Average</div><div class="font-mono text-sm text-white">£{{ "%.2f"|format(avg) }}</div></div>
+      <div class="rounded-xl bg-slate-900/70 p-2"><div class="text-[10px] uppercase text-slate-500">Highest</div><div class="font-mono text-sm text-slate-300">£{{ "%.2f"|format(high) }}</div></div>
+    </div>
+    <table class="mt-4 w-full text-left text-sm" data-price-points>
+      <thead class="text-[11px] uppercase text-slate-500"><tr><th class="py-1.5">Seen</th><th>Price</th><th>Shop's was-price</th></tr></thead>
+      <tbody class="divide-y divide-slate-800/70">
+        {% for p in points %}
+        <tr><td class="py-1.5 text-slate-300">{{ p.seen_at.strftime("%d %b %Y %H:%M") }}</td>
+          <td class="font-mono {% if p.price_gbp <= low + 0.005 %}text-emerald-300{% else %}text-slate-100{% endif %}">£{{ "%.2f"|format(p.price_gbp) }}</td>
+          <td class="font-mono text-slate-400">{% if p.was_price_gbp %}£{{ "%.2f"|format(p.was_price_gbp) }}{% else %}—{% endif %}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="glass-card rounded-2xl border border-slate-800/90 p-6 text-center text-sm text-slate-400">No prices stored for this page yet.</div>
+  {% endif %}
+  {% if url %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer" class="inline-block rounded-xl border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:border-emerald-500/50 hover:text-emerald-200">Open the product page ↗</a>{% endif %}
+</div>
+{% endblock %}

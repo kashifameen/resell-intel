@@ -120,3 +120,20 @@ async def watchlist_bought(item_id: int, request: Request, actual_buy_gbp: str =
                            source="watchlist"))
         db.commit()
     return RedirectResponse(url="/ledger", status_code=303)
+
+
+@router.get("/price-history", response_class=HTMLResponse)
+async def price_history_page(request: Request, url: str = ""):
+    """The prices the app has stored for one product page (linked only from cards whose page has history)."""
+    url = url.strip()[:1000]
+    if not url.lower().startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="A product page address is needed.")
+    points = request.app.state.price_history.recent(url, limit=60)
+    prices = [p.price_gbp for p in points]
+    return request.app.state.templates.TemplateResponse(
+        request=request, name="price_history.html",
+        context={"points": points, "url": url, "title": points[0].title if points else "",
+                 "shop": points[0].shop if points else "", "low": min(prices) if prices else 0,
+                 "high": max(prices) if prices else 0, "avg": sum(prices) / len(prices) if prices else 0,
+                 "current_user": get_current_user(request), "active_nav": "watchlist"},
+    )

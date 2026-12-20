@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models import PricePoint
@@ -108,6 +108,17 @@ class PriceHistory:
                                        .order_by(PricePoint.seen_at.desc()).limit(limit)).scalars().all())
         except Exception:
             return []
+
+    def count(self, url: str) -> int:
+        """How many stored prices this product page has (0 when none or no link)."""
+        key = page_key(url)
+        if not key:
+            return 0
+        try:
+            with self.session_factory() as db:
+                return int(db.execute(select(func.count(PricePoint.id)).where(PricePoint.key == key)).scalar_one())
+        except Exception:
+            return 0
 
     def status(self) -> dict:
         return dict(self.stats)

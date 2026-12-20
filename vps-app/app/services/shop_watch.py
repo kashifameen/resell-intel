@@ -4,7 +4,9 @@ Two adapters, each one polite request an hour with an honest User-Agent:
 
 * ``ShopifyProducts`` reads a Shopify shop's public ``/products.json`` (newest first). A product we have not seen,
   one that comes back in stock, or one whose price drops is turned into the same shape as a Discord monitor post
-  and goes through the normal pipeline (filters, product memory, the free eBay screen).
+  and goes through the normal pipeline, but only when it is a product already on the feed or the release radar
+  (so it lands as a restock or an "Also at" shop). Anything else is checked against the watchlist and dropped:
+  raw catalogue changes never reach the feed.
 * ``SitemapTail`` reads the last page of a shop's product sitemap. A sitemap has no prices, so a new page there is
   only checked against the watchlist.
 
@@ -169,8 +171,10 @@ class SitemapTail:
 
 
 class ShopWatch:
-    def __init__(self, settings: Settings, handle, watchlist=None, http_client: httpx.AsyncClient | None = None) -> None:
+    def __init__(self, settings: Settings, handle, watchlist=None, http_client: httpx.AsyncClient | None = None,
+                 known=None) -> None:
         self.settings = settings
+        self.known = known  # (text) -> bool: already on the feed or the release radar
         self.handle = handle  # async (IngestPayload) -> dict
         self.watchlist = watchlist
         self.http_client = http_client
@@ -214,6 +218,14 @@ class ShopWatch:
                     continue
                 counts[f"{shop.name}: read"] += 1
                 for payload in shop.events(body):
+                    embed = payload.embeds[0]
+                    kind = payload.channel_name.rsplit("-", 1)[-1]
+                    text = f"[Embed 1]\nTitle: {embed.title}\nURL: {embed.url}\n" + "\n".join(f"{f.name}: {f.value}" for f in embed.fields)
+                    if self.known is not None and not self.known(text):
+                        # not something we already track: no raw catalogue changes on the feed, watchlist only
+                        counts[f"{shop.name}: not tracked, watchlist only"] += 1
+                        await self._watch_text(text, embed.url, payload.channel_name, counts)
+                        continue
                     try:
                         result = await self.handle(payload)
                     except Exception as exc:
@@ -251,10 +263,13 @@ class ShopWatch:
         return dict(counts)
 
     async def _watch_only(self, shop: str, url: str, counts: Counter) -> None:
+        text = f"[Embed 1]\nTitle: {slug_title(url)}\nURL: {url}\nRetailer: {shop}\nNew product page"
+        await self._watch_text(text, url, f"shop-{shop.lower().replace(' ', '-')}-new-page", counts)
+
+    async def _watch_text(self, text: str, url: str, channel: str, counts: Counter) -> None:
         if self.watchlist is None or not getattr(self.settings, "watchlist_enabled", True):
             return
-        text = f"[Embed 1]\nTitle: {slug_title(url)}\nURL: {url}\nRetailer: {shop}\nNew product page"
-        for hit in self.watchlist.check(text, [url], f"shop-{shop.lower().replace(' ', '-')}-new-page"):
+        for hit in self.watchlist.check(text, [url], channel):
             counts["watchlist_hit"] += 1
             if self.watchlist.notify is not None:
                 await self.watchlist.notify(hit)

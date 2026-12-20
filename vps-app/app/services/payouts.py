@@ -15,6 +15,7 @@ PLATFORMS = (EBAY_PRIVATE, EBAY_BUSINESS, VINTED, STOCKX)
 @dataclass(frozen=True)
 class FeeConfig:
     postage_gbp: float = 4.50
+    packaging_gbp: float = 0.0  # box, tape, label: paid on every route, even where the buyer pays postage
     ebay_business_fee_pct: float = 12.8
     ebay_business_order_fee_gbp: float = 0.30
     ebay_regulatory_fee_pct: float = 0.35
@@ -28,8 +29,15 @@ class FeeConfig:
             val = getattr(runtime_settings, name, None)
             return float(val) if val is not None else default
 
+        from app.services.postage import _SizedRuntime, packaging_cost
+
+        packaging = packaging_cost(runtime_settings)
+        postage = _get("default_shipping_gbp", 4.50)
+        if isinstance(runtime_settings, _SizedRuntime):
+            postage = max(postage - packaging, 0.0)  # sized settings carry packaging inside the postage figure
         return cls(
-            postage_gbp=_get("default_shipping_gbp", 4.50),
+            postage_gbp=round(postage, 2),
+            packaging_gbp=packaging,
             ebay_business_fee_pct=_get("ebay_business_fee_pct", 12.8),
             ebay_business_order_fee_gbp=_get("ebay_business_order_fee_gbp", 0.30),
             ebay_regulatory_fee_pct=_get("ebay_regulatory_fee_pct", 0.35),
@@ -73,6 +81,13 @@ class PayoutMatrix:
 
 def platform_fees(platform: str, sale_price_gbp: float, cfg: FeeConfig) -> tuple[float, float, str]:
     """Return (fees_gbp, seller_postage_gbp, human breakdown) for selling one unit on a platform."""
+    fees, postage, breakdown = _platform_fees(platform, sale_price_gbp, cfg)
+    if cfg.packaging_gbp > 0:
+        return fees, round(postage + cfg.packaging_gbp, 2), f"{breakdown} + £{cfg.packaging_gbp:.2f} packaging"
+    return fees, postage, breakdown
+
+
+def _platform_fees(platform: str, sale_price_gbp: float, cfg: FeeConfig) -> tuple[float, float, str]:
     sold = max(float(sale_price_gbp), 0.0)
     if platform == EBAY_PRIVATE:
         return 0.0, round(cfg.postage_gbp, 2), f"0% final value fee + £{cfg.postage_gbp:.2f} tracked postage"

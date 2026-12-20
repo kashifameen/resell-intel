@@ -51,6 +51,7 @@
         <div class="mt-0.5 text-xs text-slate-400">{% if w.last_hit_price_gbp is not none %}£{{ "%.2f"|format(w.last_hit_price_gbp) }}{% else %}price not shown{% endif %}{% if w.last_hit_shop %} at {{ w.last_hit_shop }}{% endif %}</div>
         <div class="mt-2 flex flex-wrap items-center gap-2">
           {% if w.last_hit_url %}<a href="{{ w.last_hit_url }}" target="_blank" rel="noopener noreferrer" class="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400">Buy ↗</a>{% endif %}
+          {% if w.last_hit_url and price_points(w.last_hit_url) >= 2 %}<a href="/price-history?url={{ w.last_hit_url|urlencode }}" data-price-history class="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:border-cyan-500/50 hover:text-cyan-200">📈 Price history</a>{% endif %}
           <form method="post" action="/watchlist/{{ w.id }}/bought" class="flex items-center gap-1.5">
             <input name="actual_buy_gbp" type="number" step="0.01" min="0" value="{{ '%.2f'|format(w.last_hit_price_gbp) if w.last_hit_price_gbp is not none else '' }}" placeholder="paid £" class="w-24 rounded-lg border border-slate-700 bg-slate-950/90 px-2 py-1.5 font-mono text-xs text-white" aria-label="What you paid" />
             <button class="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20">I bought it → ledger</button>
