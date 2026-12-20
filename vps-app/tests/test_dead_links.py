@@ -116,3 +116,27 @@ def test_card_labels_say_how_far_to_trust_the_link():
     assert time_ago(now - timedelta(minutes=5), now) == "5m ago"
     assert time_ago(now - timedelta(hours=3), now) == "3h ago"
     assert time_ago(now - timedelta(days=2), now) == "2d ago"
+
+
+def test_out_of_stock_button_marks_the_deal_sold_out_or_moves_it(app, client: TestClient):
+    with app.state.session_factory() as db:
+        db.add(_deal("oos"))
+        db.add(_deal("oos-alt", buy_url="https://www.character.com/products/other",
+                     also_at=[{"retailer": "Argos", "url": "https://www.argos.co.uk/product/9", "price_gbp": 169.99}]))
+        db.commit()
+    member = register_user(app, "member2@example.com")
+    assert member.post("/deals/oos/out-of-stock").status_code == 403
+
+    admin = login(client)
+    assert "data-out-of-stock" in admin.get("/?hide_dq=0").text
+    resp = admin.post("/deals/oos/out-of-stock")
+    assert resp.status_code == 200 and "Sold out" in resp.text and "data-out-of-stock" not in resp.text
+    with app.state.session_factory() as db:
+        deal = db.get(Deal, "oos")
+        assert deal.link_status == "sold" and "out of stock" in deal.link_status_detail
+    assert 'id="deal-oos"' not in admin.get("/?hide_dq=0").text
+
+    admin.post("/deals/oos-alt/out-of-stock")  # another shop had it: the deal moves there instead
+    with app.state.session_factory() as db:
+        moved = db.get(Deal, "oos-alt")
+        assert moved.retailer == "Argos" and moved.link_status == "unchecked"

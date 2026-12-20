@@ -21,9 +21,10 @@ def _host(url: str) -> str:
     return (urlsplit(url or "").hostname or "").lower().removeprefix("www.")
 
 
-def mark_gone(deal: Deal, detail: str, now: datetime | None = None) -> None:
+def mark_gone(deal: Deal, detail: str, now: datetime | None = None, status: str = "expired") -> None:
+    """status 'expired' (link dead) or 'sold' (sold out): either takes the deal off the feed."""
     now = now or datetime.now(timezone.utc)
-    deal.link_status = "expired"
+    deal.link_status = status if status in ("expired", "sold") else "expired"
     deal.link_status_detail = detail[:160]
     deal.link_checked_at = now
     deal.link_dead_since = deal.link_dead_since or now
@@ -77,9 +78,9 @@ def switch_to_other_shop(deal: Deal, runtime) -> bool:
     return True
 
 
-def retire(deal: Deal, detail: str, runtime=None, now: datetime | None = None) -> str:
+def retire(deal: Deal, detail: str, runtime=None, now: datetime | None = None, status: str = "expired") -> str:
     """'moved' when another shop took over, 'gone' when the deal leaves the feed."""
     if runtime is not None and switch_to_other_shop(deal, runtime):
         return "moved"
-    mark_gone(deal, detail, now)
+    mark_gone(deal, detail, now, status=status)
     return "gone"

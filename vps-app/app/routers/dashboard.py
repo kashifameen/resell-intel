@@ -262,6 +262,16 @@ async def update_deal_status(deal_id: str, request: Request, status_value: str =
 @router.post("/deals/{deal_id}/dead", response_class=HTMLResponse)
 async def report_dead_link(deal_id: str, request: Request):
     """The Buy link doesn't work: move the deal to another shop that had it, or take it off the feed for everyone."""
+    return await _retire_deal(deal_id, request, "reported dead by hand", "expired")
+
+
+@router.post("/deals/{deal_id}/out-of-stock", response_class=HTMLResponse)
+async def report_out_of_stock(deal_id: str, request: Request):
+    """The shop has sold out: move the deal to another shop that had it, or take it off the feed for everyone."""
+    return await _retire_deal(deal_id, request, "reported out of stock by hand", "sold")
+
+
+async def _retire_deal(deal_id: str, request: Request, detail: str, status: str):
     from app.services.dead_links import retire
 
     user = get_current_user(request)
@@ -272,7 +282,7 @@ async def report_dead_link(deal_id: str, request: Request):
         if not (user.is_admin or (deal.owner_user_id is not None and deal.owner_user_id == user.id)):
             raise HTTPException(status_code=403, detail="Only the admin can retire a shared deal.")
         runtime = get_or_create_runtime_settings(db, request.app.state.settings)
-        retire(deal, "reported dead by hand", runtime)
+        retire(deal, detail, runtime, status=status)
         db.commit()
     return _render_card(request, user, deal_id)
 

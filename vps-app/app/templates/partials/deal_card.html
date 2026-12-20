@@ -231,6 +231,18 @@
         >
           ⛔ Dead link
         </button>
+        <button
+          type="button"
+          data-out-of-stock
+          hx-post="/deals/{{ deal.id }}/out-of-stock"
+          hx-target="#deal-{{ deal.id }}"
+          hx-swap="outerHTML"
+          hx-confirm="Out of stock? This moves the deal to another shop that had it, or takes it off the feed until it's back in stock."
+          title="The shop has sold out"
+          class="rounded-lg px-2.5 py-1 text-xs font-semibold transition border border-amber-900/60 bg-slate-950/70 text-amber-300/80 hover:text-amber-200 hover:border-amber-500/60"
+        >
+          🚫 Out of stock
+        </button>
         {% endif %}
       </div>
 
