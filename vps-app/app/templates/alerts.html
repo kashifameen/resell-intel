@@ -37,6 +37,15 @@
     </div>
 
     <div class="border-t border-slate-800/90 pt-5">
+      <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-400">Which tier alerts you</h2>
+      <p class="mt-1 text-xs text-slate-400">HIGH PRIORITY = strong margin backed by sold prices, a second shop or a proven channel, plus restocks of past winners and radar products. WATCHLIST = everything else that clears your profit bar. Deals below the bar never alert.</p>
+      <select name="notify_min_tier" class="mt-3 w-full sm:w-auto rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none">
+        <option value="watchlist" {% if runtime_settings.notify_min_tier != 'high' %}selected{% endif %}>HIGH PRIORITY and WATCHLIST</option>
+        <option value="high" {% if runtime_settings.notify_min_tier == 'high' %}selected{% endif %}>HIGH PRIORITY only</option>
+      </select>
+    </div>
+
+    <div class="border-t border-slate-800/90 pt-5">
       <h2 class="text-xs font-bold uppercase tracking-wider text-cyan-400">2. Instant Category Alerts (Every New Item Posted)</h2>
       <p class="mt-1 text-xs text-slate-400">
         Tick any flip type below to get an immediate notification as soon as a new listing in that category is posted — even before checking ROI.

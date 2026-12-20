@@ -1,9 +1,9 @@
-"""Free hourly deal source: HotUKDeals' public RSS feeds (trending plus product tags), read on the VPS with no AI.
+"""Free deal source: HotUKDeals' public RSS feeds (trending plus product tags), read on the VPS with no AI.
 
 Each new item is turned into the same shape as a Discord monitor post (Title / URL / Price / Old Price) and goes
 through the normal pipeline: the no-margin filter, product memory (winners and radar products alert at once), then
-the free eBay screen. Nothing here calls an AI model; one polite request per feed per hour, with an honest
-User-Agent, and only the public feeds the site publishes for feed readers.
+the free eBay screen. Nothing here calls an AI model. The trending feed is read every 15 minutes (hot deals sell out fast); every
+other feed once an hour, with an honest User-Agent, and only the public feeds the site publishes for feed readers.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ FEED_URL = "https://www.hotukdeals.com/rss/tag/{tag}"
 TRENDING_URL = "https://www.hotukdeals.com/rss/trending"  # the deals the site's own users are voting up right now
 TRENDING = "trending"
 _HEAT_RE = re.compile(r"^\s*-?\d+°\s*-\s*")  # trending titles start with the vote score, e.g. "120° - "
-USER_AGENT = "resell-intel-feed-reader/1.0 (+personal deal tracker; one request per feed per hour)"
+USER_AGENT = "resell-intel-feed-reader/1.0 (+personal deal tracker; trending every 15 min, other feeds hourly)"
 MAX_FEED_BYTES = 2_000_000
 FIRST_RUN_HOURS = 6  # on start, only posts from the last few hours (older ones are usually expired)
 _TAG_RE = re.compile(r"^[a-z0-9-]{2,40}$")
@@ -134,13 +134,13 @@ class DealFeeds:
             return ""
         return resp.text[:MAX_FEED_BYTES]
 
-    async def poll(self) -> dict[str, int]:
-        """Read every feed once. Returns what happened to the new items."""
+    async def poll(self, only: list[str] | None = None) -> dict[str, int]:
+        """Read every feed once (or just the ones in ``only``). Returns what happened to the new items."""
         counts: Counter = Counter()
         cutoff = datetime.now(timezone.utc) - timedelta(hours=FIRST_RUN_HOURS)
         client = self.http_client or httpx.AsyncClient(timeout=20.0)
         try:
-            for tag in self.tags:
+            for tag in (self.tags if only is None else [t for t in self.tags if t in only]):
                 try:
                     rows = parse_feed(await self._fetch(client, tag))
                 except httpx.HTTPError as exc:
@@ -173,7 +173,8 @@ class DealFeeds:
         finally:
             if self.http_client is None:
                 await client.aclose()
-        self._first = False
+        if only is None:
+            self._first = False
         self.stats.update(counts)
         self.last_run = datetime.now(timezone.utc).isoformat()
         logger.info("Deal feeds: %s", dict(counts))
@@ -181,13 +182,22 @@ class DealFeeds:
 
     async def _loop(self) -> None:
         await asyncio.sleep(90)  # let the app settle after a restart
+        full_every = max(self.settings.deal_feed_interval_minutes, 15) * 60
+        fast_every = min(max(getattr(self.settings, "deal_feed_trending_minutes", 15), 10) * 60, full_every)
+        next_full = 0.0
+        loop = asyncio.get_running_loop()
         while True:
+            full = loop.time() >= next_full
             try:
-                await self.poll()
+                await self.poll(None if full else [TRENDING])
+                if not full:
+                    self.stats["trending_only_runs"] += 1
             except Exception as exc:
                 self.last_error = exc.__class__.__name__
                 logger.warning("Deal feed run failed: %s", exc)
-            await asyncio.sleep(max(self.settings.deal_feed_interval_minutes, 15) * 60)
+            if full:
+                next_full = loop.time() + full_every - 30
+            await asyncio.sleep(fast_every if TRENDING in self.tags else full_every)
 
     async def start(self) -> None:
         if self._task is None and self.settings.deal_feeds_enabled and self.tags:

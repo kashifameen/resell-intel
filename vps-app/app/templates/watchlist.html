@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Watchlist — Resell Intel UK{% endblock %}
+{% block content %}
+<div class="mx-auto max-w-3xl space-y-5">
+  <div>
+    <h1 class="text-xl font-bold text-white">👁 Watchlist</h1>
+    <p class="mt-1 text-sm text-slate-400">Name something and you get an alert the moment it is posted in any channel or deal feed, at or under your target price. No AI is used, so it is instant and free.</p>
+  </div>
+
+  {% if error %}<div class="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200" data-error>{{ error }}</div>{% endif %}
+
+  <form method="post" action="/watchlist" class="glass-card rounded-2xl border border-slate-800/90 p-4 sm:p-5 grid gap-3 sm:grid-cols-[1fr_9rem_auto] sm:items-end">
+    <div>
+      <label for="term" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">Keyword, set / model number, or link</label>
+      <input id="term" name="term" required minlength="3" maxlength="300" placeholder="e.g. 76178 · prismatic evolutions etb · https://…" class="w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none" />
+    </div>
+    <div>
+      <label for="target_price_gbp" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">Target price (£)</label>
+      <input id="target_price_gbp" name="target_price_gbp" type="number" step="0.01" min="0" placeholder="any" class="w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none" />
+    </div>
+    <button type="submit" class="rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 transition">Watch it</button>
+    <p class="sm:col-span-3 text-[11px] text-slate-500">A keyword matches when every word is in the post. A number like 76178 matches that exact code. A link matches that product page. Leave the price empty to hear about every post. Up to {{ max_items }} watches.</p>
+  </form>
+
+  {% if not items %}
+  <div class="glass-card rounded-2xl border border-slate-800/90 p-6 text-center text-sm text-slate-400">Nothing watched yet. Add a set number or a product name above.</div>
+  {% endif %}
+
+  <div class="space-y-3">
+    {% for w in items %}
+    <article class="glass-card rounded-2xl border {% if w.active %}border-slate-800/90{% else %}border-slate-800/50 opacity-60{% endif %} p-4" data-watch="{{ w.id }}">
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <div class="min-w-0">
+          <div class="font-semibold text-white break-words">{{ w.term }}</div>
+          <div class="mt-0.5 text-xs text-slate-400">
+            {{ {"keyword": "Keyword", "sku": "Set / model number", "url": "Product link"}.get(w.kind, w.kind) }}
+            · {% if w.target_price_gbp is not none %}at or under £{{ "%.2f"|format(w.target_price_gbp) }}{% else %}any price{% endif %}
+            · {{ w.hits }} hit{{ "" if w.hits == 1 else "s" }}{% if not w.active %} · paused{% endif %}
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5 text-xs">
+          <a href="{{ sold_url(w.term) }}" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-slate-700 px-2.5 py-1.5 text-slate-300 hover:border-cyan-500/50 hover:text-cyan-200">eBay sold ↗</a>
+          <form method="post" action="/watchlist/{{ w.id }}/toggle"><button class="rounded-lg border border-slate-700 px-2.5 py-1.5 text-slate-300 hover:border-amber-500/50 hover:text-amber-200">{% if w.active %}Pause{% else %}Resume{% endif %}</button></form>
+          <form method="post" action="/watchlist/{{ w.id }}/delete" onsubmit="return confirm('Remove this watch?')"><button class="rounded-lg border border-slate-700 px-2.5 py-1.5 text-slate-300 hover:border-rose-500/50 hover:text-rose-200">Remove</button></form>
+        </div>
+      </div>
+      {% if w.last_hit_at %}
+      <div class="mt-3 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3 text-sm" data-last-hit>
+        <div class="text-[11px] uppercase tracking-wider text-emerald-400">Latest hit · {{ time_ago(w.last_hit_at) }}</div>
+        <div class="mt-1 text-slate-100 break-words">{{ w.last_hit_title }}</div>
+        <div class="mt-0.5 text-xs text-slate-400">{% if w.last_hit_price_gbp is not none %}£{{ "%.2f"|format(w.last_hit_price_gbp) }}{% else %}price not shown{% endif %}{% if w.last_hit_shop %} at {{ w.last_hit_shop }}{% endif %}</div>
+        <div class="mt-2 flex flex-wrap items-center gap-2">
+          {% if w.last_hit_url %}<a href="{{ w.last_hit_url }}" target="_blank" rel="noopener noreferrer" class="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400">Buy ↗</a>{% endif %}
+          <form method="post" action="/watchlist/{{ w.id }}/bought" class="flex items-center gap-1.5">
+            <input name="actual_buy_gbp" type="number" step="0.01" min="0" value="{{ '%.2f'|format(w.last_hit_price_gbp) if w.last_hit_price_gbp is not none else '' }}" placeholder="paid £" class="w-24 rounded-lg border border-slate-700 bg-slate-950/90 px-2 py-1.5 font-mono text-xs text-white" aria-label="What you paid" />
+            <button class="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20">I bought it → ledger</button>
+          </form>
+        </div>
+      </div>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}

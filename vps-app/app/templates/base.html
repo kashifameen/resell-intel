@@ -78,6 +78,9 @@
           <a href="/raffles" class="rounded-xl px-2 sm:px-3 py-1.5 font-medium transition {% if active_nav == 'raffles' %}bg-emerald-500/15 text-emerald-300 border border-emerald-500/30{% else %}text-slate-400 hover:text-white hover:bg-slate-800/70{% endif %}">
             🎟️ Raffles
           </a>
+          <a href="/watchlist" class="rounded-xl px-2 sm:px-3 py-1.5 font-medium transition {% if active_nav == 'watchlist' %}bg-emerald-500/15 text-emerald-300 border border-emerald-500/30{% else %}text-slate-400 hover:text-white hover:bg-slate-800/70{% endif %}">
+            👁 Watch
+          </a>
           <a href="/ledger" class="rounded-xl px-2 sm:px-3 py-1.5 font-medium transition {% if active_nav == 'ledger' %}bg-emerald-500/15 text-emerald-300 border border-emerald-500/30{% else %}text-slate-400 hover:text-white hover:bg-slate-800/70{% endif %}">
             Ledger
           </a>
@@ -119,8 +122,8 @@
   {% block bottom_nav %}
   <!-- Phone / foldable cover-screen tab bar (top nav takes over from 640px) -->
   <nav class="sm:hidden fixed inset-x-0 bottom-0 z-40 border-t border-slate-800/90 bg-[#070b14]/95 backdrop-blur-xl" style="padding-bottom: env(safe-area-inset-bottom, 0px); padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px)" aria-label="Main">
-    <div class="grid grid-cols-6 text-[10px] font-semibold">
-      {% for key, href, icon, label in [("feed", "/", "🏠", "Feed"), ("scan", "/scan", "📷", "Scan"), ("raffles", "/raffles", "🎟️", "Raffles"), ("ledger", "/ledger", "📒", "Ledger"), ("alerts", "/alerts", "🔔", "Alerts"), ("settings", "/settings", "⚙️", "Settings")] %}
+    <div class="grid grid-cols-7 text-[10px] font-semibold">
+      {% for key, href, icon, label in [("feed", "/", "🏠", "Feed"), ("scan", "/scan", "📷", "Scan"), ("raffles", "/raffles", "🎟️", "Raffles"), ("watchlist", "/watchlist", "👁", "Watch"), ("ledger", "/ledger", "📒", "Ledger"), ("alerts", "/alerts", "🔔", "Alerts"), ("settings", "/settings", "⚙️", "Settings")] %}
       <a href="{{ href }}" class="flex h-14 flex-col items-center justify-center gap-0.5 {% if active_nav == key %}text-emerald-300{% else %}text-slate-400 active:text-white{% endif %}" {% if active_nav == key %}aria-current="page"{% endif %}>
         <span class="text-lg leading-none">{{ icon }}</span>
         <span>{{ label }}</span>

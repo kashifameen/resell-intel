@@ -5,7 +5,8 @@ fee per Google Search grounding query, at the rates in Settings. They are close,
 Spend page is the authority.
 
 The cap is spread over the month: today's allowance = (budget - spent before today) / days left including
-today, released evenly hour by hour (UTC) so deals keep coming all day. Unused money rolls forward and
+today, released evenly hour by hour (UTC) so deals keep coming all day. Unused money rolls forward: a
+share of what earlier days left unspent (``ai_carry_forward_share``) can be used today at any hour, and
 the month can never exceed the budget. Search fees may use at most
 ``ai_search_budget_share`` of the day's allowance, so the cheap calls (identification, photo match, which
 price deals from eBay sold listings) always keep the rest; every call stops at 100%.
@@ -140,14 +141,48 @@ class AIBudget:
         now = self.clock()
         return now.day, calendar.monthrange(now.year, now.month)[1]
 
+    def carry_forward(self) -> float:
+        """Money the earlier days of this month left unspent against an even pace (0 when on or over pace).
+
+        Without this, a quiet first half of the month only trickles back in over the remaining days, so
+        the month ends well under its cap while busy hours are still being blocked.
+        """
+        day, days_in_month = self._days()
+        share = min(max(getattr(self.settings, "ai_carry_forward_share", 0.0) or 0.0, 0.0), 1.0)
+        if share <= 0:
+            return 0.0
+        even_pace = self.month_budget() * (day - 1) / days_in_month
+        return max(even_pace - self._before_today, 0.0)
+
+    def catch_up_today(self) -> float:
+        """The part of the carry-forward that today may spend at any hour, on top of the even daily share."""
+        day, days_in_month = self._days()
+        carry = self.carry_forward()
+        if carry <= 0:
+            return 0.0
+        share = min(max(self.settings.ai_carry_forward_share, 0.0), 1.0)
+        return carry * max(share, 1 / max(days_in_month - day + 1, 1))
+
     def allowance_today(self) -> float:
         day, days_in_month = self._days()
         remaining = max(self.month_budget() - self._before_today, 0.0)
-        return remaining / max(days_in_month - day + 1, 1)
+        days_left = max(days_in_month - day + 1, 1)
+        carry = self.carry_forward()
+        if carry <= 0:
+            return remaining / days_left
+        # (remaining - carry) is the even pace for the days left; the catch-up is added on top. Never more
+        # than what is left of the month, so the monthly cap stays hard.
+        return min((remaining - carry) / days_left + self.catch_up_today(), remaining)
 
     def allowance_so_far(self) -> float:
-        """Today's allowance released hour by hour (UTC), so a busy night can't use up the whole day."""
-        return self.allowance_today() * min((self.clock().hour + 1) / 24, 1.0)
+        """Today's allowance released hour by hour (UTC), so a busy night can't use up the whole day.
+
+        The catch-up from earlier quiet days is not paced: it is there from midnight, which is what lets a
+        burst of good posts be analysed straight away.
+        """
+        today = self.allowance_today()
+        catch_up = min(self.catch_up_today(), today)
+        return catch_up + (today - catch_up) * min((self.clock().hour + 1) / 24, 1.0)
 
     def used_share(self) -> float:
         """Today's spend as a share of the allowance released so far (0 when uncapped)."""
@@ -236,6 +271,8 @@ class AIBudget:
             "projected_usd_month": round(spent_month / day * days_in_month, 2) if day else 0.0,
             "allowance_usd_today": round(allowance, 4) if self.capped else None,
             "allowance_usd_so_far": round(self.allowance_so_far(), 4) if self.capped else None,
+            "carry_forward_usd": round(self.carry_forward(), 4) if self.capped else None,
+            "catch_up_usd_today": round(self.catch_up_today(), 4) if self.capped else None,
             "spent_usd_today": round(self._today.cost_usd, 4),
             "calls_today": self._today.calls,
             "searches_today": self._today.searches,

@@ -63,6 +63,12 @@ class Settings(BaseSettings):
     # Optional free Telegram Bot notifications
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
+    telegram_alerts_enabled: bool = True  # only sends once a bot token and chat id are set
+    discord_webhook_url: str = ""  # your own server's webhook (Settings → Integrations, or the VPS .env)
+    discord_alerts_enabled: bool = True
+    # Alert tiers (services/alert_tier.py): HIGH PRIORITY needs this margin plus a reason to trust it
+    tier_high_min_profit_gbp: float = 30.0
+    tier_high_min_roi_pct: float = 40.0
 
     # Auto-update & version metadata
     app_git_sha: str = "dev"
@@ -134,6 +140,7 @@ class Settings(BaseSettings):
     backlog_max_pending: int = 200
     backlog_expire_hours: int = 24
     backlog_unscreened_min_buy_gbp: float = 10.0  # eBay-unscreened leads cheaper than this rarely clear the bar
+    ai_carry_forward_share: float = 0.34  # share of earlier days' unspent money usable today at any hour (0 = off)
     ai_search_budget_share: float = 0.5  # search fees may use at most this share of the day's allowance
     ai_input_usd_per_m: float = 0.10  # flash-lite input $/1M tokens (check your AI Studio pricing page)
     ai_output_usd_per_m: float = 0.40  # flash-lite output $/1M tokens
@@ -176,6 +183,7 @@ class Settings(BaseSettings):
         "star-wars,board-games,dyson,apple,apple-airpods,headphones,sonos"
     )
     deal_feed_interval_minutes: int = 60
+    deal_feed_trending_minutes: int = 15  # the trending feed alone is read this often (minimum 10)
     free_screen_per_hour: int = 60  # free eBay-only checks on channels that haven't earned AI time (0 = off)
     unproven_budget_share: float = 0.6  # channels with no £30+ deal yet stop at this share of the released budget  # grounded search for active/sold counts when eBay won't answer
 

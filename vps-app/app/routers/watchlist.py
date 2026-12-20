@@ -1,0 +1,122 @@
+"""Watchlist manager (/watchlist): add a keyword, a set/model number or a product link with a target price, see the
+latest hit for each, and log a hit as bought so it lands in the ledger."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy import func, select
+
+from app.auth import get_current_user, login_redirect
+from app.models import LedgerEntry, WatchItem
+from app.services.links import ebay_sold_query_url
+from app.services.watchlist import MAX_ITEMS_PER_USER, detect_kind
+
+router = APIRouter(tags=["watchlist"])
+
+
+def _page(request: Request, user, *, error: str = "", status_code: int = 200):
+    with request.app.state.session_factory() as db:
+        items = db.execute(
+            select(WatchItem).where(WatchItem.user_id == user.id).order_by(WatchItem.last_hit_at.desc().nullslast(),
+                                                                           WatchItem.created_at.desc())
+        ).scalars().all()
+    return request.app.state.templates.TemplateResponse(
+        request=request, name="watchlist.html", status_code=status_code,
+        context={"items": items, "current_user": user, "active_nav": "watchlist", "error": error,
+                 "max_items": MAX_ITEMS_PER_USER, "sold_url": ebay_sold_query_url},
+    )
+
+
+@router.get("/watchlist", response_class=HTMLResponse)
+async def watchlist_page(request: Request):
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    return _page(request, user)
+
+
+@router.post("/watchlist", response_class=HTMLResponse)
+async def watchlist_add(request: Request, term: str = Form(...), target_price_gbp: str = Form(default=""),
+                        note: str = Form(default="")):
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    term = " ".join(term.split())[:300]
+    if len(term) < 3:
+        return _page(request, user, error="Enter at least 3 characters: a keyword, a set or model number, or a link.",
+                     status_code=400)
+    target = None
+    if target_price_gbp.strip():
+        try:
+            target = round(float(target_price_gbp.replace("£", "").replace(",", "")), 2)
+        except ValueError:
+            return _page(request, user, error="The target price must be a number.", status_code=400)
+        if target <= 0:
+            return _page(request, user, error="The target price must be above zero.", status_code=400)
+    with request.app.state.session_factory() as db:
+        count = db.execute(select(func.count(WatchItem.id)).where(WatchItem.user_id == user.id)).scalar_one()
+        if count >= MAX_ITEMS_PER_USER:
+            return _page(request, user, error=f"You can watch up to {MAX_ITEMS_PER_USER} things. Remove one first.",
+                         status_code=400)
+        db.add(WatchItem(user_id=user.id, kind=detect_kind(term), term=term, target_price_gbp=target,
+                         note=note.strip()[:200]))
+        db.commit()
+    request.app.state.watchlist.invalidate()
+    return RedirectResponse(url="/watchlist", status_code=303)
+
+
+def _own_item(db, user, item_id: int) -> WatchItem:
+    item = db.get(WatchItem, item_id)
+    if item is None or item.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Watch not found.")
+    return item
+
+
+@router.post("/watchlist/{item_id}/delete")
+async def watchlist_delete(item_id: int, request: Request):
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    with request.app.state.session_factory() as db:
+        db.delete(_own_item(db, user, item_id))
+        db.commit()
+    request.app.state.watchlist.invalidate()
+    return RedirectResponse(url="/watchlist", status_code=303)
+
+
+@router.post("/watchlist/{item_id}/toggle")
+async def watchlist_toggle(item_id: int, request: Request):
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    with request.app.state.session_factory() as db:
+        item = _own_item(db, user, item_id)
+        item.active = not item.active
+        db.commit()
+    request.app.state.watchlist.invalidate()
+    return RedirectResponse(url="/watchlist", status_code=303)
+
+
+@router.post("/watchlist/{item_id}/bought")
+async def watchlist_bought(item_id: int, request: Request, actual_buy_gbp: str = Form(default=""),
+                           quantity: int = Form(default=1)):
+    """Log the latest hit as bought: it goes into the ledger, where it is later marked sold for real profit."""
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    with request.app.state.session_factory() as db:
+        item = _own_item(db, user, item_id)
+        try:
+            paid = float(actual_buy_gbp.replace("£", "").replace(",", "")) if actual_buy_gbp.strip() else None
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid price.") from None
+        paid = paid if paid is not None else (item.last_hit_price_gbp or item.target_price_gbp)
+        if paid is None or paid <= 0:
+            raise HTTPException(status_code=400, detail="Enter what you paid.")
+        db.add(LedgerEntry(user_id=user.id, title=(item.last_hit_title or item.term)[:300],
+                           retailer=(item.last_hit_shop or "")[:160], sku=item.term[:120] if item.kind == "sku" else "",
+                           quantity_bought=max(1, min(int(quantity), 99)), actual_buy_gbp=round(paid, 2),
+                           source="watchlist"))
+        db.commit()
+    return RedirectResponse(url="/ledger", status_code=303)

@@ -84,12 +84,20 @@ def postage_for(size: str, parcel_rate: float) -> float:
     return round(parcel_rate, 2)
 
 
+def packaging_cost(runtime) -> float:
+    """The user's cost of a box, tape and label per sale (0 when not set). Counted with postage in every profit."""
+    try:
+        return max(float(getattr(runtime, "packaging_gbp", 0) or 0), 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 class _SizedRuntime:
     """The user's settings with default_shipping_gbp replaced by this item's postage; everything else unchanged."""
 
     def __init__(self, base, postage: float, size: str) -> None:
         self._base = base
-        self.default_shipping_gbp = postage
+        self.default_shipping_gbp = round(postage + packaging_cost(base), 2)
         self.parcel_size = size
 
     def __getattr__(self, name):
@@ -102,7 +110,7 @@ def with_postage(runtime, title: str, price_gbp: float | None = None, category: 
         return runtime
     base = runtime._base if isinstance(runtime, _SizedRuntime) else runtime
     if getattr(base, "size_based_postage", True) is False:
-        return base
+        return _SizedRuntime(base, base.default_shipping_gbp, "small") if packaging_cost(base) else base
     size = parcel_size(title, price_gbp, category)
     return _SizedRuntime(base, postage_for(size, base.default_shipping_gbp), size)
 

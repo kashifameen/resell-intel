@@ -247,7 +247,8 @@ def test_retired_neon_model_and_old_env_names(monkeypatch):
 
 def test_month_override_caps_one_month_only(test_settings):
     settings = test_settings.model_copy(
-        update={"ai_monthly_budget_usd": 10.0, "ai_budget_month_overrides": "2026-12=6, 2027-02=bad"}
+        update={"ai_monthly_budget_usd": 10.0, "ai_budget_month_overrides": "2026-12=6, 2027-02=bad",
+                "ai_carry_forward_share": 0.0}
     )
     december = AIBudget(settings, clock=lambda: datetime(2026, 12, 13, 23, 0, tzinfo=timezone.utc))
     assert december.month_budget() == 6.0
@@ -261,3 +262,41 @@ def test_default_december_cap_is_below_prepaid_credit():
     from app.config import Settings
 
     assert "2026-12=6" in Settings(_env_file=None).ai_budget_month_overrides
+
+
+def test_carry_forward_releases_unspent_money_but_never_passes_the_cap(app, test_settings):
+    from app.models import AIUsageDay
+
+    settings = test_settings.model_copy(update={"ai_monthly_budget_usd": 6.0, "ai_budget_month_overrides": "",
+                                                "ai_carry_forward_share": 0.34})
+    with app.state.session_factory() as db:
+        db.add(AIUsageDay(day="2026-11-10", cost_usd=1.0))  # 20 days gone, $1 spent: even pace would be $4
+        db.commit()
+    at_one_am = lambda: datetime(2026, 11, 21, 0, 0, tzinfo=timezone.utc)
+    budget = AIBudget(settings, app.state.session_factory, clock=at_one_am)
+    assert budget.carry_forward() == pytest.approx(3.0)
+    assert budget.catch_up_today() == pytest.approx(3.0 * 0.34)
+    assert budget.allowance_today() == pytest.approx(0.2 + 1.02)  # even daily share + catch-up
+    assert budget.allowance_so_far() == pytest.approx(1.02 + 0.2 / 24)  # catch-up is there from midnight
+    assert budget.status()["carry_forward_usd"] == pytest.approx(3.0)
+
+    off = AIBudget(settings.model_copy(update={"ai_carry_forward_share": 0.0}), app.state.session_factory, clock=at_one_am)
+    assert off.allowance_today() == pytest.approx(5.0 / 10)  # the old behaviour: spread over the days left
+    assert off.allowance_so_far() == pytest.approx(0.5 / 24)
+
+    last_day = AIBudget(settings, app.state.session_factory, clock=lambda: datetime(2026, 11, 30, 23, 0, tzinfo=timezone.utc))
+    assert last_day.allowance_today() == pytest.approx(5.0)  # everything left, and not a penny more
+    last_day.record(_resp(tin=50_000_000), searched=False)  # $5
+    assert last_day.can_call(search=False) is False
+
+
+def test_no_carry_forward_when_the_month_is_on_or_over_pace(app, test_settings):
+    from app.models import AIUsageDay
+
+    settings = test_settings.model_copy(update={"ai_monthly_budget_usd": 6.0, "ai_budget_month_overrides": ""})
+    with app.state.session_factory() as db:
+        db.add(AIUsageDay(day="2026-11-10", cost_usd=4.5))  # ahead of the $4 even pace
+        db.commit()
+    budget = AIBudget(settings, app.state.session_factory, clock=_clock(21))
+    assert budget.carry_forward() == 0.0
+    assert budget.allowance_today() == pytest.approx(1.5 / 10)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import logging
@@ -13,6 +14,7 @@ from fastapi import APIRouter, Header, HTTPException, Request, status
 from app.schemas import ChannelCatalogue, ForwarderHeartbeat, IngestPayload
 from app.services.normalizer import (
     claim_lead_if_new,
+    flatten_payload,
     is_ignored_channel,
     normalize_ingest_payload,
 )
@@ -128,7 +130,35 @@ async def ingest_discord_message(
 
 async def handle_payload(app, payload: IngestPayload) -> dict:
     """Run one post through the filters and into the queue. Used by the Discord forwarder route and by the free
-    deal-feed reader (services/deal_feeds.py)."""
+    deal-feed reader (services/deal_feeds.py). Records why a post was left out, per channel."""
+    result = await _handle_payload(app, payload)
+    if result.get("status") == "ignored" and result.get("reason"):
+        app.state.worker_pool.channels.record(payload.channel_id, payload.channel_name, f"skip:{result['reason']}")
+    return result
+
+
+def _check_watchlist(app, payload: IngestPayload) -> None:
+    """Alert users whose watchlist this post matches. No AI, no lookups; brand-new retail posts only."""
+    watch = getattr(app.state, "watchlist", None)
+    if watch is None:
+        return
+    try:
+        lead, reason = normalize_ingest_payload(payload)
+        if lead is not None:
+            text, urls = lead.unified_text, list(lead.urls or [])
+        elif reason == "no_price":
+            text, urls = flatten_payload(payload)
+        else:
+            return  # second-hand, single cards, footwear, chatter
+        for hit in watch.check(text, urls, payload.channel_name):
+            app.state.worker_pool.stats["watchlist_hit"] += 1
+            if watch.notify is not None:
+                asyncio.get_running_loop().create_task(watch.notify(hit))
+    except Exception as exc:  # a watchlist problem must never stop a post being analysed
+        logger.debug("Watchlist check failed: %s", exc)
+
+
+async def _handle_payload(app, payload: IngestPayload) -> dict:
     settings = app.state.settings
     session_factory = app.state.session_factory
     worker_pool = app.state.worker_pool
@@ -141,6 +171,9 @@ async def handle_payload(app, payload: IngestPayload) -> dict:
             worker_pool.stats["ingest_ignored_channel"] += 1
             return {"status": "ignored", "reason": "ignored_channel"}
         picker, budget = app.state.channel_picker, getattr(app.state, "ai_budget", None)
+    _check_watchlist(app, payload)
+    with session_factory() as db:
+        runtime_settings = get_or_create_runtime_settings(db, settings)
 
         # Raffles/ballots have no buy price yet: route them before the price/chatter/channel filters.
         # Shoes/tickets are excluded inside raffle_lead; channels skipped by name (shoes, chat...) or by the admin stay out.

@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +16,9 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
 from app.models import AppSettings, Deal, DeviceToken, User
+from app.services.alert_tier import HIGH, HOT_URGENCY, IGNORE, alert_tier, price_history_url, rrp_of
+from app.services.link_checker import link_badge
+from app.services.links import ebay_sold_url
 from app.services.payouts import best_exit_summary
 
 logger = logging.getLogger("resell-intel.notifier")
@@ -83,8 +88,10 @@ async def send_deal_notifications(
         if settings.ntfy_base_url and topic:
             results["ntfy"] = await _send_ntfy(client, deal, report_url, settings, alert_reason=alert_reason, topic=topic)
 
-        if is_global and settings.telegram_bot_token and settings.telegram_chat_id:
-            results["telegram"] = await _send_telegram(client, deal, report_url, settings)
+        if is_global and settings.telegram_alerts_enabled and settings.telegram_bot_token and settings.telegram_chat_id:
+            results["telegram"] = await _send_telegram(client, deal, report_url, settings, alert_reason=alert_reason)
+        if is_global and settings.discord_alerts_enabled and discord_webhook_ok(getattr(settings, "discord_webhook_url", "")):
+            results["discord"] = await _send_discord(client, deal, report_url, settings, alert_reason=alert_reason)
     finally:
         if owns_client:
             await client.aclose()
@@ -118,21 +125,17 @@ async def _send_fcm(
 
     from firebase_admin import messaging
 
-    if alert_reason == "High ROI Flip":
-        title = f"+{deal.net_roi_pct:.0f}% ROI (£{deal.net_profit_gbp:.2f} Net) — {deal.retailer}"
-    else:
-        title = f"{alert_reason}: £{deal.buy_price_gbp:.2f} at {deal.retailer}"
+    alert = build_deal_alert(deal, report_url, alert_reason=alert_reason)
+    title = alert.headline
     best_line = best_exit_summary(deal.best_exit_platform, deal.best_exit_net_gbp, deal.best_exit_roi_pct)
-    body = (
-        f"{best_line + ' | ' if best_line else ''}{deal.title} | Buy £{deal.buy_price_gbp:.2f} → "
-        f"Avg Sold £{deal.avg_sold_price_gbp:.2f}"
-    )
-    if deal.saturation_label:
-        body += f" | {deal.saturation_label}"
+    body = " | ".join(alert.lines[1:])
 
     data_payload = {
         "type": "deal_alert",
         "alert_reason": alert_reason,
+        "alert_tier": alert.tier,
+        "ebay_sold_url": alert.sold_url,
+        "price_history_url": alert.history_url,
         "category": str(deal.category),
         "report_id": str(deal.id),
         "report_url": report_url,
@@ -277,6 +280,63 @@ async def send_test_ntfy(
             await client.aclose()
 
 
+@dataclass
+class DealAlert:
+    """One deal alert, written once and sent the same way to every channel: short, with the links to verify it."""
+
+    tier: str  # "high" / "watchlist"
+    headline: str  # "HIGH PRIORITY: +£42 (61%) LEGO 76178 Daily Bugle"
+    lines: list[str]
+    buy_url: str
+    sold_url: str
+    history_url: str
+    report_url: str
+    urgent: bool = False
+
+    @property
+    def links(self) -> list[tuple[str, str]]:
+        out = [("Buy", self.buy_url), ("eBay sold", self.sold_url), ("Price history", self.history_url)]
+        return [(label, url) for label, url in out if url]
+
+
+def _stock_line(deal: Deal) -> str:
+    badge = link_badge(deal)
+    if badge is not None:
+        return badge["label"]
+    urgency = (deal.stock_urgency or "").strip()
+    return {"Restock": "Back in stock", "Hot list": "In stock now"}.get(urgency, urgency or "Check stock")
+
+
+def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High ROI Flip") -> DealAlert:
+    """Name, price, RRP, estimated profit and stock in four short lines, plus buy / eBay-sold / price-history links."""
+    tier = alert_tier(deal)
+    net = deal.best_exit_net_gbp if deal.best_exit_net_gbp is not None else deal.net_profit_gbp
+    roi = deal.best_exit_roi_pct if deal.best_exit_roi_pct is not None else deal.net_roi_pct
+    urgent = (deal.stock_urgency or "") in HOT_URGENCY
+    label = tier.label if tier.name != IGNORE else alert_reason
+    if alert_reason not in ("High ROI Flip", "") and (tier.name != HIGH or deal.stock_urgency in HOT_URGENCY):
+        label = alert_reason  # a category alert the user asked for, or a gem
+    headline = f"{label}: +£{net:.0f} ({roi:.0f}%) buy £{deal.buy_price_gbp:.2f} - {deal.title[:70]}"
+    rrp = rrp_of(deal)
+    price_line = f"Buy £{deal.buy_price_gbp:.2f} at {deal.retailer}"
+    if rrp:
+        price_line += f" · RRP £{rrp:.2f} ({(1 - deal.buy_price_gbp / rrp) * 100:.0f}% off)"
+    lines = [
+        deal.title[:120],
+        price_line,
+        f"Est. profit £{net:.2f} ({roi:.0f}% ROI) · sells about £{deal.avg_sold_price_gbp:.2f}"
+        + (f" on {deal.best_exit_platform}" if deal.best_exit_platform else ""),
+        f"Stock: {_stock_line(deal)}" + (f" · {tier.why}" if tier.why else ""),
+    ]
+    return DealAlert(tier=tier.name, headline=headline, lines=lines, buy_url=deal.buy_url or "",
+                     sold_url=ebay_sold_url(deal), history_url=price_history_url(deal), report_url=report_url,
+                     urgent=urgent)
+
+
+def _ascii(text: str) -> str:
+    return text.replace("£", "GBP ").encode("ascii", "ignore").decode("ascii")
+
+
 async def _send_ntfy(
     client: httpx.AsyncClient,
     deal: Deal,
@@ -288,36 +348,19 @@ async def _send_ntfy(
 ) -> bool:
     topic = topic or settings.ntfy_topic
     url = f"{settings.ntfy_base_url.rstrip('/')}/{topic.lstrip('/')}"
-    if alert_reason == "High ROI Flip":
-        title = f"+{deal.net_roi_pct:.0f}% ROI (GBP {deal.net_profit_gbp:.2f} Net) - {deal.retailer}"
-    else:
-        title = f"{alert_reason}: GBP {deal.buy_price_gbp:.2f} at {deal.retailer}"
-    urgent = (deal.stock_urgency or "") in ("Restock", "Hot list")
-    if urgent:
-        title = f"{alert_reason}: +GBP {deal.net_profit_gbp:.0f} - GBP {deal.buy_price_gbp:.2f} at {deal.retailer}"
-    best_line = best_exit_summary(deal.best_exit_platform, deal.best_exit_net_gbp, deal.best_exit_roi_pct)
-    body = (
-        f"{deal.title}\n"
-        + (f"{best_line}\n" if best_line else "")
-        + f"Buy: £{deal.buy_price_gbp:.2f} -> Avg Sold: £{deal.avg_sold_price_gbp:.2f}\n"
-        + f"Net Profit (eBay est.): £{deal.net_profit_gbp:.2f} ({deal.net_roi_pct:.1f}% ROI)\n"
-        + (f"Market: {deal.saturation_label}\n" if deal.saturation_label else "")
-        + f"Report: {report_url}"
-    )
-
-    actions = [f"view, Open Deal Report, {report_url}"]
-    if deal.buy_url:
-        actions.append(f"view, Buy Now, {deal.buy_url}")
-
+    alert = build_deal_alert(deal, report_url, alert_reason=alert_reason)
+    # ntfy shows at most three buttons: the three checks a buyer makes
+    actions = [f"view, {label}, {link}" for label, link in alert.links][:3]
     headers = {
-        "Title": title[:200].encode("ascii", "ignore").decode("ascii") or "Qualifying UK Flip",
-        "Priority": "5" if urgent else "4",
-        "Tags": "fire,moneybag",
-        "Click": (deal.buy_url or report_url) if urgent else report_url,  # one tap to the shop when speed matters
+        "Title": _ascii(alert.headline)[:200] or "Qualifying UK Flip",
+        "Priority": "5" if alert.urgent or alert.tier == HIGH else "4",
+        "Tags": "rotating_light,moneybag" if alert.tier == HIGH else "eyes",
+        "Click": (deal.buy_url or report_url) if alert.urgent else report_url,  # one tap to the shop when speed matters
         "Actions": "; ".join(actions),
     }
     if settings.ntfy_token:
         headers["Authorization"] = f"Bearer {settings.ntfy_token}"
+    body = "\n".join(alert.lines[1:] + [f"Report: {report_url}"])
 
     try:
         resp = await client.post(url, content=body.encode("utf-8"), headers=headers)
@@ -336,35 +379,68 @@ async def _send_telegram(
     deal: Deal,
     report_url: str,
     settings: Settings,
+    *,
+    alert_reason: str = "High ROI Flip",
 ) -> bool:
-    url = f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage"
-    safe_title = html.escape(deal.title)
-    safe_retailer = html.escape(deal.retailer)
-    safe_report_url = html.escape(report_url, quote=True)
+    alert = build_deal_alert(deal, report_url, alert_reason=alert_reason)
+    links = " · ".join(f'<a href="{html.escape(link, quote=True)}">{html.escape(label)}</a>'
+                       for label, link in [*alert.links, ("Report", report_url)])
+    text = f"<b>{html.escape(alert.headline)}</b>\n" + "\n".join(html.escape(x) for x in alert.lines[1:]) + f"\n{links}"
+    return await send_telegram_text(client, settings, text, what=f"deal {deal.id}")
 
-    text = (
-        f"<b>Qualifying UK Flip — {safe_retailer}</b>\n"
-        f"<b>{safe_title}</b>\n\n"
-        f"<b>Buy:</b> £{deal.buy_price_gbp:.2f} → <b>Avg Sold:</b> £{deal.avg_sold_price_gbp:.2f}\n"
-        f"<b>Net Profit:</b> £{deal.net_profit_gbp:.2f} (<b>{deal.net_roi_pct:.1f}% ROI</b>)\n\n"
-        f"<a href=\"{safe_report_url}\">Open Full Deal Report</a>"
-    )
-    payload = {
-        "chat_id": settings.telegram_chat_id,
-        "text": text,
-        "parse_mode": "HTML",
-        "disable_web_page_preview": False,
-    }
+
+async def send_telegram_text(client: httpx.AsyncClient, settings: Settings, text: str, *, what: str = "message") -> bool:
+    """One HTML message to the configured Telegram chat. The bot token is never logged."""
+    if not (settings.telegram_bot_token and settings.telegram_chat_id):
+        return False
+    url = f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage"
+    payload = {"chat_id": settings.telegram_chat_id, "text": text[:3900], "parse_mode": "HTML",
+               "disable_web_page_preview": True}
     try:
         resp = await client.post(url, json=payload)
         if 200 <= resp.status_code < 300:
-            logger.info("Telegram alert sent for deal %s", deal.id)
+            logger.info("Telegram alert sent for %s", what)
             return True
-        logger.error("Telegram returned HTTP %d: %s", resp.status_code, resp.text[:200])
+        logger.error("Telegram returned HTTP %d for %s", resp.status_code, what)
         return False
     except httpx.HTTPError as exc:
-        logger.error("Telegram request failed for deal %s: %s", deal.id, exc)
+        logger.error("Telegram request failed for %s: %s", what, exc.__class__.__name__)
         return False
+
+
+def discord_webhook_ok(url: str) -> bool:
+    """Only real Discord webhook addresses are ever posted to."""
+    return bool(re.match(r"^https://(?:discord\.com|discordapp\.com)/api/webhooks/\d+/[\w-]+$", (url or "").strip()))
+
+
+async def send_discord_text(client: httpx.AsyncClient, settings: Settings, *, title: str, body: str,
+                            links: list[tuple[str, str]] | None = None, high: bool = False,
+                            what: str = "message") -> bool:
+    """One embed to the user's own Discord webhook. The webhook address is never logged."""
+    url = (getattr(settings, "discord_webhook_url", "") or "").strip()
+    if not discord_webhook_ok(url):
+        return False
+    link_line = " · ".join(f"[{label}]({link})" for label, link in (links or []) if link)
+    embed = {"title": title[:250], "description": (body + ("\n" + link_line if link_line else ""))[:3900],
+             "color": 0xE11D48 if high else 0x10B981}
+    try:
+        resp = await client.post(url, json={"username": "Resell Intel", "embeds": [embed], "allowed_mentions": {"parse": []}})
+        if 200 <= resp.status_code < 300:
+            logger.info("Discord alert sent for %s", what)
+            return True
+        logger.error("Discord webhook returned HTTP %d for %s", resp.status_code, what)
+        return False
+    except httpx.HTTPError as exc:
+        logger.error("Discord webhook failed for %s: %s", what, exc.__class__.__name__)
+        return False
+
+
+async def _send_discord(client: httpx.AsyncClient, deal: Deal, report_url: str, settings: Settings, *,
+                        alert_reason: str = "High ROI Flip") -> bool:
+    alert = build_deal_alert(deal, report_url, alert_reason=alert_reason)
+    return await send_discord_text(client, settings, title=alert.headline, body="\n".join(alert.lines[1:]),
+                                   links=[*alert.links, ("Report", report_url)], high=alert.tier == HIGH,
+                                   what=f"deal {deal.id}")
 
 
 async def send_admin_alert(
@@ -431,9 +507,17 @@ async def send_user_alert(
     body: str,
     click_url: str,
     http_client: httpx.AsyncClient | None = None,
+    links: list[tuple[str, str]] | None = None,
+    kind: str = "raffle",
+    also_admin_channels: bool = False,
 ) -> bool:
-    """A non-deal alert (e.g. a raffle) to ONE user: their Android devices (FCM) and their ntfy topic."""
+    """A non-deal alert (a raffle, a watchlist hit) to ONE user: their Android devices (FCM) and their ntfy topic.
+
+    ``links`` become buttons on the ntfy alert (at most three). ``also_admin_channels`` adds the admin's Telegram
+    chat and Discord webhook when those are set up.
+    """
     sent = False
+    links = [(label, url) for label, url in (links or []) if url]
     with session_factory() as db:
         tokens = list(db.execute(select(DeviceToken.token).where(DeviceToken.user_id == user_id)).scalars().all())
     app = _ensure_firebase_app(settings.firebase_service_account_path) if tokens else None
@@ -447,7 +531,7 @@ async def send_user_alert(
                     messaging.send(messaging.Message(
                         token=token,
                         notification=messaging.Notification(title=title[:120], body=body[:240]),
-                        data={"type": "raffle", "report_url": click_url},
+                        data={"type": kind, "report_url": click_url},
                         android=messaging.AndroidConfig(priority="high"),
                     ), app=app)
                     ok = True
@@ -457,7 +541,10 @@ async def send_user_alert(
 
         sent = await asyncio.to_thread(_send)
     if settings.ntfy_base_url and topic:
-        headers = {"Title": title[:120], "Priority": "4", "Tags": "tickets", "Click": click_url}
+        headers = {"Title": _ascii(title)[:120], "Priority": "5" if kind == "watchlist" else "4",
+                   "Tags": "eyes" if kind == "watchlist" else "tickets", "Click": click_url}
+        if links:
+            headers["Actions"] = "; ".join(f"view, {label}, {url}" for label, url in links[:3])
         if settings.ntfy_token:
             headers["Authorization"] = f"Bearer {settings.ntfy_token}"
         owns = http_client is None
@@ -468,6 +555,20 @@ async def send_user_alert(
             sent = sent or 200 <= resp.status_code < 300
         except httpx.HTTPError as exc:
             logger.warning("User ntfy alert failed: %s", exc)
+        finally:
+            if owns:
+                await client.aclose()
+    if also_admin_channels:
+        owns = http_client is None
+        client = http_client or httpx.AsyncClient(timeout=10.0)
+        try:
+            if settings.telegram_alerts_enabled:
+                link_html = " · ".join(f'<a href="{html.escape(u, quote=True)}">{html.escape(l)}</a>' for l, u in links)
+                text = f"<b>{html.escape(title)}</b>\n{html.escape(body)}" + (f"\n{link_html}" if link_html else "")
+                sent = await send_telegram_text(client, settings, text, what=kind) or sent
+            if settings.discord_alerts_enabled:
+                sent = await send_discord_text(client, settings, title=title, body=body, links=links,
+                                               high=kind == "watchlist", what=kind) or sent
         finally:
             if owns:
                 await client.aclose()

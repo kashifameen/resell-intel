@@ -111,5 +111,5 @@ async def test_alerts_include_best_exit_and_fcm_is_non_collapsible(test_settings
     msg = sent_msgs[0]
     assert msg.android.collapse_key is None and msg.android.priority == "high"
     assert msg.data["best_exit_summary"] == "Best on Vinted UK: +£120.00 / 40% ROI"
-    assert "Best on Vinted UK: +£120.00 / 40% ROI" in msg.notification.body
-    assert any("Best on Vinted UK: +£120.00 / 40% ROI" in b for b in ntfy_bodies)
+    assert "Est. profit £120.00 (40% ROI)" in msg.notification.body and "on Vinted UK" in msg.notification.body
+    assert any("Est. profit £120.00 (40% ROI)" in b and "on Vinted UK" in b for b in ntfy_bodies)

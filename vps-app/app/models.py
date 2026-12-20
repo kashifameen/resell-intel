@@ -73,6 +73,8 @@ class AppSettings(Base):
     stockx_processing_pct: Mapped[float] = mapped_column(Float, default=3.0, nullable=False)
     stockx_shipping_gbp: Mapped[float] = mapped_column(Float, default=4.00, nullable=False)
     default_cashback_pct: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    notify_min_tier: Mapped[str] = mapped_column(String(16), default="watchlist", nullable=False)  # or "high"
+    packaging_gbp: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)  # box, tape, label per sale
 
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -367,6 +369,52 @@ class AIUsageDay(Base):
     output_tokens: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     blocked: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+class ChannelDay(Base):
+    """Posts per channel per UTC day, so "is this channel quiet or are we filtering it?" survives restarts."""
+
+    __tablename__ = "channel_days"
+
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)  # YYYY-MM-DD (UTC)
+    channel_key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    counts_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)  # {"received": 3, "queued": 1, ...}
+
+
+class WatchItem(Base):
+    """One thing a user wants to be told about the moment it is posted: a keyword, a set/model number or a link."""
+
+    __tablename__ = "watch_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    kind: Mapped[str] = mapped_column(String(8), default="keyword", nullable=False)  # keyword / sku / url
+    term: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    target_price_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # alert at or under this; None = any
+    note: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    hits: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_hit_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_hit_title: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    last_hit_price_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    last_hit_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    last_hit_shop: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class PricePoint(Base):
+    """A price we saw for one product page, to spot a price well under its own recent average."""
+
+    __tablename__ = "price_points"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    key: Mapped[str] = mapped_column(String(40), index=True, nullable=False)  # hash of the product page address
+    title: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    shop: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    price_gbp: Mapped[float] = mapped_column(Float, nullable=False)
+    was_price_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
 
 
 class DiscordChannel(Base):

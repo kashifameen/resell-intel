@@ -96,6 +96,8 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("stockx_processing_pct", "FLOAT NOT NULL DEFAULT 3.0"),
             ("stockx_shipping_gbp", "FLOAT NOT NULL DEFAULT 4.0"),
             ("default_cashback_pct", "FLOAT NOT NULL DEFAULT 0.0"),
+            ("notify_min_tier", "VARCHAR(16) NOT NULL DEFAULT 'watchlist'"),
+            ("packaging_gbp", "FLOAT NOT NULL DEFAULT 0.0"),
         ],
         "raffles": [
             ("source", "VARCHAR(16) NOT NULL DEFAULT 'discord'"),

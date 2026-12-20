@@ -52,6 +52,14 @@
         <span class="rounded-full bg-slate-900/90 border border-slate-800 px-2.5 py-0.5 text-slate-400">
           #{{ deal.channel_name }}
         </span>
+        {% if alert_tier is defined %}
+        {% set _tier = alert_tier(deal) %}
+        {% if _tier.name == 'high' %}
+        <span data-tier="high" class="rounded-full border border-rose-500/50 bg-rose-500/15 px-2.5 py-0.5 font-bold text-rose-200" title="{{ _tier.why }}">🚨 HIGH PRIORITY</span>
+        {% elif _tier.name == 'watchlist' %}
+        <span data-tier="watchlist" class="rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 font-semibold text-amber-200" title="{{ _tier.why }}">👁 WATCHLIST</span>
+        {% endif %}
+        {% endif %}
         {% if time_ago is defined and deal.ingested_at %}
         {% set _age = time_ago(deal.ingested_at) %}
         <span data-age class="rounded-full border px-2.5 py-0.5 {% if _age.endswith('m ago') or (_age.endswith('h ago') and _age[:-5]|int < 6) %}border-emerald-500/30 bg-emerald-500/10 text-emerald-300{% elif _age.endswith('d ago') %}border-slate-800 bg-slate-900/90 text-slate-500{% else %}border-slate-700/60 bg-slate-800/90 text-slate-300{% endif %}" title="When the deal was posted">🕒 {{ _age }}</span>

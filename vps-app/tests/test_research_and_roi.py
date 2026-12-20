@@ -290,8 +290,8 @@ async def test_send_deal_notifications_ntfy_and_telegram(test_settings):
     assert results == {"ntfy": True, "telegram": True}
     ntfy_req = next(r for r in sent_requests if "http://ntfy/resell-deals-test123" in r[0])
     assert ntfy_req[1].get("click") == "https://deals.kashjelly.vip/reports/abc12345"
-    assert "Open Deal Report" in ntfy_req[1].get("actions", "")
-    assert "Buy Now" in ntfy_req[1].get("actions", "")
+    actions = ntfy_req[1].get("actions", "")
+    assert "view, Buy, " in actions and "view, eBay sold, " in actions and "view, Price history, " in actions
     assert any("api.telegram.org" in url for url, _, _ in sent_requests)
 
 

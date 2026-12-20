@@ -24,16 +24,21 @@ async def channels(request: Request) -> dict:
     """Every Discord channel the forwarder can see, with what we do with it and how it has paid (names and counts
     only). Used to review which channels deserve the AI budget."""
     picker = request.app.state.channel_picker
-    counts = request.app.state.worker_pool.channels.counts
+    activity = request.app.state.worker_pool.channels
+    counts, week = activity.counts, activity.history(7)
     rows = []
     for c in picker.catalogue():
         seen = counts.get(str(c["id"]), {})
+        past = week.get(str(c["id"]), {})
+        skips = sorted(((k[5:], v) for k, v in past.items() if k.startswith("skip:")), key=lambda kv: -kv[1])
         rows.append({
             "name": c["name"], "category": c["category"], "watch": c["watch"], "reason": c["reason"],
             "proven": c["proven"], "analysed_30d": c["analysed"], "winners_30d": c["winners"],
             "win_rate": c["win_rate"], "median_win_profit": c["median_win_profit"], "second_hand_30d": c["second_hand"],
             "posts_since_restart": int(seen.get("received", 0)), "queued_since_restart": int(seen.get("queued", 0)),
             "deals_since_restart": int(seen.get("deals", 0)),
+            "posts_7d": int(past.get("received", 0)), "queued_7d": int(past.get("queued", 0)),
+            "deals_7d": int(past.get("deals", 0)), "left_out_7d": dict(skips[:4]),
         })
     rows.sort(key=lambda r: r["posts_since_restart"], reverse=True)
     return {"summary": picker.summary(), "channels": rows}

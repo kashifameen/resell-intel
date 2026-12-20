@@ -6,15 +6,16 @@ import asyncio
 import json
 import logging
 import re
+import time
 from pathlib import Path
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
-from app.models import AppSettings, Deal, SoldComp, User
+from app.models import AppSettings, ChannelDay, Deal, SoldComp, User
 from app.schemas import NormalizedLead
 from app.services.normalizer import (
     CATEGORY_LABELS,
@@ -25,6 +26,7 @@ from app.services.normalizer import (
 )
 from app.services.notifier import send_deal_notifications
 from app.services.ai_budget import AIBudgetExceeded
+from app.services.alert_tier import HIGH, alert_tier
 from app.services.gems import is_gem
 from app.services.monitor_embed import first_shop_url, is_shop_url, read_monitor_post, retailer_name
 from app.services.payouts import FeeConfig as _FeeConfig, compute_payout_matrix as _compute_payout_matrix
@@ -52,6 +54,8 @@ def _new_settings_row(env_settings: Settings, user_id: int | None) -> AppSetting
         stockx_processing_pct=env_settings.default_stockx_processing_pct,
         stockx_shipping_gbp=env_settings.default_stockx_shipping_gbp,
         default_cashback_pct=0.0,
+        notify_min_tier="watchlist",
+        packaging_gbp=0.0,
     )
 
 
@@ -383,6 +387,9 @@ async def dispatch_user_notifications(
             notify_now, reason = should_notify_deal(deal, user_settings)
             if notify_now and reason == "High ROI Flip":
                 reason = HOT_REASONS.get(deal.stock_urgency or "", reason)
+            if notify_now and (getattr(user_settings, "notify_min_tier", "") or "") == HIGH \
+                    and alert_tier(deal).name != HIGH:
+                notify_now = False  # this user only wants HIGH PRIORITY alerts
             if notify_now:
                 targets.append((user, user_settings, reason))
 
@@ -411,11 +418,17 @@ def _safe_error(exc: Exception) -> str:
 
 
 class ChannelActivity:
-    """Per-channel counts since the last restart, to find the channels worth watching (WATCH_CHANNEL_IDS)."""
+    """Per-channel counts: in memory since the last restart, and per UTC day in the database (kept 30 days) so a
+    quiet channel can be told apart from one whose posts we filter out."""
 
-    def __init__(self) -> None:
+    FLUSH_SECONDS = 60.0
+
+    def __init__(self, session_factory: sessionmaker[Session] | None = None) -> None:
         self.names: dict[str, str] = {}
         self.counts: dict[str, Counter] = {}
+        self.session_factory = session_factory
+        self._pending: dict[str, Counter] = {}
+        self._last_flush = time.monotonic()
 
     def record(self, channel_id: str, channel_name: str, what: str) -> None:
         key = str(channel_id or channel_name or "?")[:32]
@@ -423,6 +436,49 @@ class ChannelActivity:
             return  # bounded memory
         self.names[key] = (channel_name or "")[:80]
         self.counts.setdefault(key, Counter())[what] += 1
+        if self.session_factory is not None:
+            self._pending.setdefault(key, Counter())[what[:40]] += 1
+            if time.monotonic() - self._last_flush >= self.FLUSH_SECONDS:
+                self.flush()
+
+    def flush(self) -> None:
+        """Add the counts gathered since the last flush to today's rows. Never raises."""
+        self._last_flush = time.monotonic()
+        pending, self._pending = self._pending, {}
+        if not pending or self.session_factory is None:
+            return
+        day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        try:
+            with self.session_factory() as db:
+                for key, counter in pending.items():
+                    row = db.get(ChannelDay, (day, key))
+                    if row is None:
+                        row = ChannelDay(day=day, channel_key=key, counts_json="{}")
+                        db.add(row)
+                    row.name = self.names.get(key, "")[:120]
+                    merged = Counter(json.loads(row.counts_json or "{}"))
+                    merged.update(counter)
+                    row.counts_json = json.dumps(dict(merged))
+                cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%d")
+                db.execute(delete(ChannelDay).where(ChannelDay.day < cutoff))
+                db.commit()
+        except Exception as exc:
+            logger.debug("Could not save channel activity: %s", exc)
+
+    def history(self, days: int = 7) -> dict[str, Counter]:
+        """{channel key: counts} over the last ``days`` days (including what is not flushed yet)."""
+        self.flush()
+        out: dict[str, Counter] = {}
+        if self.session_factory is None:
+            return out
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=max(days, 1) - 1)).strftime("%Y-%m-%d")
+        try:
+            with self.session_factory() as db:
+                for row in db.execute(select(ChannelDay).where(ChannelDay.day >= cutoff)).scalars():
+                    out.setdefault(row.channel_key, Counter()).update(json.loads(row.counts_json or "{}"))
+        except Exception as exc:
+            logger.debug("Could not read channel activity: %s", exc)
+        return out
 
     def top(self, limit: int = 25) -> list[dict]:
         rows = [
@@ -464,7 +520,7 @@ class DealWorkerPool:
         self._running = False
         # Since boot: ingest outcomes + analysis results, shown on /health (no log access needed)
         self.stats: Counter = Counter()
-        self.channels = ChannelActivity()
+        self.channels = ChannelActivity(session_factory)
         self.last_error: str = ""
         self.last_error_at: str = ""
         self.last_deal_at: str = ""

@@ -104,6 +104,29 @@ def create_app(
             ) or sent
         return sent
 
+    from app.services.links import ebay_sold_query_url as _sold_query_url
+    from app.services.watchlist import Watchlist, hit_alert
+    from app.models import User
+
+    async def _watch_alert(hit) -> bool:
+        title, body = hit_alert(hit)
+        with session_factory() as db:
+            user = db.get(User, hit.user_id)
+            if user is None:
+                return False
+            rt = get_or_create_runtime_settings(db, app_settings, user.id)
+            topic = (rt.ntfy_topic or "").strip() or (app_settings.ntfy_topic if user.is_admin else "")
+            is_admin = bool(user.is_admin)
+        return await send_user_alert(
+            app_settings, session_factory, user_id=hit.user_id, topic=topic, title=title, body=body,
+            click_url=hit.url or app_settings.normalized_base_url + "/watchlist", kind="watchlist",
+            links=[("Buy", hit.url), ("eBay sold", _sold_query_url(hit.term if not hit.term.lower().startswith("http") else hit.title)),
+                   ("My watchlist", app_settings.normalized_base_url + "/watchlist")],
+            also_admin_channels=is_admin,
+        )
+
+    watchlist = Watchlist(session_factory, notify=_watch_alert)
+
     raffle_scanner = RaffleScanner(app_settings, session_factory, research_engine, notify=_raffle_alert)
     worker_pool.raffle_scanner = raffle_scanner
     from app.services.product_memory import ProductMemory
@@ -213,6 +236,7 @@ def create_app(
     application.state.remote_fetch = remote_fetch
     application.state.ai_budget = ai_budget
     application.state.channel_picker = channel_picker
+    application.state.watchlist = watchlist
     application.state.deal_feeds = deal_feeds
     application.state.free_screener = free_screener
     application.state.raffle_scanner = raffle_scanner
@@ -227,6 +251,12 @@ def create_app(
     application.state.templates.env.globals["price_basis"] = price_basis
     application.state.templates.env.globals["link_badge"] = link_badge
     application.state.templates.env.globals["time_ago"] = time_ago
+    from app.services import alert_tier as _alert_tier
+    from app.services.channel_picker import is_priority_channel as _is_priority
+
+    _alert_tier.configure(app_settings, lambda name: channel_picker.is_proven(name) or _is_priority(name))
+    application.state.templates.env.globals["alert_tier"] = _alert_tier.alert_tier
+    application.state.templates.env.globals["price_history_url"] = _alert_tier.price_history_url
     from app.services.postage import deal_parcel
 
     application.state.templates.env.globals["deal_parcel"] = deal_parcel
@@ -262,6 +292,7 @@ def create_app(
             "pipeline": pipeline_status(worker_pool),
             "product_memory": dict(worker_pool.product_memory.stats),
             "deal_feeds": deal_feeds.status(),
+            "watchlist": watchlist.status(),
             "ai_budget": ai_budget.status(),
             "channels": channel_picker.summary(),
             "free_screen": free_screener.status(),
@@ -284,6 +315,9 @@ def create_app(
     application.include_router(dashboard.router)
     application.include_router(settings_router.router)
     application.include_router(ledger.router)
+    from app.routers import watchlist as watchlist_router
+
+    application.include_router(watchlist_router.router)
     application.include_router(oauth_mail.router)
     application.include_router(scan.router)
     application.include_router(raffles_router.router)
