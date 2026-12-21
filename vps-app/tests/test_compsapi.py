@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from app.services import ebay_uk
-from app.services.compsapi import CompsApi, read_sale
+from app.services.compsapi import PROBES, CompsApi, read_sale
 from app.services.sold_compare import PRODUCTS
 
 SALE = {"item_id": "940141794355", "title": PRODUCTS[0], "last_sold": "2026-12-03T11:25:00Z", "price": 160.0,
@@ -41,29 +41,6 @@ def test_searches_uk_new_and_spreads_the_free_quota(test_settings, tmp_path):
     assert q["site"] == "UK" and q["native_price"] == "1" and q["condition"] == "new"
     assert "key-123" not in str(seen[0].url) and seen[0].headers["x-api-key"] == "key-123"
     assert "key-123" not in str(api.status()) and api.paid_plan is False
-
-
-def test_a_bad_key_pauses_and_the_test_can_be_retried(test_settings, tmp_path):
-    answers = [401]
-
-    def handler(request):
-        return httpx.Response(answers[0], json={"items": [SALE]})
-
-    api = _api(test_settings, tmp_path, handler)
-
-    async def go():
-        assert await api.sold_comps("lego 75192") is None and await api.sold_comps("lego 75192") is None
-        assert api.stats == {"http_401": 1} and api.status()["last_error"] == "key not accepted"
-        answers[0] = 200
-        api.start_trial()
-        await api._task
-        first = api._task
-        api.start_trial()  # finished: not repeated
-        assert api._task is first
-
-    asyncio.run(go())
-    report = api.trial_report()
-    assert report["state"] == "done" and report["rows"][0]["price"] == 120 and api.stats["ok"] == len(PRODUCTS)
 
 
 @pytest.mark.parametrize("paid,order", [(False, ["apify", "comps"]), (True, ["comps"])])
@@ -122,22 +99,44 @@ def test_an_upgrade_is_noticed_the_same_day(test_settings, tmp_path):
     assert all(asyncio.run(go())) and api.paid_plan and api.left_today() > 400
 
 
-def test_second_round_only_repeats_the_weak_products(test_settings, tmp_path):
-    import json
+def test_the_plan_is_read_from_the_usage_reply(test_settings, tmp_path):
+    body = {"ok": True, "plan": "starter", "monthly_used": 11, "monthly_quota": 5000}
+    api = _api(test_settings, tmp_path, lambda r: httpx.Response(200, json=body))
+    asyncio.run(api.refresh_quota())
+    assert api.paid_plan and api.status()["month_used"] == 11 and api.status()["month_quota"] == 5000
 
-    asked = []
 
-    def handler(request):
-        asked.append(request.url.params["q"])
-        return httpx.Response(200, json={"items": [SALE]})
+def test_the_marketplace_test_needs_the_paid_plan_and_runs_once(test_settings, tmp_path):
+    calls = []
 
-    api = _api(test_settings, tmp_path, handler)
-    api.trial_path.write_text(json.dumps({"state": "done", "rows": [
-        {"product": PRODUCTS[0], "matched": 36, "returned": 60}, {"product": PRODUCTS[4], "matched": 1, "returned": 54}]}))
+    def handler(quota):
+        def _handle(request):
+            if request.url.path == "/v1/usage":
+                return httpx.Response(200, json={"monthly_quota": quota, "monthly_used": 9})
+            calls.append(request.url)
+            return httpx.Response(200, json={"items": [SALE]})
+        return _handle
+
+    def go(api):
+        async def _go():
+            for _ in range(2):
+                api.start_trial()
+                if api._task:
+                    await api._task
+        asyncio.run(_go())
+
+    go(_api(test_settings, tmp_path, handler(100)))
+    assert calls == []
+    api = _api(test_settings, tmp_path, handler(5000))
+    go(api)
+    assert len(calls) == len(PROBES) and api.trial_report()["probes"][0]["rows"][0]["gbp"]
+
+
+def test_a_bad_key_pauses_the_searches(test_settings, tmp_path):
+    api = _api(test_settings, tmp_path, lambda r: httpx.Response(401, json={}))
 
     async def go():
-        api.start_trial()
-        await api._task
+        assert await api.sold_comps("lego 75192") is None and await api.sold_comps("lego 75192") is None
 
     asyncio.run(go())
-    assert asked == [PRODUCTS[4]] and api.trial_report()["round"] == 2 and api.trial_report()["first_round"]["rows"]
+    assert api.stats == {"http_401": 1} and api.status()["last_error"] == "key not accepted"

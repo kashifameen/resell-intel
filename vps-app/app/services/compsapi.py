@@ -14,7 +14,6 @@ import logging
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from statistics import median
 from typing import Any
 
 import httpx
@@ -25,12 +24,26 @@ from app.schemas import SoldCompItem
 logger = logging.getLogger("resell-intel.compsapi")
 
 SOLD_URL = "https://api.compsapi.com/v1/sold"
+ACTIVE_URL = "https://api.compsapi.com/v1/active"
 FREE_QUOTA = 100
 PAID_FROM = 1000  # a monthly quota this size means a paid plan
 PAGE = 60  # sales per search: one search costs the same whatever the size
 USAGE_URL = "https://api.compsapi.com/v1/usage"  # free call: shows a plan change straight away
 REFRESH_SECONDS = 600
-TRIAL_ROUND = 2  # 1: all six products. 2: the ones that were mostly accessories, with match=strict
+TRIAL_ROUND = 3  # 1-2: price test, 21 Dec. 3: are Vinted, StockX, their AI junk filter and live listings worth using?
+PROBES = [("eBay UK sold, AI labels", SOLD_URL, {"q": q, "site": "UK", "native_price": "1", "condition": "new", "size": "60",
+                                                   "match": "strict", "ai": "1"})
+          for q in ("Pokemon Prismatic Evolutions Elite Trainer Box", "Pokemon 151 Booster Bundle", "LEGO 10316 Rivendell",
+                    "Apple AirPods Pro 2nd Generation", "Nintendo Switch 2 Pro Controller", "Riftbound Unleashed Booster Box")]
+PROBES += [("eBay UK live", ACTIVE_URL, {"q": q, "site": "UK", "condition": "new", "format": "bin", "sort": "price_asc",
+                                          "match": "strict", "per_page": "60"})
+           for q in ("Pokemon Prismatic Evolutions Elite Trainer Box", "LEGO 21348 Dungeons Dragons",
+                     "Nintendo Switch 2 Pro Controller")]
+PROBES += [("Vinted UK sold", SOLD_URL, {"source": "vinted", "market": "uk", "q": q, "native_price": "1", "size": "60"})
+           for q in ("Pokemon Elite Trainer Box", "LEGO 10316", "Pokemon Booster Bundle", "Diesel jeans", "Jellycat",
+                     "North Face Nuptse")]
+PROBES += [("StockX sold", SOLD_URL, {"source": "stockx", "q": q, "size": "40"})
+           for q in ("Pokemon Prismatic Evolutions Elite Trainer Box", "LEGO Rivendell")]
 PAUSE_SECONDS = {401: 3600, 403: 3600, 429: 120}
 
 
@@ -99,6 +112,9 @@ class CompsApi:
             value = resp.headers.get(header, "")
             if value.isdigit():
                 data[key] = int(value)
+        self._save(data)
+
+    def _save(self, data: dict[str, Any]) -> None:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps(data), encoding="utf-8")
@@ -112,16 +128,13 @@ class CompsApi:
         return min(left, max(0, int((left + data["today"]) / days_left) - data["today"]))
 
     # ---- lookup ----------------------------------------------------------------------------------------------
-    async def _search(self, query: str) -> list[SoldCompItem] | None:
+    async def _get(self, url: str, params: dict[str, str]) -> dict[str, Any] | None:
         if time.monotonic() < self._paused_until:
             return None
         if self._client is None:
             self._client = httpx.AsyncClient(timeout=20.0)
         try:
-            resp = await self._client.get(
-                SOLD_URL, headers={"X-API-Key": self.settings.compsapi_key},
-                params={"q": query[:300], "site": "UK", "native_price": "1", "condition": "new", "days": "90",
-                        "size": str(PAGE), "match": "strict"})
+            resp = await self._client.get(url, headers={"X-API-Key": self.settings.compsapi_key}, params=params)
             self._record(resp)
             if resp.status_code != 200:
                 self._count(f"http_{resp.status_code}")
@@ -129,17 +142,25 @@ class CompsApi:
                     resp.status_code, f"HTTP {resp.status_code}")
                 self._paused_until = time.monotonic() + PAUSE_SECONDS.get(resp.status_code, 0)
                 return None
-            items = resp.json().get("items")
-        except (httpx.HTTPError, ValueError, AttributeError) as exc:
+            body = resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
             self._count("failed")
             self.last_error = type(exc).__name__
             return None
-        if not isinstance(items, list):
+        if not isinstance(body, dict) or not isinstance(body.get("items"), list):
             self._count("bad_response")
             return None
         self._count("ok")
         self.last_error = ""
-        return [c for c in (read_sale(i) for i in items) if c is not None]
+        return body
+
+    async def _search(self, query: str) -> list[SoldCompItem] | None:
+        body = await self._get(SOLD_URL, {
+            "q": query[:300], "site": "UK", "native_price": "1", "condition": "new", "days": "90", "size": str(PAGE),
+            "match": "strict"})
+        if body is None:
+            return None
+        return [c for c in (read_sale(i) for i in body["items"]) if c is not None]
 
     async def sold_comps(self, query: str) -> list[SoldCompItem] | None:
         """Recent UK sales of new items, or None when off, out of today's share or failed."""
@@ -165,6 +186,13 @@ class CompsApi:
             return
         if resp.status_code == 200:
             self._record(resp, search=False)
+            try:
+                body = resp.json()  # the plan is in the reply, not only in the headers
+                quota, used = int(body.get("monthly_quota") or 0), int(body.get("monthly_used") or 0)
+            except (ValueError, TypeError, AttributeError):
+                return
+            if quota > 0:
+                self._save({**self._load(), "quota": quota, "used": used})
 
     # ---- one-off test ----------------------------------------------------------------------------------------
     def trial_report(self) -> dict[str, Any]:
@@ -187,30 +215,22 @@ class CompsApi:
             await self._client.aclose()
 
     async def _trial(self) -> None:
-        from app.services.fast_price import is_same_item
-        from app.services.price_basis import realistic_price
-        from app.services.sold_compare import PRODUCTS
-
-        before = self.trial_report()
-        rows = []
-        for product in PRODUCTS if before.get("state") != "done" else [r["product"] for r in before["rows"]
-                                                                       if r["matched"] * 2 < r["returned"]]:
+        await self.refresh_quota()
+        if not self.paid_plan:  # 17 searches: too many for the free plan
+            return
+        probes = []
+        for kind, url, params in PROBES:
             started = time.monotonic()
-            sales = await self._search(product)
-            if sales is None:
-                logger.info("CompsAPI test stopped: %s", self.last_error)
-                return  # not saved, so it runs again when the key is saved again or at the next start
-            matches = [c for c in sales if is_same_item(product, c)]
-            rows.append({
-                "product": product, "seconds": round(time.monotonic() - started, 1), "returned": len(sales),
-                "matched": len(matches), "price": realistic_price([c.price_gbp for c in matches])[0] or None,
-                "sales": [{"title": c.title[:110], "price": c.price_gbp, "sold": c.sold_date, "match": c in matches}
-                          for c in sales[:12]]})
+            body = await self._get(url, params) or {"items": [], "error": self.last_error}
+            probes.append({
+                "kind": kind, "q": params["q"], "seconds": round(time.monotonic() - started, 1), "error": body.get("error"),
+                "count": len(body["items"]), "total": body.get("total_active"),
+                "rows": [{"title": str(i.get("title"))[:110], "gbp": i.get("native_price") if url == SOLD_URL else i.get("price"),
+                          "usd": i.get("price") if url == SOLD_URL else None, "currency": i.get("native_currency") or i.get("currency"),
+                          "condition": i.get("condition"), "sold": str(i.get("last_sold") or "")[:10], "ship": i.get("shipping"),
+                          "from": i.get("location"), "ai": i.get("ai")} for i in body["items"] if isinstance(i, dict)]})
         self.trial_path.write_text(json.dumps({
-            "state": "done", "round": TRIAL_ROUND, "first_round": before if before.get("state") == "done" else None,
-            "finished_at": self._now().isoformat(), "median_s": median([r["seconds"] for r in rows] or [0]),
-            "returned": sum(r["returned"] for r in rows), "matched": sum(r["matched"] for r in rows), "rows": rows,
-        }), encoding="utf-8")
+            "state": "done", "round": TRIAL_ROUND, "finished_at": self._now().isoformat(), "probes": probes}), encoding="utf-8")
 
     def status(self) -> dict[str, Any]:
         if not self.enabled:
