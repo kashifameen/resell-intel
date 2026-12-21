@@ -1,8 +1,12 @@
-"""eBay UK sold prices via Apify (caffein.dev/ebay-sold-listings), kept inside the free plan.
+"""eBay UK sold prices via Apify, kept inside the free plan.
+
+scrape.badger/ebay-sold-items-scraper is asked first: in the 21 Dec test (sold_compare.py) it returned the same sales
+as caffein.dev at half the price, a little faster, and can ask for new items only. caffein.dev is the backup.
 
 Used only when the home connection can't read eBay, and only for leads the AI has already accepted as real priced
 products (so the monthly allowance goes on the leads most likely to be deals). The free Apify plan gives $5 a
-month, at $4 per 1,000 results that's 1,250 sold results; APIFY_MONTHLY_RESULTS caps it below that. The month's
+month. The allowance is counted in $0.004 units (one caffein.dev result; a scrape.badger result is half a unit), so
+APIFY_MONTHLY_RESULTS=1200 is $4.80. The month's
 remaining allowance is spread over the days left and released hourly, so it never runs out early in the month.
 
 APIFY_TOKEN goes in the VPS .env; with it unset this is off.
@@ -25,7 +29,10 @@ from app.schemas import SoldCompItem
 logger = logging.getLogger("resell-intel.apify")
 
 ACTOR = "caffein.dev~ebay-sold-listings"
-RUN_URL = f"https://api.apify.com/v2/acts/{ACTOR}/run-sync-get-dataset-items"
+RUN_URL = "https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset-items"
+CHEAP_ACTOR = "scrape.badger~ebay-sold-items-scraper"
+UNITS = {CHEAP_ACTOR: 0.5, ACTOR: 1.0}  # allowance units per result
+TIMEOUTS = {CHEAP_ACTOR: 45, ACTOR: 120}
 
 
 class ApifySold:
@@ -54,7 +61,7 @@ class ApifySold:
         if data.get("month") != month:
             data = {"month": month, "results": 0, "day": day, "today": 0, "before_today": 0}
         if data.get("day") != day:
-            data.update(day=day, today=0, before_today=int(data.get("results", 0)))
+            data.update(day=day, today=0, before_today=float(data.get("results", 0)))
         return data
 
     def _save(self, data: dict[str, Any]) -> None:
@@ -75,13 +82,17 @@ class ApifySold:
         return {
             "month_used": int(data["results"]), "month_cap": cap, "today_used": int(data["today"]),
             "today_allowance": round(today_total, 1), "released_so_far": round(released, 1),
-            "can_spend": data["today"] + self.settings.apify_results_per_check <= released and data["results"] < cap,
+            "can_spend": data["today"] + self._check_units() <= released and data["results"] < cap,
+            "checks_left_today": max(0, int((min(today_total, cap - data["before_today"]) - data["today"]) / self._check_units())),
         }
 
-    def _spend(self, n: int) -> None:
+    def _check_units(self) -> float:
+        return max(1, self.settings.apify_results_per_check) * UNITS[CHEAP_ACTOR]
+
+    def _spend(self, n: float) -> None:
         data = self._load()
-        data["results"] = int(data["results"]) + n
-        data["today"] = int(data["today"]) + n
+        data["results"] = float(data["results"]) + n
+        data["today"] = float(data["today"]) + n
         self._save(data)
 
     # ---- lookup --------------------------------------------------------------------------------------------
@@ -98,8 +109,23 @@ class ApifySold:
         if not self.allowance()["can_spend"]:
             self._count("skipped_allowance")
             return None
-        count = max(1, self.settings.apify_results_per_check)
-        payload = {
+        items = await self._run(CHEAP_ACTOR, query)
+        if items is None:
+            self._count("used_backup")
+            items = await self._run(ACTOR, query)
+        if items is None:
+            return None
+        comps = [c for c in (self._comp(i) for i in items) if c is not None]
+        self._count("ok")
+        self._count("results", len(items))
+        return comps
+
+    @staticmethod
+    def _payload(actor: str, query: str, count: int) -> dict[str, Any]:
+        if actor == CHEAP_ACTOR:
+            return {"mode": "Search Sold & Completed", "query": query[:120], "domain": "co.uk", "condition": "new",
+                    "max_items": count}
+        return {
             "keywords": [query[:120]],
             "ebaySite": "ebay.co.uk",
             "count": count,
@@ -108,53 +134,55 @@ class ApifySold:
             "exactMatch": False,
             "includeCompletedListings": True,
         }
+
+    async def _run(self, actor: str, query: str) -> list | None:
+        """The tool's rows (charged to the allowance), or None when it failed."""
+        count = max(1, self.settings.apify_results_per_check)
         try:
             client = await self._http()
             resp = await client.post(
-                RUN_URL,
-                params={"timeout": "120", "memory": "1024", "maxItems": str(count)},
+                RUN_URL.format(actor=actor),
+                params={"timeout": str(TIMEOUTS[actor]), "memory": "1024", "maxItems": str(count)},
                 headers={"Authorization": f"Bearer {self.settings.apify_token}"},  # header, never in a logged URL
-                json=payload,
+                json=self._payload(actor, query, count),
             )
             if resp.status_code not in (200, 201):
                 self._count(f"http_{resp.status_code}")
-                logger.info("Apify sold search returned HTTP %d for %r", resp.status_code, query)
+                logger.info("Apify %s returned HTTP %d for %r", actor, resp.status_code, query)
                 return None
             items = resp.json()
         except Exception as exc:
             self._count("failed")
-            logger.info("Apify sold search failed for %r: %s", query, exc)
+            logger.info("Apify %s failed for %r: %s", actor, query, exc)
             return None
         if not isinstance(items, list):
             self._count("bad_response")
             return None
-        self._spend(len(items))  # every returned record is charged as one result
-        comps = [c for c in (self._comp(i) for i in items[:count]) if c is not None]
-        self._count("ok")
-        self._count("results", len(items))
-        return comps
+        self._spend(len(items) * UNITS[actor])  # every returned record is charged
+        return items[:count]
 
     @staticmethod
     def _comp(item: dict) -> SoldCompItem | None:
         if not isinstance(item, dict):
             return None
         try:
-            price = float(str(item.get("soldPrice") or "").replace(",", "").replace("£", ""))
+            price = float(str(item.get("soldPrice") or item.get("price") or "").replace(",", "").replace("£", ""))
         except ValueError:
             return None
-        if price <= 0 or str(item.get("soldCurrency") or "GBP").upper() not in ("GBP", "£"):
+        if price <= 0 or str(item.get("soldCurrency") or item.get("currency") or "GBP").upper() not in ("GBP", "£"):
             return None
-        best_offer = bool(item.get("isBestOfferAccepted")) or item.get("listingType") == "best_offer_accepted"
+        best_offer = bool(item.get("isBestOfferAccepted")) or item.get("listingType") == "best_offer_accepted" \
+            or "offer accepted" in str(item.get("buying_format") or "").lower()
         url = str(item.get("url") or "")
         return SoldCompItem(
             marketplace="eBay UK",
-            sold_date=str(item.get("endedAt") or "Recent")[:40],
+            sold_date=str(item.get("endedAt") or item.get("sold_date") or "Recent")[:40],
             # eBay hides accepted Best Offers: the price shown is the asking price, so say so
             condition=(str(item.get("condition") or "")[:40] + (" · Best Offer (asking price)" if best_offer else "")).strip(" ·"),
             price_gbp=round(price, 2),
             title=str(item.get("title") or "")[:280],
             url=url.split("?")[0] if url.startswith("https://www.ebay.co.uk/itm/") else url[:500],
-            image_url=str(item.get("thumbnailUrl") or "")[:500],
+            image_url=str(item.get("thumbnailUrl") or item.get("image") or "")[:500],
         )
 
     def status(self) -> dict[str, Any]:

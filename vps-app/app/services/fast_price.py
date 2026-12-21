@@ -33,7 +33,7 @@ _USED_RE = re.compile(r"used|pre-?owned|opened|open\s+box|refurb|parts|not\s+wor
 _DIFFERENT = re.compile(
     r"\b(?:cases?|(?:job\s*)?lots?|bundle|joblot|empty|opened|damaged|dented|box\s+only|no\s+box|code|codes|psa|bgs|cgc|ace|"
     r"graded|japanese|korean|chinese|german|french|minifig\w*|instructions|incomplete|spares|replica|custom|used|"
-    r"display|acrylic|protector|sleeves?|signed|refurb\w*|proxy|digital|mini|jumbo|half|pro|max|plus|ultra|lite)\b",
+    r"display|acrylic|protector|sleeves?|signed|refurb\w*|proxy|digital|only|left|right|earpiece|pok[eé]mon\s+cent(?:er|re)|edition|anniversary|mini|jumbo|half|pro|max|plus|ultra|lite)\b",
     re.IGNORECASE,
 )
 
@@ -46,6 +46,11 @@ def _model_numbers(tokens: frozenset[str]) -> set[str]:
 def is_same_item(title: str, comp: SoldCompItem) -> bool:
     """Strict text match of an eBay sale to the post's title. Unsure means no."""
     want, got = title_tokens(title), title_tokens(comp.title)
+    first = re.escape(title.split()[0]) if title.split() else "$^"
+    if re.search(rf"\bfor\s+(?:the\s+)?{first}\b", comp.title, re.IGNORECASE):
+        return False  # an accessory or lookalike "for Nintendo Switch"
+    if {t for t in got if re.fullmatch(r"\d{5}", t)} - want:
+        return False  # another set or part number: "LEGO Candle Stick 37762 from set 10316"
     if len(want) < 3 or not got or _USED_RE.search(comp.condition or "") or "Best Offer" in (comp.condition or ""):
         return False
     extra = {w.lower() for w in _DIFFERENT.findall(comp.title)} - {w.lower() for w in _DIFFERENT.findall(title)}

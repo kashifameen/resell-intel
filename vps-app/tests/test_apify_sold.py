@@ -42,9 +42,9 @@ def test_sold_comps_parsed_and_usage_recorded(test_settings):
     assert [c.price_gbp for c in comps] == [120.0, 130.0, 125.0, 199.0]
     assert comps[0].url == "https://www.ebay.co.uk/itm/111" and "Best Offer" in comps[3].condition
     body = json.loads(seen[0].content)
-    assert body["ebaySite"] == "ebay.co.uk" and body["keywords"] == ["lego 75192 falcon"] and body["count"] == 4
+    assert body["domain"] == "co.uk" and body["query"] == "lego 75192 falcon" and body["max_items"] == 4 and body["condition"] == "new"
     assert "tok-123" not in str(seen[0].url) and seen[0].headers["authorization"] == "Bearer tok-123"
-    assert apify.allowance()["month_used"] == 4 and apify.status()["results"] == 4
+    assert apify.allowance()["month_used"] == 2 and apify.status()["results"] == 4
 
 
 def test_allowance_spreads_month_and_releases_hourly(test_settings):
@@ -57,7 +57,10 @@ def test_allowance_spreads_month_and_releases_hourly(test_settings):
     # 1,200/month on 13 Dec: 19 days left -> ~63 today, released hourly; at 00:00 only ~2.6 is out
     early = _apify(test_settings, handler, hour=0)
     assert early.allowance()["today_allowance"] == round(1200 / 19, 1)
-    assert asyncio.run(early.sold_comps("lego 75192")) is None and calls == []  # 5 > 2.6 released
+    assert asyncio.run(early.sold_comps("lego 75192")) is not None and calls == [1]  # 2.5 units fit
+    assert asyncio.run(early.sold_comps("lego 75192")) is None and calls == [1]  # the rest is not released yet
+    calls.clear()
+    early.path.unlink()
     late = _apify(test_settings, handler, hour=23)
     assert asyncio.run(late.sold_comps("lego 75192")) is not None and calls == [1]
 
@@ -85,3 +88,24 @@ def test_ebay_lookup_uses_apify_only_when_asked_and_drops_best_offers(test_setti
     assert ok and [c.price_gbp for c in comps] == [120.0, 130.0, 125.0] and calls == [1]  # Best Offer dropped
     again, ok = asyncio.run(ebay_uk.fetch_ebay_uk_sold_comps_checked("LEGO 75192", paid_fallback=True))
     assert ok and len(again) == 3 and calls == [1]  # cached: no second charge
+
+
+def test_cheaper_tool_first_and_the_old_one_is_the_backup(test_settings):
+    tools = []
+
+    def handler(request):
+        cheap = "scrape.badger" in str(request.url)
+        tools.append("cheap" if cheap else "backup")
+        return httpx.Response(500) if cheap else httpx.Response(201, json=ITEMS[:2])
+
+    apify = _apify(test_settings, handler)
+    assert len(asyncio.run(apify.sold_comps("lego 75192"))) == 2 and tools == ["cheap", "backup"]
+    assert apify.allowance()["month_used"] == 2 and apify.stats["used_backup"] == 1
+
+
+def test_reads_the_cheaper_tools_rows():
+    row = {"title": "LEGO 75192", "price": 549.99, "currency": "GBP", "condition": "Brand new", "sold_date": "21 Dec 2026",
+           "url": "https://www.ebay.co.uk/itm/111?x=1", "image": "https://i.ebayimg.com/a.jpg", "buying_format": "Buy It Now"}
+    comp = ApifySold._comp(row)
+    assert comp.price_gbp == 549.99 and comp.url.endswith("/itm/111") and comp.sold_date == "21 Dec 2026"
+    assert "Best Offer" in ApifySold._comp({**row, "buying_format": "Best offer accepted"}).condition

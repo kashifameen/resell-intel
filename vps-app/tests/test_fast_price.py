@@ -30,6 +30,13 @@ def _lead(title=TITLE, price="49.99"):
     (TITLE, "Pokemon Surging Sparks Elite Trainer Box", False),
     ("LEGO Star Wars 75192 Millennium Falcon Building Set", "LEGO 75192 Star Wars Millennium Falcon BNISB", True),
     ("LEGO Star Wars 75192 Millennium Falcon Building Set", "LEGO 75257 Star Wars Millennium Falcon", False),
+    (TITLE, "Pokemon Prismatic Evolutions Pokemon Center Elite Trainer Box ETB Factory Sealed", False),
+    (TITLE, "Pokémon Center Prismatic Evolutions Elite Trainer Box", False),
+    ("LEGO 10316 Rivendell", "LEGO Candle Stick 37762 From Lord Of The Rings Rivendell Set 10316", False),
+    ("LEGO 10316 Rivendell", "LEGO Icons The Lord of the Rings: Rivendell (10316) 6167 pcs 18+ Box", True),
+    ("Nintendo Switch 2 Pro Controller", "MOBAPAD M12 Pro Controller for Nintendo Switch 2 with TMR", False),
+    ("Nintendo Switch 2 Pro Controller", "Nintendo Switch 2 Pro Controller Resident Evil Requiem Edition New", False),
+    ("Apple AirPods Pro 2nd Generation", "Apple AirPods Pro 2nd Generation USB-C Left Earpiece Only", False),
     ("Apple AirPods Pro 2nd Generation", "Apple AirPods 2nd Generation", False),
     ("Apple AirPods 2nd Generation", "Apple AirPods Pro 2nd Generation", False),
 ])
