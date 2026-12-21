@@ -138,12 +138,14 @@ class ForwardedReceiptHandler:
         self.settings = settings
         self.extractor = extractor
         self._tasks: set[asyncio.Task] = set()
+        self.stats = {"accepted": 0, "unknown_address": 0}
 
     async def handle_RCPT(self, server, session, envelope, address, rcpt_options):  # noqa: N802 (aiosmtpd API)
         if len(envelope.rcpt_tos) >= self.MAX_RECIPIENTS:
             return "452 4.5.3 Too many recipients"
         user_id = _user_id_for_rcpt(self.session_factory, address, self.settings.forwarding_email_domain)
         if user_id is None:
+            self.stats["unknown_address"] += 1
             return "550 5.1.1 No such mailbox"
         envelope.rcpt_tos.append(address)
         return "250 OK"
@@ -165,6 +167,7 @@ class ForwardedReceiptHandler:
             task = asyncio.create_task(self._process(user_id, sender, subject, body, message_id))
             self._tasks.add(task)
             task.add_done_callback(self._tasks.discard)
+        self.stats["accepted"] += 1
         return "250 2.0.0 Message accepted"
 
     async def _process(self, user_id: int, sender: str, subject: str, body: str, message_id: str) -> None:
@@ -191,6 +194,16 @@ class InboundSMTPServer:
         self.settings = settings
         self.handler = ForwardedReceiptHandler(session_factory, settings, extractor)
         self._server: asyncio.base_events.Server | None = None
+
+    def status(self) -> dict:
+        """For /health: how many forwarded emails arrived since restart, and when any user last received one."""
+        from sqlalchemy import func, select
+
+        from app.models import User
+
+        with self.handler.session_factory() as db:
+            last = db.execute(select(func.max(User.last_inbound_at))).scalar()
+        return {"since_restart": dict(self.handler.stats), "last_received_at": last.isoformat() if last else None}
 
     @property
     def port(self) -> int | None:

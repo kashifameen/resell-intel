@@ -303,6 +303,7 @@ def create_app(
             "gemini_research_model": app_settings.gemini_research_model,
             "microsoft_oauth_configured": app_settings.microsoft_configured,
             "inbound_smtp_listening": smtp_server.port is not None,
+            "inbound_mail": smtp_server.status(),  # counts and a time only, never addresses or content
             "link_checker": link_checker.status(),
             "discord": {k: v for k, v in forwarder_monitor.status().items() if k not in ("guild",)},
             "ebay": {"via_home_online": remote_fetch.online, "last_hour": remote_fetch.stats()},
