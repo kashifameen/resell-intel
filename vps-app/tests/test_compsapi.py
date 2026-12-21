@@ -97,3 +97,11 @@ def test_saving_the_key_starts_the_test(app, client, monkeypatch):
     page = client.post("/settings/integrations", data={"compsapi_key": "key-xyz"})
     assert started == ["key-xyz"] and "Testing CompsAPI" in page.text and "key-xyz" not in page.text
     assert client.get("/health").json()["compsapi"]["enabled"] is True and "key-xyz" not in client.get("/health").text
+
+
+def test_settings_shows_the_keys_button_to_the_admin_only(app, client):
+    from conftest import register_user
+
+    assert "Integrations and API keys" in client.get("/settings").text
+    assert 'id="compsapi_key"' in client.get("/settings/integrations").text
+    assert "Integrations and API keys" not in register_user(app, "second@example.com").get("/settings").text

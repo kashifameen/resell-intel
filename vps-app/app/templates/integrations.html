@@ -40,7 +40,7 @@
       </div>
       <input id="{{ f.key }}" name="{{ f.key }}" type="{{ 'password' if f.secret else 'text' }}" value=""
         placeholder="{{ '••••••••  (unchanged)' if f.secret and f.is_set else (f.display or (public_base_url ~ '/auth/microsoft/callback' if f.key == 'ms_redirect_uri' else '')) }}"
-        class="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none" />
+        class="mt-1.5 scroll-mt-32 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none" />
       <div class="mt-1 flex items-center justify-between gap-2">
         <p class="text-[11px] text-slate-500">{{ f.help }}</p>
         {% if f.source == 'site' %}<label class="flex shrink-0 items-center gap-1 text-[11px] text-slate-400"><input type="checkbox" name="clear_{{ f.key }}" value="1" /> clear</label>{% endif %}
