@@ -126,6 +126,7 @@ async def ingest_discord_message(
 ) -> dict:
     _require_api_key(request, x_api_key)
     request.app.state.forwarder_monitor.record_ingest()
+    request.app.state.worker_pool.speed.record_received(payload.timestamp)
     return await handle_payload(request.app, payload)
 
 

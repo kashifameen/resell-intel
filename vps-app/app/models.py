@@ -126,6 +126,7 @@ class Deal(Base):
     channel_id: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     raw_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
     ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # the original post
 
     # Flip categorization
     category: Mapped[str] = mapped_column(String(64), default="retail_tech", nullable=False, index=True)
@@ -532,5 +533,6 @@ class BacklogLead(Base):
     status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False, index=True)  # pending/valued/skipped/expired
     deal_id: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     note: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # the original post
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

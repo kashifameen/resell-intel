@@ -18,6 +18,7 @@ from app.config import Settings
 from app.models import AppSettings, Deal, DeviceToken, User
 from app.services.alert_tier import HIGH, HOT_URGENCY, IGNORE, alert_tier, rrp_of
 from app.services.link_checker import link_badge
+from app.services.alert_speed import age_text, is_stale, stock_confirmed
 from app.services.links import ebay_sold_url
 from app.services.payouts import best_exit_summary
 
@@ -290,6 +291,7 @@ class DealAlert:
     sold_url: str
     report_url: str
     urgent: bool = False
+    stale: bool = False  # posted a while ago and the shop could not confirm stock
 
     @property
     def links(self) -> list[tuple[str, str]]:
@@ -298,11 +300,13 @@ class DealAlert:
 
 
 def _stock_line(deal: Deal) -> str:
+    if stock_confirmed(deal):
+        return "In stock (just checked)"
     badge = link_badge(deal)
     if badge is not None:
         return badge["label"]
     urgency = (deal.stock_urgency or "").strip()
-    return {"Restock": "Back in stock", "Hot list": "In stock now"}.get(urgency, urgency or "Check stock")
+    return {"Restock": "Back in stock", "Hot list": "Posted as in stock"}.get(urgency, urgency) or "Not confirmed"
 
 
 def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High ROI Flip") -> DealAlert:
@@ -310,7 +314,8 @@ def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High R
     tier = alert_tier(deal)
     net = deal.best_exit_net_gbp if deal.best_exit_net_gbp is not None else deal.net_profit_gbp
     roi = deal.best_exit_roi_pct if deal.best_exit_roi_pct is not None else deal.net_roi_pct
-    urgent = (deal.stock_urgency or "") in HOT_URGENCY
+    stale = is_stale(deal)
+    urgent = (deal.stock_urgency or "") in HOT_URGENCY and not stale
     label = tier.label if tier.name != IGNORE else alert_reason
     if alert_reason not in ("High ROI Flip", "") and (tier.name != HIGH or deal.stock_urgency in HOT_URGENCY):
         label = alert_reason  # a category alert the user asked for, or a gem
@@ -324,13 +329,13 @@ def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High R
         price_line,
         f"Est. profit £{net:.2f} ({roi:.0f}% ROI) · sells about £{deal.avg_sold_price_gbp:.2f}"
         + (f" on {deal.best_exit_platform}" if deal.best_exit_platform else ""),
-        f"Stock: {_stock_line(deal)}" + (f" · {tier.why}" if tier.why else ""),
+        f"Stock: {_stock_line(deal)}" + (f" · posted {age_text(deal.posted_at)}" if deal.posted_at else "") + (f" · {tier.why}" if tier.why else ""),
     ]
     if getattr(deal, "price_signal", ""):
         lines.append(deal.price_signal)
     return DealAlert(tier=tier.name, headline=headline, lines=lines, buy_url=deal.buy_url or "",
                      sold_url=ebay_sold_url(deal), report_url=report_url,
-                     urgent=urgent)
+                     urgent=urgent, stale=stale)
 
 
 def _ascii(text: str) -> str:
@@ -352,7 +357,7 @@ async def _send_ntfy(
     actions = [f"view, {label}, {link}" for label, link in alert.links][:3]
     headers = {
         "Title": _ascii(alert.headline)[:200] or "Qualifying UK Flip",
-        "Priority": "5" if alert.urgent or alert.tier == HIGH else "4",
+        "Priority": "3" if alert.stale else "5" if alert.urgent or alert.tier == HIGH else "4",
         "Tags": "rotating_light,moneybag" if alert.tier == HIGH else "eyes",
         "Click": (deal.buy_url or report_url) if alert.urgent else report_url,  # one tap to the shop when speed matters
         "Actions": "; ".join(actions),

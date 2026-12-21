@@ -19,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 
 from app.models import Deal, Raffle, SoldComp
+from app.services.alert_speed import parse_posted
 from app.services.gems import is_gem
 from app.services.monitor_embed import first_shop_url, read_monitor_post, retailer_name
 from app.services.payouts import FeeConfig, compute_payout_matrix
@@ -146,6 +147,7 @@ class ProductMemory:
         category, platform = classify_deal_category(lead.channel_name, title=title, buy_url=shop or "")
         deal = Deal(
             guild_name=lead.guild_name, channel_name=lead.channel_name, channel_id=lead.channel_id, raw_text=text,
+            posted_at=parse_posted(getattr(lead, "timestamp", "")),
             category=category, source_platform=platform, title=title[:300],
             retailer=shop_name or raffle.retailer or "Unknown Retailer", buy_url=shop or "",
             buy_price_gbp=roi.buy_price_gbp, stock_urgency="Hot list", avg_sold_price_gbp=roi.avg_sold_price_gbp,
@@ -228,13 +230,14 @@ class ProductMemory:
             payout = compute_payout_matrix(roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(runtime),
                                            cashback_pct=getattr(runtime, "default_cashback_pct", 0.0) or 0.0)
             best = payout.best
-            skip = {"id", "ingested_at", "status", "notified_at", "also_at_json", "actual_buy_gbp", "actual_sell_gbp",
+            skip = {"id", "ingested_at", "posted_at", "status", "notified_at", "also_at_json", "actual_buy_gbp", "actual_sell_gbp",
                     "realized_profit_gbp", "link_status", "link_status_detail", "link_checked_at", "link_dead_since",
                     "link_dead_strikes", "link_unknown_streak"}
             fields = {c.key: getattr(known, c.key) for c in Deal.__table__.columns if c.key not in skip}
             checked = _aware(known.ingested_at).strftime("%-d %b")
             fields.update(
                 guild_name=lead.guild_name, channel_name=lead.channel_name, channel_id=lead.channel_id, raw_text=text,
+                posted_at=parse_posted(getattr(lead, "timestamp", "")),
                 buy_price_gbp=roi.buy_price_gbp, buy_url=shop or "", retailer=shop_name or known.retailer,
                 stock_urgency="Restock" if (same_shop or known_dead) else known.stock_urgency,
                 fee_pct_used=roi.fee_pct, fee_amount_gbp=roi.fee_amount_gbp, shipping_gbp=roi.shipping_gbp,

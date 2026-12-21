@@ -26,6 +26,7 @@ from app.services.normalizer import (
 )
 from app.services.notifier import send_deal_notifications
 from app.services.ai_budget import AIBudgetExceeded
+from app.services.alert_speed import AlertSpeed, parse_posted, still_buyable
 from app.services.alert_tier import HIGH, alert_tier
 from app.services.gems import is_gem
 from app.services.monitor_embed import first_shop_url, is_shop_url, read_monitor_post, retailer_name
@@ -235,6 +236,7 @@ def build_deal_from_analysis(analysis, *, lead_meta: dict, owner_user_id: int | 
         channel_name=lead_meta.get("channel_name", ""),
         channel_id=lead_meta.get("channel_id", ""),
         raw_text=lead_meta.get("raw_text", ""),
+        posted_at=lead_meta.get("posted_at"),
         category=category,
         source_platform=source_platform,
         title=extracted.title[:300],
@@ -302,7 +304,7 @@ def build_deal_from_analysis(analysis, *, lead_meta: dict, owner_user_id: int | 
 
 # Columns a re-run may overwrite; ids, ownership, Discord source, workflow and link-check state are kept
 _REANALYZE_KEEP = {
-    "id", "owner_user_id", "guild_name", "channel_name", "channel_id", "raw_text", "ingested_at", "status",
+    "id", "owner_user_id", "guild_name", "channel_name", "channel_id", "raw_text", "ingested_at", "posted_at", "status",
     "actual_buy_gbp", "actual_sell_gbp", "realized_profit_gbp", "notified_at",
     "link_status", "link_status_detail", "link_checked_at", "link_dead_since", "link_dead_strikes", "link_unknown_streak",
     "also_at_json", "price_signal", "seen_in",
@@ -392,6 +394,9 @@ async def dispatch_user_notifications(
                 notify_now = False  # this user only wants HIGH PRIORITY alerts
             if notify_now:
                 targets.append((user, user_settings, reason))
+
+    if targets and not await still_buyable(deal, env_settings, session_factory):
+        return False  # the shop has already sold out: no buzz for something that cannot be bought
 
     sent_any = False
     for user, user_settings, reason in targets:
@@ -519,6 +524,7 @@ class DealWorkerPool:
         concurrency: int = 6,
     ) -> None:
         self.session_factory = session_factory
+        self.speed = AlertSpeed(session_factory)
         self.settings = settings
         self.research_engine = research_engine
         self.concurrency = max(1, concurrency)
@@ -581,7 +587,9 @@ class DealWorkerPool:
                 return None
             return await self._announce(known.deal)
 
+        started = time.monotonic()
         analysis = await self.research_engine.analyze_lead(lead, settings_snapshot)
+        self.speed.record_stage("ai_check", time.monotonic() - started)
         if analysis is None:
             return None
         if is_unsealed_lego_extract(getattr(analysis, "extracted", None)):
@@ -607,6 +615,7 @@ class DealWorkerPool:
                 "channel_name": lead.channel_name,
                 "channel_id": lead.channel_id,
                 "raw_text": lead.unified_text,
+                "posted_at": parse_posted(lead.timestamp),
             },
         )
         deal.price_signal = (getattr(lead, "price_signal", "") or "")[:160]

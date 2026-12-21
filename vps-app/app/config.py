@@ -103,6 +103,7 @@ class Settings(BaseSettings):
 
     # Periodic buy-link checker: sold / expired deals drop out of the feed
     link_check_enabled: bool = True
+    alert_stock_check_enabled: bool = True  # one quick look at the shop page before each alert
     link_check_minutes: int = 30
     link_check_batch: int = 60
     link_check_max_age_days: int = 21

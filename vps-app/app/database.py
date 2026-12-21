@@ -55,6 +55,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
 
     migrations = {
         "deals": [
+            ("posted_at", "DATETIME"),
             ("also_at_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("price_signal", "VARCHAR(160) NOT NULL DEFAULT ''"),
             ("seen_in", "VARCHAR(300) NOT NULL DEFAULT ''"),
@@ -100,6 +101,9 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("default_cashback_pct", "FLOAT NOT NULL DEFAULT 0.0"),
             ("notify_min_tier", "VARCHAR(16) NOT NULL DEFAULT 'watchlist'"),
             ("packaging_gbp", "FLOAT NOT NULL DEFAULT 0.0"),
+        ],
+        "backlog_leads": [
+            ("posted_at", "DATETIME"),
         ],
         "raffles": [
             ("source", "VARCHAR(16) NOT NULL DEFAULT 'discord'"),

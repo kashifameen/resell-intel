@@ -171,13 +171,14 @@ def classify_product_json(data, buy_price: float | None) -> LinkCheck | None:
     return LinkCheck("live", f"in stock at £{price:.2f}")
 
 
-async def _shop_product_check(url: str, client: httpx.AsyncClient, buy_price: float | None) -> LinkCheck | None:
+async def _shop_product_check(url: str, client: httpx.AsyncClient, buy_price: float | None,
+                              user_agent: str = USER_AGENT) -> LinkCheck | None:
     parts = urlsplit(url)
     if not _SHOPIFY_PRODUCT_RE.match(parts.path or ""):
         return None
     try:
         resp = await client.get(f"{parts.scheme}://{parts.netloc}{parts.path.rstrip('/')}.js",
-                                headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+                                headers={"User-Agent": user_agent, "Accept": "application/json"})
         if resp.status_code == 429:
             return LinkCheck("unknown", "HTTP 429")  # asked to slow down: do not follow up with the page itself
         if resp.status_code != 200 or "json" not in (resp.headers.get("content-type") or "").lower():
@@ -187,18 +188,19 @@ async def _shop_product_check(url: str, client: httpx.AsyncClient, buy_price: fl
         return None
 
 
-async def classify_buy_link(url: str, client: httpx.AsyncClient, buy_price: float | None = None) -> LinkCheck:
+async def classify_buy_link(url: str, client: httpx.AsyncClient, buy_price: float | None = None,
+                            *, user_agent: str = USER_AGENT) -> LinkCheck:
     url = (url or "").strip()
     if not url.lower().startswith(("http://", "https://")):
         return LinkCheck("skip", "no buy link")
     url = unwrap_affiliate(url)
     if _host_is(_host(url), *SKIP_HOSTS):
         return LinkCheck("skip", "not a shop link")
-    product = await _shop_product_check(url, client, buy_price)
+    product = await _shop_product_check(url, client, buy_price, user_agent)
     if product is not None:
         return product
     try:
-        resp = await client.get(url, headers={"User-Agent": USER_AGENT, "Accept-Language": "en-GB,en;q=0.9", "Accept": "text/html,*/*"})
+        resp = await client.get(url, headers={"User-Agent": user_agent, "Accept-Language": "en-GB,en;q=0.9", "Accept": "text/html,*/*"})
     except (httpx.HTTPError, ValueError) as exc:
         return LinkCheck("unknown", f"network: {type(exc).__name__}")
     body = resp.text[:400_000] if resp.status_code == 200 else ""

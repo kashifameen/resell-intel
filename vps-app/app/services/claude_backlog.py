@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import Settings
 from app.models import BacklogLead, Deal
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
+from app.services.alert_speed import parse_posted
 from app.services.links import marketplace_from_url
 from app.services.monitor_embed import first_shop_url, is_shop_url
 from app.services.normalizer import is_second_hand, is_single_card, is_unsealed_lego
@@ -168,6 +169,7 @@ class ClaudeBacklog:
                 search_query=query[:200],
                 buy_price_gbp=round(buy_price, 2),
                 est_profit_gbp=round(est_profit, 2) if est_profit is not None else None,
+                posted_at=parse_posted(lead.timestamp),
             ))
             db.commit()
         return True
@@ -344,6 +346,8 @@ class ClaudeBacklog:
         deal = build_deal_from_analysis(analysis, lead_meta={
             "guild_name": row.guild_name, "channel_name": row.channel_name,
             "channel_id": row.channel_id, "raw_text": row.raw_text,
+            # leads stored before posted_at existed: when we received it; the LEGO hunt finds have no post
+            "posted_at": _aware(row.posted_at or (row.created_at if row.guild_name != "Claude" else None)),
         })
         db.add(deal)
         db.flush()
