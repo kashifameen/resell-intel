@@ -86,7 +86,7 @@ class FastPrice:
         query, started = search_phrase(text), time.monotonic()
         try:
             comps, ok = await fetch_ebay_uk_sold_comps_checked(
-                query, max_items=10, paid_fallback=post.price >= self.settings.apify_min_buy_gbp)
+                query, max_items=60, paid_fallback=post.price >= self.settings.apify_min_buy_gbp)
         except Exception as exc:
             logger.info("Fast price lookup failed for %r: %s", query, exc)
             comps, ok = [], False
@@ -97,7 +97,7 @@ class FastPrice:
             return None
         if comps:
             lead.sold_query = query  # the AI route reuses these results
-        matches = [c for c in comps if c.price_gbp > 0 and is_verified_url(c.url) and is_same_item(post.title, c)]
+        matches = [c for c in comps if c.price_gbp > 0 and is_verified_url(c.url) and is_same_item(post.title, c)][:12]  # newest first
         if len(matches) < MIN_MATCHES:
             self.stats["needs_ai_few_matches"] += 1
             return None

@@ -39,6 +39,8 @@ async def reload_integrations(request: Request, changed: list[str]) -> None:
         for holder in (state.research_engine, state.order_extractor):
             if hasattr(holder, "_client"):
                 holder._client = None  # rebuilt lazily with the new key
+    if "compsapi_key" in changed:
+        state.comps_api.start_trial()
     if {"ms_client_id", "ms_client_secret", "ms_redirect_uri"} & set(changed):
         await state.mail_scheduler.start()  # no-op unless now configured and not already running
 
@@ -84,6 +86,8 @@ async def integrations_save(request: Request):
     await reload_integrations(request, changed)
     logger.info("Admin %s updated integrations: %s", user.id, ", ".join(changed) or "nothing")
     message = f"Saved: {', '.join(changed)}." if changed else "Nothing changed (blank fields keep their current value)."
+    if "compsapi_key" in changed and request.app.state.settings.compsapi_key:
+        message += " Testing CompsAPI on six products now; this takes about a minute."
     return _render(request, user, message=message)
 
 

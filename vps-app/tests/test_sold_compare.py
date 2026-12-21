@@ -44,4 +44,4 @@ def test_runs_once_and_reports(test_settings, tmp_path, client):
     assert good["prices"][PRODUCTS[0]] == 105 and good["priced_3plus"] == 1
     assert report["summary"]["topapi~ebay-sold-listings-scraper"]["failed"] == len(PRODUCTS)
     assert apify.allowance()["month_used"] > 0 and "tok-123" not in str(report)
-    assert client.get("/api/sold-compare").json() == {"state": "not run"}
+    assert client.get("/api/sold-compare").json() == {"state": "not run", "compsapi": {"state": "waiting for a key"}}

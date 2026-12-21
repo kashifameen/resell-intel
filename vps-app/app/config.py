@@ -160,6 +160,7 @@ class Settings(BaseSettings):
     # Apify (caffein.dev/ebay-sold-listings) for real eBay UK sold prices when home can't read eBay. Free plan:
     # $5/month = 1,250 results at $4/1,000. Only for leads the AI accepted that cost at least APIFY_MIN_BUY_GBP.
     apify_token: str = ""
+    compsapi_key: str = ""  # eBay UK sold prices from compsapi.com; set in Settings -> Integrations
     apify_monthly_results: int = 1200
     apify_results_per_check: int = 5
     apify_min_buy_gbp: float = 15.0

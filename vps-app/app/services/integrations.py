@@ -32,6 +32,7 @@ INTEGRATION_FIELDS: tuple[IntegrationField, ...] = (
     IntegrationField("ms_client_id", "Microsoft app (client) ID", False, "Entra app registration → Overview → Application (client) ID."),
     IntegrationField("ms_client_secret", "Microsoft client secret", True, "Entra app → Certificates & secrets → New client secret → copy the Value."),
     IntegrationField("ms_redirect_uri", "Microsoft redirect URI", False, "Must match the Web redirect URI registered in Entra exactly."),
+    IntegrationField("compsapi_key", "CompsAPI key (eBay sold prices)", True, "compsapi.com → Get a free key (100 searches a month, no card). Saving it runs a quick test on six products."),
     IntegrationField("telegram_bot_token", "Telegram bot token", True, "Optional alerts in Telegram: message @BotFather, send /newbot, and paste the token it gives you."),
     IntegrationField("telegram_chat_id", "Telegram chat ID", False, "Your chat with the bot (send it a message first, then look up your id with @userinfobot)."),
     IntegrationField("discord_webhook_url", "Discord webhook for alerts", True, "Optional alerts in your own Discord server: channel → Edit → Integrations → Webhooks → New webhook → Copy URL."),

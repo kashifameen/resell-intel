@@ -149,6 +149,10 @@ def create_app(
     _ebay_uk.DIRECT_FALLBACK = app_settings.ebay_direct_fallback
     apify_sold = ApifySold(app_settings)
     _ebay_uk.APIFY = apify_sold
+    from app.services.compsapi import CompsApi
+
+    comps_api = CompsApi(app_settings)
+    _ebay_uk.COMPSAPI = comps_api
     free_screener.browse = EbayBrowse(app_settings)
     free_screener.market = MarketPrices(app_settings)
     # A lead the workers had to drop for budget gets the free eBay screen; promising ones wait for Claude
@@ -218,6 +222,7 @@ def create_app(
         await shop_watch.start()
         await reddit_feed.start()
         await sold_compare.start()
+        comps_api.start_trial()
         try:
             yield
         finally:
@@ -225,6 +230,7 @@ def create_app(
             await shop_watch.stop()
             await reddit_feed.stop()
             await sold_compare.stop()
+            await comps_api.stop()
             worker_pool.channels.flush()
             await link_checker.stop()
             await raffle_scanner.stop()
@@ -263,6 +269,7 @@ def create_app(
     application.state.shop_watch = shop_watch
     application.state.reddit_feed = reddit_feed
     application.state.sold_compare = sold_compare
+    application.state.comps_api = comps_api
     application.state.deal_feeds = deal_feeds
     application.state.free_screener = free_screener
     application.state.raffle_scanner = raffle_scanner
@@ -332,6 +339,7 @@ def create_app(
             "radar": release_radar.status(),
             "backlog": claude_backlog.status(),
             "apify": apify_sold.status(),
+            "compsapi": comps_api.status(),
             "repriced": repriced or None,
             "hidden_second_hand": hidden_second_hand or None,
             "hidden_ebay_tracker": hidden_ebay_tracker or None,

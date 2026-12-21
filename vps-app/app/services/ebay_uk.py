@@ -133,6 +133,7 @@ def _record(event: str) -> None:
 # eBay refuses the VPS (a datacenter IP) every time, so trying it directly only adds refusals. Off by default;
 # create_app sets this from EBAY_DIRECT_FALLBACK.
 DIRECT_FALLBACK = False
+COMPSAPI = None  # CompsApi: asked first on a paid plan, after Apify on the free one
 APIFY = None  # ApifySold: paid-but-free-tier sold prices, only for callers that ask (paid_fallback=True)
 
 
@@ -229,9 +230,17 @@ async def fetch_ebay_uk_sold_comps_checked(
     paid_fallback: if eBay can't be read from home, use the Apify monthly allowance (best leads only).
     """
     comps, ok = await _fetch_sold_direct(query, max_items=max_items, http_client=http_client)
-    if ok or not paid_fallback or APIFY is None or not APIFY.enabled:
+    if ok or not paid_fallback:
         return comps, ok
-    paid = await APIFY.sold_comps(query)
+    sources = [("apify", APIFY), ("compsapi", COMPSAPI)]
+    if COMPSAPI is not None and COMPSAPI.paid_plan:
+        sources.reverse()
+    paid, name = None, ""
+    for name, source in sources:
+        if source is not None and source.enabled:
+            paid = await source.sold_comps(query)
+            if paid is not None:
+                break
     if paid is None:
         return comps, ok
     plain = [c for c in paid if "Best Offer" not in c.condition]
@@ -239,7 +248,7 @@ async def fetch_ebay_uk_sold_comps_checked(
     if is_lego_query(query):
         sealed = [c for c in paid if not _USED_COND.search(c.condition or "")]
         paid = sealed if len(sealed) >= 2 else paid  # sealed LEGO only, when there are enough sales
-    _record("apify_ok" if paid else "apify_no_results")
+    _record(f"{name}_ok" if paid else f"{name}_no_results")
     _cache_put(query.strip(), paid)
     return paid[:max_items], True
 
