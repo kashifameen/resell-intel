@@ -113,3 +113,15 @@ def test_real_sales_are_remembered_for_two_weeks(app):
 
     assert add("verified", False) and add("verified", True)
     assert not add("ai_estimate", True) and not add("ai_estimate", False)
+
+
+def test_one_odd_sale_cannot_veto_many_good_ones(app, monkeypatch):
+    prices = (15, 95, 98, 100, 101, 102, 104, 105, 108, 260)
+    deal, ai, _, _ = _run(app, monkeypatch, [_comp(p, n=i) for i, p in enumerate(prices)])
+    assert ai == 0 and 95 <= deal.avg_sold_price_gbp <= 105
+
+
+def test_many_sales_that_disagree_still_go_to_the_ai(app, monkeypatch):
+    prices = (40, 45, 50, 60, 90, 110, 130, 140, 150)
+    _, ai, _, _ = _run(app, monkeypatch, [_comp(p, n=i) for i, p in enumerate(prices)])
+    assert ai == 1

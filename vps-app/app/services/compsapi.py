@@ -28,6 +28,9 @@ SOLD_URL = "https://api.compsapi.com/v1/sold"
 FREE_QUOTA = 100
 PAID_FROM = 1000  # a monthly quota this size means a paid plan
 PAGE = 60  # sales per search: one search costs the same whatever the size
+USAGE_URL = "https://api.compsapi.com/v1/usage"  # free call: shows a plan change straight away
+REFRESH_SECONDS = 600
+TRIAL_ROUND = 2  # 1: all six products. 2: the ones that were mostly accessories, with match=strict
 PAUSE_SECONDS = {401: 3600, 403: 3600, 429: 120}
 
 
@@ -59,6 +62,7 @@ class CompsApi:
         self.stats: dict[str, int] = {}
         self.last_error = ""
         self._paused_until = 0.0
+        self._refreshed = 0.0
         self._task: asyncio.Task | None = None
 
     @property
@@ -86,9 +90,9 @@ class CompsApi:
             data.update(day=day, today=0)
         return data
 
-    def _record(self, resp: httpx.Response) -> None:
+    def _record(self, resp: httpx.Response, search: bool = True) -> None:
         data = self._load()
-        if resp.status_code == 200:  # failed searches are free
+        if search and resp.status_code == 200:  # failed searches are free
             data["used"] += 1
             data["today"] += 1
         for key, header in (("quota", "X-Quota-Monthly"), ("used", "X-Quota-Used")):
@@ -117,7 +121,7 @@ class CompsApi:
             resp = await self._client.get(
                 SOLD_URL, headers={"X-API-Key": self.settings.compsapi_key},
                 params={"q": query[:300], "site": "UK", "native_price": "1", "condition": "new", "days": "90",
-                        "size": str(PAGE)})
+                        "size": str(PAGE), "match": "strict"})
             self._record(resp)
             if resp.status_code != 200:
                 self._count(f"http_{resp.status_code}")
@@ -143,9 +147,24 @@ class CompsApi:
         if not self.enabled or len(query) < 4:
             return None
         if self.left_today() <= 0:
+            await self.refresh_quota()  # a new paid plan is noticed without waiting for tomorrow
+        if self.left_today() <= 0:
             self._count("skipped_allowance")
             return None
         return await self._search(query)
+
+    async def refresh_quota(self) -> None:
+        if self._refreshed and time.monotonic() - self._refreshed < REFRESH_SECONDS:
+            return
+        self._refreshed = time.monotonic()
+        if self._client is None:
+            self._client = httpx.AsyncClient(timeout=20.0)
+        try:
+            resp = await self._client.get(USAGE_URL, headers={"X-API-Key": self.settings.compsapi_key})
+        except httpx.HTTPError:
+            return
+        if resp.status_code == 200:
+            self._record(resp, search=False)
 
     # ---- one-off test ----------------------------------------------------------------------------------------
     def trial_report(self) -> dict[str, Any]:
@@ -157,7 +176,7 @@ class CompsApi:
     def start_trial(self) -> None:
         """Called at start-up and when the key is saved; a finished test is not repeated."""
         self._paused_until = 0.0
-        if self.enabled and self.trial_report().get("state") != "done" and (self._task is None or self._task.done()):
+        if self.enabled and self.trial_report().get("round") != TRIAL_ROUND and (self._task is None or self._task.done()):
             self._task = asyncio.create_task(self._trial(), name="compsapi-trial")
 
     async def stop(self) -> None:
@@ -172,8 +191,10 @@ class CompsApi:
         from app.services.price_basis import realistic_price
         from app.services.sold_compare import PRODUCTS
 
+        before = self.trial_report()
         rows = []
-        for product in PRODUCTS:
+        for product in PRODUCTS if before.get("state") != "done" else [r["product"] for r in before["rows"]
+                                                                       if r["matched"] * 2 < r["returned"]]:
             started = time.monotonic()
             sales = await self._search(product)
             if sales is None:
@@ -186,7 +207,8 @@ class CompsApi:
                 "sales": [{"title": c.title[:110], "price": c.price_gbp, "sold": c.sold_date, "match": c in matches}
                           for c in sales[:12]]})
         self.trial_path.write_text(json.dumps({
-            "state": "done", "finished_at": self._now().isoformat(), "median_s": median(r["seconds"] for r in rows),
+            "state": "done", "round": TRIAL_ROUND, "first_round": before if before.get("state") == "done" else None,
+            "finished_at": self._now().isoformat(), "median_s": median([r["seconds"] for r in rows] or [0]),
             "returned": sum(r["returned"] for r in rows), "matched": sum(r["matched"] for r in rows), "rows": rows,
         }), encoding="utf-8")
 

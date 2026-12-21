@@ -36,7 +36,7 @@ def test_searches_uk_new_and_spreads_the_free_quota(test_settings, tmp_path):
     api = _api(test_settings, tmp_path, handler)
     assert api.left_today() == 9  # 100 free searches over the last 11 days
     results = [asyncio.run(api.sold_comps("lego 75192")) for _ in range(12)]
-    assert len(seen) == 9 and results[0][0].price_gbp == 120 and results[-1] is None
+    assert len([r for r in seen if r.url.path == "/v1/sold"]) == 9 and results[0][0].price_gbp == 120 and results[-1] is None
     q = seen[0].url.params
     assert q["site"] == "UK" and q["native_price"] == "1" and q["condition"] == "new"
     assert "key-123" not in str(seen[0].url) and seen[0].headers["x-api-key"] == "key-123"
@@ -105,3 +105,39 @@ def test_settings_shows_the_keys_button_to_the_admin_only(app, client):
     assert "Integrations and API keys" in client.get("/settings").text
     assert 'id="compsapi_key"' in client.get("/settings/integrations").text
     assert "Integrations and API keys" not in register_user(app, "second@example.com").get("/settings").text
+
+
+def test_an_upgrade_is_noticed_the_same_day(test_settings, tmp_path):
+    def handler(request):
+        if request.url.path == "/v1/usage":
+            return httpx.Response(200, json={"ok": True}, headers={"X-Quota-Monthly": "5000", "X-Quota-Used": "9"})
+        assert request.url.params["match"] == "strict"
+        return httpx.Response(200, json={"items": [SALE]})
+
+    api = _api(test_settings, tmp_path, handler)
+
+    async def go():
+        return [await api.sold_comps("lego 75192") for _ in range(11)]
+
+    assert all(asyncio.run(go())) and api.paid_plan and api.left_today() > 400
+
+
+def test_second_round_only_repeats_the_weak_products(test_settings, tmp_path):
+    import json
+
+    asked = []
+
+    def handler(request):
+        asked.append(request.url.params["q"])
+        return httpx.Response(200, json={"items": [SALE]})
+
+    api = _api(test_settings, tmp_path, handler)
+    api.trial_path.write_text(json.dumps({"state": "done", "rows": [
+        {"product": PRODUCTS[0], "matched": 36, "returned": 60}, {"product": PRODUCTS[4], "matched": 1, "returned": 54}]}))
+
+    async def go():
+        api.start_trial()
+        await api._task
+
+    asyncio.run(go())
+    assert asked == [PRODUCTS[4]] and api.trial_report()["round"] == 2 and api.trial_report()["first_round"]["rows"]

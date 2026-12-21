@@ -12,6 +12,7 @@ import logging
 import re
 import time
 from collections import Counter
+from statistics import quantiles
 
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
 from app.services.ebay_uk import fetch_ebay_uk_sold_comps_checked
@@ -33,7 +34,7 @@ _USED_RE = re.compile(r"used|pre-?owned|opened|open\s+box|refurb|parts|not\s+wor
 _DIFFERENT = re.compile(
     r"\b(?:cases?|(?:job\s*)?lots?|bundle|joblot|empty|opened|damaged|dented|box\s+only|no\s+box|code|codes|psa|bgs|cgc|ace|"
     r"graded|japanese|korean|chinese|german|french|minifig\w*|instructions|incomplete|spares|replica|custom|used|"
-    r"display|acrylic|protector|sleeves?|signed|refurb\w*|proxy|digital|only|left|right|earpiece|pok[eé]mon\s+cent(?:er|re)|edition|anniversary|mini|jumbo|half|pro|max|plus|ultra|lite)\b",
+    r"display|acrylic|protector|sleeves?|signed|refurb\w*|proxy|digital|only|left|right|earpiece|pok[eé]mon\s+cent(?:er|re)|edition|anniversary|moc|extension|compatible|mini|jumbo|half|pro|max|plus|ultra|lite)\b",
     re.IGNORECASE,
 )
 
@@ -67,6 +68,14 @@ def is_same_item(title: str, comp: SoldCompItem) -> bool:
     return len(want & got) / len(want) >= (0.4 if models else 0.8)
 
 
+def _too_spread(prices: list[float]) -> bool:
+    """Prices disagree too much to trust. With plenty of sales the middle half decides, so one odd sale can't veto."""
+    if len(prices) >= 8:
+        q1, _, q3 = quantiles(prices, n=4)
+        return q3 > q1 * 1.6
+    return max(prices) > min(prices) * WIDE_SPREAD
+
+
 class FastPrice:
     def __init__(self, settings) -> None:
         self.settings = settings
@@ -97,13 +106,13 @@ class FastPrice:
             return None
         if comps:
             lead.sold_query = query  # the AI route reuses these results
-        matches = [c for c in comps if c.price_gbp > 0 and is_verified_url(c.url) and is_same_item(post.title, c)][:12]  # newest first
+        matches = [c for c in comps if c.price_gbp > 0 and is_verified_url(c.url) and is_same_item(post.title, c)][:30]  # newest first
         if len(matches) < MIN_MATCHES:
             self.stats["needs_ai_few_matches"] += 1
             return None
         prices = [c.price_gbp for c in matches]
         value, how = realistic_price(prices)
-        if max(prices) > min(prices) * WIDE_SPREAD or value > post.price * MAX_MARKUP:
+        if _too_spread(prices) or value > post.price * MAX_MARKUP:
             self.stats["needs_ai_odd_prices"] += 1
             return None
         runtime = with_postage(runtime, post.title, post.price)
@@ -114,7 +123,7 @@ class FastPrice:
             min_net_profit_gbp=runtime.min_net_profit_gbp, cashback_pct=cashback)
         basis, note = classify_single(matches, query=query, model="eBay")
         research = MarketResearchResult(
-            avg_sold_price_gbp=value, comps=matches, price_basis=basis or VERIFIED, price_basis_note=note,
+            avg_sold_price_gbp=value, comps=matches[:12], price_basis=basis or VERIFIED, price_basis_note=note,
             value_driver=f"{len(matches)} recent eBay UK sales match this title (£{min(prices):.2f}–£{max(prices):.2f}).",
             sell_through_velocity=f"{len(matches)} matching sales in eBay UK's recent sold results.",
             risk_liquidity_notes="Quick check: matched on the title only. Compare the sold listings before buying.",
