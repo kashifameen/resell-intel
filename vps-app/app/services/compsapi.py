@@ -65,6 +65,13 @@ def read_sale(item: Any) -> SoldCompItem | None:
         url=f"https://www.ebay.co.uk/itm/{item_id}", image_url=str(item.get("image_url") or item.get("image") or "")[:500])
 
 
+def is_accessory(item: Any) -> bool:
+    """Their AI label says it is a case, part or empty box. Its "lot" label is ignored: it calls single bundles lots."""
+    label = item.get("ai") if isinstance(item, dict) else None
+    return isinstance(label, dict) and label.get("kind") in ("accessory", "parts", "box_only", "digital", "replica") \
+        and (label.get("confidence") or 0) >= 0.9
+
+
 class CompsApi:
     def __init__(self, settings: Settings, http_client: httpx.AsyncClient | None = None, now=None) -> None:
         self.settings = settings
@@ -127,7 +134,15 @@ class CompsApi:
         left = max(0, data["quota"] - data["used"])
         return min(left, max(0, int((left + data["today"]) / days_left) - data["today"]))
 
+    def has_spare(self) -> bool:
+        """Over 40% of today's share left: enough for posts that would otherwise only get the free check."""
+        return self.paid_plan and self.left_today() > 0.4 * (self.left_today() + self._load()["today"])
+
     # ---- lookup ----------------------------------------------------------------------------------------------
+    async def fetch(self, url: str, params: dict[str, str]) -> dict[str, Any] | None:
+        """One request, if today's share allows it."""
+        return await self._get(url, params) if self.enabled and self.left_today() > 0 else None
+
     async def _get(self, url: str, params: dict[str, str]) -> dict[str, Any] | None:
         if time.monotonic() < self._paused_until:
             return None
@@ -157,10 +172,10 @@ class CompsApi:
     async def _search(self, query: str) -> list[SoldCompItem] | None:
         body = await self._get(SOLD_URL, {
             "q": query[:300], "site": "UK", "native_price": "1", "condition": "new", "days": "90", "size": str(PAGE),
-            "match": "strict"})
+            "match": "strict", "ai": "1"})
         if body is None:
             return None
-        return [c for c in (read_sale(i) for i in body["items"]) if c is not None]
+        return [c for c in (read_sale(i) for i in body["items"] if not is_accessory(i)) if c is not None]
 
     async def sold_comps(self, query: str) -> list[SoldCompItem] | None:
         """Recent UK sales of new items, or None when off, out of today's share or failed."""

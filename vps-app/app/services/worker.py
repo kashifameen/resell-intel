@@ -26,7 +26,7 @@ from app.services.normalizer import (
 )
 from app.services.notifier import send_deal_notifications
 from app.services.ai_budget import AIBudgetExceeded
-from app.services.alert_speed import AlertSpeed, parse_posted, still_buyable
+from app.services.alert_speed import AlertSpeed, parse_posted, seconds_left, still_buyable
 from app.services.alert_tier import HIGH, alert_tier
 from app.services.gems import is_gem
 from app.services.monitor_embed import first_shop_url, is_shop_url, read_monitor_post, retailer_name
@@ -304,7 +304,7 @@ def build_deal_from_analysis(analysis, *, lead_meta: dict, owner_user_id: int | 
 
 
 # Columns a re-run may overwrite; ids, ownership, Discord source, workflow and link-check state are kept
-_REANALYZE_KEEP = {
+_REANALYZE_KEEP = {"live_market_json", "vinted_price_gbp", 
     "id", "owner_user_id", "guild_name", "channel_name", "channel_id", "raw_text", "ingested_at", "posted_at", "status",
     "actual_buy_gbp", "actual_sell_gbp", "realized_profit_gbp", "notified_at",
     "link_status", "link_status_detail", "link_checked_at", "link_dead_since", "link_dead_strikes", "link_unknown_streak",
@@ -376,6 +376,7 @@ async def dispatch_user_notifications(
     session_factory: sessionmaker[Session],
     *,
     only_user_id: int | None = None,
+    market=None,
 ) -> bool:
     """Evaluate each user's alert preferences and send FCM + ntfy to matching users. Returns True if any sent."""
     with session_factory() as db:
@@ -396,21 +397,28 @@ async def dispatch_user_notifications(
             if notify_now:
                 targets.append((user, user_settings, reason))
 
-    if targets and not await still_buyable(deal, env_settings, session_factory):
-        return False  # the shop has already sold out: no buzz for something that cannot be bought
+    late = market  # the market check still to do once the alerts are out
+    if targets:
+        # The stock check and the market check run side by side, in whatever is left of the 10 seconds
+        left = seconds_left(deal)
+        look = None
+        if market is not None and left >= 1.0:
+            look, late = asyncio.create_task(market.look(deal, min(left, 3.0))), None
+        if not await still_buyable(deal, env_settings, session_factory, timeout=min(4.0, max(left, 1.5))):
+            if look is not None:
+                look.cancel()
+            return False  # the shop has already sold out: no buzz for something that cannot be bought
+        if look is not None:
+            deal = market.apply(deal, await look)
 
-    sent_any = False
-    for user, user_settings, reason in targets:
-        results = await send_deal_notifications(
-            deal,
-            env_settings,
-            session_factory=session_factory,
-            alert_reason=reason,
-            user=user,
-            user_settings=user_settings,
-        )
-        sent_any = sent_any or any(results.values())
-    return sent_any
+    results = await asyncio.gather(*(send_deal_notifications(
+        deal, env_settings, session_factory=session_factory, alert_reason=reason, user=user, user_settings=user_settings,
+    ) for user, user_settings, reason in targets), return_exceptions=True)
+    if late is not None:
+        await late.enrich(deal)
+    for failed in (r for r in results if isinstance(r, BaseException)):
+        logger.error("Sending an alert failed: %s", type(failed).__name__)
+    return any(any(r.values()) for r in results if isinstance(r, dict))
 
 
 _SECRETISH = re.compile(r"(key|token|secret|authorization)[=:]\s*\S+", re.I)
@@ -592,6 +600,11 @@ class DealWorkerPool:
             return await self._announce(known.deal)
 
         analysis = await self.fast_price.price(lead, settings_snapshot, self.speed)  # eBay sales only, no AI
+        if analysis is None and lead.fast_only:
+            screener = getattr(self, "free_screener", None)  # no AI for this one: the free check, as before
+            lead.fast_only = False  # if the free check likes it, it comes back for the full check
+            self.stats["fast_only_to_free_check"] += int(bool(screener is not None and screener.submit(lead)))
+            return None
         if analysis is None:
             started = time.monotonic()
             analysis = await self.research_engine.analyze_lead(lead, settings_snapshot)
@@ -651,7 +664,10 @@ class DealWorkerPool:
 
     async def _announce(self, deal: Deal) -> Deal:
         # Row is committed (dashboard already shows it) before any push goes out
-        if await dispatch_user_notifications(deal, self.settings, self.session_factory):
+        started = time.monotonic()
+        sent = await dispatch_user_notifications(deal, self.settings, self.session_factory, market=getattr(self, "market_check", None))
+        if sent:
+            self.speed.record_stage("checks_and_send", time.monotonic() - started)
             with self.session_factory() as db:
                 stored = db.get(Deal, deal.id)
                 if stored is not None:

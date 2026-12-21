@@ -120,6 +120,7 @@ class ClaudeBacklog:
         self.is_proven = is_proven
         self.junk_skipped = 0
         self._task: asyncio.Task | None = None
+        self.market_check = None  # set by create_app
         self.feed: dict[str, Any] = {"etag": "", "updated_at": "", "checked_at": None, "imported_at": None, "error": ""}
         # Daily Claude LEGO hunt: its own GitHub issue of {"finds": [...]} (sealed sets on sale at UK retailers)
         self.hunt_feed: dict[str, Any] = {"etag": "", "updated_at": "", "checked_at": None, "imported_at": None,
@@ -362,7 +363,7 @@ class ClaudeBacklog:
         from app.services import worker
 
         try:
-            if await worker.dispatch_user_notifications(deal, self.settings, self.session_factory):
+            if await worker.dispatch_user_notifications(deal, self.settings, self.session_factory, market=self.market_check):
                 with self.session_factory() as db:
                     stored = db.get(Deal, deal.id)
                     if stored is not None:

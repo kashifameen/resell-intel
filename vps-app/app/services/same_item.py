@@ -46,7 +46,7 @@ _EXTRA_KIND_RE = re.compile(
     r"fits|covers?|shell|skins?|straps?|cables?|chargers?|adapt[eo]rs?|stands?|holder|mount|stickers?|sheet|posters?|"
     r"keychains?|keyrings?|light\s*(?:ing)?\s*kit|led|gift\s+with\s+purchase|gwp|weapons?|figures?|statues?|sampling|"
     r"promos?|singles?|pick\s+from|choose|select|cleaning)\b")
-_STATE_RE = re.compile(r"\b(?:used|opened|open\s+box|damaged|dented|refurb\w*|not\s+working|faulty|built|displayed)\b")
+_STATE_RE = re.compile(r"\b(?:used|opened|open\s+box|damaged|dented|refurb\w*|not\s+working|faulty|built|displayed|ding|dinged)\b")
 _USED_COND = re.compile(r"used|pre-?owned|opened|open\s+box|refurb|parts|not\s+working|\(other|best\s+offer", re.IGNORECASE)
 _MULTI_RE = re.compile(r"\b\d+\s*x\b|\bx\s*\d+\b|\b(?:pack|set|box|bundle|lot|case)\s+of\s+\d+|\b\d+\s*-?\s*(?:pack|pk|boxes|bundles|sets|units)\b(?!s)"
                        r"|\b(?:[2-9]|\d\d)\s*-?\s*box\b|\b(?:two|three|four|twin\s+pack|double\s+pack|triple\s+pack|pair\s+of)\b", re.IGNORECASE)
@@ -68,6 +68,17 @@ def _stem(word: str) -> str:
 
 def _tokens(text: str) -> frozenset[str]:
     return frozenset(_stem(w) for w in title_tokens(text))
+
+
+def search_words(title: str, limit: int = 7) -> str:
+    """The words that name the product, for a search where every word must be in the listing's title."""
+    drop = _STOP | {w for w in _FILLER if w not in {"white", "black"}}
+    words = [w for w in re.findall(r"[a-z0-9]+(?:'[a-z]+)?", norm(re.sub(r"\([^)]*\)", " ", title or ""))) if w not in drop]
+    if "lego" in words:
+        numbers = [w for w in words if re.fullmatch(r"\d{4,6}", w)]
+        if numbers:
+            return f"lego {max(numbers, key=len)}"
+    return " ".join(dict.fromkeys(words[:limit]))
 
 
 def is_multi(title: str) -> bool:

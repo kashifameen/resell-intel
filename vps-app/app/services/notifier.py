@@ -20,7 +20,7 @@ from app.services.alert_tier import HIGH, HOT_URGENCY, IGNORE, alert_tier, rrp_o
 from app.services.link_checker import link_badge
 from app.services.alert_speed import age_text, is_stale, stock_confirmed
 from app.services.links import ebay_sold_url
-from app.services.payouts import best_exit_summary
+from app.services.payouts import VINTED, best_exit_summary
 
 logger = logging.getLogger("resell-intel.notifier")
 
@@ -328,13 +328,16 @@ def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High R
     price_line = f"Buy £{deal.buy_price_gbp:.2f} at {deal.retailer}"
     if rrp:
         price_line += f" · RRP £{rrp:.2f} ({(1 - deal.buy_price_gbp / rrp) * 100:.0f}% off)"
+    sells = deal.vinted_price_gbp if deal.best_exit_platform == VINTED and deal.vinted_price_gbp else deal.avg_sold_price_gbp
     lines = [
         deal.title[:120],
         price_line,
-        f"Est. profit £{net:.2f} ({roi:.0f}% ROI) · sells about £{deal.avg_sold_price_gbp:.2f}"
+        f"Est. profit £{net:.2f} ({roi:.0f}% ROI) · sells about £{sells:.2f}"
         + (f" on {deal.best_exit_platform}" if deal.best_exit_platform else ""),
         f"Stock: {_stock_line(deal)}" + (f" · posted {age_text(deal.posted_at)}" if deal.posted_at else "") + (f" · {tier.why}" if tier.why else ""),
     ]
+    if deal.live_line:
+        lines.append(deal.live_line)
     if getattr(deal, "price_signal", ""):
         lines.append(deal.price_signal)
     return DealAlert(tier=tier.name, headline=headline, lines=lines, buy_url=deal.buy_url or "",

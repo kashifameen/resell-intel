@@ -64,11 +64,22 @@ def is_stale(deal: Deal, now: datetime | None = None) -> bool:
     return posted is not None and now - posted > STALE and not stock_confirmed(deal, now)
 
 
+TARGET_SECONDS = 10.0  # post in the channel -> alert on the phone (user, 21 Dec)
+SENDING_SECONDS = 1.5  # kept back for the push itself
+
+
+def seconds_left(deal: Deal, now: datetime | None = None) -> float:
+    """What is left of the 10 seconds for last checks. A post that is minutes old anyway gets the full checks."""
+    posted = _utc(deal.posted_at)
+    age = ((now or datetime.now(timezone.utc)) - posted).total_seconds() if posted is not None else 0.0
+    return 4.0 if age > 120 else TARGET_SECONDS - SENDING_SECONDS - age
+
+
 stats: Counter = Counter()
 
 
 async def still_buyable(deal: Deal, settings, session_factory: sessionmaker[Session],
-                        client: httpx.AsyncClient | None = None) -> bool:
+                        client: httpx.AsyncClient | None = None, timeout: float = 4.0) -> bool:
     """One quick look at the shop page just before alerting. False = it has gone, so don't alert.
 
     A shop that refuses or is slow counts as unknown and never blocks an alert.
@@ -78,7 +89,7 @@ async def still_buyable(deal: Deal, settings, session_factory: sessionmaker[Sess
     owns, client = client is None, client or httpx.AsyncClient(timeout=3.0, follow_redirects=True)
     try:
         result = await asyncio.wait_for(
-            classify_buy_link(deal.buy_url, client, deal.buy_price_gbp, user_agent=USER_AGENT), timeout=4.0)
+            classify_buy_link(deal.buy_url, client, deal.buy_price_gbp, user_agent=USER_AGENT), timeout=timeout)
     except Exception as exc:  # a failed check must never cost an alert
         result = LinkCheck("unknown", f"network: {type(exc).__name__}")
     finally:
@@ -147,6 +158,8 @@ class AlertSpeed:
             "discord_to_app": _summary(self.discord_lag),
             "stages": {k: _summary(v) for k, v in self.stages.items()},
             "post_to_alert_7d": {k: _summary(v) for k, v in routes.items()},
+            "discord_within_10s_pct": round(100 * sum(s <= TARGET_SECONDS for s in routes["discord"]) / len(routes["discord"]))
+            if routes.get("discord") else None,
             "claude_hourly_wait_7d": _summary(waits),
             "stock_check": dict(stats),
         }

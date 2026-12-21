@@ -402,7 +402,8 @@ def _payout_context(deal: Deal, runtime_settings, cashback_pct: float) -> dict:
     from app.services.postage import with_postage
 
     sized = with_postage(runtime_settings, deal.title, deal.buy_price_gbp, deal.category)
-    matrix = compute_payout_matrix(deal.buy_price_gbp, deal.avg_sold_price_gbp, FeeConfig.from_settings(sized), cashback_pct)
+    matrix = compute_payout_matrix(deal.buy_price_gbp, deal.avg_sold_price_gbp, FeeConfig.from_settings(sized), cashback_pct,
+                                   vinted_price_gbp=deal.vinted_price_gbp)
     return {"deal": deal, "matrix": matrix}
 
 

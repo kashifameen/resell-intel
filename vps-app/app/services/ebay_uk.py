@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from urllib.parse import urlencode
@@ -133,6 +134,7 @@ def _record(event: str) -> None:
 # eBay refuses the VPS (a datacenter IP) every time, so trying it directly only adds refusals. Off by default;
 # create_app sets this from EBAY_DIRECT_FALLBACK.
 DIRECT_FALLBACK = False
+QUICK_SECONDS = 6.0  # an alert should be out within 10 s of the post (user, 21 Dec)
 COMPSAPI = None  # CompsApi: asked first on a paid plan, after Apify on the free one
 APIFY = None  # ApifySold: paid-but-free-tier sold prices, only for callers that ask (paid_fallback=True)
 
@@ -229,7 +231,14 @@ async def fetch_ebay_uk_sold_comps_checked(
 
     paid_fallback: if eBay can't be read from home, use the Apify monthly allowance (best leads only).
     """
-    comps, ok = await _fetch_sold_direct(query, max_items=max_items, http_client=http_client)
+    quick = paid_fallback and COMPSAPI is not None and COMPSAPI.paid_plan and COMPSAPI.left_today() > 0
+    if quick:  # speed first: the paid service answers in about 2 s, the home route can hang for 15
+        cached = _cache_get((query or "").strip(), max_items)
+        if cached is not None:
+            return cached, True
+        comps, ok = [], False
+    else:
+        comps, ok = await _fetch_sold_direct(query, max_items=max_items, http_client=http_client)
     if ok or not paid_fallback:
         return comps, ok
     sources = [("apify", APIFY), ("compsapi", COMPSAPI)]
@@ -238,7 +247,11 @@ async def fetch_ebay_uk_sold_comps_checked(
     paid, name = None, ""
     for name, source in sources:
         if source is not None and source.enabled:
-            paid = await source.sold_comps(query)
+            try:  # on the paid plan the backup gets a few seconds, not Apify's usual 45
+                paid = await asyncio.wait_for(source.sold_comps(query), QUICK_SECONDS if quick else None)
+            except asyncio.TimeoutError:
+                _record(f"{name}_too_slow")
+                paid = None
             if paid is not None:
                 break
     if paid is None:

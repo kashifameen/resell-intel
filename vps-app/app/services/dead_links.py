@@ -63,7 +63,7 @@ def switch_to_other_shop(deal: Deal, runtime) -> bool:
 
     sized = with_postage(runtime, deal.title, price, deal.category)
     payout = compute_payout_matrix(roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(sized),
-                                   cashback_pct=cashback_pct)
+                                   cashback_pct=cashback_pct, vinted_price_gbp=deal.vinted_price_gbp)
     best = payout.best
     deal.payout_matrix_json = json.dumps(payout.rows_as_dicts())
     deal.best_exit_platform = best.platform if best else ""

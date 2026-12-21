@@ -57,6 +57,8 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
         "deals": [
             ("posted_at", "DATETIME"),
             ("also_at_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("vinted_price_gbp", "FLOAT"),
+            ("live_market_json", "TEXT NOT NULL DEFAULT '{}'"),
             ("price_signal", "VARCHAR(160) NOT NULL DEFAULT ''"),
             ("seen_in", "VARCHAR(300) NOT NULL DEFAULT ''"),
             ("cashback_gbp", "FLOAT NOT NULL DEFAULT 0"),

@@ -122,6 +122,7 @@ def compute_payout_matrix(
     avg_sold_price_gbp: float,
     cfg: FeeConfig | None = None,
     cashback_pct: float = 0.0,
+    vinted_price_gbp: float | None = None,  # what it really sells for on Vinted UK, when known
 ) -> PayoutMatrix:
     """Compute net profit (£) and ROI (%) on each UK exit platform, boosted by cashback/voucher %."""
     cfg = cfg or FeeConfig()
@@ -133,14 +134,17 @@ def compute_payout_matrix(
 
     rows: list[PayoutRow] = []
     for platform in PLATFORMS:
-        fees, postage, breakdown = platform_fees(platform, sold, cfg)
-        payout = round(sold - fees - postage, 2)
+        price = round(vinted_price_gbp, 2) if platform == VINTED and vinted_price_gbp else sold
+        fees, postage, breakdown = platform_fees(platform, price, cfg)
+        if price != sold:
+            breakdown += f" · sells for about £{price:.2f} on Vinted"
+        payout = round(price - fees - postage, 2)
         net = round(payout - effective_cost, 2)
         roi = round(net / effective_cost * 100.0, 1) if effective_cost > 0 else 0.0
         rows.append(
             PayoutRow(
                 platform=platform,
-                sale_price_gbp=sold,
+                sale_price_gbp=price,
                 fees_gbp=fees,
                 postage_gbp=postage,
                 payout_gbp=payout,

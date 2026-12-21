@@ -159,6 +159,12 @@ def create_app(
             return db.query(User).filter(User.is_admin.is_(True)).count()
 
     _ebay_uk.COMPSAPI = comps_api
+    from app.services.market_check import MarketCheck
+
+    market_check = MarketCheck(comps_api, app_settings, session_factory)
+    worker_pool.market_check = market_check
+    worker_pool.free_screener = free_screener
+    claude_backlog.market_check = market_check
     free_screener.browse = EbayBrowse(app_settings)
     free_screener.market = MarketPrices(app_settings)
     # A lead the workers had to drop for budget gets the free eBay screen; promising ones wait for Claude
@@ -346,6 +352,7 @@ def create_app(
             "backlog": claude_backlog.status(),
             "apify": apify_sold.status(),
             "compsapi": comps_api.status(),
+            "market_check": dict(market_check.stats),
             "admin_accounts": _admin_count(),
             "repriced": repriced or None,
             "hidden_second_hand": hidden_second_hand or None,

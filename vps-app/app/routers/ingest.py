@@ -246,6 +246,10 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             worker_pool.stats["ingest_no_margin_at_rrp"] += 1  # cannot clear the bar even at the shop's old price
             return {"status": "ignored", "reason": "no_margin_at_rrp"}
 
+    comps_api = getattr(app.state, "comps_api", None)
+    if free_only == "budget_kept_for_proven" and comps_api is not None and comps_api.has_spare():
+        lead.fast_only, free_only = True, ""  # a watched channel: the fast lane needs no AI, so the AI budget can't stop it
+        worker_pool.stats["ingest_fast_only"] += 1
     if free_only:
         screener = app.state.free_screener
         started = settings.free_screen_per_hour > 0 and screener.submit(lead)

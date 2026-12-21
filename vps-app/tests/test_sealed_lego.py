@@ -91,7 +91,7 @@ def test_lego_hunt_feed_creates_deals_once(app, monkeypatch):
 
     sent = []
 
-    async def fake_notify(deal, settings, session_factory):
+    async def fake_notify(deal, settings, session_factory, **kw):
         sent.append(deal.id)
         return True
 

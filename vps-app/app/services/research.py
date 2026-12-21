@@ -35,6 +35,7 @@ from app.models import AppSettings
 from app.services.same_item import adds_something
 from app.services.ai_budget import AIBudget, AIBudgetExceeded
 from app.schemas import BundleItem, ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
+from app.services import ebay_uk
 from app.services.ebay_uk import fetch_ebay_uk_listing_counts, fetch_ebay_uk_sold_comps, verify_listing_url
 from app.services.links import marketplace_from_url
 from app.services.listing_images import ListingImage, fetch_listing_images
@@ -141,6 +142,10 @@ def build_disqualification_reason(
         f"Net ROI {net_roi_pct:.1f}% is below your {min_roi_pct:.0f}% minimum gate "
         f"(profit £{net_profit_gbp:.2f} passed, but capital return % is too low for buy price £{buy_price_gbp:.2f})."
     )
+
+
+async def _no_saturation() -> "SaturationResult":
+    return SaturationResult()
 
 
 def calculate_uk_roi(
@@ -774,7 +779,9 @@ Return ONLY a single raw JSON object with this exact schema:
             return await verify_listing_url(comp.url, buy_url=extracted.buy_url)
 
         verify_task = asyncio.gather(*(_checked(c) for c in final_result.comps))
-        saturation_task = self.research_saturation(
+        # On CompsAPI's paid plan the market check before the alert counts live listings, faster than this
+        quick = not force_saturation_fallback and ebay_uk.COMPSAPI is not None and ebay_uk.COMPSAPI.paid_plan
+        saturation_task = _no_saturation() if quick else self.research_saturation(
             extracted,
             allow_ai_fallback=(
                 (self.settings.saturation_ai_fallback and roi.qualified) or force_saturation_fallback

@@ -54,6 +54,9 @@ def test_order_depends_on_the_plan(monkeypatch, paid, order):
         def __init__(self, name, answer):
             self.name, self.answer = name, answer
 
+        def left_today(self):
+            return 100
+
         async def sold_comps(self, query):
             asked.append(self.name)
             return self.answer

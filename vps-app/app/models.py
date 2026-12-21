@@ -204,6 +204,29 @@ class Deal(Base):
     price_signal: Mapped[str] = mapped_column(String(160), default="", nullable=False)  # services/price_history.py
     seen_in: Mapped[str] = mapped_column(String(300), default="", nullable=False)  # other sources that posted it too
 
+    # services/market_check.py: usual new-condition price on Vinted UK, and what is for sale on eBay UK right now
+    vinted_price_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    live_market_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+
+    @property
+    def live_market(self) -> dict:
+        try:
+            data = json.loads(self.live_market_json or "{}")
+        except ValueError:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    @property
+    def live_line(self) -> str:
+        """"Live on eBay UK: 12 for sale, cheapest £113.00 (you'd make £41.00 matching it)"."""
+        live = self.live_market
+        if not live.get("ebay_live") or not live.get("ebay_lowest"):
+            return ""
+        profit = live.get("profit_at_lowest")
+        n = live["ebay_live"]
+        made = "" if profit is None else f" ({'you would make' if profit >= 0 else 'you would lose'} £{abs(profit):.2f} matching it)"
+        return f"Live on eBay UK: {n} for sale, cheapest £{live['ebay_lowest']:.2f}{made}"
+
     @property
     def also_at(self) -> list[dict]:
         try:

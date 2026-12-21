@@ -86,7 +86,7 @@ def test_valuation_feed_turns_claude_valuations_into_deals(app, monkeypatch):
 
     sent = []
 
-    async def fake_notify(deal, settings, session_factory):
+    async def fake_notify(deal, settings, session_factory, **kw):
         sent.append(deal.id)
         return True
 
