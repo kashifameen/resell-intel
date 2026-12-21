@@ -121,6 +121,11 @@ def test_whole_word_channel_and_text_exclusions():
     assert is_excluded_category("UGG boots clearance £60", [])
     assert is_excluded_category("Hoka Clifton 9 £80", [])
     assert is_excluded_category("Yeezy slide restock", [])
+    # a StockX quick link beside a real shop link is a price lookup, not a sneaker post
+    panini = "Panini Disney Lorcana Sticker Box £49.99"
+    assert not is_excluded_category(panini, ["https://www.paninistore.com/uk/box", "https://stockx.com/search?s=panini"])
+    assert is_excluded_category("Jordan drop", ["https://stockx.com/air-jordan-1"])
+    assert is_excluded_category("Jordan drop", ["https://stockx.com/air-jordan-1", "https://www.ebay.co.uk/sch/x"])
 
 
 def test_ingest_keeps_boots_retailer_channel_and_drops_footwear(client, test_settings):

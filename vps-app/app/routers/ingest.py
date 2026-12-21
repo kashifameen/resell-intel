@@ -135,6 +135,8 @@ async def handle_payload(app, payload: IngestPayload) -> dict:
     result = await _handle_payload(app, payload)
     if result.get("status") == "ignored" and result.get("reason"):
         app.state.worker_pool.channels.record(payload.channel_id, payload.channel_name, f"skip:{result['reason']}")
+        title = next((e.title for e in payload.embeds if e.title), "") or (payload.content or "")
+        app.state.worker_pool.channels.note_left_out(payload.channel_id, payload.channel_name, result["reason"], title)
     return result
 
 

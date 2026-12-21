@@ -247,13 +247,16 @@ EXCLUDED_DOMAINS = {
     "gigsandtours.com",
     "eventim.co.uk",
     "dice.fm",
-    "stockx.com",
-    "goat.com",
     "footpatrol.com",
     "size.co.uk",
     "offspring.co.uk",
     "kickgame.co.uk",
 }
+
+# Resale sites. Monitor posts carry "StockX" quick links beside the real shop link, so these only exclude a post when
+# no other shop link is present (a Panini box post with a StockX lookup link is not a sneaker post).
+RESALE_LOOKUP_DOMAINS = {"stockx.com", "goat.com"}
+_NOT_A_SHOP_LINK = ("discord", "ebay.", "cdn.", "bit.ly", "tinyurl.", "keepa.", "camelcamelcamel.", "google.")
 
 # Whole-word/phrase exclusions only: a bare "boot"/"boots" (e.g. Boots the UK retailer, "car boot", "boot camp")
 # is NOT excluded; only explicit footwear phrases are.
@@ -448,6 +451,7 @@ def is_ebay_tracker_post(text: str, urls: list[str], channel_name: str = "") -> 
 
 def is_excluded_category(unified_text: str, urls: list[str]) -> bool:
     """Filter out show/event tickets and footwear leads."""
+    resale, shops = False, False
     for u in urls:
         try:
             host = (urlparse(u).netloc or "").lower()
@@ -457,6 +461,12 @@ def is_excluded_category(unified_text: str, urls: list[str]) -> bool:
             host = host[4:]
         if host in EXCLUDED_DOMAINS or "/snkrs" in u.lower():
             return True
+        if host in RESALE_LOOKUP_DOMAINS:
+            resale = True
+        elif host and not any(t in host for t in _NOT_A_SHOP_LINK):
+            shops = True
+    if resale and not shops:
+        return True
     if EXCLUDED_TEXT_REGEX.search(unified_text):
         return True
     return False
