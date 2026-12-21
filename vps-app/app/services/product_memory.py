@@ -25,22 +25,13 @@ from app.services.monitor_embed import first_shop_url, read_monitor_post, retail
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
 from app.services.research import calculate_uk_roi
+from app.services.same_item import adds_something, kind_conflict, title_tokens
 
 WINNER_DAYS = 7  # a stored sold value is reused for this long
 LOSER_HOURS = 48
 VERIFIED_DAYS = 14  # priced from real eBay sales: win or lose, reused for longer (instant, and no lookup)
 REPEAT_HOURS = 6  # the same shop at the same price inside this window is the same post again
-_STOP = {"the", "a", "an", "and", "of", "for", "with", "in", "new", "sealed", "uk", "english", "pokemon", "pokémon",
-         "tcg", "trading", "card", "game", "standard", "official", "brand", "pre", "order", "preorder", "restock"}
 _TITLE_RE = re.compile(r"^\s*Title:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
-_TOKEN_RE = re.compile(r"[a-z0-9]+")
-
-
-def title_tokens(title: str) -> frozenset[str]:
-    t = (title or "").lower().replace("é", "e")
-    t = re.sub(r"\betb\b", "elite trainer box", t)
-    t = re.sub(r"\bupc\b", "ultra premium collection", t)
-    return frozenset(w for w in _TOKEN_RE.findall(t) if w not in _STOP and (len(w) > 1 or w.isdigit()))
 
 
 def same_product(a: frozenset[str], b: frozenset[str]) -> bool:
@@ -88,7 +79,8 @@ class ProductMemory:
         ).scalars())
 
     def _match(self, db: Session, text: str) -> Deal | None:
-        tokens = title_tokens(post_title(text))
+        title = post_title(text)
+        tokens = title_tokens(title)
         if len(tokens) < 3:
             return None
         now = datetime.now(timezone.utc)
@@ -99,9 +91,9 @@ class ProductMemory:
                 timedelta(days=WINNER_DAYS) if deal.qualified else timedelta(hours=LOSER_HOURS)
             if now - _aware(deal.ingested_at) > limit:
                 continue
-            if same_product(tokens, title_tokens(deal.title)) or \
-                    same_product(tokens, title_tokens(post_title(deal.raw_text or ""))):
-                return deal
+            for known in (deal.title, post_title(deal.raw_text or "")):
+                if same_product(tokens, title_tokens(known)) and not kind_conflict(title, known):
+                    return deal
         return None
 
     def _radar_match(self, db: Session, text: str) -> Raffle | None:
@@ -116,7 +108,8 @@ class ProductMemory:
         ).scalars()
         for raffle in rows:
             wanted = title_tokens(raffle.title)
-            if len(wanted) >= 3 and (wanted <= tokens or same_product(tokens, wanted)):
+            if len(wanted) >= 3 and (wanted <= tokens or same_product(tokens, wanted)) \
+                    and not adds_something(raffle.title, post_title(text)):
                 return raffle
         return None
 

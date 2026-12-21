@@ -1,0 +1,148 @@
+"""Is this eBay sale the same product as the post? Plain rules, no AI; unsure always means no.
+
+Tuned on 109 real eBay UK titles from the 21 Dec tool comparison (tests/test_same_item.py keeps them). A sale that is
+wrongly left out only costs a data point; one wrongly kept sets a wrong price, so every rule leans towards leaving out.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from statistics import median
+from typing import Sequence
+
+from app.schemas import SoldCompItem
+
+_STOP = {"the", "a", "an", "and", "of", "for", "with", "in", "new", "sealed", "uk", "english", "pokemon", "pokémon",
+         "tcg", "trading", "card", "game", "standard", "official", "brand", "pre", "order", "preorder", "restock"}
+_TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+
+def title_tokens(title: str) -> frozenset[str]:
+    t = (title or "").lower().replace("é", "e")
+    t = re.sub(r"\betb\b", "elite trainer box", t)
+    t = re.sub(r"\bupc\b", "ultra premium collection", t)
+    return frozenset(w for w in _TOKEN_RE.findall(t) if w not in _STOP and (len(w) > 1 or w.isdigit()))
+
+
+# Shop padding that eBay sellers leave out
+_FILLER = {"scarlet", "violet", "sv", "series", "building", "set", "toy", "kit", "age", "year", "adult", "kid", "gift",
+           "model", "white", "black", "genuine", "original", "to", "by", "from", "or", "on", "your"}
+# Words an eBay title may add without it being another product
+_BENIGN = _FILLER | {"bnib", "bnisb", "bnsisb", "bnwt", "boxed", "factory", "free", "fast", "postage", "delivery", "shipping",
+                     "post", "p", "stock", "seller", "genuinely", "unopened", "never", "retired", "rare", "complete", "gen",
+                     "box", "piece", "pc", "pcs", "pack", "booster", "same", "day", "dispatch", "quick", "royal", "mail",
+                     "tracked", "authentic", "condition", "mint", "elite", "trainer", "etb", "s", "bn", "nib", "misb", "unit",
+                     "2023", "2024", "2025", "2026", "generation", "icon", "idea", "case", "charging", "magsafe", "wireless"}
+# A different kind of thing to buy, unless both titles say it
+_KIND_RE = re.compile(
+    r"\b(?:cases?|(?:job\s*)?lots?|bundles?|joblot|empty|psa|bgs|cgc|ace|graded|japan(?:ese)?|jpn?|jdm|korean?|chinese|"
+    r"german|french|minifig\w*|replica|proxy|digital|mini|jumbo|half|pro|max|plus|ultra|lite|pokemon\s+cent(?:er|re)|"
+    r"tins?|blisters?|display|signed)\b")
+# Only wrong when the eBay sale says it and the post does not: accessories, parts, special versions
+_EXTRA_KIND_RE = re.compile(
+    r"\b(?:edition|anniversary|box\s+only|no\s+box|without\s+box|codes?|instructions?|manuals?|incomplete|spares?|custom|"
+    r"personalised|acrylic|protectors?|sleeves?|only|left|right|earpieces?|earbud|moc|extension|compatible|replacement|"
+    r"fits|covers?|shell|skins?|straps?|cables?|chargers?|adapt[eo]rs?|stands?|holder|mount|stickers?|sheet|posters?|"
+    r"keychains?|keyrings?|light\s*(?:ing)?\s*kit|led|gift\s+with\s+purchase|gwp|weapons?|figures?|statues?|sampling|"
+    r"promos?|singles?|pick\s+from|choose|select|cleaning)\b")
+_STATE_RE = re.compile(r"\b(?:used|opened|open\s+box|damaged|dented|refurb\w*|not\s+working|faulty|built|displayed)\b")
+_USED_COND = re.compile(r"used|pre-?owned|opened|open\s+box|refurb|parts|not\s+working|\(other|best\s+offer", re.IGNORECASE)
+_MULTI_RE = re.compile(r"\b\d+\s*x\b|\bx\s*\d+\b|\b(?:pack|set|box|bundle|lot|case)\s+of\s+\d+|\b\d+\s*-?\s*(?:pack|pk|boxes|bundles|sets|units)\b(?!s)"
+                       r"|\b(?:[2-9]|\d\d)\s*-?\s*box\b|\b(?:two|three|four|twin\s+pack|double\s+pack|triple\s+pack|pair\s+of)\b", re.IGNORECASE)
+_COUNTED = {"pack", "booster", "card", "pc", "pcs", "piece", "box", "x", "day", "year", "month", "hour"}
+
+
+def norm(text: str) -> str:
+    t = (text or "").lower().replace("é", "e").replace("’", "'")
+    t = re.sub(r"(?<!replacement )\b(?:magsafe |wireless |lightning |usb.?c )*charging case\b(?!\s+(?:only|cover|for))", " ", t)
+    t = re.sub(r"\b(\d+)(?:st|nd|rd|th)\b(?=\s*gen)", r"\1", t)
+    t = re.sub(r"\b(switch|airpods?|ps|iphone|ipad)(\d)\b", r"\1 \2", t)
+    t = re.sub(r"\bpromo(?:tional)?\s+cards?\b", " ", t)
+    return t.replace("limited edition", " ") if "lego" in t else t
+
+
+def _stem(word: str) -> str:
+    return word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
+
+
+def _tokens(text: str) -> frozenset[str]:
+    return frozenset(_stem(w) for w in title_tokens(text))
+
+
+def is_multi(title: str) -> bool:
+    return bool(_MULTI_RE.search(title or ""))
+
+
+def _kinds(text: str) -> set[str]:
+    return {_stem(re.sub(r"\s+", " ", w).replace("centre", "center")) for w in _KIND_RE.findall(text)}
+
+
+def kind_conflict(title: str, other: str) -> bool:
+    """One of the two is a different kind of thing: a case of ten, an accessory, a special edition, another version."""
+    return bool(_kinds(norm(title)) - _kinds(norm(other))) or adds_something(title, other)
+
+
+def adds_something(title: str, other: str) -> bool:
+    """``other`` says it is something the title does not: a multipack, accessory, variant or other model."""
+    a, b = norm(title), norm(other)
+    if _kinds(b) - _kinds(a) or is_multi(a) != is_multi(b):
+        return True
+    if set(_EXTRA_KIND_RE.findall(b)) - set(_EXTRA_KIND_RE.findall(a)):
+        return True
+    want, got = _tokens(a), _tokens(b)
+    if " for " not in a:
+        for m in re.finditer(r"\bfor\s+(?:the\s+|use\s+with\s+)?([a-z0-9]+)", b):
+            if _stem(m.group(1)) in want | {"apple", "nintendo", "lego", "sony", "samsung"}:
+                return True  # "... for Nintendo Switch": an accessory or lookalike
+    if {t for t in got if re.fullmatch(r"\d{5}", t)} - want and any(re.fullmatch(r"\d{4,5}", t) for t in want):
+        return True  # another set or part number
+    words = [_stem(w) for w in _TOKEN_RE.findall(b)]
+    for i, w in enumerate(words):  # "Switch 2" is not "Switch"; "6 packs" and "unit 1" are fine
+        if i and re.fullmatch(r"\d{1,2}", w) and w not in want and words[i - 1] in want - _BENIGN \
+                and (i + 1 == len(words) or words[i + 1] not in _COUNTED):
+            return True
+    return False
+
+
+def is_same_item(title: str, comp: SoldCompItem) -> bool:
+    """A brand-new sale of exactly the post's product, judged on the titles."""
+    a, b = norm(title), norm(comp.title)
+    if _USED_COND.search(comp.condition or "") or (_STATE_RE.search(b) and not _STATE_RE.search(a)):
+        return False
+    if len(_tokens(a)) < 3 or kind_conflict(title, comp.title):
+        return False
+    got = _tokens(b)
+    want = _tokens(a) - _FILLER
+    if "lego" in want:
+        sets = {t for t in want if re.fullmatch(r"\d{4,6}", t)}
+        if sets:  # the set number is the product; piece counts and ages in the title don't matter
+            main = max(sets, key=len)
+            rest = {t for t in want if t.isalpha() and t != "lego"}
+            return main in got and (not rest or bool(rest & got))
+    if len(want) < 2 or not {t for t in want if any(c.isdigit() for c in t)} <= got:
+        return False
+    return len(want & got) / len(want) >= (0.99 if len(want) < 7 else 0.85)
+
+
+def agreeing(title: str, comps: Sequence[SoldCompItem]) -> list[SoldCompItem]:
+    """The matches that also agree with each other: hidden variants, oddities and odd prices left out."""
+    kept = [c for c in comps if is_same_item(title, c)]
+    if len(kept) < 3:
+        return kept
+    want = _tokens(norm(title))
+    extras = {id(c): {w for w in _tokens(norm(c.title)) - want - _BENIGN if not w.isdigit()} for c in kept}
+    counts = Counter(w for words in extras.values() for w in words)
+    for word, n in counts.items():  # a word that goes with a different price marks a variant ("Zelda")
+        having = [c.price_gbp for c in kept if word in extras[id(c)]]
+        without = [c.price_gbp for c in kept if word not in extras[id(c)]]
+        if len(having) >= 2 and len(without) >= 2 and not 0.77 <= median(having) / median(without) <= 1.3:
+            for c in kept:
+                if word in extras[id(c)]:
+                    extras[id(c)].add("\0variant")
+    kept = [c for c in kept if "\0variant" not in extras[id(c)]
+            and sum(1 for w in extras[id(c)] if counts[w] == 1) < 3]  # three words no other sale uses: something else
+    if len(kept) < 3:
+        return kept
+    middle = median(c.price_gbp for c in kept)
+    return [c for c in kept if middle * 0.6 <= c.price_gbp <= middle * 1.67]

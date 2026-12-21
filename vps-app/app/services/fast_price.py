@@ -9,7 +9,6 @@ which then reuses the same eBay results instead of paying for a second lookup.
 from __future__ import annotations
 
 import logging
-import re
 import time
 from collections import Counter
 from statistics import quantiles
@@ -21,51 +20,14 @@ from app.services.monitor_embed import first_shop_url, read_monitor_post, retail
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
 from app.services.price_basis import VERIFIED, WIDE_SPREAD, classify_single, is_verified_url, realistic_price
-from app.services.product_memory import title_tokens
+from app.services.same_item import agreeing, is_multi, is_same_item, title_tokens  # noqa: F401
 from app.services.research import LeadAnalysis, SaturationResult, calculate_uk_roi
 
 logger = logging.getLogger("resell-intel.fast-price")
 
 MIN_MATCHES = 3
+AGREE_SHARE = 0.7
 MAX_MARKUP = 4.0  # selling for over 4x the buy price is more often a wrong match than a miracle: let the AI look
-_MULTI_RE = re.compile(r"\b\d+\s*x\b|\bx\s*\d+\b|\bpack\s+of\s+\d+|\bset\s+of\s+\d+|\b\d+\s*(?:pack|pk)\b", re.IGNORECASE)
-_USED_RE = re.compile(r"used|pre-?owned|opened|open\s+box|refurb|parts|not\s+working", re.IGNORECASE)
-# Words that make an eBay sale a different thing to buy, unless the post says them too
-_DIFFERENT = re.compile(
-    r"\b(?:cases?|(?:job\s*)?lots?|bundle|joblot|empty|opened|damaged|dented|box\s+only|no\s+box|code|codes|psa|bgs|cgc|ace|"
-    r"graded|japanese|korean|chinese|german|french|minifig\w*|instructions|incomplete|spares|replica|custom|used|"
-    r"display|acrylic|protector|sleeves?|signed|refurb\w*|proxy|digital|only|left|right|earpiece|pok[eé]mon\s+cent(?:er|re)|edition|anniversary|moc|extension|compatible|mini|jumbo|half|pro|max|plus|ultra|lite)\b",
-    re.IGNORECASE,
-)
-
-
-def _model_numbers(tokens: frozenset[str]) -> set[str]:
-    """Set numbers and model codes: 75192, wh1000xm5. A year is not one."""
-    return {t for t in tokens if any(c.isdigit() for c in t) and len(t) >= 4 and not re.fullmatch(r"20[12]\d", t)}
-
-
-def is_same_item(title: str, comp: SoldCompItem) -> bool:
-    """Strict text match of an eBay sale to the post's title. Unsure means no."""
-    want, got = title_tokens(title), title_tokens(comp.title)
-    first = re.escape(title.split()[0]) if title.split() else "$^"
-    if re.search(rf"\bfor\s+(?:the\s+)?{first}\b", comp.title, re.IGNORECASE):
-        return False  # an accessory or lookalike "for Nintendo Switch"
-    if {t for t in got if re.fullmatch(r"\d{5}", t)} - want:
-        return False  # another set or part number: "LEGO Candle Stick 37762 from set 10316"
-    if len(want) < 3 or not got or _USED_RE.search(comp.condition or "") or "Best Offer" in (comp.condition or ""):
-        return False
-    extra = {w.lower() for w in _DIFFERENT.findall(comp.title)} - {w.lower() for w in _DIFFERENT.findall(title)}
-    if extra or bool(_MULTI_RE.search(comp.title)) != bool(_MULTI_RE.search(title)):
-        return False
-    missing = {w.lower() for w in _DIFFERENT.findall(title)} - {w.lower() for w in _DIFFERENT.findall(comp.title)}
-    if missing:
-        return False
-    models = _model_numbers(want)
-    if models and not models <= got:
-        return False
-    if not {t for t in want if t.isdigit()} <= got:
-        return False
-    return len(want & got) / len(want) >= (0.4 if models else 0.8)
 
 
 def _too_spread(prices: list[float]) -> bool:
@@ -88,7 +50,7 @@ class FastPrice:
         text, urls = lead.unified_text or "", list(lead.urls or [])
         post = read_monitor_post(text, urls)
         shop = (post.product_url if post else "") or first_shop_url(text, urls)
-        if post is None or not (post.price and post.title and shop) or _MULTI_RE.search(post.title) \
+        if post is None or not (post.price and post.title and shop) or is_multi(post.title) \
                 or len(title_tokens(post.title)) < 3:
             self.stats["needs_ai_unclear_post"] += 1
             return None
@@ -106,9 +68,13 @@ class FastPrice:
             return None
         if comps:
             lead.sold_query = query  # the AI route reuses these results
-        matches = [c for c in comps if c.price_gbp > 0 and is_verified_url(c.url) and is_same_item(post.title, c)][:30]  # newest first
+        usable = [c for c in comps if c.price_gbp > 0 and is_verified_url(c.url)]
+        matches = agreeing(post.title, usable)[:30]  # newest first
         if len(matches) < MIN_MATCHES:
             self.stats["needs_ai_few_matches"] += 1
+            return None
+        if len(matches) < AGREE_SHARE * min(sum(is_same_item(post.title, c) for c in usable), 30):
+            self.stats["needs_ai_odd_prices"] += 1  # too many had to be left out for the rest to be trusted
             return None
         prices = [c.price_gbp for c in matches]
         value, how = realistic_price(prices)

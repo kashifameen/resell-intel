@@ -32,6 +32,7 @@ from google.genai import types
 
 from app.config import Settings
 from app.models import AppSettings
+from app.services.same_item import adds_something
 from app.services.ai_budget import AIBudget, AIBudgetExceeded
 from app.schemas import BundleItem, ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
 from app.services.ebay_uk import fetch_ebay_uk_listing_counts, fetch_ebay_uk_sold_comps, verify_listing_url
@@ -449,9 +450,12 @@ Return ONLY a raw JSON object: {{"matches": [0, 2], "reason": "one short sentenc
                 raise ValueError("no 'matches' list in reply")
             keep = {int(i) for i in data["matches"] if str(i).lstrip("-").isdigit()}
         except Exception as exc:
-            logger.info("Comp relevance check failed, keeping all %d comps: %s", len(comps), exc)
-            return comps, 0
-        kept = [c for n, c in enumerate(comps) if n in keep]
+            logger.info("Comp relevance check failed, using the title rules on %d comps: %s", len(comps), exc)
+            keep = set(range(len(comps)))
+        # the title rules have the last word: no multipacks, accessories or special versions, whatever the AI said.
+        # Not for clothes, where "shell", "half zip" or a size number is normal and the photo check knows better.
+        clothes = (extracted.category or "").lower() in ("clothes", "clothing", "footwear", "shoes")
+        kept = [c for n, c in enumerate(comps) if n in keep and (clothes or not adds_something(target, c.title))]
         return kept, len(comps) - len(kept)
 
     async def research_saturation(self, extracted: ExtractedLead, *, allow_ai_fallback: bool) -> SaturationResult:
