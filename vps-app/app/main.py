@@ -251,6 +251,9 @@ def create_app(
     application.state.ai_budget = ai_budget
     application.state.channel_picker = channel_picker
     application.state.watchlist = watchlist
+    from app.services.sneaker_log import SneakerLog
+
+    application.state.sneaker_log = SneakerLog(session_factory, app_settings)
     application.state.price_history = price_history
     application.state.shop_watch = shop_watch
     application.state.reddit_feed = reddit_feed

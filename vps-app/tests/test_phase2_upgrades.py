@@ -342,3 +342,28 @@ def test_price_history_link_only_appears_once_a_page_has_history(client, app):
     page = client.get("/price-history", params={"url": url})
     assert page.status_code == 200 and "£104.99" in page.text and "£299.99" in page.text
     assert client.get("/price-history", params={"url": "javascript:alert(1)"}).status_code == 400
+
+
+def test_sneaker_log_counts_products_but_nothing_reaches_the_feed(client, app, test_settings):
+    from app.models import Deal
+
+    headers = {"X-API-Key": test_settings.ingest_secret}
+    monitor = {"guild_name": "g", "channel_name": "nike-gb-active", "channel_id": "901", "category_name": "🔔SNEAKER MONITORS HUB🔔",
+               "message_id": "m1", "content": "", "embeds": [{"title": "Air Jordan 4 Retro 'Bred'", "url": "https://www.nike.com/gb/t/x",
+                                                               "fields": [{"name": "Price", "value": "£189.99"}]}]}
+    checkout = {"guild_name": "g", "channel_name": "cybersole-checkout-log", "channel_id": "902", "category_name": "🔔SNEAKER MONITORS HUB🔔",
+                "message_id": "m2", "content": "<@123> cooked", "embeds": [{"title": "Successful Checkout!", "fields": [
+                    {"name": "Product", "value": "Air Jordan 4 Retro 'Bred'"}, {"name": "Size", "value": "UK 9"}]}]}
+    vinted = {**monitor, "channel_name": "used-shoes", "channel_id": "903", "category_name": "👕 VINTED HUB 👕", "message_id": "m3"}
+    for body in (monitor, checkout, {**checkout, "message_id": "m4"}, vinted):
+        assert client.post("/api/ingest", json=body, headers=headers).json()["status"] == "ignored"
+    report = client.get("/api/sneaker-log").json()
+    assert report["active"] and report["products_total"] == 1
+    top = report["products"][0]
+    assert top["title"] == "Air Jordan 4 Retro 'Bred'" and top["mentions"] == 3 and top["checkouts"] == 2
+    assert top["price_gbp"] == 189.99 and top["shop"] == "nike.com" and "123" not in str(report)
+    with app.state.session_factory() as db:
+        assert db.query(Deal).count() == 0
+    app.state.sneaker_log.settings = test_settings.model_copy(update={"sneaker_log_until": "2020-01-01"})
+    assert client.post("/api/ingest", json={**monitor, "message_id": "m5"}, headers=headers).json()["status"] == "ignored"
+    assert client.get("/api/sneaker-log").json()["products"][0]["mentions"] == 3  # stopped by itself

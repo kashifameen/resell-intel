@@ -190,6 +190,8 @@ class Settings(BaseSettings):
     shop_watch_magicmadhouse: bool = True
     shop_watch_interval_minutes: int = 60
     # Reddit through its official API only (services/reddit_feed.py). Off until you add your own free keys.
+    # Look-only log of the sneaker channels; stops by itself after this UTC date ("" = off). Footwear stays excluded.
+    sneaker_log_until: str = "2026-12-28"
     reddit_enabled: bool = False  # parked (user, 20 Dec): low signal next to Discord + HotUKDeals
     reddit_client_id: str = ""
     reddit_client_secret: str = ""

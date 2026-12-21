@@ -133,6 +133,9 @@ async def handle_payload(app, payload: IngestPayload) -> dict:
     """Run one post through the filters and into the queue. Used by the Discord forwarder route and by the free
     deal-feed reader (services/deal_feeds.py). Records why a post was left out, per channel."""
     result = await _handle_payload(app, payload)
+    sneaker_log = getattr(app.state, "sneaker_log", None)
+    if sneaker_log is not None and result.get("status") == "ignored":
+        sneaker_log.observe(payload)  # look-only count; footwear still never reaches the feed
     if result.get("status") == "ignored" and result.get("reason"):
         app.state.worker_pool.channels.record(payload.channel_id, payload.channel_name, f"skip:{result['reason']}")
         title = next((e.title for e in payload.embeds if e.title), "") or (payload.content or "")

@@ -43,3 +43,9 @@ async def channels(request: Request) -> dict:
         })
     rows.sort(key=lambda r: r["posts_since_restart"], reverse=True)
     return {"summary": picker.summary(), "channels": rows}
+
+
+@router.get("/api/sneaker-log")
+async def sneaker_log(request: Request) -> dict:
+    """The one-week sneaker-channel study: product names and counts only, no people."""
+    return request.app.state.sneaker_log.report()

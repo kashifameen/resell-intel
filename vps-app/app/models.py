@@ -384,6 +384,21 @@ class ChannelDay(Base):
     counts_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)  # {"received": 3, "queued": 1, ...}
 
 
+class SneakerMention(Base):
+    """Look-only count of products mentioned in the sneaker channels (one-week study; nothing reaches the feed)."""
+
+    __tablename__ = "sneaker_mentions"
+
+    product_key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    channel_name: Mapped[str] = mapped_column(String(80), primary_key=True)
+    title: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    shop_host: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    price_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class WatchItem(Base):
     """One thing a user wants to be told about the moment it is posted: a keyword, a set/model number or a link."""
 
