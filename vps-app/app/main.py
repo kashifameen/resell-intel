@@ -308,6 +308,7 @@ def create_app(
             "inbound_smtp_listening": smtp_server.port is not None,
             "inbound_mail": smtp_server.status(),  # counts and a time only, never addresses or content
             "alert_speed": worker_pool.speed.status(),
+            "fast_price": dict(worker_pool.fast_price.stats),
             "link_checker": link_checker.status(),
             "discord": {k: v for k, v in forwarder_monitor.status().items() if k not in ("guild",)},
             "ebay": {"via_home_online": remote_fetch.online, "last_hour": remote_fetch.stats()},

@@ -681,6 +681,8 @@ Return ONLY a single raw JSON object with this exact schema:
         if not extracted.is_product_lead or not extracted.title or not extracted.buy_price_gbp or extracted.buy_price_gbp <= 0:
             logger.info("Lead from #%s skipped after Tier 1 extraction (not a valid priced product).", lead.channel_name)
             return None
+        if lead.sold_query and not extracted.is_bundle:
+            extracted.search_query = lead.sold_query  # already looked up: no second eBay search
         return await self.analyze_extracted(extracted, runtime_settings, images=images)
 
     async def analyze_image(

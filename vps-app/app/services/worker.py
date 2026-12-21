@@ -525,6 +525,9 @@ class DealWorkerPool:
     ) -> None:
         self.session_factory = session_factory
         self.speed = AlertSpeed(session_factory)
+        from app.services.fast_price import FastPrice
+
+        self.fast_price = FastPrice(settings)
         self.settings = settings
         self.research_engine = research_engine
         self.concurrency = max(1, concurrency)
@@ -587,9 +590,11 @@ class DealWorkerPool:
                 return None
             return await self._announce(known.deal)
 
-        started = time.monotonic()
-        analysis = await self.research_engine.analyze_lead(lead, settings_snapshot)
-        self.speed.record_stage("ai_check", time.monotonic() - started)
+        analysis = await self.fast_price.price(lead, settings_snapshot, self.speed)  # eBay sales only, no AI
+        if analysis is None:
+            started = time.monotonic()
+            analysis = await self.research_engine.analyze_lead(lead, settings_snapshot)
+            self.speed.record_stage("ai_check", time.monotonic() - started)
         if analysis is None:
             return None
         if is_unsealed_lego_extract(getattr(analysis, "extracted", None)):

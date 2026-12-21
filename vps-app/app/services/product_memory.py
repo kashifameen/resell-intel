@@ -28,6 +28,7 @@ from app.services.research import calculate_uk_roi
 
 WINNER_DAYS = 7  # a stored sold value is reused for this long
 LOSER_HOURS = 48
+VERIFIED_DAYS = 14  # priced from real eBay sales: win or lose, reused for longer (instant, and no lookup)
 REPEAT_HOURS = 6  # the same shop at the same price inside this window is the same post again
 _STOP = {"the", "a", "an", "and", "of", "for", "with", "in", "new", "sealed", "uk", "english", "pokemon", "pokémon",
          "tcg", "trading", "card", "game", "standard", "official", "brand", "pre", "order", "preorder", "restock"}
@@ -78,7 +79,7 @@ class ProductMemory:
         self.stats: Counter = Counter()
 
     def _candidates(self, db: Session) -> list[Deal]:
-        cutoff = datetime.now(timezone.utc) - timedelta(days=WINNER_DAYS)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=VERIFIED_DAYS)
         return list(db.execute(
             select(Deal).options(selectinload(Deal.comps))
             .where(Deal.ingested_at >= cutoff, Deal.owner_user_id.is_(None), Deal.status != "passed",
@@ -94,7 +95,9 @@ class ProductMemory:
         for deal in self._candidates(db):  # newest first
             if deal.bundle_items:
                 continue
-            if not deal.qualified and now - _aware(deal.ingested_at) > timedelta(hours=LOSER_HOURS):
+            limit = timedelta(days=VERIFIED_DAYS) if deal.price_basis == "verified" else \
+                timedelta(days=WINNER_DAYS) if deal.qualified else timedelta(hours=LOSER_HOURS)
+            if now - _aware(deal.ingested_at) > limit:
                 continue
             if same_product(tokens, title_tokens(deal.title)) or \
                     same_product(tokens, title_tokens(post_title(deal.raw_text or ""))):
