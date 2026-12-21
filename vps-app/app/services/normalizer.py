@@ -256,6 +256,12 @@ EXCLUDED_DOMAINS = {
 # Resale sites. Monitor posts carry "StockX" quick links beside the real shop link, so these only exclude a post when
 # no other shop link is present (a Panini box post with a StockX lookup link is not a sneaker post).
 RESALE_LOOKUP_DOMAINS = {"stockx.com", "goat.com"}
+# With a resale lookup link present, any of these words means footwear even when a shop link sits beside it.
+_FOOTWEAR_WITH_RESALE_RE = re.compile(
+    r"\b(?:trainers?|shoes?|jordans?|dunks?|sambas?|gazelles?|campus\s+00s|asics|new\s+balance|nike|adidas|puma|"
+    r"reebok|converse|vans|crocs|slides?|sliders|foam\s+runners?|uk\s*\d{1,2}(?:\.5)?\b|size\s+run|sizes?\s*:)",
+    re.IGNORECASE,
+)
 _NOT_A_SHOP_LINK = ("discord", "ebay.", "cdn.", "bit.ly", "tinyurl.", "keepa.", "camelcamelcamel.", "google.")
 
 # Whole-word/phrase exclusions only: a bare "boot"/"boots" (e.g. Boots the UK retailer, "car boot", "boot camp")
@@ -465,7 +471,7 @@ def is_excluded_category(unified_text: str, urls: list[str]) -> bool:
             resale = True
         elif host and not any(t in host for t in _NOT_A_SHOP_LINK):
             shops = True
-    if resale and not shops:
+    if resale and (not shops or _FOOTWEAR_WITH_RESALE_RE.search(unified_text)):
         return True
     if EXCLUDED_TEXT_REGEX.search(unified_text):
         return True

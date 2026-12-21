@@ -125,6 +125,8 @@ def test_whole_word_channel_and_text_exclusions():
     panini = "Panini Disney Lorcana Sticker Box £49.99"
     assert not is_excluded_category(panini, ["https://www.paninistore.com/uk/box", "https://stockx.com/search?s=panini"])
     assert is_excluded_category("Jordan drop", ["https://stockx.com/air-jordan-1"])
+    for sneaker in ("Adidas Samba OG £90", "Travis Scott collab UK 9 £150", "Gel-Kayano 14 trainers £120"):
+        assert is_excluded_category(sneaker, ["https://www.endclothing.com/p", "https://stockx.com/search?s=x"])
     assert is_excluded_category("Jordan drop", ["https://stockx.com/air-jordan-1", "https://www.ebay.co.uk/sch/x"])
 
 
