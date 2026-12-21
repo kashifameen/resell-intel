@@ -179,6 +179,9 @@ def create_app(
     price_history = PriceHistory(session_factory, drop_pct=app_settings.price_drop_pct)
     shop_watch = ShopWatch(app_settings, _feed_handle, watchlist=watchlist, known=worker_pool.product_memory.knows)
     reddit_feed = RedditFeed(app_settings, _feed_handle)
+    from app.services.sold_compare import SoldCompare
+
+    sold_compare = SoldCompare(apify_sold)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -214,12 +217,14 @@ def create_app(
         await deal_feeds.start()
         await shop_watch.start()
         await reddit_feed.start()
+        await sold_compare.start()
         try:
             yield
         finally:
             await deal_feeds.stop()
             await shop_watch.stop()
             await reddit_feed.stop()
+            await sold_compare.stop()
             worker_pool.channels.flush()
             await link_checker.stop()
             await raffle_scanner.stop()
@@ -257,6 +262,7 @@ def create_app(
     application.state.price_history = price_history
     application.state.shop_watch = shop_watch
     application.state.reddit_feed = reddit_feed
+    application.state.sold_compare = sold_compare
     application.state.deal_feeds = deal_feeds
     application.state.free_screener = free_screener
     application.state.raffle_scanner = raffle_scanner

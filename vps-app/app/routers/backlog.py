@@ -49,3 +49,9 @@ async def channels(request: Request) -> dict:
 async def sneaker_log(request: Request) -> dict:
     """The one-week sneaker-channel study: product names and counts only, no people."""
     return request.app.state.sneaker_log.report()
+
+
+@router.get("/api/sold-compare")
+async def sold_compare(request: Request) -> dict:
+    """Result of the one-off test of eBay sold-price tools (public eBay sales only, no secrets)."""
+    return request.app.state.sold_compare.report()
