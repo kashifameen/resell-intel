@@ -147,20 +147,62 @@ def test_paid_plan_skips_the_slow_home_route(monkeypatch):
     assert ok and len(comps) == 1
 
 
-def test_fast_only_posts_use_no_ai_and_cannot_loop(app, monkeypatch):
-    class Screener:
+def _claude(app):
+    class Backlog:
         got = []
 
-        def submit(self, lead):
-            self.got.append(lead.fast_only)
+        def offer(self, lead, **kw):
+            self.got.append(kw["buy_price"])
             return True
 
-    app.state.worker_pool.free_screener = Screener()
+    app.state.worker_pool.settings = app.state.settings.model_copy(update={"deal_ai_enabled": False})
+    app.state.worker_pool.backlog = Backlog()
+    return Backlog
+
+
+def test_no_ai_for_channel_posts(app, monkeypatch):
+    backlog = _claude(app)
+    deal, ai, _, _ = _run(app, monkeypatch, [_comp(100)])  # one sale: not enough
+    assert deal is None and ai == 0 and backlog.got == [49.99]
+    deal, ai, _, _ = _run(app, monkeypatch, [_comp(100, n=1), _comp(110, n=2)])  # two that agree
+    assert deal.qualified and ai == 0 and len(backlog.got) == 1
+
+
+def test_a_typed_post_is_priced_without_ai(app, monkeypatch):
+    backlog = _claude(app)
+    sales = [_comp(p, n=i) for i, p in enumerate((100, 105, 110))]
     lead = _lead()
-    lead.fast_only = True
-    deal, ai, _, _ = _run(app, monkeypatch, [_comp(100)], lead=lead)
-    assert deal is None and ai == 0 and Screener.got == [False]
+    lead.unified_text = "Prismatic Evolutions Elite Trainer Box\nback at £49.99 https://www.argos.co.uk/product/1"
+    deal, ai, _, _ = _run(app, monkeypatch, sales, lead=lead)
+    assert deal.buy_price_gbp == 49.99 and deal.qualified and ai == 0
     lead = _lead()
-    lead.fast_only = True
-    deal, ai, _, _ = _run(app, monkeypatch, [_comp(p, n=i) for i, p in enumerate((100, 105, 110))], lead=lead)
-    assert deal.qualified and ai == 0
+    lead.unified_text = "Prismatic Evolutions Elite Trainer Box\nwas £70 now £49.99 https://www.argos.co.uk/product/1"
+    assert _run(app, monkeypatch, sales, lead=lead)[0] is None and backlog.got  # two prices: which one is it?
+
+
+def test_alert_names_the_last_sale():
+    from app.models import SoldComp
+
+    deal = Deal(comps=[SoldComp(sold_date="2026-12-17", price_gbp=90), SoldComp(sold_date="2026-12-19", price_gbp=113.75)])
+    assert deal.last_sold_line == "Last sold £113.75 on 19 Dec · 2 recent sales" and Deal().last_sold_line == ""
+
+
+@pytest.mark.parametrize("used_today,now", [(0, True), (400, False)])
+def test_weaker_channels_are_checked_on_arrival_while_searches_last(test_settings, tmp_path, used_today, now):
+    api = CompsApi(test_settings.model_copy(update={"compsapi_key": "k", "version_file_path": str(tmp_path / "v.txt")}),
+                   now=lambda: datetime(2026, 12, 22, 12, tzinfo=timezone.utc))
+    api._save({**api._load(), "quota": 5000, "used": used_today, "today": used_today})
+    assert api.has_spare() is now
+
+
+def test_a_weak_channel_post_goes_straight_to_the_queue(app, client, monkeypatch):
+    monkeypatch.setattr(app.state.channel_picker, "should_watch", lambda *a: False)
+    monkeypatch.setattr(app.state.channel_picker, "free_watch_only", lambda *a: True)
+    monkeypatch.setattr(app.state.comps_api, "has_spare", lambda: True)
+    app.state.settings.deal_ai_enabled = False
+    queued = []
+    monkeypatch.setattr(app.state.worker_pool, "enqueue_nowait", lambda lead: queued.append(lead) or True)
+    reply = client.post("/api/ingest", headers={"X-API-Key": app.state.settings.ingest_secret}, json={
+        "guild_name": "G", "channel_name": "restocks", "channel_id": "9", "timestamp": "2026-12-22T00:00:00Z",
+        "content": "Pokemon Prismatic Evolutions Elite Trainer Box £49.99 https://www.argos.co.uk/product/1"})
+    assert reply.json()["status"] == "queued" and len(queued) == 1

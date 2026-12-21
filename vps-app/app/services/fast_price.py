@@ -9,6 +9,7 @@ which then reuses the same eBay results instead of paying for a second lookup.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections import Counter
 from statistics import quantiles
@@ -16,7 +17,7 @@ from statistics import quantiles
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
 from app.services.ebay_uk import fetch_ebay_uk_sold_comps_checked
 from app.services.free_screen import search_phrase
-from app.services.monitor_embed import first_shop_url, read_monitor_post, retailer_name
+from app.services.monitor_embed import MonitorPost, first_shop_url, read_monitor_post, retailer_name
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
 from app.services.price_basis import VERIFIED, WIDE_SPREAD, classify_single, is_verified_url, realistic_price
@@ -27,6 +28,8 @@ logger = logging.getLogger("resell-intel.fast-price")
 
 MIN_MATCHES = 3
 AGREE_SHARE = 0.7
+_EXTRAS_RE = re.compile(r"https?://\S+|<[^>]*>|£\s*\d[\d,.]*|^\s*(?:title|product|item|name)\s*:", re.IGNORECASE)
+_POUNDS_RE = re.compile(r"£\s*(\d[\d,]*(?:\.\d{1,2})?)")
 MAX_MARKUP = 4.0  # selling for over 4x the buy price is more often a wrong match than a miracle: let the AI look
 
 
@@ -36,6 +39,17 @@ def _too_spread(prices: list[float]) -> bool:
         q1, _, q3 = quantiles(prices, n=4)
         return q3 > q1 * 1.6
     return max(prices) > min(prices) * WIDE_SPREAD
+
+
+def read_plain_post(text: str, urls: list[str]) -> MonitorPost | None:
+    """A post typed by a person: its title line, its shop link and its price, but only when it names a single price."""
+    found = {float(p.replace(",", "")) for p in _POUNDS_RE.findall(text or "")}
+    shop = first_shop_url(text, urls)
+    lines = (_EXTRAS_RE.sub(" ", line).strip(" -:|*#>") for line in (text or "").splitlines() if not line.lstrip().startswith("["))
+    title = next((" ".join(line.split()) for line in lines if len(re.findall(r"[a-zA-Z]{3,}", line)) >= 2), "")
+    if len(found) != 1 or not shop or not 3 <= len(title_tokens(title)) <= 16:
+        return None
+    return MonitorPost(title=title[:300], product_url=shop, retailer=retailer_name(shop), price=found.pop())
 
 
 class FastPrice:
@@ -49,10 +63,12 @@ class FastPrice:
             return None
         text, urls = lead.unified_text or "", list(lead.urls or [])
         post = read_monitor_post(text, urls)
+        if post is None or not (post.price and post.title):
+            post = read_plain_post(text, urls)
         shop = (post.product_url if post else "") or first_shop_url(text, urls)
         if post is None or not (post.price and post.title and shop) or is_multi(post.title) \
                 or len(title_tokens(post.title)) < 3:
-            self.stats["needs_ai_unclear_post"] += 1
+            self.stats["not_priced_unclear_post"] += 1
             return None
         query, started = search_phrase(text), time.monotonic()
         try:
@@ -64,22 +80,23 @@ class FastPrice:
         if speed is not None:
             speed.record_stage("ebay_lookup" if ok else "ebay_lookup_failed", time.monotonic() - started)
         if not ok:
-            self.stats["needs_ai_no_ebay"] += 1
+            self.stats["not_priced_no_ebay"] += 1
             return None
         if comps:
             lead.sold_query = query  # the AI route reuses these results
         usable = [c for c in comps if c.price_gbp > 0 and is_verified_url(c.url)]
         matches = agreeing(post.title, usable)[:30]  # newest first
-        if len(matches) < MIN_MATCHES:
-            self.stats["needs_ai_few_matches"] += 1
+        two_agree = len(matches) == 2 and max(c.price_gbp for c in matches) <= min(c.price_gbp for c in matches) * 1.25
+        if len(matches) < MIN_MATCHES and not two_agree:
+            self.stats["not_priced_few_matches"] += 1
             return None
         if len(matches) < AGREE_SHARE * min(sum(is_same_item(post.title, c) for c in usable), 30):
-            self.stats["needs_ai_odd_prices"] += 1  # too many had to be left out for the rest to be trusted
+            self.stats["not_priced_odd_prices"] += 1  # too many had to be left out for the rest to be trusted
             return None
         prices = [c.price_gbp for c in matches]
         value, how = realistic_price(prices)
         if _too_spread(prices) or value > post.price * MAX_MARKUP:
-            self.stats["needs_ai_odd_prices"] += 1
+            self.stats["not_priced_odd_prices"] += 1
             return None
         runtime = with_postage(runtime, post.title, post.price)
         cashback = getattr(runtime, "default_cashback_pct", 0.0) or 0.0

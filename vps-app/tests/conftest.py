@@ -28,6 +28,7 @@ def test_settings(tmp_path: Path) -> Settings:
         ingest_secret="super-secret-ingest-key",
         radar_feed_issue=0,  # never poll GitHub from tests
         fast_price_enabled=False,  # tests of the AI route; the fast lane has its own tests
+        deal_ai_enabled=True,  # the AI route still exists, but is off for channel posts in production
         alert_stock_check_enabled=False,  # no live shop requests from tests
         deal_feeds_enabled=False,  # no live feed reads from tests
         backlog_feed_issue=0,

@@ -600,10 +600,8 @@ class DealWorkerPool:
             return await self._announce(known.deal)
 
         analysis = await self.fast_price.price(lead, settings_snapshot, self.speed)  # eBay sales only, no AI
-        if analysis is None and lead.fast_only:
-            screener = getattr(self, "free_screener", None)  # no AI for this one: the free check, as before
-            lead.fast_only = False  # if the free check likes it, it comes back for the full check
-            self.stats["fast_only_to_free_check"] += int(bool(screener is not None and screener.submit(lead)))
+        if analysis is None and not self.settings.deal_ai_enabled:
+            self._leave_for_claude(lead)  # no AI: Claude's hourly check gets the ones eBay couldn't price
             return None
         if analysis is None:
             started = time.monotonic()
@@ -661,6 +659,17 @@ class DealWorkerPool:
         )
 
         return await self._announce(deal)
+
+    def _leave_for_claude(self, lead: NormalizedLead) -> None:
+        backlog = getattr(self, "backlog", None)
+        if backlog is None:
+            return
+        from app.services.free_screen import parse_price, search_phrase
+
+        buy, query = parse_price(lead.unified_text), search_phrase(lead.unified_text)
+        if buy and buy >= self.settings.backlog_unscreened_min_buy_gbp and len(query) >= 6 \
+                and backlog.offer(lead, buy_price=buy, query=query, est_profit=None):
+            self.stats["left_for_claude"] += 1
 
     async def _announce(self, deal: Deal) -> Deal:
         # Row is committed (dashboard already shows it) before any push goes out

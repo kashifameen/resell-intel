@@ -79,7 +79,6 @@ class NormalizedLead(BaseModel):
     item_fingerprint: str
     image_urls: list[str] = Field(default_factory=list)  # listing photos from embeds / attachments
     extra_hashes: list[str] = Field(default_factory=list)  # same-item keys: content fingerprint + other product URLs
-    fast_only: bool = False  # price it from eBay sales or not at all: no AI
     sold_query: str = ""  # eBay search the fast lane already ran (cached): the AI route reuses it
     price_signal: str = ""  # "📉 35% under its usual £x" from services/price_history.py
     kind: str = "deal"  # "deal" or "raffle" (raffle/ballot posts go to the raffle scanner)

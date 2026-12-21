@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import secrets
 from datetime import datetime, timezone
@@ -215,6 +216,16 @@ class Deal(Base):
         except ValueError:
             return {}
         return data if isinstance(data, dict) else {}
+
+    @property
+    def last_sold_line(self) -> str:
+        """"Last sold £113.75 on 19 Dec · 12 recent sales"."""
+        dated = [c for c in self.comps if re.fullmatch(r"\d{4}-\d\d-\d\d", c.sold_date or "")]
+        if not dated:
+            return ""
+        last = max(dated, key=lambda c: c.sold_date)
+        day = datetime.fromisoformat(last.sold_date)
+        return f"Last sold £{last.price_gbp:.2f} on {day.day} {day:%b} · {len(self.comps)} recent sale{'s' if len(self.comps) != 1 else ''}"
 
     @property
     def live_line(self) -> str:

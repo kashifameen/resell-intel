@@ -76,7 +76,7 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
   - no residential proxy rotation;
   - no use of the user's eBay login for scraping (it risks their seller account).
 - Don't work around permission denials. No foreground `sleep N; cmd` chains: use until-loops or background jobs.
-- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 520 pass.
+- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 525 pass.
 
 ## Fixed / built (all live on main)
 | Commit | What |
@@ -127,6 +127,7 @@ Checks that confirmed it works:
 | (21 Dec, late) | **Stricter matching of eBay sales, in one place: `app/services/same_item.py`.** Unsure means no. Used by the fast lane, product memory (`kind_conflict`) and as a last word over the AI's own match (`adds_something`; not for clothes, where "shell" or a size number is normal; also used when the AI check fails, which used to keep every sale). `agreeing()` drops hidden variants and prices far from the middle; if under 70% of matches survive, the post goes to the AI. Measured on 109 real titles labelled by hand (`tests/fixtures/ebay_titles.json`): 0 false hits, 48 of 50 genuine kept. The rules were tuned on that set, so add any new wrong match seen live to the fixture. |
 | (21-22 Dec) | **CompsAPI Starter ($9, 5,000 a month) is active and asked first; the target is an alert within 10 s of the post.** The plan is read from the `/v1/usage` body (`monthly_quota`), not only headers. On the paid plan the home route is skipped (it could hang 15 s) and each source gets 6 s. Watched posts stopped by the AI budget now go to the fast lane without AI (`lead.fast_only`) while over 40% of the day's share is left. The stock check and the new market check run side by side within what is left of the 10 s (`alert_speed.seconds_left`); out of time = alert first, check after. |
 | (21-22 Dec) | **Market check before an alert (`services/market_check.py`, 2 requests per winner):** live eBay UK listings (count, cheapest incl. postage, profit when matching it) and real Vinted UK new-condition sales, which now price the Vinted route (it used to assume eBay's price). New columns `live_market_json`, `vinted_price_gbp`. Tested on live data first (`/api/sold-compare`, round 3). StockX and the other marketplaces: US prices, not used. Their AI label only drops accessories/parts/empty boxes: it calls genuine booster bundles "lots". Watch `/health`: `alert_speed.discord_within_10s_pct`, `market_check`, `fast_price`. |
+| (22 Dec) | **No AI for channel posts (user: "just pull from channels, check last sold price, then push to me").** `DEAL_AI_ENABLED` is off by default. Route: post -> fast lane (`fast_price`) -> market and stock check -> push. Typed posts are read too when they name one price; two sales within 25% are enough; weaker channels are priced on arrival too while over 40% of the day's searches are left; items from £10 are looked up. What eBay cannot price goes to Claude's hourly check (`stats.left_for_claude`). Alerts show the last sale. AI remains for the raffle scanner, order emails, the photo scanner and the re-analyse button. |
 
 ## Tried and failed / dropped
 - **eBay blocks datacenter IPs:** the VPS and cloud sessions get 403 "Error Page".

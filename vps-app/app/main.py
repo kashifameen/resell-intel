@@ -163,7 +163,7 @@ def create_app(
 
     market_check = MarketCheck(comps_api, app_settings, session_factory)
     worker_pool.market_check = market_check
-    worker_pool.free_screener = free_screener
+    worker_pool.backlog = claude_backlog
     claude_backlog.market_check = market_check
     free_screener.browse = EbayBrowse(app_settings)
     free_screener.market = MarketPrices(app_settings)

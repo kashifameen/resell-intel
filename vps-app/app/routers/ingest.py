@@ -204,7 +204,8 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
                 return {"status": "ignored", "reason": "not_watched"}
             free_only = "below_bar_channel"
         elif (
-            budget is not None
+            settings.deal_ai_enabled  # without AI there is no AI budget to protect: every watched post is priced
+            and budget is not None
             and picker.any_proven
             and not picker.is_proven(payload.channel_name)
             and budget.used_share() >= settings.unproven_budget_share
@@ -247,9 +248,9 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             return {"status": "ignored", "reason": "no_margin_at_rrp"}
 
     comps_api = getattr(app.state, "comps_api", None)
-    if free_only == "budget_kept_for_proven" and comps_api is not None and comps_api.has_spare():
-        lead.fast_only, free_only = True, ""  # a watched channel: the fast lane needs no AI, so the AI budget can't stop it
-        worker_pool.stats["ingest_fast_only"] += 1
+    if free_only and not settings.deal_ai_enabled and comps_api is not None and comps_api.has_spare():
+        free_only = ""  # weaker channels are priced on arrival too, while the day's searches allow it
+        worker_pool.stats["ingest_weak_channel_checked_now"] += 1
     if free_only:
         screener = app.state.free_screener
         started = settings.free_screen_per_hour > 0 and screener.submit(lead)

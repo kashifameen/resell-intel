@@ -164,7 +164,8 @@ class Settings(BaseSettings):
     compsapi_key: str = ""  # eBay UK sold prices from compsapi.com; set in Settings -> Integrations
     apify_monthly_results: int = 1200
     apify_results_per_check: int = 5
-    apify_min_buy_gbp: float = 15.0
+    apify_min_buy_gbp: float = 10.0
+    deal_ai_enabled: bool = False  # channel posts are priced from eBay sales alone (user, 21 Dec); True = AI for the rest
     ebay_direct_fallback: bool = False  # try eBay from the VPS when home can't: eBay refuses datacenter IPs
     ebay_client_id: str = ""
     ebay_client_secret: str = ""

@@ -336,6 +336,8 @@ def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High R
         + (f" on {deal.best_exit_platform}" if deal.best_exit_platform else ""),
         f"Stock: {_stock_line(deal)}" + (f" · posted {age_text(deal.posted_at)}" if deal.posted_at else "") + (f" · {tier.why}" if tier.why else ""),
     ]
+    if deal.last_sold_line:
+        lines.append(deal.last_sold_line)
     if deal.live_line:
         lines.append(deal.live_line)
     if getattr(deal, "price_signal", ""):

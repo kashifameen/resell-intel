@@ -82,7 +82,7 @@ def test_clear_loser_costs_no_ai(app, monkeypatch):
 
 @pytest.mark.parametrize("comps,ok,reused", [
     ([], False, False),                                                  # eBay could not be read
-    ([_comp(100, n=1), _comp(105, n=2)], True, True),                    # too few sales
+    ([_comp(100, n=1), _comp(140, n=2)], True, True),                    # too few sales
     ([_comp(p, n=i) for i, p in enumerate((60, 100, 200))], True, True),  # prices all over the place
     ([_comp(p, n=i) for i, p in enumerate((400, 410, 420))], True, True),  # too good to be true
 ])

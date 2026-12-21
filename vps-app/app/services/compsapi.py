@@ -135,8 +135,9 @@ class CompsApi:
         return min(left, max(0, int((left + data["today"]) / days_left) - data["today"]))
 
     def has_spare(self) -> bool:
-        """Over 40% of today's share left: enough for posts that would otherwise only get the free check."""
-        return self.paid_plan and self.left_today() > 0.4 * (self.left_today() + self._load()["today"])
+        """Over 40% of today's share left: enough to check the weaker channels at once too."""
+        left = self.left_today()
+        return self.paid_plan and left > 0.4 * (left + self._load()["today"])
 
     # ---- lookup ----------------------------------------------------------------------------------------------
     async def fetch(self, url: str, params: dict[str, str]) -> dict[str, Any] | None:
