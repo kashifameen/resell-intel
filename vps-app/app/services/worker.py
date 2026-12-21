@@ -81,7 +81,8 @@ def get_or_create_runtime_settings(db: Session, env_settings: Settings, user_id:
         row = _new_settings_row(env_settings, user_id)
         if user_id is not None:
             admin_row = db.execute(
-                select(AppSettings).join(User, User.id == AppSettings.user_id).where(User.is_admin.is_(True)).limit(1)
+                select(AppSettings).join(User, User.id == AppSettings.user_id).where(User.is_admin.is_(True))
+                .order_by(User.id.asc()).limit(1)
             ).scalar_one_or_none()
             if admin_row is not None:
                 # New users inherit the global ignored-channel list for display only

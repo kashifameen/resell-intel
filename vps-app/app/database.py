@@ -194,6 +194,26 @@ def ensure_admin_user(session_factory: sessionmaker[Session], settings) -> int:
         return admin.id
 
 
+def promote_extra_admins(session_factory: sessionmaker[Session], settings) -> int:
+    """Make the accounts listed in ADMIN_EMAILS admins. Only accounts that already exist. Returns how many changed.
+
+    The first admin stays the owner of the shared feed's settings and the global alert channels."""
+    from sqlalchemy import func, select
+
+    from app.models import User
+
+    emails = {e.strip().lower() for e in (settings.admin_emails or "").split(",") if "@" in e}
+    if not emails:
+        return 0
+    with session_factory() as db:
+        users = db.execute(select(User).where(func.lower(User.email).in_(emails), User.is_admin.is_(False))).scalars().all()
+        for user in users:
+            user.is_admin = True
+            logger.info("User %s made admin from ADMIN_EMAILS.", user.id)
+        db.commit()
+        return len(users)
+
+
 def _migrate_to_multi_user(engine: Engine, session_factory: sessionmaker[Session], admin_id: int) -> None:
     """One-time, idempotent move of single-user state (settings, devices, deal status/profit) onto the admin."""
     from sqlalchemy import select
@@ -269,6 +289,7 @@ def init_db(engine: Engine, settings=None) -> int | None:
     session_factory = build_session_factory(engine)
     admin_id = ensure_admin_user(session_factory, settings)
     _migrate_to_multi_user(engine, session_factory, admin_id)
+    promote_extra_admins(session_factory, settings)
     _run_once(engine, "gems_v1", _backfill_gems)
     return admin_id
 

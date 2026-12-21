@@ -34,7 +34,7 @@ from app.services.raffles import RaffleScanner, raffle_alert_text, users_to_aler
 from app.services.release_radar import ReleaseRadar
 from app.services.research import MarketResearchEngine
 from app.services.order_importer import MailSyncScheduler, OrderEmailExtractor
-from app.services.worker import pipeline_status, DealWorkerPool, get_or_create_runtime_settings, raise_profit_bar_once, snapshot_settings
+from app.services.worker import pipeline_status, DealWorkerPool, get_admin_user_id, get_or_create_runtime_settings, raise_profit_bar_once, snapshot_settings
 
 TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 
@@ -95,8 +95,9 @@ def create_app(
         sent = False
         with session_factory() as db:
             targets = users_to_alert(db, app_settings, raffle)
+            main_admin = get_admin_user_id(db)
         for user, rt in targets:
-            topic = (rt.ntfy_topic or "").strip() or (app_settings.ntfy_topic if user.is_admin else "")
+            topic = (rt.ntfy_topic or "").strip() or (app_settings.ntfy_topic if user.id == main_admin else "")
             sent = await send_user_alert(
                 app_settings, session_factory, user_id=user.id, topic=topic, title=title, body=body,
                 click_url=(raffle.entry_url if kind == "preorder" and raffle.entry_url
@@ -115,8 +116,8 @@ def create_app(
             if user is None:
                 return False
             rt = get_or_create_runtime_settings(db, app_settings, user.id)
-            topic = (rt.ntfy_topic or "").strip() or (app_settings.ntfy_topic if user.is_admin else "")
-            is_admin = bool(user.is_admin)
+            is_admin = user.id == get_admin_user_id(db)  # the first admin owns the shared alert channels
+            topic = (rt.ntfy_topic or "").strip() or (app_settings.ntfy_topic if is_admin else "")
         return await send_user_alert(
             app_settings, session_factory, user_id=hit.user_id, topic=topic, title=title, body=body,
             click_url=hit.url or app_settings.normalized_base_url + "/watchlist", kind="watchlist",
@@ -152,6 +153,11 @@ def create_app(
     from app.services.compsapi import CompsApi
 
     comps_api = CompsApi(app_settings)
+
+    def _admin_count() -> int:
+        with session_factory() as db:
+            return db.query(User).filter(User.is_admin.is_(True)).count()
+
     _ebay_uk.COMPSAPI = comps_api
     free_screener.browse = EbayBrowse(app_settings)
     free_screener.market = MarketPrices(app_settings)
@@ -340,6 +346,7 @@ def create_app(
             "backlog": claude_backlog.status(),
             "apify": apify_sold.status(),
             "compsapi": comps_api.status(),
+            "admin_accounts": _admin_count(),
             "repriced": repriced or None,
             "hidden_second_hand": hidden_second_hand or None,
             "hidden_ebay_tracker": hidden_ebay_tracker or None,

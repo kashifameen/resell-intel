@@ -78,6 +78,7 @@ class Settings(BaseSettings):
     # V2 multi-user accounts
     admin_email: str = "admin@kashjelly.vip"
     admin_password: str = ""
+    admin_emails: str = ""  # comma-separated: existing accounts to make admin too (.env on the VPS only)
     admin_display_name: str = "Admin"
     registration_invite_code: str = ""
     # Public sign-up (no invite code). Set OPEN_REGISTRATION=false to go back to invite-only.

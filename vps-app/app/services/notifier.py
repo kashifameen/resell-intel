@@ -71,6 +71,10 @@ async def send_deal_notifications(
     report_url = f"{settings.normalized_base_url}/reports/{deal.id}"
     results: dict[str, bool] = {}
     is_global = user is None or user.is_admin
+    if user is not None and is_global and session_factory is not None:
+        with session_factory() as db:  # with several admins only the first gets the shared channels: no double alerts
+            is_global = user.id == db.execute(
+                select(User.id).where(User.is_admin.is_(True)).order_by(User.id.asc()).limit(1)).scalar_one_or_none()
     user_id = user.id if user is not None else None
 
     if session_factory is not None and settings.firebase_configured:
