@@ -464,11 +464,11 @@ class ChannelActivity:
             if time.monotonic() - self._last_flush >= self.FLUSH_SECONDS:
                 self.flush()
 
-    def note_left_out(self, channel_id: str, channel_name: str, reason: str, title: str) -> None:
+    def note_left_out(self, channel_id: str, channel_name: str, reason: str, title: str, why: str = "") -> None:
         """Remember the latest left-out post per channel, so "why wasn't I told about X" can be answered."""
         key = str(channel_id or channel_name or "?")[:32]
         if key in self.last_left_out or len(self.last_left_out) < 2000:
-            self.last_left_out[key] = {"reason": reason[:40], "title": (title or "")[:140],
+            self.last_left_out[key] = {"reason": reason[:40], "title": (title or "")[:140], "why": why[:80],
                                        "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
 
     def note_price(self, channel_id: str, channel_name: str, text: str, urls: list[str]) -> None:

@@ -76,7 +76,7 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
   - no residential proxy rotation;
   - no use of the user's eBay login for scraping (it risks their seller account).
 - Don't work around permission denials. No foreground `sleep N; cmd` chains: use until-loops or background jobs.
-- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 598 pass.
+- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 604 pass.
 
 ## Fixed / built (all live on main)
 | Commit | What |
@@ -136,6 +136,7 @@ Checks that confirmed it works:
 | (22 Dec, 01:10 UTC) | **One badly typed entry in the hourly results (issue #4) made the app drop the whole batch, silently** (39 results at 00:31, incl. PlayStation Direct). `feed_payload` now keeps every readable entry, and results for posts evicted while being valued still count. |
 | (22 Dec, 01:30 UTC) | **#70-90-discount (0 winners in 10) used 58 of 63 lookups on Pro Direct clothes.** Clothes are now dropped from every channel that is not proven, and the last 40% of the day's searches is kept for proven channels and priority 3+ posts (`searches_kept_for_better_posts`). About 1,000 live posts from 14 channels: no written price missed; #argos-instore posts carry no price at all. |
 | (22 Dec) | **Home page is one list, newest first, whatever the category.** It was grouped by category with Trading Cards always on top, so days-old Pokemon sat above new LEGO deals. The category buttons still filter. |
+| (22 Dec, 23:55 UTC) | **Panini hobby box filtered again at 13:50, after the 21 Dec fix.** Reproduced: a StockX link plus a footwear word such as "Sizes:" anywhere in the post counted as shoes (the raw post is not stored, so the exact trigger is inferred). Card products (by title) and TCG channels now skip the shoe rules unless the title itself names shoes. `/api/channels` -> `last_left_out.why` gives the exact trigger for the next one. |
 
 ## Tried and failed / dropped
 - **eBay blocks datacenter IPs:** the VPS and cloud sessions get 403 "Error Page".

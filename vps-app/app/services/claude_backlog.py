@@ -196,7 +196,7 @@ class ClaudeBacklog:
             for r in db.execute(select(BacklogLead).where(
                     BacklogLead.status == "pending", BacklogLead.guild_name != "Claude", BacklogLead.est_profit_gbp.is_(None))).scalars():
                 text, urls = r.raw_text or "", [r.buy_url] if r.buy_url else []
-                if is_excluded_category(text, urls) or self._priority(r.channel_name, r.search_query, text, r.buy_price_gbp) < self.settings.backlog_min_priority:
+                if is_excluded_category(text, urls, r.channel_name) or self._priority(r.channel_name, r.search_query, text, r.buy_price_gbp) < self.settings.backlog_min_priority:
                     r.status, r.resolved_at, r.note = "skipped", datetime.now(timezone.utc), TIDIED
                     cleared += 1
             db.commit()

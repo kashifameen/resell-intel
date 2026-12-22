@@ -259,3 +259,27 @@ def test_home_page_shows_the_latest_deal_first_whatever_its_category(app, client
         db.commit()
     page = client.get("/").text
     assert page.index("Newest Lego Set") < page.index("Middle Jacket") < page.index("Older Pokemon Box")
+
+
+QUICK_LINKS = "Sizes: One Size\nLinks: [StockX](https://stockx.com/search?s=x)\nFooter: Sneaker Monitors"
+
+
+@pytest.mark.parametrize("title,channel,why", [
+    ("PRIZM MARVEL VILLAINS -TRADING CARDS - (HOBBY BOX)", "panini-uk-scraper", ""),
+    ("PRIZM MARVEL VILLAINS -TRADING CARDS - (HOBBY BOX)", "shopify-restocks-online", ""),
+    ("Fusion World FB14", "⚡┇dragonball-aio-scraper", ""),
+    ("Nike Dunk Low Panda", "shopify-restocks-online", "stockx.com link with 'Nike'"),
+    ("Pokemon x Nike Dunks trainers", "shopify-restocks-online", "title says 'Nike Dunks'"),
+])
+def test_card_products_are_never_taken_for_shoes(title, channel, why):
+    from app.services.normalizer import why_excluded
+
+    text = f"[Embed 1]\nTitle: {title}\nURL: {UK}\nPrice: £200\n{QUICK_LINKS}"
+    assert why_excluded(text, [UK, "https://stockx.com/search?s=x"], channel) == why
+
+
+def test_the_trigger_is_shown_for_a_left_out_post(app, client):
+    client.post("/api/ingest", headers={"X-API-Key": app.state.settings.ingest_secret}, json={
+        "guild_name": "G", "channel_name": "argos-deals", "channel_id": "77", "timestamp": "2026-12-22T00:00:00Z",
+        "embeds": [{"title": "Nike Dunk Low Panda", "url": UK, "fields": [{"name": "Links", "value": "https://stockx.com/x"}]}]})
+    assert "stockx.com" in app.state.worker_pool.channels.last_left_out["77"]["why"]

@@ -18,6 +18,7 @@ from app.services.normalizer import (
     is_clothing_post,
     is_ignored_channel,
     normalize_ingest_payload,
+    why_excluded,
 )
 from app.services.raffles import raffle_lead
 from app.services.worker import get_or_create_runtime_settings
@@ -158,7 +159,8 @@ async def _handle_one(app, payload: IngestPayload) -> dict:
     if result.get("status") == "ignored" and result.get("reason"):
         app.state.worker_pool.channels.record(payload.channel_id, payload.channel_name, f"skip:{result['reason']}")
         title = next((e.title for e in payload.embeds if e.title), "") or (payload.content or "")
-        app.state.worker_pool.channels.note_left_out(payload.channel_id, payload.channel_name, result["reason"], title)
+        why = why_excluded(*flatten_payload(payload), payload.channel_name) if result["reason"] == "excluded_category" else ""
+        app.state.worker_pool.channels.note_left_out(payload.channel_id, payload.channel_name, result["reason"], title, why)
     return result
 
 

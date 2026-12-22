@@ -490,9 +490,21 @@ def is_clothing_post(text: str, urls: list[str]) -> bool:
     return bool(_SIZED_CLOTHES_RE.search(_title_line(text))) or any(s in u.lower() for u in urls for s in _SPORTSWEAR_SHOPS)
 
 
-def is_excluded_category(unified_text: str, urls: list[str]) -> bool:
-    """Filter out show/event tickets and footwear leads."""
-    resale, shops = False, False
+# Card and collectible products are never shoes, whatever quick links, "Sizes:" lines or footers the monitor adds
+_CARD_PRODUCT_RE = re.compile(
+    r"\b(?:trading\s+cards?|card\s+game|tcg|hobby\s+box|(?:booster|blaster|value|mega|jumbo)\s+(?:box|bundle|pack|display|tin)s?|"
+    r"elite\s+trainer|etb|boosters?|starter\s+deck|commander\s+decks?|panini|prizm|topps|bowman|pok[eé]mon|yu-?gi-?oh|"
+    r"magic\s*:?\s+the\s+gathering|lorcana|riftbound|dragon\s*ball|one\s+piece|gundam|digimon|lego)\b", re.IGNORECASE)
+_CARD_CHANNEL_RE = re.compile(r"\b(?:tcg|pokemon|panini|topps|mtg|one-piece|lorcana|riftbound|dragonball|yugioh|gundam|pbandai|pkc)\b", re.IGNORECASE)
+
+
+def why_excluded(unified_text: str, urls: list[str], channel: str = "") -> str:
+    """What marks this post as a ticket or footwear, or "" when nothing does."""
+    title = _title_line(unified_text)
+    if _CARD_PRODUCT_RE.search(title) or _CARD_CHANNEL_RE.search(channel or ""):
+        m = EXCLUDED_TEXT_REGEX.search(title)
+        return f"title says {m.group(0)!r}" if m else ""
+    resale, shops = "", False
     for u in urls:
         try:
             host = (urlparse(u).netloc or "").lower()
@@ -501,14 +513,23 @@ def is_excluded_category(unified_text: str, urls: list[str]) -> bool:
         if host.startswith("www."):
             host = host[4:]
         if host in EXCLUDED_DOMAINS or "/snkrs" in u.lower():
-            return True
+            return f"link to {host}"
         if host in RESALE_LOOKUP_DOMAINS:
-            resale = True
+            resale = host
         elif host and not any(t in host for t in _NOT_A_SHOP_LINK):
             shops = True
-    if resale and (not shops or _FOOTWEAR_WITH_RESALE_RE.search(unified_text)):
-        return True
-    return bool(EXCLUDED_TEXT_REGEX.search(unified_text)) or is_footwear_post(unified_text, urls)
+    if resale and not shops:
+        return f"{resale} link and no shop link"
+    if resale and (m := _FOOTWEAR_WITH_RESALE_RE.search(unified_text)):
+        return f"{resale} link with {m.group(0)!r}"
+    if m := EXCLUDED_TEXT_REGEX.search(unified_text):
+        return f"text says {m.group(0)!r}"
+    return "looks like shoes" if is_footwear_post(unified_text, urls) else ""
+
+
+def is_excluded_category(unified_text: str, urls: list[str], channel: str = "") -> bool:
+    """Filter out show/event tickets and footwear leads."""
+    return bool(why_excluded(unified_text, urls, channel))
 
 
 IMAGE_EXT_RE = re.compile(r"\.(?:jpe?g|png|webp|gif|heic)(?:$|[?#])", re.IGNORECASE)
@@ -535,7 +556,7 @@ def collect_image_urls(payload: IngestPayload, limit: int = 6) -> list[str]:
 def normalize_ingest_payload(payload: IngestPayload) -> tuple[NormalizedLead | None, str | None]:
     """Normalize payload and return (NormalizedLead, None) or (None, ignore_reason)."""
     unified_text, urls = flatten_payload(payload)
-    if is_excluded_category(unified_text, urls):
+    if is_excluded_category(unified_text, urls, payload.channel_name):
         return None, "excluded_category"
     if is_unsealed_lego(unified_text):
         return None, "unsealed_lego"
