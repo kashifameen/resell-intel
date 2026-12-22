@@ -62,8 +62,10 @@ def no_ai(app, monkeypatch):
 
     app.state.settings.deal_ai_enabled = False
     app.state.settings.fast_price_enabled = True
+    app.state.settings.backlog_min_priority = 3
+    app.state.claude_backlog.settings = app.state.settings
     app.state.worker_pool.settings = app.state.worker_pool.fast_price.settings = app.state.settings
-    monkeypatch.setattr(ebay_uk, "COMPSAPI", SimpleNamespace(has_spare=lambda: True, paid_plan=True))
+    monkeypatch.setattr(ebay_uk, "COMPSAPI", SimpleNamespace(has_spare=lambda: True, left_today=lambda: 300, paid_plan=True))
     return app.state.worker_pool
 
 
@@ -146,12 +148,35 @@ def test_waiting_posts_are_priced_on_start(app, no_ai, monkeypatch):
     with app.state.session_factory() as db:
         for price in (20, 58):
             lead = _lead(price)
-            db.add(BacklogLead(dedup_hash=lead.dedup_hash, guild_name="G", channel_name="ps", raw_text=lead.unified_text, buy_url=UK))
-        db.add(BacklogLead(dedup_hash="unclear", guild_name="G", channel_name="ps", raw_text="[Embed 1]\nTitle: x", buy_url=UK))
+            db.add(BacklogLead(dedup_hash=lead.dedup_hash, guild_name="G", channel_name="ps", raw_text=lead.unified_text, buy_url=UK, buy_price_gbp=price))
+        for name, title in (("unclear", "Sony"), ("boots", "Puma Ultra 5 Carbon FG"), ("cheap", "Cat Tree")):
+            db.add(BacklogLead(dedup_hash=name, guild_name="G", channel_name="ps", raw_text=f"[Embed 1]\nTitle: {title}", buy_url=UK, buy_price_gbp=30))
         db.commit()
     _sales(monkeypatch, [([60, 62, 64], True)])
     assert asyncio.run(no_ai.recheck_waiting()) == 2
-    assert sorted(_waiting(app)) == [("h20", "valued"), ("h58", "valued"), ("unclear", "pending")]
+    assert sorted(_waiting(app)) == [("boots", "skipped"), ("cheap", "skipped"), ("h20", "valued"), ("h58", "valued"), ("unclear", "pending")]
     with app.state.session_factory() as db:
         assert [d.model_used.endswith("(re-check)") for d in db.query(Deal)] == [True, True]
         assert sorted(d.qualified for d in db.query(Deal)) == [False, True]
+
+
+@pytest.mark.parametrize("title,path,shoe", [
+    ("Puma Ultra 5 Carbon FG", "/products/x", True), ("adidas Originals Womens Gazelle Indoor", "/products/x", True),
+    ("New Balance 1906R", "/products/x", True), ("Lotto Solista", "/products/lotto-solista-adult-boots-1", True),
+    ("Nike France 2025 Womens Windrunner Jacket", "/products/x", False), ("LEGO Adidas Superstar 10282", "/x", False),
+    ("Elite Trainer Box Prismatic Evolutions", "/pokemon-elite-trainer-box", False),
+    ("PS5 DualSense Controller", "/ps5-controller", False), ("Hot Wheels Delivery Vans 5 Pack", "/toys", False),
+])
+def test_shoes_that_do_not_say_so(title, path, shoe):
+    from app.services.normalizer import is_footwear_post
+
+    assert is_footwear_post(f"[Embed 1]\nTitle: {title}", ["https://www.boots.com" + path]) is shoe
+
+
+def test_clothes_from_a_weak_channel_cost_no_search(app, client, no_ai, monkeypatch):
+    monkeypatch.setattr(app.state.channel_picker, "should_watch", lambda *a: False)
+    monkeypatch.setattr(app.state.channel_picker, "free_watch_only", lambda *a: True)
+    reply = client.post("/api/ingest", headers={"X-API-Key": app.state.settings.ingest_secret}, json={
+        "guild_name": "G", "channel_name": "50-70-discount", "channel_id": "9", "timestamp": "2026-12-22T00:00:00Z",
+        "content": "Sandro Paris Knitted Mini Dress £50 https://www.harrods.com/en-gb/p/1"})
+    assert reply.json()["reason"] == "clothes_in_weak_channel"

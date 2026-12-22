@@ -15,6 +15,7 @@ from app.schemas import ChannelCatalogue, ForwarderHeartbeat, IngestPayload
 from app.services.normalizer import (
     claim_lead_if_new,
     flatten_payload,
+    is_clothing_post,
     is_ignored_channel,
     normalize_ingest_payload,
 )
@@ -266,6 +267,9 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             return {"status": "ignored", "reason": "no_margin_at_rrp"}
 
     comps_api = getattr(app.state, "comps_api", None)
+    if free_only and not settings.deal_ai_enabled and is_clothing_post(lead.unified_text, list(lead.urls or [])):
+        worker_pool.stats["ingest_weak_channel_clothes"] += 1
+        return {"status": "ignored", "reason": "clothes_in_weak_channel"}
     if free_only and not settings.deal_ai_enabled and comps_api is not None and comps_api.has_spare():
         free_only = ""  # weaker channels are priced on arrival too, while the day's searches allow it
         worker_pool.stats["ingest_weak_channel_checked_now"] += 1

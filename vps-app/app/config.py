@@ -143,6 +143,7 @@ class Settings(BaseSettings):
     backlog_max_pending: int = 200
     backlog_expire_hours: int = 24
     backlog_unscreened_min_buy_gbp: float = 10.0  # eBay-unscreened leads cheaper than this rarely clear the bar
+    backlog_min_priority: int = 3  # hourly check: a proven channel, or a brand that resells at a sensible price or half off
     # Off (user, 20 Dec): spending earlier days' unspent money mostly buys marginal valuations. >0 turns it back on.
     ai_carry_forward_share: float = 0.0
     ai_search_budget_share: float = 0.5  # search fees may use at most this share of the day's allowance

@@ -25,7 +25,7 @@ from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, Sol
 from app.services.alert_speed import parse_posted
 from app.services.links import marketplace_from_url
 from app.services.monitor_embed import first_shop_url, is_shop_url
-from app.services.normalizer import is_second_hand, is_single_card, is_unsealed_lego
+from app.services.normalizer import is_excluded_category, is_second_hand, is_single_card, is_unsealed_lego
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.price_basis import classify_single, realistic_price, verified_median
 from app.services.release_radar import feed_payload
@@ -75,7 +75,7 @@ _KEEP_RE = re.compile(r"\bsteelbook\b|\blimited\s+edition\b|\bcollector'?s\s+edi
 # Brands and lines that reliably resell in the UK.
 _BRAND_RE = re.compile(
     r"\b(?:lego|pok[eé]mon|etb|elite\s+trainer|booster|nintendo|switch|playstation|ps5|xbox|apple|ipad|airpods|"
-    r"macbook|dyson|ninja|shark|sony|bose|jbl|samsung|garmin|gopro|dji|meta\s+quest|jellycat|stanley|funko|"
+    r"macbook|dyson|ninja|shark|sony|bose|jbl|beats|samsung|garmin|gopro|dji|meta\s+quest|jellycat|stanley|funko|"
     r"hot\s+wheels|warhammer|games\s+workshop|squishmallows?|sylvanian|barbie|nerf|kitchenaid|de'?longhi|"
     r"sage|smeg|le\s+creuset|ralph\s+lauren|north\s+face|arc'?teryx|patagonia|barbour|stone\s+island)\b",
     re.IGNORECASE,
@@ -119,6 +119,7 @@ class ClaudeBacklog:
         self.ai_paused = ai_paused
         self.is_proven = is_proven
         self.junk_skipped = 0
+        self.low_value_skipped = 0
         self._task: asyncio.Task | None = None
         self.market_check = None  # set by create_app
         self.feed: dict[str, Any] = {"etag": "", "updated_at": "", "checked_at": None, "imported_at": None, "error": ""}
@@ -137,6 +138,9 @@ class ClaudeBacklog:
             return False
         if is_backlog_junk(f"{query} {(lead.unified_text or '')[:600]}"):
             self.junk_skipped += 1
+            return False
+        if est_profit is None and self._priority(lead.channel_name, query, lead.unified_text or "", buy_price) < self.settings.backlog_min_priority:
+            self.low_value_skipped += 1  # the hourly check is only for the few that could really be worth it
             return False
         self.expire()
         with self.session_factory() as db:
@@ -174,6 +178,26 @@ class ClaudeBacklog:
             ))
             db.commit()
         return True
+
+    def _priority(self, channel: str, query: str, text: str, buy_price: float | None) -> int:
+        try:
+            proven = bool(self.is_proven(channel))
+        except Exception:
+            proven = False
+        return lead_priority(channel, f"{query} {text[:800]}", buy_price, proven)
+
+    def tidy(self) -> int:
+        """Clear waiting posts that today's rules would not have kept (shoes, weak-channel clothes, low value)."""
+        cleared = 0
+        with self.session_factory() as db:
+            for r in db.execute(select(BacklogLead).where(
+                    BacklogLead.status == "pending", BacklogLead.guild_name != "Claude", BacklogLead.est_profit_gbp.is_(None))).scalars():
+                text, urls = r.raw_text or "", [r.buy_url] if r.buy_url else []
+                if is_excluded_category(text, urls) or self._priority(r.channel_name, r.search_query, text, r.buy_price_gbp) < self.settings.backlog_min_priority:
+                    r.status, r.resolved_at, r.note = "skipped", datetime.now(timezone.utc), "not worth the hourly check"
+                    cleared += 1
+            db.commit()
+        return cleared
 
     def expire(self) -> int:
         cutoff = datetime.now(timezone.utc) - timedelta(hours=max(self.settings.backlog_expire_hours, 1))
@@ -520,4 +544,4 @@ class ClaudeBacklog:
         hunt = {k: v for k, v in self.hunt_feed.items() if k != "etag"}
         hunt["issue"] = self.settings.lego_hunt_feed_issue
         return {"enabled": self.settings.backlog_enabled, "ai_paused": bool(self.ai_paused()), "last_24h": counts,
-                "junk_skipped": self.junk_skipped, "feed": feed, "lego_hunt": hunt}
+                "junk_skipped": self.junk_skipped, "low_value_skipped": self.low_value_skipped, "feed": feed, "lego_hunt": hunt}

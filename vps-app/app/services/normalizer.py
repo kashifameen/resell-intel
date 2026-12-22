@@ -455,6 +455,41 @@ def is_ebay_tracker_post(text: str, urls: list[str], channel_name: str = "") -> 
     return bool(_TRACKER_SOLD_RE.search(text or "")) or "tracker" in channel
 
 
+# Shoes whose post never says "shoes": the pitch codes on football boots, model names, and the shop's own link
+_BOOT_CODE_RE = re.compile(r"(?i:\b(?:nike|adidas|puma|new\s+balance|umbro|lotto|diadora|mizuno|asics|skechers|under\s+armour|"
+                           r"pantofola|concave|kappa|joma)\b)[^\n]*\b(?:FG|SG|AG|TF|MG)\b")
+_SHOE_MODEL_RE = re.compile(
+    r"\b(?:(?:adidas|originals)\s+(?:\w+\s+){0,2}(?:gazelle|samba|campus|spezial|superstar|stan\s+smith|sl\s*72|rivalry|tokyo|"
+    r"f50|predator|copa)|nike\s+(?:\w+\s+){0,2}(?:air\s+(?:force|max)|dunk|tiempo|mercurial|phantom|cortez|p-?6000)|"
+    r"new\s+balance\s+(?:\w+\s+){0,2}(?:\d{3,4}r?|furon|tekela|trn)\b|converse\s+(?:chuck|all\s+star|weapon|pro\s+leather|one\s+star)|"
+    r"vans\s+(?:womens\s+|mens\s+|kids\s+)?(?:ua|old\s+skool|knu|authentic|era|sk8|classic)|chuck\s+(?:70|taylor))", re.IGNORECASE)
+_SHOE_LINK_RE = re.compile(r"[/-](?:boots|trainers|shoes|sneakers|sandals|sliders|loafers|footwear)(?=[/?#-]|$)", re.IGNORECASE)
+_SIZED_CLOTHES_RE = re.compile(
+    r"\b(?:t-?shirts?|shirts?|jerseys?|jackets?|vests?|hood(?:ie|y|ies)|sweat(?:er|shirt|pant)s?|jumpers?|cardigans?|dress(?:es)?|skirts?|"
+    r"skorts?|jeans|trousers|culottes|joggers|leggings|shorts|tracksuits?|blazers?|coats?|gilets?|polos?|blouses?|tote|"
+    r"(?:cross-?body|shoulder)\s+bag)\b", re.IGNORECASE)
+_SPORTSWEAR_SHOPS = ("prodirectsport.", "prodirectsoccer.")
+
+
+def _title_line(text: str) -> str:
+    m = re.search(r"^\s*Title:\s*(.+)$", text or "", re.IGNORECASE | re.MULTILINE)
+    return m.group(1) if m else (text or "")[:160]
+
+
+def is_footwear_post(text: str, urls: list[str]) -> bool:
+    title = _title_line(text)
+    if re.search(r"\b(?:lego|pok[eé]mon|funko|hot\s+wheels|barbie|dolls?)\b", title, re.IGNORECASE):
+        return False
+    if _BOOT_CODE_RE.search(title) or _SHOE_MODEL_RE.search(title):
+        return True
+    return any(_SHOE_LINK_RE.search(urlparse(u).path) for u in urls if u.startswith("http"))
+
+
+def is_clothing_post(text: str, urls: list[str]) -> bool:
+    """Sized clothing: hard to price from sold listings, so the weaker channels' posts of it are not worth a search."""
+    return bool(_SIZED_CLOTHES_RE.search(_title_line(text))) or any(s in u.lower() for u in urls for s in _SPORTSWEAR_SHOPS)
+
+
 def is_excluded_category(unified_text: str, urls: list[str]) -> bool:
     """Filter out show/event tickets and footwear leads."""
     resale, shops = False, False
@@ -473,9 +508,7 @@ def is_excluded_category(unified_text: str, urls: list[str]) -> bool:
             shops = True
     if resale and (not shops or _FOOTWEAR_WITH_RESALE_RE.search(unified_text)):
         return True
-    if EXCLUDED_TEXT_REGEX.search(unified_text):
-        return True
-    return False
+    return bool(EXCLUDED_TEXT_REGEX.search(unified_text)) or is_footwear_post(unified_text, urls)
 
 
 IMAGE_EXT_RE = re.compile(r"\.(?:jpe?g|png|webp|gif|heic)(?:$|[?#])", re.IGNORECASE)

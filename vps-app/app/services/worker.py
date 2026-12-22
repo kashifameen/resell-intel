@@ -434,6 +434,7 @@ def _safe_error(exc: Exception) -> str:
     return f"{exc.__class__.__name__}: {text[:160]}"
 
 
+RECHECK_KEEP = 60  # searches a re-check leaves for the rest of the day's new posts
 RETRY_SECONDS = 30.0  # a failed eBay lookup gets one more go this soon, not at the hourly check
 
 
@@ -706,11 +707,16 @@ class DealWorkerPool:
         """Price the posts still waiting for the hourly check, straight away. Runs at each start, so posts an older
         version could not read are priced as soon as a fix is live. Returns how many got a price."""
         comps_api = ebay_uk.COMPSAPI
-        if self.settings.deal_ai_enabled or comps_api is None or not comps_api.has_spare():
+        backlog = getattr(self, "backlog", None)
+        if self.settings.deal_ai_enabled or backlog is None:
             return 0
+        self.stats["recheck_cleared"] += backlog.tidy()
+        if comps_api is None or comps_api.left_today() <= RECHECK_KEEP:
+            return 0
+        best_first = [r["id"] for r in backlog.pending(limit)]
         with self.session_factory() as db:
-            rows = db.execute(select(BacklogLead).where(BacklogLead.status == "pending", BacklogLead.guild_name != "Claude")
-                              .order_by(BacklogLead.created_at.desc()).limit(limit)).scalars().all()
+            rows = db.execute(select(BacklogLead).where(BacklogLead.id.in_(best_first), BacklogLead.guild_name != "Claude")).scalars().all()
+            rows = sorted(rows, key=lambda r: best_first.index(r.id))
             waiting = [(r.id, NormalizedLead(
                 guild_name=r.guild_name, channel_name=r.channel_name, channel_id=r.channel_id, unified_text=r.raw_text,
                 timestamp=(r.posted_at or r.created_at).replace(tzinfo=timezone.utc).isoformat(), urls=[r.buy_url] if r.buy_url else [],
@@ -718,7 +724,7 @@ class DealWorkerPool:
                 image_urls=[r.image_url] if r.image_url else [])) for r in rows]
         priced = 0
         for row_id, lead in waiting:
-            if not comps_api.has_spare():
+            if comps_api.left_today() <= RECHECK_KEEP:
                 break
             self.stats["recheck_tried"] += 1
             try:
