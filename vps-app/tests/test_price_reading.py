@@ -244,3 +244,18 @@ def test_unproven_channels_cannot_use_up_the_searches(app, client, no_ai, monkey
         "embeds": [{"title": title, "url": UK, "fields": [{"name": "Current Price", "value": "£32.00"},
                                                           {"name": "Was", "value": "~~£120.00~~"}]}]}).json()
     assert outcome in (reply["status"], reply.get("reason"))
+
+
+def test_home_page_shows_the_latest_deal_first_whatever_its_category(app, client):
+    from datetime import datetime, timedelta, timezone
+
+    from app.models import Deal
+
+    now = datetime.now(timezone.utc)
+    with app.state.session_factory() as db:
+        for title, category, hours in (("Older Pokemon Box", "trading_cards", 90), ("Newest Lego Set", "lego_toys", 1), ("Middle Jacket", "clothes", 9)):
+            db.add(Deal(title=title, category=category, qualified=True, buy_price_gbp=20, avg_sold_price_gbp=60, net_profit_gbp=30,
+                        net_roi_pct=150, fee_pct_used=0, fee_amount_gbp=0, shipping_gbp=4, ingested_at=now - timedelta(hours=hours)))
+        db.commit()
+    page = client.get("/").text
+    assert page.index("Newest Lego Set") < page.index("Middle Jacket") < page.index("Older Pokemon Box")

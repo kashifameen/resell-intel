@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections import OrderedDict
 
 from fastapi import APIRouter, Form, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -30,7 +29,6 @@ VALID_CATEGORIES = {"all", "trading_cards", "clothes", "lego_toys", "vinted", "r
 VALID_SORTS = {"newest", "profit", "roi"}
 VALID_STATUSES = {"new", "watching", "bought", "passed"}
 
-SECTION_ORDER = ["trading_cards", "clothes", "lego_toys", "retail_tech", "other"]
 
 
 def _query_deals(
@@ -94,21 +92,6 @@ def _query_deals(
         query = query.order_by(desc(Deal.ingested_at))
 
     return db.execute(query.limit(120)).scalars().all()
-
-
-def _group_deals_into_sections(deals: list[Deal]) -> list[dict]:
-    buckets: OrderedDict[str, list[Deal]] = OrderedDict((k, []) for k in SECTION_ORDER)
-    for d in deals:
-        key = d.category if d.category in buckets else "other"
-        buckets[key].append(d)
-
-    sections: list[dict] = []
-    for key, items in buckets.items():
-        if not items:
-            continue
-        icon, label = CATEGORY_LABELS.get(key, ("📦", "Other Flips"))
-        sections.append({"key": key, "icon": icon, "label": label, "count": len(items), "deals": items})
-    return sections
 
 
 HIDE_DQ_COOKIE = "hide_dq"
@@ -188,14 +171,11 @@ async def dashboard_feed(
         )
         cat_counts["all"] = int(total_count)
 
-    sections = _group_deals_into_sections(deals) if active_category == "all" else []
-
     response = request.app.state.templates.TemplateResponse(
         request=request,
         name="dashboard.html",
         context={
             "deals": deals,
-            "sections": sections,
             "active_filter": active_filter,
             "active_category": active_category,
             "active_sort": active_sort,
