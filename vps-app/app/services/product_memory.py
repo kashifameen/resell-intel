@@ -244,6 +244,7 @@ class ProductMemory:
                 best_exit_platform=best.platform if best else "",
                 best_exit_net_gbp=best.net_profit_gbp if best else None,
                 best_exit_roi_pct=best.roi_pct if best else None,
+                model_used=f"Saved price from {checked} (no new lookup)",
                 price_basis_note=(f"{known.price_basis_note or ''} Sold price reused from the same product checked on "
                                   f"{checked} (no new lookup).").strip(),
             )

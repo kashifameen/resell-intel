@@ -76,7 +76,7 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
   - no residential proxy rotation;
   - no use of the user's eBay login for scraping (it risks their seller account).
 - Don't work around permission denials. No foreground `sleep N; cmd` chains: use until-loops or background jobs.
-- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 544 pass.
+- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 554 pass.
 
 ## Fixed / built (all live on main)
 | Commit | What |
@@ -129,6 +129,7 @@ Checks that confirmed it works:
 | (21-22 Dec) | **Market check before an alert (`services/market_check.py`, 2 requests per winner):** live eBay UK listings (count, cheapest incl. postage, profit when matching it) and real Vinted UK new-condition sales, which now price the Vinted route (it used to assume eBay's price). New columns `live_market_json`, `vinted_price_gbp`. Tested on live data first (`/api/sold-compare`, round 3). StockX and the other marketplaces: US prices, not used. Their AI label only drops accessories/parts/empty boxes: it calls genuine booster bundles "lots". Watch `/health`: `alert_speed.discord_within_10s_pct`, `market_check`, `fast_price`. |
 | (22 Dec) | **No AI for channel posts (user: "just pull from channels, check last sold price, then push to me").** `DEAL_AI_ENABLED` is off by default. Route: post -> fast lane (`fast_price`) -> market and stock check -> push. Typed posts are read too when they name one price; two sales within 25% are enough; weaker channels are priced on arrival too while over 40% of the day's searches are left; items from £10 are looked up. What eBay cannot price goes to Claude's hourly check (`stats.left_for_claude`). Alerts show the last sale. AI remains for the raffle scanner, order emails, the photo scanner and the re-analyse button. |
 | (22 Dec, 00:00 UTC) | **First live posts on the no-AI route: about 3 s per lookup, but 8 of 14 found under two matches, because the shop's whole title was searched.** Now only the product's name is searched and required (`same_item.core`, `search_words`; LEGO = "lego" + set number). Same 12 products re-tested via `/api/sold-compare` (rounds 4-5). A post with several product embeds is split so each is checked (`ingest.split_products`). Under £10 no lookup on the paid plan (the home route took 15 s). |
+| (22 Dec, 00:13 UTC) | **First alert on the new route: 3.3 s from post to push** (a product-memory deal; it was counted as `claude_hourly` because the copy kept the old `model_used`, now fixed). PlayStation Direct posts write "519.99 GBP", which the price reader missed, so all 13 were skipped: now read. "®/™", "1 TB" and "Grand Theft Auto VI" = "GTA 6" are normalised, and black is no longer matched to white. |
 
 ## Tried and failed / dropped
 - **eBay blocks datacenter IPs:** the VPS and cloud sessions get 403 "Error Page".

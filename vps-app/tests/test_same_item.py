@@ -146,3 +146,28 @@ def test_playset_is_not_a_variant():
     name = "Hot Wheels City Ultimate T-Rex Garage"
     comps = [_comp(name + " Playset", p) for p in (98, 104, 109)] + [_comp(name, 92), _comp(name, 60)]
     assert len(agreeing(name + " with 2 Toy Cars", comps)) >= 4
+
+
+GTA = "DualSense® Wireless Controller - Grand Theft Auto VI Black Limited Edition - For PS5, PC, Mac & Mobile"
+
+
+@pytest.mark.parametrize("ebay,same", [
+    ("Sony PS5 DualSense Wireless Controller GTA VI Black Limited Edition New", True),
+    ("PS5 DualSense Controller Grand Theft Auto 6 Limited Edition White", False),
+    ("PS5 DualSense Controller Black New", False),
+])
+def test_playstation_direct_titles(ebay, same):
+    from app.services.same_item import search_words
+
+    assert is_same_item(GTA, _comp(ebay)) is same
+    assert search_words(GTA) == "dualsense controller gta vi"
+
+
+@pytest.mark.parametrize("line,price", [
+    ("Price: 519.99 GBP", 519.99), ("Price: 1,519.99 GBP", 1519.99), ("Price: £80.50", 80.5), ("Price: GBP 80", 80),
+    ("Price: 79.99 EUR", None), ("Price: $80", None), ("Price: 80", None),
+])
+def test_prices_written_as_gbp_are_read(line, price):
+    from app.services.monitor_embed import read_monitor_post
+
+    assert read_monitor_post(f"[Embed 1]\nTitle: PlayStation®5 Pro\n{line}").price == price

@@ -58,8 +58,15 @@ _MULTI_RE = re.compile(r"\b\d+\s*x\b|\bx\s*\d+\b|\b(?:pack|set|box|bundle|lot|ca
 _COUNTED = {"pack", "booster", "card", "pc", "pcs", "piece", "box", "x", "day", "year", "month", "hour"}
 
 
+def _plain(text: str) -> str:
+    """Lower case, no trade marks ("PlayStation®5"), and one spelling for sizes ("1 TB") and Grand Theft Auto."""
+    t = re.sub(r"[®™©]", " ", (text or "").lower()).replace("é", "e").replace("’", "'")
+    t = re.sub(r"\b(\d+)\s+(tb|gb)\b", r"\1\2", t)
+    return re.sub(r"\b(?:grand\s+theft\s+auto|gta)\s*(?:6|vi)\b", "gta vi", t)
+
+
 def norm(text: str) -> str:
-    t = (text or "").lower().replace("é", "e").replace("’", "'")
+    t = _plain(text)
     t = re.sub(r"(?<!replacement )\b(?:magsafe |wireless |lightning |usb.?c )*charging case\b(?!\s+(?:only|cover|for))", " ", t)
     t = re.sub(r"\bplay\s?station\b", "ps", t)
     t = re.sub(r"\b(\d+)(?:st|nd|rd|th)\b(?=\s*gen)", r"\1", t)
@@ -84,7 +91,9 @@ def core(title: str) -> str:
     """A shop's title without what sellers leave out: "with 2 cars & storage", lists of platforms, "2-in-1", part codes.
 
     Leaving out an extra that comes with it can only make our price lower, never higher."""
-    t = _PLATFORMS_RE.sub(" ", title or "")
+    t = re.sub(r"[®™©]", " ", title or "")
+    t = re.sub(rf"\bfor\s+(?={_PLATFORM}\s*,)", " ", t, flags=re.IGNORECASE)
+    t = _PLATFORMS_RE.sub(" ", t)
     t = re.sub(r"(?<=\w)\s+with\s+.*$", " ", t, flags=re.IGNORECASE)
     t = re.sub(r"\b\d-in-\d\b", " ", t, flags=re.IGNORECASE)
     if "lego" not in t.lower():
@@ -95,9 +104,9 @@ def core(title: str) -> str:
 
 def search_words(title: str, limit: int = 6) -> str:
     """The words that name the product, for a search where every word must be in the listing's title."""
-    text = re.sub(r"\([^)]*\)", " ", core(title).lower().replace("é", "e").replace("’", "'"))
+    text = re.sub(r"\([^)]*\)", " ", _plain(core(title)))
     text = re.sub(r"\bplay\s?station\s?(\d)", r"ps\1", text)
-    drop = _STOP | _DESCRIBES | _FILLER
+    drop = _STOP | _DESCRIBES | _FILLER | {"limited", "edition"}
     words = [w for w in re.findall(r"[a-z0-9]+(?:'[a-z]+)?", text) if w not in drop and _stem(w) not in drop]
     if "lego" in words:
         numbers = [w for w in words if re.fullmatch(r"\d{4,6}", w)]
@@ -158,6 +167,8 @@ def is_same_item(title: str, comp: SoldCompItem) -> bool:
     if len(_tokens(a)) < 3 or kind_conflict(title, comp.title):
         return False
     got = _tokens(b)
+    if {"black", "white"} & _tokens(a) and {"black", "white"} & got and not {"black", "white"} & _tokens(a) & got:
+        return False  # the white one is not the black one
     want = _tokens(a) - _FILLER - _DESCRIBES
     if "lego" in want:
         sets = {t for t in want if re.fullmatch(r"\d{4,6}", t)}

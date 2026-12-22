@@ -17,7 +17,8 @@ _NOT_A_SHOP = ("ebay.", "vinted.", "depop.", "discord", "bit.ly", "tinyurl.", "n
 _URL_RE = re.compile(r"https?://[^\s)\]>|\"']+", re.IGNORECASE)
 _EMBED_URL_RE = re.compile(r"^\s*URL:\s*(https?://\S+)", re.IGNORECASE | re.MULTILINE)
 _TITLE_RE = re.compile(r"^\s*Title:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
-_PRICE_RE = re.compile(r"^\s*(?:Current\s+Price|Price|Now|Sale\s+Price|Our\s+Price)\s*:\s*£\s*(\d[\d,]*(?:\.\d{1,2})?)",
+_PRICE_RE = re.compile(r"^\s*(?:Current\s+Price|Price|Now|Sale\s+Price|Our\s+Price)\s*:\s*"
+                       r"(?=£|GBP|[\d,.]+\s*GBP\b)(?:£|GBP)?\s*(\d[\d,]*(?:\.\d{1,2})?)",
                        re.IGNORECASE | re.MULTILINE)
 _WAS_RE = re.compile(r"^\s*(?:Old\s+Price|Was|RRP|Previous\s+Price)\s*:\s*£\s*(\d[\d,]*(?:\.\d{1,2})?)|~~\s*£\s*(\d[\d,]*(?:\.\d{1,2})?)\s*~~",
                      re.IGNORECASE | re.MULTILINE)
