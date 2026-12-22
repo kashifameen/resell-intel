@@ -59,6 +59,15 @@ class FastPrice:
         self.settings = settings
         self.stats: Counter = Counter()
 
+    @staticmethod
+    def _could_profit(post: MonitorPost, best: float, runtime) -> bool:
+        runtime = with_postage(runtime, post.title, post.price)
+        return calculate_uk_roi(
+            buy_price_gbp=post.price, avg_sold_price_gbp=best, fee_pct=runtime.platform_fee_pct,
+            shipping_gbp=runtime.default_shipping_gbp, min_roi_pct=runtime.min_roi_pct,
+            min_net_profit_gbp=runtime.min_net_profit_gbp,
+            cashback_pct=getattr(runtime, "default_cashback_pct", 0.0) or 0.0).qualified
+
     async def price(self, lead: NormalizedLead, runtime, speed=None) -> LeadAnalysis | None:
         """A finished analysis from eBay sales alone, or None when it needs the AI."""
         if not getattr(self.settings, "fast_price_enabled", True):
@@ -87,22 +96,46 @@ class FastPrice:
             speed.record_stage("ebay_lookup" if ok else "ebay_lookup_failed", time.monotonic() - started)
         if not ok:
             self.stats["not_priced_no_ebay"] += 1
+            lead.lookup_failed = True
             return None
         if comps:
             lead.sold_query = query  # the AI route reuses these results
         usable = [c for c in comps if c.price_gbp > 0 and is_verified_url(c.url)]
         matches = agreeing(post.title, usable)[:30]  # newest first
+        shorter = " ".join(query.split()[:4])
+        if len(matches) < 2 and paid and shorter != query and ebay_uk.COMPSAPI.has_spare():
+            # every searched word must be in a listing's title: ask again with fewer, and judge the titles just as strictly
+            self.stats["second_search"] += 1
+            try:
+                more, _ = await fetch_ebay_uk_sold_comps_checked(shorter, max_items=60, paid_fallback=True)
+            except Exception as exc:
+                logger.info("Second search failed for %r: %s", shorter, exc)
+                more = []
+            wider = [c for c in more if c.price_gbp > 0 and is_verified_url(c.url)]
+            found = agreeing(post.title, wider)[:30]
+            if len(found) > len(matches):
+                self.stats["second_search_helped"] += 1
+                comps, usable, matches, query = more, wider, found, shorter
+                lead.sold_query = query
+        same = [c.price_gbp for c in usable if is_same_item(post.title, c)]
+
+        def unsettled(reason: str) -> None:
+            if same and not self._could_profit(post, max(same), runtime):
+                reason = "no_profit_at_best_sale"  # settled after all: no need for the hourly check
+                lead.no_profit = True
+            self.stats[reason] += 1
+
         two_agree = len(matches) == 2 and max(c.price_gbp for c in matches) <= min(c.price_gbp for c in matches) * 1.25
         if len(matches) < MIN_MATCHES and not two_agree:
-            self.stats["not_priced_few_matches"] += 1
+            unsettled("not_priced_few_matches")
             return None
-        if len(matches) < AGREE_SHARE * min(sum(is_same_item(post.title, c) for c in usable), 30):
-            self.stats["not_priced_odd_prices"] += 1  # too many had to be left out for the rest to be trusted
+        if len(matches) < AGREE_SHARE * min(len(same), 30):
+            unsettled("not_priced_odd_prices")  # too many had to be left out for the rest to be trusted
             return None
         prices = [c.price_gbp for c in matches]
         value, how = realistic_price(prices)
         if _too_spread(prices) or value > post.price * MAX_MARKUP:
-            self.stats["not_priced_odd_prices"] += 1
+            unsettled("not_priced_odd_prices")
             return None
         runtime = with_postage(runtime, post.title, post.price)
         cashback = getattr(runtime, "default_cashback_pct", 0.0) or 0.0

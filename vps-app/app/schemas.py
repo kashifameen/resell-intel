@@ -80,6 +80,9 @@ class NormalizedLead(BaseModel):
     image_urls: list[str] = Field(default_factory=list)  # listing photos from embeds / attachments
     extra_hashes: list[str] = Field(default_factory=list)  # same-item keys: content fingerprint + other product URLs
     sold_query: str = ""  # eBay search the fast lane already ran (cached): the AI route reuses it
+    retried: bool = False  # the eBay lookup failed once and this is the second go
+    lookup_failed: bool = False  # set by the fast lane: eBay could not be reached
+    no_profit: bool = False  # set when it cannot make money even at the best matching sale: nothing left to check
     price_signal: str = ""  # "📉 35% under its usual £x" from services/price_history.py
     kind: str = "deal"  # "deal" or "raffle" (raffle/ballot posts go to the raffle scanner)
 

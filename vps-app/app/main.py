@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sys
 from contextlib import asynccontextmanager
@@ -223,6 +224,7 @@ def create_app(
         except Exception as exc:
             logging.getLogger("resell-intel").warning("Re-pricing recent deals failed: %s", exc)
         await worker_pool.start()
+        recheck = asyncio.create_task(worker_pool.recheck_waiting())  # posts an older version could not price
         await mail_scheduler.start()
         await smtp_server.start()
         await link_checker.start()
@@ -238,6 +240,7 @@ def create_app(
         try:
             yield
         finally:
+            recheck.cancel()
             await deal_feeds.stop()
             await shop_watch.stop()
             await reddit_feed.stop()

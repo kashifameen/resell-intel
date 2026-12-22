@@ -15,7 +15,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
-from app.models import AppSettings, ChannelDay, Deal, SoldComp, User
+from app.models import AppSettings, BacklogLead, ChannelDay, Deal, SoldComp, User
 from app.schemas import NormalizedLead
 from app.services.normalizer import (
     PRICE_SIGNAL_REGEX,
@@ -25,6 +25,7 @@ from app.services.normalizer import (
     is_single_card,
     is_unsealed_lego,
 )
+from app.services import ebay_uk
 from app.services.notifier import send_deal_notifications
 from app.services.ai_budget import AIBudgetExceeded
 from app.services.alert_speed import AlertSpeed, parse_posted, seconds_left, still_buyable
@@ -433,6 +434,9 @@ def _safe_error(exc: Exception) -> str:
     return f"{exc.__class__.__name__}: {text[:160]}"
 
 
+RETRY_SECONDS = 30.0  # a failed eBay lookup gets one more go this soon, not at the hourly check
+
+
 class ChannelActivity:
     """Per-channel counts: in memory since the last restart, and per UTC day in the database (kept 30 days) so a
     quiet channel can be told apart from one whose posts we filter out."""
@@ -617,12 +621,18 @@ class DealWorkerPool:
         if known is not None:  # checked recently: no AI call
             self.stats[f"memory_{known.action}"] += 1
             if known.deal is None:
+                lead.no_profit = True
                 return None
             return await self._announce(known.deal)
 
         analysis = await self.fast_price.price(lead, settings_snapshot, self.speed)  # eBay sales only, no AI
         if analysis is None and not self.settings.deal_ai_enabled:
-            self._leave_for_claude(lead)  # no AI: Claude's hourly check gets the ones eBay couldn't price
+            if lead.lookup_failed and not lead.retried:
+                again = lead.model_copy(update={"retried": True, "lookup_failed": False})
+                asyncio.get_running_loop().call_later(RETRY_SECONDS, self.enqueue_nowait, again)
+                self.stats["lookup_retried"] += 1
+            elif not lead.no_profit:
+                self._leave_for_claude(lead)  # no AI: Claude's hourly check gets the few eBay can't settle
             return None
         if analysis is None:
             started = time.monotonic()
@@ -691,6 +701,45 @@ class DealWorkerPool:
         if buy and buy >= self.settings.backlog_unscreened_min_buy_gbp and len(query) >= 6 \
                 and backlog.offer(lead, buy_price=buy, query=query, est_profit=None):
             self.stats["left_for_claude"] += 1
+
+    async def recheck_waiting(self, limit: int = 60) -> int:
+        """Price the posts still waiting for the hourly check, straight away. Runs at each start, so posts an older
+        version could not read are priced as soon as a fix is live. Returns how many got a price."""
+        comps_api = ebay_uk.COMPSAPI
+        if self.settings.deal_ai_enabled or comps_api is None or not comps_api.has_spare():
+            return 0
+        with self.session_factory() as db:
+            rows = db.execute(select(BacklogLead).where(BacklogLead.status == "pending", BacklogLead.guild_name != "Claude")
+                              .order_by(BacklogLead.created_at.desc()).limit(limit)).scalars().all()
+            waiting = [(r.id, NormalizedLead(
+                guild_name=r.guild_name, channel_name=r.channel_name, channel_id=r.channel_id, unified_text=r.raw_text,
+                timestamp=(r.posted_at or r.created_at).replace(tzinfo=timezone.utc).isoformat(), urls=[r.buy_url] if r.buy_url else [],
+                canonical_url=r.buy_url or None, dedup_hash=r.dedup_hash, item_fingerprint="",
+                image_urls=[r.image_url] if r.image_url else [])) for r in rows]
+        priced = 0
+        for row_id, lead in waiting:
+            if not comps_api.has_spare():
+                break
+            self.stats["recheck_tried"] += 1
+            try:
+                deal = await self.process_lead(lead)
+            except Exception as exc:
+                logger.warning("Re-check of a waiting post failed: %s", exc)
+                continue
+            if deal is None and not lead.no_profit:
+                continue
+            priced += 1
+            self.stats["recheck_priced"] += 1
+            with self.session_factory() as db:
+                row, stored = db.get(BacklogLead, row_id), db.get(Deal, deal.id) if deal else None
+                if stored is not None:
+                    stored.model_used = f"{stored.model_used[:100]} (re-check)"
+                if row is not None and row.status == "pending":
+                    row.status, row.resolved_at = "valued" if deal else "skipped", datetime.now(timezone.utc)
+                    row.deal_id = deal.id if deal else ""
+                    row.note = "priced from eBay sales on a re-check" if deal else "no profit at eBay prices (re-check)"
+                db.commit()
+        return priced
 
     async def _announce(self, deal: Deal) -> Deal:
         # Row is committed (dashboard already shows it) before any push goes out

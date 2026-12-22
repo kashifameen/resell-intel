@@ -52,3 +52,106 @@ def test_unread_prices_are_kept_per_channel():
     log.note_price("1", "a", "[Embed 1]\nTitle: Thing", [])
     assert dict(log.counts["1"]) == {"price_read": 1, "price_missed": 2, "price_not_in_post": 1}
     assert log.missed_prices["1"] == [["Kostet 5.99 …"]]
+
+
+@pytest.fixture
+def no_ai(app, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.services import ebay_uk
+
+    app.state.settings.deal_ai_enabled = False
+    app.state.settings.fast_price_enabled = True
+    app.state.worker_pool.settings = app.state.worker_pool.fast_price.settings = app.state.settings
+    monkeypatch.setattr(ebay_uk, "COMPSAPI", SimpleNamespace(has_spare=lambda: True, paid_plan=True))
+    return app.state.worker_pool
+
+
+def _lead(price=20):
+    from app.schemas import NormalizedLead
+
+    text = f"[Embed 1]\nTitle: Bose Ultra Open Wireless Earbuds Moonstone Blue\nURL: {UK}\nPrice: £{price}"
+    return NormalizedLead(guild_name="G", channel_name="c", channel_id="1", timestamp="", unified_text=text, urls=[UK],
+                          dedup_hash=f"h{price}", item_fingerprint="f")
+
+
+def _sales(monkeypatch, answers):
+    """Each search answers with the next (prices, reached eBay) pair; returns the searches made."""
+    from app.schemas import SoldCompItem
+    from app.services import fast_price
+
+    asked = []
+
+    async def fetch(query, **_):
+        prices, ok = answers[min(len(asked), len(answers) - 1)]
+        asked.append(query)
+        return [SoldCompItem(price_gbp=p, title="Bose Ultra Open Earbuds Moonstone Blue New",
+                             url=f"https://www.ebay.co.uk/itm/12345678901{i}") for i, p in enumerate(prices)], ok
+
+    monkeypatch.setattr(fast_price, "fetch_ebay_uk_sold_comps_checked", fetch)
+    return asked
+
+
+def _waiting(app):
+    from app.models import BacklogLead
+
+    with app.state.session_factory() as db:
+        return [(r.dedup_hash, r.status) for r in db.query(BacklogLead)]
+
+
+def test_few_sales_get_a_second_shorter_search(app, no_ai, monkeypatch):
+    import asyncio
+
+    asked = _sales(monkeypatch, [([], True), ([60, 62, 64], True)])
+    deal = asyncio.run(no_ai.process_lead(_lead()))
+    assert deal is not None and deal.buy_price_gbp == 20
+    assert asked == ["bose ultra open earbuds moonstone blue", "bose ultra open earbuds"]
+
+
+def test_no_profit_at_the_best_sale_never_waits_for_the_hourly_check(app, no_ai, monkeypatch):
+    import asyncio
+
+    _sales(monkeypatch, [([21], True)])
+    assert asyncio.run(no_ai.process_lead(_lead())) is None and _waiting(app) == []
+    _sales(monkeypatch, [([90], True)])  # one good sale is not proof: this one is still worth a look
+    assert asyncio.run(no_ai.process_lead(_lead(21))) is None and _waiting(app) == [("h21", "pending")]
+
+
+def test_a_failed_lookup_is_retried_soon_then_left(app, no_ai, monkeypatch):
+    import asyncio
+
+    from app.services import worker
+
+    monkeypatch.setattr(worker, "RETRY_SECONDS", 0)
+    again = []
+    monkeypatch.setattr(no_ai, "enqueue_nowait", again.append)
+    _sales(monkeypatch, [([], False)])
+
+    async def run():
+        await no_ai.process_lead(_lead())
+        await asyncio.sleep(0.01)
+        assert len(again) == 1 and again[0].retried and _waiting(app) == []
+        await no_ai.process_lead(again[0])
+        await asyncio.sleep(0.01)
+
+    asyncio.run(run())
+    assert len(again) == 1 and _waiting(app) == [("h20", "pending")]
+
+
+def test_waiting_posts_are_priced_on_start(app, no_ai, monkeypatch):
+    import asyncio
+
+    from app.models import BacklogLead, Deal
+
+    with app.state.session_factory() as db:
+        for price in (20, 58):
+            lead = _lead(price)
+            db.add(BacklogLead(dedup_hash=lead.dedup_hash, guild_name="G", channel_name="ps", raw_text=lead.unified_text, buy_url=UK))
+        db.add(BacklogLead(dedup_hash="unclear", guild_name="G", channel_name="ps", raw_text="[Embed 1]\nTitle: x", buy_url=UK))
+        db.commit()
+    _sales(monkeypatch, [([60, 62, 64], True)])
+    assert asyncio.run(no_ai.recheck_waiting()) == 2
+    assert sorted(_waiting(app)) == [("h20", "valued"), ("h58", "valued"), ("unclear", "pending")]
+    with app.state.session_factory() as db:
+        assert [d.model_used.endswith("(re-check)") for d in db.query(Deal)] == [True, True]
+        assert sorted(d.qualified for d in db.query(Deal)) == [False, True]

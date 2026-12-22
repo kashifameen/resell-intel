@@ -76,7 +76,7 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
   - no residential proxy rotation;
   - no use of the user's eBay login for scraping (it risks their seller account).
 - Don't work around permission denials. No foreground `sleep N; cmd` chains: use until-loops or background jobs.
-- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 576 pass.
+- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 580 pass.
 
 ## Fixed / built (all live on main)
 | Commit | What |
@@ -131,6 +131,7 @@ Checks that confirmed it works:
 | (22 Dec, 00:00 UTC) | **First live posts on the no-AI route: about 3 s per lookup, but 8 of 14 found under two matches, because the shop's whole title was searched.** Now only the product's name is searched and required (`same_item.core`, `search_words`; LEGO = "lego" + set number). Same 12 products re-tested via `/api/sold-compare` (rounds 4-5). A post with several product embeds is split so each is checked (`ingest.split_products`). Under £10 no lookup on the paid plan (the home route took 15 s). |
 | (22 Dec, 00:13 UTC) | **First alert on the new route: 3.3 s from post to push** (a product-memory deal; it was counted as `claude_hourly` because the copy kept the old `model_used`, now fixed). PlayStation Direct posts write "519.99 GBP", which the price reader missed, so all 13 were skipped: now read. "®/™", "1 TB" and "Grand Theft Auto VI" = "GTA 6" are normalised, and black is no longer matched to white. |
 | (22 Dec, 00:30 UTC) | **Missed prices, all channels.** The reader now takes "GBP", bold/emoji labels, "(inc VAT)", a value on the next line, struck-out prices, "£20 -> £12" and, for UK shops only, a bare "Price: 44.99". Typed posts ignore "save £50" and delivery charges. `/api/channels` shows `prices_7d` (read / missed / not_in_post) and `missed_prices` (the unread lines, since restart) for every watched channel: check it to find the next format. |
+| (22 Dec, 00:45 UTC) | **As little as possible waits for the hourly check (user's ask).** Posts set aside by an older version are re-priced at each start (`worker.recheck_waiting`; `recheck_tried`/`recheck_priced`, alerts timed as `rechecked`). Under two matching sales: a second search with the first four words, titles judged just as strictly (`second_search`/`second_search_helped`). A failed lookup is retried after 30 s (`lookup_retried`). A post that cannot profit even at its best matching sale is dropped (`no_profit_at_best_sale`). |
 
 ## Tried and failed / dropped
 - **eBay blocks datacenter IPs:** the VPS and cloud sessions get 403 "Error Page".

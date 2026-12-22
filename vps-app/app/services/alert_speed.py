@@ -148,7 +148,7 @@ class AlertSpeed:
                 select(Deal.posted_at, Deal.notified_at, Deal.guild_name, Deal.model_used)
                 .where(Deal.posted_at.is_not(None), Deal.notified_at.is_not(None), Deal.notified_at >= cutoff)
             ):
-                route = "claude_hourly" if (model or "").startswith("Claude (hourly") else \
+                route = "rechecked" if (model or "").endswith("(re-check)") else "claude_hourly" if (model or "").startswith("Claude (hourly") else \
                     "hotukdeals" if guild == "HotUKDeals" else "discord"
                 routes.setdefault(route, []).append((_utc(sent) - _utc(posted)).total_seconds())
             waits = [(_utc(done) - _utc(made)).total_seconds() for made, done in db.execute(
