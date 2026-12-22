@@ -48,8 +48,36 @@ def feed_payload(issue_body: str) -> dict | None:
     try:
         data = json.loads(match.group(1))
     except ValueError:
-        return None
+        return _salvage(match.group(1))
     return data if isinstance(data, dict) else None
+
+
+def _salvage(text: str) -> dict | None:
+    """One badly typed entry must not cost the whole batch: every list's readable entries, minus the broken ones."""
+    decoder, out, pos, damaged = json.JSONDecoder(strict=False), {}, 0, 0
+    while (head := re.compile(r'"(\w+)"\s*:\s*\[\s*\{').search(text, pos)) is not None:
+        items, start = [], head.end() - 1
+        line = text[text.rfind("\n", 0, start) + 1:start]
+        next_entry = re.compile(rf"\n{line}(?=\{{)") if not line.strip() else None
+        while True:
+            try:
+                item, pos = decoder.raw_decode(text, start)
+                items.append(item)
+                more = re.compile(r"\s*,\s*(?=\{)").match(text, pos)
+                if more is None:
+                    break
+                start = more.end()
+            except ValueError:
+                damaged += 1
+                skip = next_entry.search(text, start) if next_entry else None
+                if skip is None:
+                    pos = len(text)
+                    break
+                start = skip.end()
+        out.setdefault(head.group(1), items)
+    if damaged:
+        logger.warning("Claude results: skipped %d badly typed entries, kept %d", damaged, sum(map(len, out.values())))
+    return out if any(out.values()) else None
 
 
 MAX_ITEMS = 15

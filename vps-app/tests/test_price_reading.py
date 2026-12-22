@@ -180,3 +180,44 @@ def test_clothes_from_a_weak_channel_cost_no_search(app, client, no_ai, monkeypa
         "guild_name": "G", "channel_name": "50-70-discount", "channel_id": "9", "timestamp": "2026-12-22T00:00:00Z",
         "content": "Sandro Paris Knitted Mini Dress £50 https://www.harrods.com/en-gb/p/1"})
     assert reply.json()["reason"] == "clothes_in_weak_channel"
+
+
+def test_one_bad_entry_does_not_cost_the_batch():
+    from app.services.release_radar import feed_payload
+
+    body = """x\n```json\n{
+ "valuations": [
+  {
+   "id": 1,
+   "comps": [
+    {"price_gbp": 5}
+   ]
+  },
+  {
+   "id": 2,
+   "buy_url": "` https://x.example/", `
+   "comps": [
+    {"price_gbp": 6}
+   ]
+  },
+  {
+   "id": 3,
+   "verdict": "skip"
+  }
+ ]
+}\n```"""
+    assert [v["id"] for v in feed_payload(body)["valuations"]] == [1, 3]
+
+
+def test_a_result_for_a_post_pushed_out_of_the_queue_still_counts(app):
+    import asyncio
+
+    from app.models import BacklogLead
+
+    with app.state.session_factory() as db:
+        for i, (status, note) in enumerate((("expired", "backlog full"), ("skipped", "not worth the hourly check"), ("skipped", "no")), 1):
+            db.add(BacklogLead(id=i, dedup_hash=str(i), raw_text="PS5", buy_url=UK, buy_price_gbp=300, status=status, note=note))
+        db.commit()
+    result = asyncio.run(app.state.claude_backlog.import_valuations(
+        {"valuations": [{"id": i, "verdict": "skip", "notes": "n"} for i in (1, 2, 3)]}))
+    assert result == {"deals": 0, "skipped": 2, "ignored": 1}

@@ -83,6 +83,9 @@ _BRAND_RE = re.compile(
 _DISCOUNT_RE = re.compile(r"\b(?:discount|off)\D{0,4}(\d{2})(?:\.\d+)?\s*%|(\d{2})(?:\.\d+)?\s*%\s*off", re.IGNORECASE)
 
 
+TIDIED = "not worth the hourly check"
+
+
 def is_backlog_junk(text: str) -> bool:
     """Media, consumables and accessories rarely flip: don't spend a Claude valuation on them."""
     t = text or ""
@@ -100,7 +103,7 @@ def lead_priority(channel: str, text: str, buy_price: float | None, proven: bool
     m = _DISCOUNT_RE.search(text or "")
     if m and int(m.group(1) or m.group(2)) >= 50:
         score += 1
-    if buy_price and 20 <= buy_price <= 400:
+    if buy_price and 20 <= buy_price <= 800:
         score += 1
     return score
 
@@ -194,7 +197,7 @@ class ClaudeBacklog:
                     BacklogLead.status == "pending", BacklogLead.guild_name != "Claude", BacklogLead.est_profit_gbp.is_(None))).scalars():
                 text, urls = r.raw_text or "", [r.buy_url] if r.buy_url else []
                 if is_excluded_category(text, urls) or self._priority(r.channel_name, r.search_query, text, r.buy_price_gbp) < self.settings.backlog_min_priority:
-                    r.status, r.resolved_at, r.note = "skipped", datetime.now(timezone.utc), "not worth the hourly check"
+                    r.status, r.resolved_at, r.note = "skipped", datetime.now(timezone.utc), TIDIED
                     cleared += 1
             db.commit()
         return cleared
@@ -344,7 +347,8 @@ class ClaudeBacklog:
                 continue
             with self.session_factory() as db:
                 row = db.get(BacklogLead, lead_id)
-                if row is None or row.status != "pending":
+                late = row is not None and not row.deal_id and (row.status == "expired" or row.note == TIDIED)  # valued after all
+                if row is None or (row.status != "pending" and not late):
                     counts["ignored"] += 1  # unknown, or already handled by an earlier poll
                     continue
                 analysis = None if str(v.get("verdict") or "").lower() == "skip" else self._analysis(row, v, runtime)
