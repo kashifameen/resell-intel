@@ -95,3 +95,25 @@ def test_title_rules_overrule_the_ai_except_on_clothes(test_settings, category, 
     comps = [_comp("Acme Trail Jacket"), _comp("Acme Trail Jacket Shell")]
     got, _ = asyncio.run(engine.filter_comps_to_listing(ExtractedLead(title="Acme Trail Jacket", category=category), comps, None))
     assert len(got) == kept
+
+
+@pytest.mark.parametrize("post,ebay,same", [
+    ("LEGO Botanicals Wreath, Festive Home Decor Set 10340", "LEGO Icons 10340 Wreath New Sealed", True),
+    ("Bose Ultra Open Wireless Bluetooth Earbuds - White", "Bose Ultra Open Earbuds White New Sealed", True),
+    ("SAROS PS5 Game", "Saros PlayStation 5 New Sealed", True),
+    ("SAROS PS5 Game", "Saros PS4", False),
+    ("Razer BlackShark V2 X Wired Gaming Headset", "Razer BlackShark V2 Headset", False),
+    ("Razer BlackShark V2 X Wired Gaming Headset", "Razer BlackShark V2 X Headset New", True),
+])
+def test_shop_padding_is_not_required(post, ebay, same):
+    assert is_same_item(post, _comp(ebay)) is same
+
+
+def test_a_post_with_several_products_is_split():
+    from app.routers.ingest import split_products
+    from app.schemas import EmbedPayload, IngestPayload
+
+    a, b = EmbedPayload(title="Taxi Chaos 2 PS5", url="https://x/1"), EmbedPayload(title="Shinobi PS5", url="https://x/2")
+    assert [p.embeds[0].title for p in split_products(IngestPayload(embeds=[a, b]))] == [a.title, b.title]
+    assert len(split_products(IngestPayload(embeds=[a, EmbedPayload(description="more")]))) == 1
+    assert len(split_products(IngestPayload(embeds=[a, a]))) == 1

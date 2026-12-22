@@ -130,7 +130,23 @@ async def ingest_discord_message(
     return await handle_payload(request.app, payload)
 
 
+def split_products(payload: IngestPayload) -> list[IngestPayload]:
+    """One payload per product when a post carries several product embeds (each with its own title and link)."""
+    products = [e for e in payload.embeds if e.title and e.url]
+    if len(products) != len(payload.embeds) or len({e.url for e in products}) < 2 or len({e.title for e in products}) < 2:
+        return [payload]
+    return [payload.model_copy(update={"embeds": [e], "attachments": []}) for e in products]
+
+
 async def handle_payload(app, payload: IngestPayload) -> dict:
+    parts = split_products(payload)
+    if len(parts) == 1:
+        return await _handle_one(app, payload)
+    results = [await _handle_one(app, part) for part in parts]  # every product is checked, not only the first
+    return next((r for r in results if r.get("status") != "ignored"), results[0])
+
+
+async def _handle_one(app, payload: IngestPayload) -> dict:
     """Run one post through the filters and into the queue. Used by the Discord forwarder route and by the free
     deal-feed reader (services/deal_feeds.py). Records why a post was left out, per channel."""
     result = await _handle_payload(app, payload)

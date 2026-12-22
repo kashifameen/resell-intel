@@ -76,7 +76,7 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
   - no residential proxy rotation;
   - no use of the user's eBay login for scraping (it risks their seller account).
 - Don't work around permission denials. No foreground `sleep N; cmd` chains: use until-loops or background jobs.
-- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 525 pass.
+- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 533 pass.
 
 ## Fixed / built (all live on main)
 | Commit | What |

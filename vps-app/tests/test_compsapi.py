@@ -132,7 +132,7 @@ def test_the_marketplace_test_needs_the_paid_plan_and_runs_once(test_settings, t
     assert calls == []
     api = _api(test_settings, tmp_path, handler(5000))
     go(api)
-    assert len(calls) == len(PROBES) and api.trial_report()["probes"][0]["rows"][0]["gbp"]
+    assert len(calls) == len(PROBES) and api.trial_report()["probes"][0]["rows"][0]["gbp"] == 120
 
 
 def test_a_bad_key_pauses_the_searches(test_settings, tmp_path):

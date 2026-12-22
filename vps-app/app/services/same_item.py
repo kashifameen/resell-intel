@@ -28,6 +28,9 @@ def title_tokens(title: str) -> frozenset[str]:
 # Shop padding that eBay sellers leave out
 _FILLER = {"scarlet", "violet", "sv", "series", "building", "set", "toy", "kit", "age", "year", "adult", "kid", "gift",
            "model", "white", "black", "genuine", "original", "to", "by", "from", "or", "on", "your"}
+# Shop descriptions that name no product: sellers leave them out, so they are neither searched for nor required
+_DESCRIBES = {"wireless", "bluetooth", "wired", "gaming", "cordless", "electric", "festive", "decor", "decoration",
+              "noise", "cancelling", "canceling", "cancellation", "rechargeable", "portable", "playset", "collectible", "home"}
 # Words an eBay title may add without it being another product
 _BENIGN = _FILLER | {"bnib", "bnisb", "bnsisb", "bnwt", "boxed", "factory", "free", "fast", "postage", "delivery", "shipping",
                      "post", "p", "stock", "seller", "genuinely", "unopened", "never", "retired", "rare", "complete", "gen",
@@ -46,6 +49,7 @@ _EXTRA_KIND_RE = re.compile(
     r"fits|covers?|shell|skins?|straps?|cables?|chargers?|adapt[eo]rs?|stands?|holder|mount|stickers?|sheet|posters?|"
     r"keychains?|keyrings?|light\s*(?:ing)?\s*kit|led|gift\s+with\s+purchase|gwp|weapons?|figures?|statues?|sampling|"
     r"promos?|singles?|pick\s+from|choose|select|cleaning)\b")
+_LETTER_RE = re.compile(r"\b((?:[a-z]+\d+|\d+[a-z]+))\s+([xsez])\b")
 _STATE_RE = re.compile(r"\b(?:used|opened|open\s+box|damaged|dented|refurb\w*|not\s+working|faulty|built|displayed|ding|dinged)\b")
 _USED_COND = re.compile(r"used|pre-?owned|opened|open\s+box|refurb|parts|not\s+working|\(other|best\s+offer", re.IGNORECASE)
 _MULTI_RE = re.compile(r"\b\d+\s*x\b|\bx\s*\d+\b|\b(?:pack|set|box|bundle|lot|case)\s+of\s+\d+|\b\d+\s*-?\s*(?:pack|pk|boxes|bundles|sets|units)\b(?!s)"
@@ -56,6 +60,7 @@ _COUNTED = {"pack", "booster", "card", "pc", "pcs", "piece", "box", "x", "day", 
 def norm(text: str) -> str:
     t = (text or "").lower().replace("é", "e").replace("’", "'")
     t = re.sub(r"(?<!replacement )\b(?:magsafe |wireless |lightning |usb.?c )*charging case\b(?!\s+(?:only|cover|for))", " ", t)
+    t = re.sub(r"\bplay\s?station\b", "ps", t)
     t = re.sub(r"\b(\d+)(?:st|nd|rd|th)\b(?=\s*gen)", r"\1", t)
     t = re.sub(r"\b(switch|airpods?|ps|iphone|ipad)(\d)\b", r"\1 \2", t)
     t = re.sub(r"\bpromo(?:tional)?\s+cards?\b", " ", t)
@@ -72,13 +77,15 @@ def _tokens(text: str) -> frozenset[str]:
 
 def search_words(title: str, limit: int = 7) -> str:
     """The words that name the product, for a search where every word must be in the listing's title."""
-    drop = _STOP | {w for w in _FILLER if w not in {"white", "black"}}
-    words = [w for w in re.findall(r"[a-z0-9]+(?:'[a-z]+)?", norm(re.sub(r"\([^)]*\)", " ", title or ""))) if w not in drop]
+    text = re.sub(r"\([^)]*\)", " ", (title or "").lower().replace("é", "e").replace("’", "'"))
+    text = re.sub(r"\bplay\s?station\s?(\d)", r"ps\1", text)
+    drop = _STOP | _DESCRIBES | {w for w in _FILLER if w not in {"white", "black"}}
+    words = [w for w in re.findall(r"[a-z0-9]+(?:'[a-z]+)?", text) if w not in drop and _stem(w) not in drop]
     if "lego" in words:
         numbers = [w for w in words if re.fullmatch(r"\d{4,6}", w)]
         if numbers:
             return f"lego {max(numbers, key=len)}"
-    return " ".join(dict.fromkeys(words[:limit]))
+    return " ".join(list(dict.fromkeys(words))[:limit])
 
 
 def is_multi(title: str) -> bool:
@@ -102,6 +109,9 @@ def adds_something(title: str, other: str) -> bool:
     if set(_EXTRA_KIND_RE.findall(b)) - set(_EXTRA_KIND_RE.findall(a)):
         return True
     want, got = _tokens(a), _tokens(b)
+    # "V2 X" is not "V2": a lone letter after a model number is part of the name
+    if set(_LETTER_RE.findall(a)) ^ set(_LETTER_RE.findall(b)):
+        return True
     if " for " not in a:
         for m in re.finditer(r"\bfor\s+(?:the\s+|use\s+with\s+)?([a-z0-9]+)", b):
             if _stem(m.group(1)) in want | {"apple", "nintendo", "lego", "sony", "samsung"}:
@@ -116,6 +126,11 @@ def adds_something(title: str, other: str) -> bool:
     return False
 
 
+def name_length(title: str) -> int:
+    """How many words really name the product."""
+    return len(_tokens(norm(title)))
+
+
 def is_same_item(title: str, comp: SoldCompItem) -> bool:
     """A brand-new sale of exactly the post's product, judged on the titles."""
     a, b = norm(title), norm(comp.title)
@@ -124,7 +139,7 @@ def is_same_item(title: str, comp: SoldCompItem) -> bool:
     if len(_tokens(a)) < 3 or kind_conflict(title, comp.title):
         return False
     got = _tokens(b)
-    want = _tokens(a) - _FILLER
+    want = _tokens(a) - _FILLER - _DESCRIBES
     if "lego" in want:
         sets = {t for t in want if re.fullmatch(r"\d{4,6}", t)}
         if sets:  # the set number is the product; piece counts and ages in the title don't matter

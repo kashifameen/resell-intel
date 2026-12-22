@@ -30,20 +30,14 @@ PAID_FROM = 1000  # a monthly quota this size means a paid plan
 PAGE = 60  # sales per search: one search costs the same whatever the size
 USAGE_URL = "https://api.compsapi.com/v1/usage"  # free call: shows a plan change straight away
 REFRESH_SECONDS = 600
-TRIAL_ROUND = 3  # 1-2: price test, 21 Dec. 3: are Vinted, StockX, their AI junk filter and live listings worth using?
-PROBES = [("eBay UK sold, AI labels", SOLD_URL, {"q": q, "site": "UK", "native_price": "1", "condition": "new", "size": "60",
-                                                   "match": "strict", "ai": "1"})
-          for q in ("Pokemon Prismatic Evolutions Elite Trainer Box", "Pokemon 151 Booster Bundle", "LEGO 10316 Rivendell",
-                    "Apple AirPods Pro 2nd Generation", "Nintendo Switch 2 Pro Controller", "Riftbound Unleashed Booster Box")]
-PROBES += [("eBay UK live", ACTIVE_URL, {"q": q, "site": "UK", "condition": "new", "format": "bin", "sort": "price_asc",
-                                          "match": "strict", "per_page": "60"})
-           for q in ("Pokemon Prismatic Evolutions Elite Trainer Box", "LEGO 21348 Dungeons Dragons",
-                     "Nintendo Switch 2 Pro Controller")]
-PROBES += [("Vinted UK sold", SOLD_URL, {"source": "vinted", "market": "uk", "q": q, "native_price": "1", "size": "60"})
-           for q in ("Pokemon Elite Trainer Box", "LEGO 10316", "Pokemon Booster Bundle", "Diesel jeans", "Jellycat",
-                     "North Face Nuptse")]
-PROBES += [("StockX sold", SOLD_URL, {"source": "stockx", "q": q, "size": "40"})
-           for q in ("Pokemon Prismatic Evolutions Elite Trainer Box", "LEGO Rivendell")]
+TRIAL_ROUND = 4  # 1-3: price and marketplace tests, 21 Dec. 4: how well real posts are matched
+PROBES = [
+    "Bose Ultra Open Wireless Bluetooth Earbuds - White", "Bose Ultra Open Wireless Bluetooth Earbuds - Moonstone Blue",
+    "Ghost of Yotei PS5 Game", "SAROS PS5 Game", "Yakuza Kiwami 3 & Dark Ties PS5 Game", "Taxi Chaos 2 PS5 Game",
+    "UNCHARTED: Legacy Of Thieves Collection Remastered PS5 Game", "LEGO Botanicals Wreath, Festive Home Decor Set 10340",
+    "Razer BlackShark V2 X PS, Xbox, Switch & PC Wired Gaming Headset - Black", "Wahl Self Clip 360 Hair Clipper 3027079X",
+    "Hot Wheels City Ultimate T-Rex Garage with 2 Toy Cars & Storage for 50+",
+    "Tefal PerfectMix Cook 2L 2-in-1 Cold Blender & Soup Maker"]
 PAUSE_SECONDS = {401: 3600, 403: 3600, 429: 120}
 
 
@@ -232,19 +226,20 @@ class CompsApi:
 
     async def _trial(self) -> None:
         await self.refresh_quota()
-        if not self.paid_plan:  # 17 searches: too many for the free plan
+        if not self.paid_plan:  # 12 searches: too many for the free plan
             return
+        from app.services.same_item import agreeing, is_same_item, search_words
+
         probes = []
-        for kind, url, params in PROBES:
+        for title in PROBES:
             started = time.monotonic()
-            body = await self._get(url, params) or {"items": [], "error": self.last_error}
+            sales = await self._search(search_words(title)) or []
+            kept = agreeing(title, sales)
             probes.append({
-                "kind": kind, "q": params["q"], "seconds": round(time.monotonic() - started, 1), "error": body.get("error"),
-                "count": len(body["items"]), "total": body.get("total_active"),
-                "rows": [{"title": str(i.get("title"))[:110], "gbp": i.get("native_price") if url == SOLD_URL else i.get("price"),
-                          "usd": i.get("price") if url == SOLD_URL else None, "currency": i.get("native_currency") or i.get("currency"),
-                          "condition": i.get("condition"), "sold": str(i.get("last_sold") or "")[:10], "ship": i.get("shipping"),
-                          "from": i.get("location"), "ai": i.get("ai")} for i in body["items"] if isinstance(i, dict)]})
+                "title": title, "query": search_words(title), "seconds": round(time.monotonic() - started, 1),
+                "returned": len(sales), "used": len(kept),
+                "rows": [{"title": c.title[:120], "gbp": c.price_gbp, "same": is_same_item(title, c), "used": c in kept}
+                         for c in sales]})
         self.trial_path.write_text(json.dumps({
             "state": "done", "round": TRIAL_ROUND, "finished_at": self._now().isoformat(), "probes": probes}), encoding="utf-8")
 

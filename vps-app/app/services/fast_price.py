@@ -15,13 +15,13 @@ from collections import Counter
 from statistics import quantiles
 
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
+from app.services import ebay_uk
 from app.services.ebay_uk import fetch_ebay_uk_sold_comps_checked
-from app.services.free_screen import search_phrase
 from app.services.monitor_embed import MonitorPost, first_shop_url, read_monitor_post, retailer_name
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
 from app.services.price_basis import VERIFIED, WIDE_SPREAD, classify_single, is_verified_url, realistic_price
-from app.services.same_item import agreeing, is_multi, is_same_item, title_tokens  # noqa: F401
+from app.services.same_item import agreeing, is_multi, is_same_item, name_length, search_words, title_tokens  # noqa: F401
 from app.services.research import LeadAnalysis, SaturationResult, calculate_uk_roi
 
 logger = logging.getLogger("resell-intel.fast-price")
@@ -67,10 +67,14 @@ class FastPrice:
             post = read_plain_post(text, urls)
         shop = (post.product_url if post else "") or first_shop_url(text, urls)
         if post is None or not (post.price and post.title and shop) or is_multi(post.title) \
-                or len(title_tokens(post.title)) < 3:
+                or name_length(post.title) < 3:
             self.stats["not_priced_unclear_post"] += 1
             return None
-        query, started = search_phrase(text), time.monotonic()
+        paid = ebay_uk.COMPSAPI is not None and ebay_uk.COMPSAPI.paid_plan
+        if paid and post.price < self.settings.apify_min_buy_gbp:
+            self.stats["not_priced_too_cheap"] += 1  # not worth a search, and the home route can take 15 s
+            return None
+        query, started = search_words(post.title), time.monotonic()
         try:
             comps, ok = await fetch_ebay_uk_sold_comps_checked(
                 query, max_items=60, paid_fallback=post.price >= self.settings.apify_min_buy_gbp)

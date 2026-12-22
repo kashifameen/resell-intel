@@ -61,6 +61,7 @@ def test_only_clear_accessory_labels_are_dropped():
 
 @pytest.mark.parametrize("title,words", [
     ("LEGO Marvel Super Heroes 76178 Daily Bugle Set", "lego 76178"),
+    ("Ghost of Yotei PS5 Game", "ghost yotei ps5"),
     ("Pokemon TCG Scarlet & Violet Destined Rivals Elite Trainer Box (standard, sealed)", "destined rivals elite trainer box"),
 ])
 def test_search_words(title, words):
