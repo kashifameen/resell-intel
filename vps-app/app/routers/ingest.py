@@ -24,6 +24,7 @@ from app.services.worker import get_or_create_runtime_settings
 
 logger = logging.getLogger("resell-intel.ingest")
 
+from app.services.claude_backlog import lead_priority
 from app.services.monitor_embed import read_monitor_post
 from app.services.prefilter import is_bulky, no_margin_at_rrp
 from app.services.product_memory import post_title
@@ -267,9 +268,14 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             return {"status": "ignored", "reason": "no_margin_at_rrp"}
 
     comps_api = getattr(app.state, "comps_api", None)
-    if free_only and not settings.deal_ai_enabled and is_clothing_post(lead.unified_text, list(lead.urls or [])):
-        worker_pool.stats["ingest_weak_channel_clothes"] += 1
-        return {"status": "ignored", "reason": "clothes_in_weak_channel"}
+    known = memory is not None and memory.knows(lead.unified_text)
+    if not settings.deal_ai_enabled and not known and not price_drop and not picker.is_proven(payload.channel_name):
+        if is_clothing_post(lead.unified_text, list(lead.urls or [])):
+            worker_pool.stats["ingest_weak_channel_clothes"] += 1
+            return {"status": "ignored", "reason": "clothes_in_weak_channel"}
+        if comps_api is not None and comps_api.paid_plan and not comps_api.has_spare() and post is not None and lead_priority(
+                payload.channel_name, lead.unified_text[:800], post.price) < settings.backlog_min_priority:
+            free_only = free_only or "searches_kept_for_better_posts"  # the last 40% of the day goes to posts more likely to pay
     if free_only and not settings.deal_ai_enabled and comps_api is not None and comps_api.has_spare():
         free_only = ""  # weaker channels are priced on arrival too, while the day's searches allow it
         worker_pool.stats["ingest_weak_channel_checked_now"] += 1

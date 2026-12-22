@@ -76,7 +76,7 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
   - no residential proxy rotation;
   - no use of the user's eBay login for scraping (it risks their seller account).
 - Don't work around permission denials. No foreground `sleep N; cmd` chains: use until-loops or background jobs.
-- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 592 pass.
+- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 597 pass.
 
 ## Fixed / built (all live on main)
 | Commit | What |
@@ -134,6 +134,7 @@ Checks that confirmed it works:
 | (22 Dec, 00:45 UTC) | **As little as possible waits for the hourly check (user's ask).** Posts set aside by an older version are re-priced at each start (`worker.recheck_waiting`; `recheck_tried`/`recheck_priced`, alerts timed as `rechecked`). Under two matching sales: a second search with the first four words, titles judged just as strictly (`second_search`/`second_search_helped`). A failed lookup is retried after 30 s (`lookup_retried`). A post that cannot profit even at its best matching sale is dropped (`no_profit_at_best_sale`). |
 | (22 Dec, 01:00 UTC) | **A burst of Pro Direct boots and Harrods clothes filled the hourly queue (200) and used ~280 eBay searches.** Shoes are now recognised without the word (`normalizer.is_footwear_post`: pitch codes, model names, link). Sized clothes from below-bar channels are dropped before any search (`is_clothing_post`; watched channels keep theirs). The hourly queue only takes unscreened posts of priority 3+ (`BACKLOG_MIN_PRIORITY`), and `ClaudeBacklog.tidy` clears old ones at each start. |
 | (22 Dec, 01:10 UTC) | **One badly typed entry in the hourly results (issue #4) made the app drop the whole batch, silently** (39 results at 00:31, incl. PlayStation Direct). `feed_payload` now keeps every readable entry, and results for posts evicted while being valued still count. |
+| (22 Dec, 01:30 UTC) | **#70-90-discount (0 winners in 10) used 58 of 63 lookups on Pro Direct clothes.** Clothes are now dropped from every channel that is not proven, and the last 40% of the day's searches is kept for proven channels and priority 3+ posts (`searches_kept_for_better_posts`). About 1,000 live posts from 14 channels: no written price missed; #argos-instore posts carry no price at all. |
 
 ## Tried and failed / dropped
 - **eBay blocks datacenter IPs:** the VPS and cloud sessions get 403 "Error Page".

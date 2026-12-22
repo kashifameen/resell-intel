@@ -221,3 +221,26 @@ def test_a_result_for_a_post_pushed_out_of_the_queue_still_counts(app):
     result = asyncio.run(app.state.claude_backlog.import_valuations(
         {"valuations": [{"id": i, "verdict": "skip", "notes": "n"} for i in (1, 2, 3)]}))
     assert result == {"deals": 0, "skipped": 2, "ignored": 1}
+
+
+@pytest.mark.parametrize("title,proven,spare,outcome", [
+    ("Nike France 2025 Dri-FIT Match Home Shirt", False, True, "clothes_in_weak_channel"),
+    ("Nike France 2025 Dri-FIT Match Home Shirt", True, True, "queued"),
+    ("Wahl Self Clip 360 Hair Clipper", False, True, "queued"),
+    ("Wahl Self Clip 360 Hair Clipper", False, False, "searches_kept_for_better_posts"),
+    ("LEGO Botanicals Wreath 10340", False, False, "queued"),
+])
+def test_unproven_channels_cannot_use_up_the_searches(app, client, no_ai, monkeypatch, title, proven, spare, outcome):
+    from types import SimpleNamespace
+
+    picker = app.state.channel_picker
+    monkeypatch.setattr(picker, "should_watch", lambda *a: True)
+    monkeypatch.setattr(picker, "is_proven", lambda *a: proven)
+    monkeypatch.setattr(app.state, "comps_api", SimpleNamespace(paid_plan=True, has_spare=lambda: spare))
+    monkeypatch.setattr(app.state.free_screener, "submit", lambda lead: False)
+    monkeypatch.setattr(app.state.worker_pool, "enqueue_nowait", lambda lead: True)
+    reply = client.post("/api/ingest", headers={"X-API-Key": app.state.settings.ingest_secret}, json={
+        "guild_name": "G", "channel_name": "70-90-discount", "channel_id": "9", "timestamp": "2026-12-22T00:00:00Z",
+        "embeds": [{"title": title, "url": UK, "fields": [{"name": "Current Price", "value": "£32.00"},
+                                                          {"name": "Was", "value": "~~£120.00~~"}]}]}).json()
+    assert outcome in (reply["status"], reply.get("reason"))
