@@ -115,6 +115,29 @@ def first_shop_url(text: str, urls: list[str] | None = None) -> str:
     return ""
 
 
+# The other ways posts write it: "**Price:** £12", "💷 Price (inc VAT): £12", "Description: Price: 12 GBP", value on the next line
+_LABEL = r"^(?:\s*Description\s*:)?[^\w\n£]*(?:Current|Now|Sale|Our|New|Deal|Retail|Buy|Item|Clearance|Reduced)?\s*(?:Price|Now|Cost)\b" \
+         r"(?:\s*\([^)\n]*\))?[\s*_`:|=\-]*"
+_NUM = r"(\d[\d,]*(?:\.\d{1,2})?)(?![\d.])"
+_LOOSE_PRICE_RE = re.compile(_LABEL + rf"(?=£|GBP|[\d,.]+\s*(?:GBP|£))(?:£|GBP)?\s*{_NUM}", re.IGNORECASE | re.MULTILINE)
+_BARE_PRICE_RE = re.compile(_LABEL + r"(\d[\d,]*\.\d{2})(?![\d.])(?!\s*(?:[$€¥%]|[a-z]{3}\b))", re.IGNORECASE | re.MULTILINE)
+_CHANGE_RE = re.compile(_LABEL + rf"(?:£|GBP)\s*{_NUM}[\s*_`]*(?:→|➜|➡️?|⇒|->|=>|>|to)[\s*_`]*(?:£|GBP)\s*{_NUM}", re.IGNORECASE | re.MULTILINE)
+_STRUCK_RE = re.compile(r"~~[^~\n]*~~")
+_UK_URL_RE = re.compile(r"https?://(?:[^/\s]+\.uk(?=[/:?\s]|$)|uk\.|[^\s]*/en-gb\b)", re.IGNORECASE)
+
+
+def read_price(text: str, shop_url: str = "") -> tuple[float | None, float | None]:
+    """(price now, price before the change) from the post's labelled price. Pounds only; a bare number needs a UK shop."""
+    m = _CHANGE_RE.search(text)  # "Price: £20 -> £12"
+    if m:
+        return _num(m.group(2)), _num(m.group(1))
+    m = _PRICE_RE.search(text)
+    if not m:
+        plain = _STRUCK_RE.sub(" ", text)
+        m = _LOOSE_PRICE_RE.search(plain) or (_BARE_PRICE_RE.search(plain) if _UK_URL_RE.match(shop_url or "") else None)
+    return (_num(m.group(1)) if m else None), None
+
+
 def read_monitor_post(text: str, urls: list[str] | None = None) -> MonitorPost | None:
     """The structured fields of a monitor embed, or None when the post isn't one (no Title:/URL: embed)."""
     text = text or ""
@@ -129,10 +152,9 @@ def read_monitor_post(text: str, urls: list[str] | None = None) -> MonitorPost |
         named = _RETAILER_LINE_RE.search(text or "")  # deal-site posts name the shop; the link is the deal page
         if named and post.product_url and "hotukdeals." in post.product_url:
             post.retailer = f"{named.group(1).strip()[:60]} (via HotUKDeals)"
-    m = _PRICE_RE.search(text)
-    post.price = _num(m.group(1)) if m else None
+    post.price, before = read_price(text, post.product_url)
     m = _WAS_RE.search(text)
-    post.was_price = _num((m.group(1) or m.group(2))) if m else None
+    post.was_price = _num((m.group(1) or m.group(2))) if m else before
     m = _DISCOUNT_RE.search(text)
     post.discount_pct = _num(m.group(1) or m.group(2)) if m else None
     if post.discount_pct is None and post.price and post.was_price and post.was_price > post.price:

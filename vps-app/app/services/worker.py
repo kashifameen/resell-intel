@@ -18,6 +18,7 @@ from app.config import Settings
 from app.models import AppSettings, ChannelDay, Deal, SoldComp, User
 from app.schemas import NormalizedLead
 from app.services.normalizer import (
+    PRICE_SIGNAL_REGEX,
     CATEGORY_LABELS,
     classify_deal_category,
     is_second_hand,
@@ -28,6 +29,7 @@ from app.services.notifier import send_deal_notifications
 from app.services.ai_budget import AIBudgetExceeded
 from app.services.alert_speed import AlertSpeed, parse_posted, seconds_left, still_buyable
 from app.services.alert_tier import HIGH, alert_tier
+from app.services.fast_price import read_plain_post
 from app.services.gems import is_gem
 from app.services.monitor_embed import first_shop_url, is_shop_url, read_monitor_post, retailer_name
 from app.services.payouts import FeeConfig as _FeeConfig, compute_payout_matrix as _compute_payout_matrix
@@ -443,6 +445,7 @@ class ChannelActivity:
         self.session_factory = session_factory
         self._pending: dict[str, Counter] = {}
         self._last_flush = time.monotonic()
+        self.missed_prices: dict[str, list[list[str]]] = {}  # channel key -> price lines we could not read (since restart)
         self.last_left_out: dict[str, dict] = {}  # channel key -> the most recent post we left out (since restart)
 
     def record(self, channel_id: str, channel_name: str, what: str) -> None:
@@ -462,6 +465,24 @@ class ChannelActivity:
         if key in self.last_left_out or len(self.last_left_out) < 2000:
             self.last_left_out[key] = {"reason": reason[:40], "title": (title or "")[:140],
                                        "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+
+    def note_price(self, channel_id: str, channel_name: str, text: str, urls: list[str]) -> None:
+        """Could we read this post's price? Counted per channel, with how the unread ones write it."""
+        found = read_monitor_post(text, urls)
+        if (found and found.price) or read_plain_post(text, urls):
+            self.record(channel_id, channel_name, "price_read")
+            return
+        if not PRICE_SIGNAL_REGEX.search(text):
+            self.record(channel_id, channel_name, "price_not_in_post")
+            return
+        self.record(channel_id, channel_name, "price_missed")
+        lines = [re.sub(r"https?://\S+|<[@#][^>]*>", "…", line).strip()[:120] for line in text.splitlines()
+                 if PRICE_SIGNAL_REGEX.search(re.sub(r"https?://\S+", "", line))][:4]
+        key = str(channel_id or channel_name or "?")[:32]
+        kept = self.missed_prices.setdefault(key, []) if len(self.missed_prices) < 500 else []
+        if lines and lines not in kept:
+            kept.append(lines)
+            del kept[:-4]
 
     def flush(self) -> None:
         """Add the counts gathered since the last flush to today's rows. Never raises."""

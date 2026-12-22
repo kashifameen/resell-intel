@@ -29,7 +29,9 @@ logger = logging.getLogger("resell-intel.fast-price")
 MIN_MATCHES = 3
 AGREE_SHARE = 0.7
 _EXTRAS_RE = re.compile(r"https?://\S+|<[^>]*>|£\s*\d[\d,.]*|^\s*(?:title|product|item|name)\s*:", re.IGNORECASE)
-_POUNDS_RE = re.compile(r"£\s*(\d[\d,]*(?:\.\d{1,2})?)")
+# Any price in pounds, but not "save £50", "£3.99 delivery" or "£10 off"
+_POUNDS_RE = re.compile(r"(?<!save )(?<!saving )(?<!delivery )(?<!postage )(?:£\s*(\d[\d,]*(?:\.\d{1,2})?)|\b(\d[\d,]*(?:\.\d{1,2})?)\s*GBP\b)"
+                        r"(?![\d.,]*\d)(?!\s*(?:off|delivery|postage|shipping|cashback|p&p)\b)", re.IGNORECASE)
 MAX_MARKUP = 4.0  # selling for over 4x the buy price is more often a wrong match than a miracle: let the AI look
 
 
@@ -43,7 +45,7 @@ def _too_spread(prices: list[float]) -> bool:
 
 def read_plain_post(text: str, urls: list[str]) -> MonitorPost | None:
     """A post typed by a person: its title line, its shop link and its price, but only when it names a single price."""
-    found = {float(p.replace(",", "")) for p in _POUNDS_RE.findall(text or "")}
+    found = {float((a or b).replace(",", "")) for a, b in _POUNDS_RE.findall(text or "")}
     shop = first_shop_url(text, urls)
     lines = (_EXTRAS_RE.sub(" ", line).strip(" -:|*#>") for line in (text or "").splitlines() if not line.lstrip().startswith("["))
     title = next((" ".join(line.split()) for line in lines if len(re.findall(r"[a-zA-Z]{3,}", line)) >= 2), "")

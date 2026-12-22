@@ -39,6 +39,8 @@ async def channels(request: Request) -> dict:
             "deals_since_restart": int(seen.get("deals", 0)),
             "posts_7d": int(past.get("received", 0)), "queued_7d": int(past.get("queued", 0)),
             "deals_7d": int(past.get("deals", 0)), "left_out_7d": dict(skips[:4]),
+            "prices_7d": {k[6:]: int(past[k]) for k in ("price_read", "price_missed", "price_not_in_post") if past.get(k)},
+            "missed_prices": activity.missed_prices.get(str(c["id"]), []),
             "last_left_out": activity.last_left_out.get(str(c["id"])),
         })
     rows.sort(key=lambda r: r["posts_since_restart"], reverse=True)

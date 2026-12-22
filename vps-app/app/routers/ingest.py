@@ -229,6 +229,8 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             # the rest of this hour's AI allowance is kept for channels that have produced £30+ deals
             free_only = "budget_kept_for_proven"
 
+        text, urls = flatten_payload(payload)
+        worker_pool.channels.note_price(payload.channel_id, payload.channel_name, text, urls)
         lead, ignore_reason = normalize_ingest_payload(payload)
         if lead is None:
             worker_pool.stats[f"ingest_{ignore_reason or 'filtered'}"] += 1
