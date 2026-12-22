@@ -117,3 +117,32 @@ def test_a_post_with_several_products_is_split():
     assert [p.embeds[0].title for p in split_products(IngestPayload(embeds=[a, b]))] == [a.title, b.title]
     assert len(split_products(IngestPayload(embeds=[a, EmbedPayload(description="more")]))) == 1
     assert len(split_products(IngestPayload(embeds=[a, a]))) == 1
+
+
+@pytest.mark.parametrize("post,ebay,same", [  # real eBay titles, 22 Dec
+    ("Ghost of Yotei PS5 Game", "Ghost of Yotei PS5 - BRAND NEW AND SEALED - FREE SHIPPING - FAST DISPATCH", True),
+    ("Ghost of Yotei PS5 Game", "Sony PlayStation 5 PS5 Slim 1TB Disc Console Ghost of Yotei Gold fast ship", False),
+    ("Ghost of Yotei PS5 Game", "Sony Ghost of Yotei black ps5 dualsense wireless controller brand new and boxed", False),
+    ("Yakuza Kiwami 3 & Dark Ties PS5 Game", "YAKUZA KIWAMI 3 & DARK TIES STEELBOOK ONLY NEW FOIL XBOX PC PS5", False),
+    ("SAROS PS5 Game", "10 x SAROS PS5 Brand New Sealed Full English Version Region Free UK", False),
+    ("SAROS PS5 Game", "Saros (PS5) - completed save / platinum", False),
+    ("Hot Wheels City Ultimate T-Rex Garage with 2 Toy Cars & Storage for 50+",
+     "Hot Wheels City Ultimate T-Rex Garage Playset with 2 Die-Cast Cars - Fun Awaits!", True),
+    ("Razer BlackShark V2 X PS, Xbox, Switch & PC Wired Gaming Headset - Black", "Razer BlackShark V2 X Gaming Headset New", True),
+    ("Wahl Self Clip 360 Hair Clipper 3027079X", "Wahl Self Clip 360 Hair Clipper Brand New", True),
+])
+def test_real_posts_of_22_dec(post, ebay, same):
+    assert is_same_item(post, _comp(ebay)) is same
+
+
+def test_core_keeps_short_names_whole():
+    from app.services.same_item import core, search_words
+
+    assert core("Nintendo Switch 2 Pro Controller") == "Nintendo Switch 2 Pro Controller"
+    assert search_words("Razer BlackShark V2 X PS, Xbox, Switch & PC Wired Gaming Headset - Black") == "razer blackshark v2 x headset"
+
+
+def test_playset_is_not_a_variant():
+    name = "Hot Wheels City Ultimate T-Rex Garage"
+    comps = [_comp(name + " Playset", p) for p in (98, 104, 109)] + [_comp(name, 92), _comp(name, 60)]
+    assert len(agreeing(name + " with 2 Toy Cars", comps)) >= 4

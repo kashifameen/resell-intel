@@ -48,6 +48,7 @@ _EXTRA_KIND_RE = re.compile(
     r"personalised|acrylic|protectors?|sleeves?|only|left|right|earpieces?|earbud|moc|extension|compatible|replacement|"
     r"fits|covers?|shell|skins?|straps?|cables?|chargers?|adapt[eo]rs?|stands?|holder|mount|stickers?|sheet|posters?|"
     r"keychains?|keyrings?|light\s*(?:ing)?\s*kit|led|gift\s+with\s+purchase|gwp|weapons?|figures?|statues?|sampling|"
+    r"console|controller|dualsense|headset|steelbook|arabic|completed|1tb|"
     r"promos?|singles?|pick\s+from|choose|select|cleaning)\b")
 _LETTER_RE = re.compile(r"\b((?:[a-z]+\d+|\d+[a-z]+))\s+([xsez])\b")
 _STATE_RE = re.compile(r"\b(?:used|opened|open\s+box|damaged|dented|refurb\w*|not\s+working|faulty|built|displayed|ding|dinged)\b")
@@ -75,11 +76,28 @@ def _tokens(text: str) -> frozenset[str]:
     return frozenset(_stem(w) for w in title_tokens(text))
 
 
-def search_words(title: str, limit: int = 7) -> str:
+_PLATFORM = r"(?:ps\s?[345]|ps|play\s?station(?:\s?[345])?|xbox(?:\s+(?:one|series\s+[xs]))?|(?:nintendo\s+)?switch(?:\s+2)?|pc|mac|mobile)"
+_PLATFORMS_RE = re.compile(rf"\b{_PLATFORM}(?:\s*(?:,|&|/|and)\s*{_PLATFORM})+\b", re.IGNORECASE)
+
+
+def core(title: str) -> str:
+    """A shop's title without what sellers leave out: "with 2 cars & storage", lists of platforms, "2-in-1", part codes.
+
+    Leaving out an extra that comes with it can only make our price lower, never higher."""
+    t = _PLATFORMS_RE.sub(" ", title or "")
+    t = re.sub(r"(?<=\w)\s+with\s+.*$", " ", t, flags=re.IGNORECASE)
+    t = re.sub(r"\b\d-in-\d\b", " ", t, flags=re.IGNORECASE)
+    if "lego" not in t.lower():
+        t = re.sub(r"\b(?=\w*\d{5})\w{6,}\b", " ", t)
+    t = " ".join(t.split())
+    return t if name_length(t) >= 3 else title or ""
+
+
+def search_words(title: str, limit: int = 6) -> str:
     """The words that name the product, for a search where every word must be in the listing's title."""
-    text = re.sub(r"\([^)]*\)", " ", (title or "").lower().replace("é", "e").replace("’", "'"))
+    text = re.sub(r"\([^)]*\)", " ", core(title).lower().replace("é", "e").replace("’", "'"))
     text = re.sub(r"\bplay\s?station\s?(\d)", r"ps\1", text)
-    drop = _STOP | _DESCRIBES | {w for w in _FILLER if w not in {"white", "black"}}
+    drop = _STOP | _DESCRIBES | _FILLER
     words = [w for w in re.findall(r"[a-z0-9]+(?:'[a-z]+)?", text) if w not in drop and _stem(w) not in drop]
     if "lego" in words:
         numbers = [w for w in words if re.fullmatch(r"\d{4,6}", w)]
@@ -133,6 +151,7 @@ def name_length(title: str) -> int:
 
 def is_same_item(title: str, comp: SoldCompItem) -> bool:
     """A brand-new sale of exactly the post's product, judged on the titles."""
+    title = core(title)
     a, b = norm(title), norm(comp.title)
     if _USED_COND.search(comp.condition or "") or (_STATE_RE.search(b) and not _STATE_RE.search(a)):
         return False
@@ -156,8 +175,8 @@ def agreeing(title: str, comps: Sequence[SoldCompItem]) -> list[SoldCompItem]:
     kept = [c for c in comps if is_same_item(title, c)]
     if len(kept) < 3:
         return kept
-    want = _tokens(norm(title))
-    extras = {id(c): {w for w in _tokens(norm(c.title)) - want - _BENIGN if not w.isdigit()} for c in kept}
+    want = _tokens(norm(core(title)))
+    extras = {id(c): {w for w in _tokens(norm(c.title)) - want - _BENIGN - _DESCRIBES if not w.isdigit()} for c in kept}
     counts = Counter(w for words in extras.values() for w in words)
     for word, n in counts.items():  # a word that goes with a different price marks a variant ("Zelda")
         having = [c.price_gbp for c in kept if word in extras[id(c)]]

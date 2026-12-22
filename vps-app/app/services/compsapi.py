@@ -30,7 +30,7 @@ PAID_FROM = 1000  # a monthly quota this size means a paid plan
 PAGE = 60  # sales per search: one search costs the same whatever the size
 USAGE_URL = "https://api.compsapi.com/v1/usage"  # free call: shows a plan change straight away
 REFRESH_SECONDS = 600
-TRIAL_ROUND = 4  # 1-3: price and marketplace tests, 21 Dec. 4: how well real posts are matched
+TRIAL_ROUND = 5  # 1-3: price and marketplace tests, 21 Dec. 4-5: how well real posts are matched
 PROBES = [
     "Bose Ultra Open Wireless Bluetooth Earbuds - White", "Bose Ultra Open Wireless Bluetooth Earbuds - Moonstone Blue",
     "Ghost of Yotei PS5 Game", "SAROS PS5 Game", "Yakuza Kiwami 3 & Dark Ties PS5 Game", "Taxi Chaos 2 PS5 Game",
