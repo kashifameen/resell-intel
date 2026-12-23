@@ -47,8 +47,8 @@ _SET_LEFT_OUT_RE = re.compile(
 _MAKERS_RE = re.compile(
     r"\b(?:light\s*my\s*bricks|bri(?:ck|k)s?max|game\s+of\s+bricks|lightailing|kyglaring|vonado|yeabricks|geament|locolee|joy\s*mags|brick\s+loot|"
     r"wicked\s+brick|idisplayit|toybricks|tree\s+dazzler)\b", re.IGNORECASE)
-# Another maker's bricks sold on LEGO's name
-_COPY_RE = re.compile(r"\blego[\s-]*(?:compatible|style|alternative|type|clone)\b|\b(?:alternative|similar)\s+to\s+lego\b|\b(?:not|clone|non)[\s-]+(?:a\s+|genuine\s+|official\s+)?lego\b",
+# Another maker's bricks sold on LEGO's name. "LEGO Clone Trooper" is Star Wars
+_COPY_RE = re.compile(r"\blego[\s-]*(?:compatible|style|alternative|type|clone(?!\s+(?:troop|command|wars|captain|shock|scout|pilot|turbo|walker|force)))\b|\b(?:alternative|similar)\s+to\s+lego\b|\b(?:not|clone|non)[\s-]+(?:a\s+|genuine\s+|official\s+)?lego\b",
                       re.IGNORECASE)
 # "Turntable for Eiffel Tower LEGO 10307"
 _NOUN = (r"(?:lights?|lighting|leds?|lamps?|stands?|mounts?|brackets?|hangers?|turntables?|motors?|remotes?|stickers?|decals?|cases?|covers?|frames?|shel(?:f|ves)|racks?|holders?|"
@@ -60,33 +60,40 @@ _MADE_FOR_SETS_RE = re.compile(
     r"display\s?(?:case|cabinet|shel(?:f|ves)|rack|frame|mount)s?|display\s+base\s?plates?|show\s?cases?|"
     r"acrylic|perspex|plexiglass|dust\s?-?\s?(?:cover|case|proof)s?|wall\s+(?:mount|bracket|hanger)s?|mounting\s+(?:kit|bracket)s?|3d\s+print(?:ed)?|"
     r"sticker\s+(?:set|sheet|pack|kit)s?|stickers?\s+(?:only|for)|instructions?\s+(?:only|manual|book(?:let)?s?|for)|(?:manual|box|case|stand|minifig(?:ure)?s?)\s+only|empty\s+box|"
-    r"replacement|spare|motori[sz]ation|motor\s+(?:upgrade\s+)?kits?|(?:upgrade|rc)\s+kits?|moc|play\s?mat|poster|number\s+plates?|plaque\s+stickers?)\b"
+    r"replacement|spare|motori[sz]ation|motor\s+(?:upgrade\s+)?kits?|(?:upgrade|rc)\s+kits?|moc|play\s?mat|number\s+plates?|plaque\s+stickers?)\b"
     r"|\b(?:lights?|lighting|leds?|stickers?)(?:\s+(?:remote(?:\s+control)?|sound|classic|basic|deluxe|version|usb|pirelli))*\s*$", re.IGNORECASE)
 _OR_PART_OF_ONE_RE = re.compile(r"\b(?:display\s+(?:stand|box|plinth|riser)|(?:vertical|angled|tilted|tilt)\s+stand|decal|livery\s+sticker)(?:e?s)?\b", re.IGNORECASE)
 _WORD = r"(?:\s+(?:[a-z][a-z0-9'’-]*|\d\d?))"  # no set numbers: "& Hogwarts 76419 Display Case" is a case
 _COMES_WITH_RE = re.compile(rf"(?:\bwith|\bw/|\bincl(?:udes?|uding)?\.?|\bfeatur(?:es|ing)|\bplus|\bfree){_WORD}{{0,3}}(?:\s+(?:and|&){_WORD}{{0,2}})?\s*$", re.IGNORECASE)
 _LISTED_RE = re.compile(rf"(?:\bwith|\bw/|\bincl(?:udes?|uding)?\.?|\bfeatur(?:es|ing)|\bplus|\bfree|\band|[,&+–-]){_WORD}{{0,3}}\s*$", re.IGNORECASE)
+_STAND_LISTED_RE = re.compile(rf"(?:[|(/]|\bon){_WORD}{{0,3}}\s*$", re.IGNORECASE)  # "| Display Stand |", "(Display Stand & Nameplate)", "on Angled Stand"
 _INCLUDED_RE = re.compile(rf"{_WORD}{{0,3}}\s+(?:is\s+|are\s+)?included\b", re.IGNORECASE)
 _MINIFIGURE_CASE_RE = re.compile(r"\bminifigures?\b.*\bseries\b|\bseries\s+\d+.*\bminifigures?\b|\bof\s+(?:20|36|60)\b", re.IGNORECASE)
 # In the description only what no real set says about itself
 _BODY_RE = re.compile(r"\b(?:light(?:ing)?|led)\s+kits?\s+(?:only\s+)?(?:for|compatible\s+with)\b[^\n]{0,60}\blego|\b(?:lego|building)\s+(?:set|model|bricks?)\s+(?:is\s+|are\s+)?not\s+includ",
                       re.IGNORECASE)
 # Words an accessory's title always has one of. Real sets have them too ("Ice Cream Stand", "with Light Brick")
-_DOUBT_RE = re.compile(rf"\b(?:{_NOUN}|compatible|clone|custom|building\s+blocks|protective|wall\s+(?:display|stand)|storage|table|wheels|extension|rc|key\s?rings?|key\s?chains?|print|tiles|box|minifig(?:ure)?s\s+only)\b",
+_DOUBT_RE = re.compile(rf"\b(?:{_NOUN}|compatible|clone(?!\s+(?:troop|command|wars|captain|shock|scout|pilot|turbo|walker|force))|custom|building\s+blocks|protective|wall\s+(?:display|stand)|storage|table|wheels|extension|rc|key\s?rings?|key\s?chains?|print|tiles|box|chrome|ceiling|wheel\s+sets?|hanging\s+(?:kit|wire|mount|bracket)|minifig(?:ure)?s\s+only)\b",
                        re.IGNORECASE)
 # These sell sets, not other firms' light kits. (Amazon, Debenhams, B&Q and the like also list other sellers' goods)
 _SELLS_SETS_RE = re.compile(r"//(?:[\w-]+\.)*(?:argos|smythstoys|johnlewis|lego|currys|very|asda|sainsburys|selfridges|harrods|hamleys|zavvi|boots|costco|waterstones|next|toysrus|"
                             r"houseoffraser|thetoyshop|jadlamracingmodels)\.", re.IGNORECASE)
 
 
-def _comes_with_it(text: str, m: re.Match, first: int, listed: bool) -> bool:
+# Named after a dash or comma these are the product ("LEGO 76419 Hogwarts Castle - LED Light Kit USB Powered"), not a part of it
+_NEVER_A_FEATURE_RE = re.compile(r"(?:(?:lights?|lighting|leds?)\s+(?:\w+\s+)?(?:kit|strip)|light\s?-?\s?up\s+kit|lightkit|dust|wall\s+(?:mount|bracket)|acrylic|perspex)", re.IGNORECASE)
+_CASE_RE = re.compile(r"(?:show\s?case|display\s?(?:case|cabinet))s?\b(?!\s+set)", re.IGNORECASE)
+
+
+def _comes_with_it(text: str, m: re.Match, first: int, listed: bool, typed: bool = False) -> bool:
     """The set comes with this thing: "with Display Stand", "+ FREE light kit", "display stand included"."""
     before, after = text[:m.start()], text[m.end():]
     if m.start() <= first:
         return False
     return bool((_LISTED_RE if listed else _COMES_WITH_RE).search(before) or _INCLUDED_RE.match(after)
                 # "LEGO 21335 Lighthouse Set, LED Light and Rotating Lens": named among a numbered set's features
-                or (first == 0 and _NUMBER_RE.search(before) and _LISTED_RE.search(before) and len(re.findall(r"[a-z]{3,}", after, re.IGNORECASE)) >= 2))
+                or (first == 0 and _NUMBER_RE.search(before) and _LISTED_RE.search(before) and not _NEVER_A_FEATURE_RE.match(text[m.start():])
+                    and (typed or not _CASE_RE.match(text[m.start():])) and len(re.findall(r"[a-z]{3,}", after, re.IGNORECASE)) >= 2))
 
 
 def is_accessory(title: str, brand: str = "", *, typed: bool = False) -> bool:
@@ -108,10 +115,11 @@ def is_accessory(title: str, brand: str = "", *, typed: bool = False) -> bool:
     if (made_for or _NOUN_FOR_LEGO_RE.search(before)) and not _FANS_RE.match(text, first.end()):
         return True
     for m in _MADE_FOR_SETS_RE.finditer(text):
-        if not _comes_with_it(text, m, first.start(), listed=bool(re.match(r"(?:lights?|lighting|stickers?)\b[^k]*$", m.group(0), re.IGNORECASE))) \
+        if not _comes_with_it(text, m, first.start(), listed=bool(re.match(r"(?:lights?|lighting|stickers?)\b[^k]*$", m.group(0), re.IGNORECASE)), typed=typed) \
                 and not ("sticker" in m.group(0).lower() and re.search(r"\bdots\b", text, re.IGNORECASE)):
             return True
-    return any(not _comes_with_it(text, m, first.start(), listed=True) for m in _OR_PART_OF_ONE_RE.finditer(text)
+    return any(not (_comes_with_it(text, m, first.start(), listed=True, typed=typed)
+                    or (m.start() > first.start() and _STAND_LISTED_RE.search(text[:m.start()]))) for m in _OR_PART_OF_ONE_RE.finditer(text)
                if not (m.group(0).lower().startswith("display box") and _MINIFIGURE_CASE_RE.search(text)))
 
 

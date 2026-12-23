@@ -64,11 +64,12 @@ class Name:
 
     def is_same(self, other: "Name") -> bool:
         """The same product by the same maker. The maker's words are left out of the count, or two of its bracelets look alike."""
+        both = bool(self.brand and other.brand)
+        if not (same_product(self.own_words, other.own_words) if both else same_product(self.words, other.words)):
+            return False
         if any(b and not names_brand(name, b) for b, name in ((self.brand, other.title), (other.brand, self.title))):
             return False
-        both = bool(self.brand and other.brand)
-        same = same_product(self.own_words, other.own_words) if both else same_product(self.words, other.words)
-        return same and not kind_conflict(self.title, other.title) and not (may_be_accessory(self.title) and not may_be_accessory(other.title))
+        return not kind_conflict(self.title, other.title) and may_be_accessory(self.title) == may_be_accessory(other.title)
 
 
 def post_title(text: str) -> str:

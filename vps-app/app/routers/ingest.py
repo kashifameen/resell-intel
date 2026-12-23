@@ -20,6 +20,7 @@ from app.services.normalizer import (
     flatten_payload,
     is_clothing_post,
     is_ignored_channel,
+    leave_for_others,
     normalize_ingest_payload,
     why_excluded,
 )
@@ -285,6 +286,8 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
         if not claim_lead_if_new(db, lead):
             worker_pool.stats["ingest_duplicate_24h"] += 1
             return {"status": "ignored", "reason": "duplicate_24h"}
+        if worker_pool.fast_price.never(payload.channel_name):
+            leave_for_others(db, lead)  # it gets no search here, and monitors post to several channels in the same second
 
         if is_bulky(post_title(lead.unified_text) or lead.unified_text[:160]):
             worker_pool.stats["ingest_bulky"] += 1  # furniture, big appliances: not a small postable flip
@@ -331,6 +334,8 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
         free_only = ""
         worker_pool.stats["ingest_weak_channel_checked_now"] += 1
     if free_only:
+        with session_factory() as db:
+            leave_for_others(db, lead)  # no real price check here: a proven channel's post of the same offer still gets one
         screener = app.state.free_screener
         started = settings.free_screen_per_hour > 0 and screener.submit(lead)
         worker_pool.stats[f"ingest_free_screen_{free_only}" if started else f"ingest_skipped_{free_only}"] += 1

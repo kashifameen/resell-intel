@@ -496,7 +496,8 @@ _SIZED_CLOTHES_RE = re.compile(
 _SPORTSWEAR_SHOPS = ("prodirectsport.", "prodirectsoccer.")
 
 
-_NOT_SHOES_RE = re.compile(r"\b(?:back\s?packs?|bags?|rucksacks?|holdalls?|caps?|hats?|beanies?|wallets?|purses?|belts?|socks?|scarf|scarves|gloves?)\b", re.IGNORECASE)
+_NOT_SHOES_RE = re.compile(r"\b(?:back\s?packs?|bags?|rucksacks?|holdalls?|caps?|hats?|beanies?|wallets?|purses?|belts?|socks?|scarf|scarves|gloves?|"
+                            r"(?:track|tank|crop|training)\s*tops?)\b", re.IGNORECASE)
 
 
 def _title_line(text: str) -> str:
@@ -514,7 +515,8 @@ def is_footwear_post(text: str, urls: list[str]) -> bool:
     if re.search(r"\b(?:lego|pok[eé]mon|funko|hot\s+wheels|barbie|dolls?)\b", title, re.IGNORECASE):
         return False
     own = _own_name(text)  # "Classic Backpack" by Vans is not the shoe "Vans Classic"
-    if _BOOT_CODE_RE.search(title) or (_SHOE_MODEL_RE.search(title) and (own == title or not _NOT_SHOES_RE.search(own))):
+    if _BOOT_CODE_RE.search(title) or (_SHOE_MODEL_RE.search(title) and (
+            own == title or not (_NOT_SHOES_RE.search(own) or _SIZED_CLOTHES_RE.search(own)))):
         return True
     return any(_SHOE_LINK_RE.search(urlparse(u).path) for u in urls if u.startswith("http"))
 
@@ -648,7 +650,7 @@ def claim_lead_if_new(db: Session, lead: NormalizedLead) -> bool:
     two concurrent identical posts cannot both pass.
     """
     try:
-        if is_duplicate_within_24h(db, [lead.dedup_hash, *lead.extra_hashes]):
+        if is_duplicate_within_24h(db, [lead.dedup_hash, *lead.extra_hashes, _own_key(lead)]):
             db.rollback()
             return False
         record_seen_lead(db, lead, commit=False)
@@ -668,6 +670,18 @@ def dedup_with_price(lead: NormalizedLead, price: float) -> None:
 def forget_seen_lead(db: Session, lead: NormalizedLead) -> None:
     """This post never got its check and will come again: it must not count as a repeat of itself."""
     db.execute(delete(SeenLead).where(SeenLead.dedup_hash.in_([lead.dedup_hash, *lead.extra_hashes])))
+    db.commit()
+
+
+def _own_key(lead: NormalizedLead) -> str:
+    return hashlib.sha256(f"{lead.channel_name}|{lead.dedup_hash}".encode()).hexdigest()
+
+
+def leave_for_others(db: Session, lead: NormalizedLead) -> None:
+    """This channel's post may not be searched for: the same offer in another channel still may, and is no repeat of it.
+    The channel's own reposts still are."""
+    forget_seen_lead(db, lead)
+    db.add(SeenLead(dedup_hash=_own_key(lead), canonical_url=lead.canonical_url, item_fingerprint=lead.item_fingerprint, channel_name=lead.channel_name))
     db.commit()
 
 

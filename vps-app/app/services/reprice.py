@@ -330,6 +330,7 @@ def recheck_brandless(session_factory: sessionmaker[Session]) -> dict:
     marked unproven. Deals priced by Claude or from the release radar, and ones the user has acted on, are left alone. It spends
     no searches."""
     from app.services.monitor_embed import IN_HOUSE, branded_title, names_brand, post_brand, sold_as
+    from app.services.model_check import model_numbers
     from app.services.price_basis import realistic_price
 
     counts = {"checked": 0, "unproven": 0}
@@ -337,7 +338,8 @@ def recheck_brandless(session_factory: sessionmaker[Session]) -> dict:
         for deal in db.execute(select(Deal).where(Deal.qualified.is_(True), Deal.status == "new", Deal.raw_text.contains(IN_HOUSE),
                                                   Deal.model_used.startswith("eBay UK sold listings"))).scalars():
             brand = post_brand(deal.raw_text)
-            if deal.owner_user_id is not None or deal.bundle_items or not deal.comps or not brand or names_brand(deal.title, brand):
+            if deal.owner_user_id is not None or deal.bundle_items or not deal.comps or not brand or names_brand(deal.title, brand) \
+                    or model_numbers(deal.title):
                 continue
             counts["checked"] += 1
             sales = [c.price_gbp for c in deal.comps if sold_as(c.title, brand)]

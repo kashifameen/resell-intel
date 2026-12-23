@@ -8,6 +8,8 @@ which then reuses the same eBay results instead of paying for a second lookup.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 import re
 import time
@@ -81,6 +83,10 @@ class FastPrice:
             min_net_profit_gbp=runtime.min_net_profit_gbp,
             cashback_pct=getattr(runtime, "default_cashback_pct", 0.0) or 0.0).qualified
 
+    def never(self, channel: str) -> bool:
+        """A channel whose posts get no paid search."""
+        return self.guard is not None and self.guard.never(channel)
+
     async def price(self, lead: NormalizedLead, runtime, speed=None) -> LeadAnalysis | None:
         """A finished analysis from eBay sales alone, or None when it needs the AI."""
         if not getattr(self.settings, "fast_price_enabled", True):
@@ -124,13 +130,17 @@ class FastPrice:
                 post.title = f"{post.title} {number}"[:300]
         if maker and not names_brand(query, maker):  # its words are ones a search leaves out ("On", "A.P.C.", "Off White")
             query = " ".join(dict.fromkeys([*brand_words(maker).split(), *query.split()]))
-        if self.guard is not None and self.guard.never(lead.channel_name):
+        if self.guard is not None and self.never(lead.channel_name) and not ebay_uk.is_cached(query):
             lead.not_priced = OVER_CAP  # whatever the plan and whoever would answer
             self.stats[OVER_CAP] += 1
             return None
         guard = self.guard if paid else None
         product = query if number else " ".join(sorted(title_tokens(post.title)))
         known = ebay_uk.is_cached(query)
+        if guard is not None and not known and ebay_uk.COMPSAPI.left_today() <= self.settings.search_keep_for_boxes:
+            # on the renewal day nothing seems to be left until the service is asked how many there are now (free, every 10 minutes at most)
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(ebay_uk.COMPSAPI.refresh_quota(), 3)
         if guard is not None:
             refused = DEAD_END if guard.is_dead_end(product, lambda best: self._could_profit(post, best, runtime)) else \
                 "" if known else guard.spend(lead.channel_name, post.title)
@@ -138,7 +148,7 @@ class FastPrice:
                 lead.not_priced = refused
                 self.stats[refused] += 1
                 return None
-        lead.searched = query
+        lead.searched, asked = query, time.monotonic()
         try:
             comps, ok = await fetch_ebay_uk_sold_comps_checked(
                 query, max_items=60, paid_fallback=post.price >= self.settings.apify_min_buy_gbp)
@@ -148,8 +158,8 @@ class FastPrice:
         if speed is not None:
             speed.record_stage("ebay_lookup" if ok else "ebay_lookup_failed", time.monotonic() - started)
         if not ok:
-            if guard is not None and not known:
-                guard.refund(lead.channel_name, post.title)  # nothing was charged for it
+            if guard is not None and not known and time.monotonic() - asked < ebay_uk.QUICK_SECONDS:
+                guard.refund(lead.channel_name, post.title)  # refused at once: nothing was charged. A slow one may have been
             lead.not_priced = "not_priced_no_ebay"
             self.stats["not_priced_no_ebay"] += 1
             lead.lookup_failed = True
@@ -164,7 +174,8 @@ class FastPrice:
         matches = agreeing(post.title, usable)[:30]  # newest first
         # a model number that finds too little falls back to the product's name: nothing priced before is lost
         named = "" if number or maker else search_words(post.title, by_name=True)
-        shorter = named if named and named != query else " ".join(query.split()[:4])
+        makers = set(brand_words(maker).split())  # "Kate Spade New York" alone finds everything she makes
+        shorter = named if named and named != query else " ".join(query.split()[:max(4, 2 + sum(w in makers for w in query.split()))])
         thorough = True
         if len(matches) < 2 and paid and shorter != query:
             thorough = ebay_uk.is_cached(shorter) or not guard.spend(lead.channel_name, post.title, second=True) \
@@ -172,13 +183,14 @@ class FastPrice:
         if len(matches) < 2 and paid and shorter != query and thorough:
             # every searched word must be in a listing's title: ask again with fewer, and judge the titles just as strictly
             self.stats["second_search"] += 1
-            known = ebay_uk.is_cached(shorter)
+            known, asked = ebay_uk.is_cached(shorter), time.monotonic()
             try:
                 more, answered = await fetch_ebay_uk_sold_comps_checked(shorter, max_items=60, paid_fallback=True)
             except Exception as exc:
                 logger.info("Second search failed for %r: %s", shorter, exc)
                 more, answered = [], False
-            if guard is not None and not answered and not known:
+            thorough = answered  # no answer is no dead end
+            if guard is not None and not answered and not known and time.monotonic() - asked < ebay_uk.QUICK_SECONDS:
                 guard.refund(lead.channel_name, post.title)
             wider = usable_of(more)
             found = agreeing(post.title, wider)[:30]

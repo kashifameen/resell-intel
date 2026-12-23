@@ -11,7 +11,7 @@ from pathlib import Path
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
@@ -21,6 +21,7 @@ from app.services.normalizer import (
     PRICE_SIGNAL_REGEX,
     CATEGORY_LABELS,
     classify_deal_category,
+    leave_for_others,
     is_second_hand,
     is_single_card,
     is_unsealed_lego,
@@ -656,6 +657,9 @@ class DealWorkerPool:
                 ours = is_strict(lead.channel_name)  # a shop watcher's listing: nobody needs to look at it by hand
                 if ours and (lead.lookup_failed or lead.not_priced in (OVER_CAP, RESERVED)):
                     self._put_back(lead)
+                elif lead.not_priced in (OVER_CAP, RESERVED) and not self.fast_price.never(lead.channel_name):
+                    with self.session_factory() as db:
+                        leave_for_others(db, lead)  # a proven channel may still search for the same offer
                 heads_up, told = getattr(self, "new_release", None), ""
                 if heads_up is not None and not ours and lead.kind == "deal" and lead.not_priced in NO_ANSWER:
                     told = await heads_up.consider(lead)
@@ -702,6 +706,9 @@ class DealWorkerPool:
         deal.price_signal = (getattr(lead, "price_signal", "") or "")[:160]
         with self.session_factory() as db:
             db.add(deal)
+            # the same offer from a channel that could not search for it may still wait for the hourly check: one alert is enough
+            db.execute(update(BacklogLead).where(BacklogLead.status == "pending", BacklogLead.dedup_hash.in_([lead.dedup_hash, *lead.extra_hashes]))
+                       .values(status="skipped", resolved_at=datetime.now(timezone.utc), note="priced since"))
             db.commit()
             db.refresh(deal)
             _ = deal.comps  # eager-load before detaching

@@ -153,7 +153,7 @@ def fold(text: str) -> str:
     """No accents, and initials as one word, the way sellers type them: "Drôle" -> "Drole", "A.P.C." -> "APC", "NN.07" -> "NN07"."""
     plain = "".join(c for c in unicodedata.normalize("NFD", text or "") if not unicodedata.combining(c))
     plain = re.sub(r"\b(?:[a-z]\.)+[a-z]\b\.?|\b(?:[a-z]\.){2,}", lambda m: m.group(0).replace(".", "") + " ", plain, flags=re.IGNORECASE)
-    return re.sub(r"\b(?!no\b)([a-z]{2})\.(?=\d\d\b)", r"\1", plain, flags=re.IGNORECASE)
+    return re.sub(r"\b(nn)\.(?=07\b)", r"\1", plain, flags=re.IGNORECASE)
 
 
 def _words(text: str) -> list[str]:
@@ -173,11 +173,27 @@ def brand_of(author: str) -> str:
     return name[:60]
 
 
+# Products nobody lists with their maker's name: "Mario Kart World Switch 2" is Nintendo's without saying so. Only a maker's own
+# lines, so another firm's "PS5 Docking Station" still needs its maker
+_MAGIC, _GUNDAM = r"magic\s*:?\s*the\s+gathering|mtg", r"one\s+piece\s+(?:card|op)|gundam"
+_OWN_LINES = {brand: re.compile(rf"\b(?:{lines})\b", re.IGNORECASE) for brand, lines in {
+    "nintendo": r"switch\s*(?:2|oled|lite|console)|pok[eé]mon|mario|zelda", "sony": r"play\s?station|ps\s?[45]|dualsense", "microsoft": "xbox",
+    "games workshop": "warhammer", "wizards of the coast": _MAGIC, "hasbro": _MAGIC, "the pokemon company": r"pok[eé]mon", "bandai": _GUNDAM,
+    "konami": r"yu-?gi-?oh", "mattel": r"hot\s+wheels|barbie", "valve": r"steam\s+deck", "meta": "quest", "ravensburger": "lorcana",
+    "pop mart": "labubu"}.items()}
+_SEALED_CARDS_RE = re.compile(r"\b(?:etb|elite\s+trainer|booster\s+(?:box|bundle|pack|display))\b", re.IGNORECASE)
+
+
 def names_brand(title: str, brand: str) -> bool:
-    """The title says who makes it, however it is spelled ("Off-White" for "Off White", "Pokemon" for "Pokémon")."""
+    """The title says who makes it, however it is spelled ("Off-White" for "Off White", "North Face" for "The North Face",
+    "Jack & Jones" for "Jack And Jones"), or names a product everybody knows is theirs."""
     have, want = _words(title), _words(brand)
+    short = [w for w in want if w not in {"the", "and"}]
     joined = {"".join(have[i:j]) for i in range(len(have)) for j in range(i + 1, min(i + 5, len(have)) + 1)}
-    return set(want) <= set(have) or "".join(want) in joined
+    if any(set(w) <= set(have) or "".join(w) in joined for w in ([want, short] if len(short) > 1 else [want])):
+        return True
+    lines = _OWN_LINES.get(" ".join(want))
+    return bool((lines and lines.search(title or "")) or _SEALED_CARDS_RE.search(title or ""))
 
 
 def branded_title(title: str, author: str) -> str:
@@ -188,14 +204,14 @@ def branded_title(title: str, author: str) -> str:
 
 def without_brand(title: str, brand: str) -> str:
     """The product's own name: "Aquascutum Men's Polo Shirt" -> "Men's Polo Shirt". The title unchanged if it starts otherwise."""
-    want = "".join(_words(brand))
-    if want:
-        for m in re.finditer(r"\s+|$", title or ""):
-            start = "".join(_words(title[:m.start()]))
-            if start == want:
-                return title[m.end():].strip() or title
-            if len(start) > len(want):
-                break
+    words = _words(brand)
+    want = {"".join(words), "".join(w for w in words if w not in {"the", "and"})} - {""}
+    for m in re.finditer(r"\s+|$", title or "") if want else ():
+        start = "".join(w for w in _words(title[:m.start()]))
+        if start in want:
+            return title[m.end():].strip() or title
+        if len(start) > len("".join(words)):
+            break
     return title
 
 
@@ -221,14 +237,19 @@ def post_brand(text: str) -> str:
     return brand_of(m.group(1)) if m else ""
 
 
+# Names that say who makes the product. Narrower than prefilter.is_hype, which also takes "Limited Edition" and "Exclusive"
+_KNOWN_PRODUCT_RE = re.compile(
+    r"\b(?:lego|pok[eé]mon|elite\s+trainer|booster\s+(?:box|bundle|pack|display)|one\s+piece\s+(?:card|op)|lorcana|riftbound|magic\s*:?\s*the\s+gathering|"
+    r"mtg|yu-?gi-?oh|topps|upper\s+deck|donruss|panini(?!\s+(?:press|grill|maker|toaster|sandwich))|labubu|jellycat|funko|hot\s+wheels|squishmallows?|"
+    r"warhammer|steam\s+deck|meta\s+quest|nintendo\s+switch|(?:play\s?station|ps\s?5|xbox|switch\s+2)\b.*\bconsole)\b", re.IGNORECASE)
+
+
 def is_unbranded(text: str) -> bool:
     """A House of Resell discount post without its brand line ("Pet Gate"): any maker's version would match its name."""
     if IN_HOUSE not in (text or "") or "Title:" not in text:
         return False
-    from app.services.prefilter import is_hype
-
     m = _TITLE_RE.search(text)
-    if m and is_hype(m.group(1)):
+    if m and _KNOWN_PRODUCT_RE.search(m.group(1)):
         return False  # "Pokemon TCG: Perfect Order Elite Trainer Box" says who makes it
     m = _AUTHOR_RE.search(text)
     return m is None or bool(_NO_BRAND_RE.fullmatch(m.group(1).strip()))
