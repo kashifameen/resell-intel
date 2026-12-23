@@ -89,9 +89,11 @@
       </div>
       <div>
         <div class="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">Est. Net Profit</div>
-        <div class="font-mono text-3xl font-extrabold {% if deal.net_profit_gbp >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
-          £{{ "%.2f"|format(deal.net_profit_gbp) }}
-          <span class="text-base font-bold">({{ "%.1f"|format(deal.net_roi_pct) }}% ROI)</span>
+        {% set stack = stack_of(deal, current_user.id) if current_user else none %}
+        {% set net, roi = (stack.raw_net, stack.raw_roi) if stack else (deal.net_profit_gbp, deal.net_roi_pct) %}
+        <div class="font-mono text-3xl font-extrabold {% if net >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
+          £{{ "%.2f"|format(net) }}
+          <span class="text-base font-bold">({{ "%.1f"|format(roi) }}% ROI)</span>
         </div>
       </div>
     </div>
@@ -252,16 +254,28 @@
           <td class="py-2.5 text-slate-400">Tracked UK Postage</td>
           <td class="py-2.5 text-right font-mono whitespace-nowrap text-rose-300">-£{{ "%.2f"|format(deal.shipping_gbp) }}</td>
         </tr>
+        {% set stack = stack_of(deal, current_user.id) if current_user else none %}
+        {% set net, roi = (stack.raw_net, stack.raw_roi) if stack else (deal.net_profit_gbp, deal.net_roi_pct) %}
         <tr class="border-t-2 border-slate-700">
-          <td class="py-3 font-bold text-white">True Net Profit</td>
-          <td class="py-3 text-right font-mono text-lg font-extrabold {% if deal.net_profit_gbp >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
-            £{{ "%.2f"|format(deal.net_profit_gbp) }}
+          <td class="py-3 font-bold text-white">{% if stack and stack.saving %}Raw Net Profit{% else %}True Net Profit{% endif %}</td>
+          <td class="py-3 text-right font-mono text-lg font-extrabold {% if net >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
+            £{{ "%.2f"|format(net) }}
           </td>
         </tr>
+        {% if stack and stack.saving %}
+        <tr data-stack-row>
+          <td class="py-2.5 text-slate-400">{{ stack.label }}</td>
+          <td class="py-2.5 text-right font-mono whitespace-nowrap text-emerald-300">+£{{ "%.2f"|format(stack.saving) }}</td>
+        </tr>
+        <tr data-stacked-net>
+          <td class="py-2.5 font-bold text-white">Stacked Net Profit <span class="font-normal text-slate-400">({{ "%.1f"|format(stack.roi) }}% ROI)</span></td>
+          <td class="py-2.5 text-right font-mono text-lg font-extrabold {% if stack.net >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">£{{ "%.2f"|format(stack.net) }}</td>
+        </tr>
+        {% endif %}
         <tr>
           <td class="py-2 font-bold text-white">Net ROI</td>
-          <td class="py-2 text-right font-mono text-lg font-extrabold {% if deal.net_roi_pct >= 25 %}text-emerald-400{% else %}text-amber-300{% endif %}">
-            {{ "%.1f"|format(deal.net_roi_pct) }}%
+          <td class="py-2 text-right font-mono text-lg font-extrabold {% if roi >= 25 %}text-emerald-400{% else %}text-amber-300{% endif %}">
+            {{ "%.1f"|format(roi) }}%
           </td>
         </tr>
       </tbody>

@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from app.models import LedgerEntry, PricePoint
-from app.routers.ledger import monthly_real_roi
+from app.services.accounts import by_month as monthly_real_roi
 from app.services.postage import packaging_cost, with_postage
 from app.services.price_history import PriceHistory, page_key
 from app.services.reddit_feed import RedditFeed, parse_listing

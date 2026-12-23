@@ -16,7 +16,7 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy import func, select
 
 from app.auth import get_current_user, login_redirect
-from app.models import DeviceToken, OAuthMailAccount, User
+from app.models import DeviceToken, OAuthMailAccount, RetailerDiscount, User
 from app.security import hash_password, verify_password_hash
 from app.services.notifier import send_test_fcm, send_test_ntfy
 from app.services.sources import shops_paused, source_status
@@ -57,6 +57,8 @@ def _render_settings(
             select(OAuthMailAccount).where(OAuthMailAccount.user_id == user.id, OAuthMailAccount.provider == "microsoft")
         ).scalar_one_or_none()
         global_settings = get_or_create_runtime_settings(db, settings)
+        shop_discounts = list(db.execute(select(RetailerDiscount).where(RetailerDiscount.user_id == user.id)
+                                         .order_by(func.lower(RetailerDiscount.shop))).scalars())
     ntfy_topic = runtime_settings.ntfy_topic or (settings.ntfy_topic if user.is_admin else "")
     ntfy_subscribe_url = f"{settings.ntfy_public_url.rstrip('/')}/{ntfy_topic.lstrip('/')}" if ntfy_topic else ""
     mail_status = request.query_params.get("mail", "")
@@ -79,6 +81,7 @@ def _render_settings(
             "runtime_settings": runtime_settings,
             "env_settings": settings,
             "device_count": device_count,
+            "shop_discounts": shop_discounts,
             "alert_category_choices": ALERT_CATEGORY_CHOICES,
             "selected_alert_categories": runtime_settings.notify_category_set,
             "version_info": settings.read_version_info(),
@@ -228,6 +231,7 @@ async def settings_update(
                     ch.strip().lower().lstrip("#") for ch in ignored_channels.split(",") if ch.strip()
                 )
             db.commit()
+        request.app.state.discounts.forget()  # the "every other shop" rate is one of these
 
     return _render_settings(
         request,

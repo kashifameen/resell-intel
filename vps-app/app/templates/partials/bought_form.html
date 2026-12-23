@@ -6,7 +6,8 @@
         class="grid grid-cols-2 gap-2 px-3 pb-3">
     <label class="text-slate-400">Qty<input type="number" min="1" step="1" name="quantity_bought" value="1" class="mt-0.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-white" /></label>
     <label class="text-slate-400">Buy £/unit<input type="number" step="0.01" min="0" name="actual_buy_gbp" value="{{ '%.2f'|format(deal.buy_price_gbp) }}" class="mt-0.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-white" /></label>
-    <label class="text-slate-400">Cashback £<input type="number" step="0.01" min="0" name="cashback_earned_gbp" placeholder="0.00" class="mt-0.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-white" /></label>
+    {% set stack = stack_of(deal, current_user.id) if stack_of is defined and current_user is defined and current_user else none %}
+    <label class="text-slate-400">Cashback £<input type="number" step="0.01" min="0" name="cashback_earned_gbp" placeholder="{{ '%.2f expected'|format(stack.saving) if stack and stack.saving else '0.00' }}" class="mt-0.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-white" /></label>
     <label class="text-slate-400">Order #<input type="text" name="order_number" placeholder="optional" class="mt-0.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-white" /></label>
     <label class="col-span-2 text-slate-400">Target exit
       <select name="target_exit_platform" class="mt-0.5 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-white">

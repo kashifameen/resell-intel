@@ -1,80 +1,155 @@
 {% extends "base.html" %}
 {% block title %}Ledger — Resell Intel UK{% endblock %}
+{% from "partials/money.html" import gbp %}
+{% set field = "mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-sm text-white" %}
 
 {% block content %}
 <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
   <div>
-    <h1 class="text-xl sm:text-2xl font-extrabold text-white tracking-tight">HMRC-Aware Purchase Ledger</h1>
+    <h1 class="text-xl sm:text-2xl font-extrabold text-white tracking-tight">Ledger and tax</h1>
     <p class="mt-1 text-sm text-slate-400">UK tax year {{ summary.tax_year }} ({{ summary.tax_year_start.strftime('%-d %b %Y') }} – {{ summary.tax_year_end.strftime('%-d %b %Y') }})</p>
   </div>
   <div class="flex flex-wrap items-center gap-2">
     <form method="get" action="/ledger">
-      <select name="tax_year" onchange="this.form.submit()" class="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white">
+      <select name="tax_year" aria-label="Tax year" onchange="this.form.submit()" class="min-h-[40px] rounded-xl border border-slate-700 bg-slate-950 px-3 text-xs text-white">
         {% for ty in tax_years %}<option value="{{ ty }}" {% if ty == summary.tax_year %}selected{% endif %}>Tax year {{ ty }}</option>{% endfor %}
       </select>
     </form>
-    <a href="/holdings" class="rounded-xl border border-slate-700 bg-slate-900/80 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:border-emerald-500/50">Holdings</a>
-    <a href="/ledger/export.csv" class="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20">⬇ Export CSV</a>
+    <a href="/holdings" class="flex min-h-[40px] items-center rounded-xl border border-slate-700 bg-slate-900/80 px-3.5 text-xs font-semibold text-slate-200 hover:border-emerald-500/50">Holdings</a>
   </div>
 </div>
 
-<section class="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+<section class="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Totals">
   <div class="glass-card rounded-2xl border border-slate-800/90 p-4">
-    <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Capital Tied Up</div>
-    <div class="mt-2 font-mono text-2xl font-bold text-white">£{{ "%.2f"|format(summary.capital_tied_up_gbp) }}</div>
-    <div class="mt-1 text-[11px] text-slate-500">{{ summary.open_count }} unsold line(s), net of cashback</div>
+    <div class="text-[11px] font-semibold text-slate-400">Capital Tied Up</div>
+    <div class="mt-1.5 font-mono text-2xl font-bold text-white">{{ gbp(summary.capital_tied_up_gbp) }}</div>
+    <div class="mt-1 text-[11px] text-slate-400">Unsold stock at cost, not counted in any month's profit</div>
   </div>
-  <div class="glass-qualified rounded-2xl border border-emerald-500/30 p-4">
-    <div class="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">Realized Net Profit</div>
-    <div class="mt-2 font-mono text-2xl font-bold {% if summary.realized_net_profit_gbp >= 0 %}text-emerald-300{% else %}text-rose-300{% endif %}">£{{ "%.2f"|format(summary.realized_net_profit_gbp) }}</div>
-    <div class="mt-1 text-[11px] text-slate-500">All time · £{{ "%.2f"|format(summary.realized_tax_year_gbp) }} in {{ summary.tax_year }}</div>
+  <div class="glass-card rounded-2xl border border-emerald-500/30 p-4">
+    <div class="text-[11px] font-semibold text-slate-400">Net profit in {{ summary.tax_year }}</div>
+    <div data-total="net" class="mt-1.5 font-mono text-2xl font-bold {% if accounts.net_profit >= 0 %}text-emerald-300{% else %}text-rose-300{% endif %}">{{ gbp(accounts.net_profit) }}</div>
+    <div class="mt-1 text-[11px] text-slate-400">After every cost. All sales ever: {{ gbp(summary.realized_net_profit_gbp) }} before other costs</div>
   </div>
-  <div class="glass-card col-span-2 rounded-2xl border {% if summary.over_allowance %}border-rose-500/50{% else %}border-slate-800/90{% endif %} p-4">
-    <div class="flex items-center justify-between">
-      <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{{ summary.tax_year }} Gross Sales vs HMRC Trading Allowance</div>
-      <span class="rounded-md bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-slate-300">£{{ "{:,.0f}".format(summary.trading_allowance_gbp) }}</span>
+  <div id="allowance" class="glass-card col-span-2 rounded-2xl border {% if accounts.over_allowance %}border-amber-500/50{% else %}border-slate-800/90{% endif %} p-4">
+    <div class="flex items-center justify-between gap-2">
+      <div class="text-[11px] font-semibold text-slate-400">Sales against HMRC's £{{ "{:,.0f}".format(accounts.allowance) }} trading allowance</div>
+      <span class="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-semibold {% if accounts.over_allowance %}bg-amber-500/15 text-amber-200{% else %}bg-emerald-500/15 text-emerald-300{% endif %}">{% if accounts.over_allowance %}⚠ Over it{% else %}✓ Within it{% endif %}</span>
     </div>
-    <div class="mt-2 font-mono text-2xl font-bold {% if summary.over_allowance %}text-rose-300{% else %}text-white{% endif %}">
-      £{{ "%.2f"|format(summary.gross_sales_tax_year_gbp) }} <span class="text-sm text-slate-400">/ £{{ "{:,.2f}".format(summary.trading_allowance_gbp) }}</span>
+    <div class="mt-1.5 font-mono text-2xl font-bold text-white"><span data-total="sales">{{ gbp(accounts.sales) }}</span> <span class="text-sm font-normal text-slate-400">of {{ gbp(accounts.allowance) }}</span></div>
+    <div class="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-800" role="img" aria-label="{{ accounts.allowance_used_pct }}% of the allowance used">
+      <div class="h-full rounded-full {% if accounts.over_allowance %}bg-amber-400{% else %}bg-emerald-400{% endif %}" style="width: {{ [accounts.allowance_used_pct, 100]|min }}%"></div>
     </div>
-    <div class="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-slate-950 border border-slate-800">
-      <div class="h-full {% if summary.over_allowance %}bg-rose-500{% elif summary.allowance_used_pct >= 80 %}bg-amber-400{% else %}bg-emerald-400{% endif %}" style="width: {{ [summary.allowance_used_pct, 100]|min }}%"></div>
+    <p class="mt-1.5 text-[11px] text-slate-400">
+      {% if accounts.over_allowance %}Tell HMRC by 5 October {{ summary.tax_year_end.year }} if you have not registered for Self Assessment. Taxable: about <strong data-total="taxable" class="text-slate-200">{{ gbp(accounts.taxable) }}</strong>.
+      {% else %}{{ gbp(summary.allowance_remaining_gbp) }} left before there is anything to report.{% endif %}
+      It counts sales before any costs, from all your self-employed work together.
+    </p>
+  </div>
+</section>
+
+<section id="accounts" class="glass-card mt-4 rounded-2xl border border-slate-800/90 p-4 sm:p-5">
+  <div class="grid gap-6 lg:grid-cols-2">
+    <div>
+      <h2 class="text-sm font-bold text-white">Profit in {{ summary.tax_year }}</h2>
+      <dl class="mt-3 text-sm">
+        {% macro line(label, value, strong=false) %}<div class="flex justify-between gap-4 py-1.5 {% if strong %}border-t border-slate-700 font-bold text-white{% else %}text-slate-300{% endif %}"><dt>{{ label }}</dt><dd class="font-mono">{{ gbp(value) }}</dd></div>{% endmacro %}
+        {{ line("Sales, " ~ accounts.units_sold ~ (" item" if accounts.units_sold == 1 else " items"), accounts.sales) }}
+        {{ line("Cost of the items sold", -accounts.cost_of_goods) }}
+        {{ line("Gross profit", accounts.gross_profit, true) }}
+        {% if accounts.selling_fees %}{{ line("Selling fees", -accounts.selling_fees) }}{% endif %}
+        {% if accounts.postage %}{{ line("Postage on sales", -accounts.postage) }}{% endif %}
+        {% if accounts.packaging %}{{ line("Packaging, estimated for each sale", -accounts.packaging) }}{% endif %}
+        {% for key, amount in accounts.overheads.items() %}{{ line(cost_kinds[key] ~ (" (" ~ "{:,.0f}".format(accounts.miles) ~ " miles)" if key == "mileage" else ""), -amount) }}{% endfor %}
+        {{ line("Net profit", accounts.net_profit, true) }}
+      </dl>
+      <p class="mt-2 text-xs text-slate-400">Items are sold oldest first, each at what it really cost after cashback. Unsold stock is not in here: {{ gbp(accounts.closing_stock) }} of it.</p>
     </div>
-    <div class="mt-1.5 text-[11px] {% if summary.over_allowance %}text-rose-300{% else %}text-slate-500{% endif %}">
-      {% if summary.over_allowance %}Gross sales exceed the £{{ "{:,.0f}".format(summary.trading_allowance_gbp) }} Trading Allowance — you may need to register for Self Assessment.
-      {% else %}{{ summary.allowance_used_pct }}% used · £{{ "%.2f"|format(summary.allowance_remaining_gbp) }} remaining{% endif %}
-      · Allowance is £1,000 up to 2026/27 and £3,000 from 2027/28 (6 April 2027). Not tax advice.
+    <div>
+      <h2 class="text-sm font-bold text-white">What is taxed</h2>
+      {% if accounts.over_allowance %}
+      <p class="mt-3 text-sm text-slate-300">You can take off your real costs or the allowance, not both.</p>
+      <dl class="mt-2 text-sm">
+        <div class="flex justify-between gap-4 py-1.5 {% if accounts.better_with_costs %}font-bold text-white{% else %}text-slate-300{% endif %}"><dt>With your real costs{% if accounts.better_with_costs %} ✓ better{% endif %}</dt><dd class="font-mono">{{ gbp(accounts.taxable_with_costs) }}</dd></div>
+        <div class="flex justify-between gap-4 py-1.5 {% if not accounts.better_with_costs %}font-bold text-white{% else %}text-slate-300{% endif %}"><dt>With the {{ "£{:,.0f}".format(accounts.allowance) }} allowance{% if not accounts.better_with_costs %} ✓ better{% endif %}</dt><dd class="font-mono">{{ gbp(accounts.taxable_with_allowance) }}</dd></div>
+      </dl>
+      {% else %}
+      <p class="mt-3 text-sm text-slate-300">Nothing: your sales are within the allowance, so there is nothing to report from this.</p>
+      {% endif %}
+      <p class="mt-2 text-xs text-slate-400">Most sole traders use the cash basis, where stock counts when you pay for it. That way the profit is {{ gbp(accounts.cash_basis_profit) }}. Your accountant can use either. The allowance is £1,000 a year; £3,000 has been announced from 6 April 2027. An estimate, not tax advice.</p>
+      <form method="get" action="/ledger/accounts.pdf" class="mt-4 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+        <h3 class="text-xs font-bold text-white">For your accountant</h3>
+        <input type="hidden" name="tax_year" value="{{ summary.tax_year }}" />
+        <label class="mt-2 block text-xs text-slate-400">Period
+          <select name="month" class="{{ field }}">
+            <option value="">All of tax year {{ summary.tax_year }}</option>
+            {% for m in months %}<option value="{{ m.slug }}">{{ m.label }}</option>{% endfor %}
+          </select></label>
+        <div class="mt-2 flex flex-wrap gap-2">
+          <button class="min-h-[40px] flex-1 rounded-lg bg-emerald-500 px-3 text-xs font-bold text-slate-950 hover:bg-emerald-400">Download PDF</button>
+          <button formaction="/ledger/accounts.csv" class="min-h-[40px] flex-1 rounded-lg border border-emerald-500/50 bg-emerald-500/10 px-3 text-xs font-bold text-emerald-200 hover:bg-emerald-500/20">Download CSV</button>
+        </div>
+        <a href="/ledger/export.csv" class="mt-2 inline-block text-xs text-slate-400 underline hover:text-white">Every purchase as a CSV</a>
+      </form>
     </div>
   </div>
 </section>
 
+<section id="costs" class="glass-card mt-4 scroll-mt-32 rounded-2xl border border-slate-800/90 p-4 sm:p-5">
+  <h2 class="text-sm font-bold text-white">Other costs</h2>
+  <p class="mt-1 text-xs text-slate-400">Boxes and tape, postage that is not already on a sale, miles driven, subscriptions such as Discord groups and CompsAPI. Once you log packaging in a tax year, your real figure replaces the estimate on each sale.</p>
+  <form method="post" action="/ledger/costs" data-cost-form class="mt-3 grid grid-cols-2 gap-2 text-xs text-slate-300 sm:grid-cols-6 sm:items-end">
+    <label>Kind<select name="category" data-cost-kind class="{{ field }}">{% for key, name in cost_kinds.items() %}<option value="{{ key }}">{{ name }}</option>{% endfor %}</select></label>
+    <label data-cost-amount>Amount £<input name="amount_gbp" inputmode="decimal" class="{{ field }} font-mono" /></label>
+    <label data-cost-miles>Miles<input name="miles" inputmode="decimal" class="{{ field }} font-mono" /></label>
+    <label class="col-span-2">What for<input name="description" maxlength="200" class="{{ field }}" /></label>
+    <label>Date<input type="date" name="spent_on" value="{{ today }}" max="{{ today }}" class="{{ field }}" /></label>
+    <label>Paid<select name="repeats" class="{{ field }}">{% for key, name in repeats.items() %}<option value="{{ key }}">{{ name }}</option>{% endfor %}</select></label>
+    <button class="col-span-2 min-h-[42px] rounded-lg bg-emerald-500 px-4 text-xs font-bold text-slate-950 hover:bg-emerald-400 sm:col-span-1">Add cost</button>
+  </form>
+  {% if expenses %}
+  <ul class="mt-4 divide-y divide-slate-800/70 border-t border-slate-800/70 text-sm">
+    {% for x in expenses[:60] %}
+    <li data-cost="{{ x.id }}" class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+      <div class="min-w-0 flex-1"><div class="truncate text-slate-100">{{ x.description or cost_kinds.get(x.category, "Other costs") }}</div>
+        <div class="text-xs text-slate-400">{{ cost_kinds.get(x.category, "Other costs") }} · {{ x.spent_on.strftime('%-d %b %Y') }}{% if x.repeats %} · {{ repeats[x.repeats]|lower }}{% if x.ends_on %} until {{ x.ends_on.strftime('%-d %b %Y') }}{% endif %}{% endif %}{% if x.miles %} · {{ "%g"|format(x.miles) }} miles{% endif %}</div></div>
+      <div class="text-right font-mono text-slate-100">{{ gbp(spent.get(x.id, 0)) }}{% if x.repeats %}<div class="font-sans text-[11px] text-slate-400">so far{% if x.amount_gbp %}, {{ gbp(x.amount_gbp) }} each{% endif %}</div>{% endif %}</div>
+      {% if x.repeats and not x.ends_on %}<form method="post" action="/ledger/costs/{{ x.id }}/stop"><button class="min-h-[36px] rounded-lg border border-slate-700 px-2.5 text-xs text-slate-300 hover:text-white">Stop</button></form>{% endif %}
+      <form method="post" action="/ledger/costs/{{ x.id }}/delete" data-confirm="Delete this cost?"><button aria-label="Delete this cost" class="min-h-[36px] rounded-lg border border-slate-700 px-2.5 text-xs text-slate-400 hover:text-rose-300">✕</button></form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% if expenses|length > 60 %}<p class="mt-2 text-xs text-slate-400">The 60 newest are shown. All {{ expenses|length }} are in the figures and the downloads.</p>{% endif %}
+  {% endif %}
+</section>
+
 {% if by_month %}
-<section id="real-roi-by-month" class="glass-card mt-6 rounded-2xl border border-slate-800/90 p-4 sm:p-5">
+<section id="real-roi-by-month" class="glass-card mt-4 rounded-2xl border border-slate-800/90 p-4 sm:p-5">
   <h2 class="text-sm font-bold text-white">Real ROI by month</h2>
-  <p class="mt-1 text-xs text-slate-400">Items you sold in each month: what you paid, what they sold for, and what you kept after fees and postage.</p>
-  <table class="mt-3 w-full text-left text-sm">
-    <thead class="text-[11px] uppercase text-slate-500"><tr><th class="py-1.5">Month</th><th>Sold</th><th>Spent</th><th>Sales</th><th>Profit</th><th>ROI</th></tr></thead>
-    <tbody class="divide-y divide-slate-800/70">
+  <p class="mt-1 text-xs text-slate-400">Only what you sold in that month: what those items cost, what they sold for, and what was left.</p>
+  <div class="overflow-x-auto"><table class="mt-3 w-full whitespace-nowrap text-right text-sm">
+    <thead class="text-[11px] text-slate-400"><tr><th class="py-1.5 pr-3 text-left">Month</th><th class="pr-3">Sold</th><th class="pr-3">Cost</th><th class="pr-3">Sales</th><th class="pr-3">Profit</th><th class="pr-3">ROI</th><th class="pr-3">Other costs</th><th>Left over</th></tr></thead>
+    <tbody class="divide-y divide-slate-800/70 font-mono text-slate-300">
       {% for r in by_month %}
-      <tr><td class="py-1.5 text-slate-200">{{ r.label }}</td><td class="text-slate-300">{{ r["items"] }}</td>
-        <td class="text-slate-300">£{{ "%.2f"|format(r.spent) }}</td><td class="text-slate-300">£{{ "%.2f"|format(r.sales) }}</td>
-        <td class="font-semibold {% if r.profit >= 0 %}text-emerald-300{% else %}text-rose-300{% endif %}">£{{ "%.2f"|format(r.profit) }}</td>
-        <td class="text-slate-300">{% if r.roi_pct is not none %}{{ r.roi_pct }}%{% else %}—{% endif %}</td></tr>
+      <tr><td class="py-1.5 pr-3 text-left font-sans text-slate-200">{{ r.label }}</td><td class="pr-3">{{ r["items"] }}</td>
+        <td class="pr-3">{{ gbp(r.spent) }}</td><td class="pr-3">{{ gbp(r.sales) }}</td><td class="pr-3">{{ gbp(r.profit) }}</td>
+        <td class="pr-3">{% if r.roi_pct is not none %}{{ r.roi_pct }}%{% else %}—{% endif %}</td>
+        <td class="pr-3">{% if r.overheads %}{{ gbp(r.overheads) }}{% else %}—{% endif %}</td>
+        <td class="font-semibold {% if r.net >= 0 %}text-emerald-300{% else %}text-rose-300{% endif %}">{{ gbp(r.net) }}</td></tr>
       {% endfor %}
     </tbody>
-  </table>
+  </table></div>
 </section>
 {% endif %}
 
 {% if by_channel %}
-<section id="profit-by-channel" class="glass-card mt-6 rounded-2xl border border-slate-800/90 p-4 sm:p-5">
+<section id="profit-by-channel" class="glass-card mt-4 rounded-2xl border border-slate-800/90 p-4 sm:p-5">
   <h2 class="text-sm font-bold text-white">What you actually made, by channel</h2>
   <p class="mt-1 text-xs text-slate-400">Sold items only. This is your real profit, not the app's estimate.</p>
   <table class="mt-3 w-full text-left text-sm">
     <thead class="text-[11px] uppercase text-slate-500"><tr><th class="py-1.5">Channel</th><th>Items sold</th><th>Profit</th><th>ROI</th></tr></thead>
     <tbody class="divide-y divide-slate-800/70">
       {% for r in by_channel %}
-      <tr><td class="py-1.5 text-slate-200">{{ r.channel }}</td><td class="text-slate-300">{{ r.items }}</td>
+      <tr><td class="py-1.5 text-slate-200">{{ r.channel }}</td><td class="text-slate-300">{{ r["items"] }}</td>
         <td class="font-semibold {% if r.profit >= 0 %}text-emerald-300{% else %}text-rose-300{% endif %}">£{{ "%.2f"|format(r.profit) }}</td>
         <td class="text-slate-300">{% if r.roi_pct is not none %}{{ r.roi_pct }}%{% else %}—{% endif %}</td></tr>
       {% endfor %}
@@ -83,59 +158,48 @@
 </section>
 {% endif %}
 
-<section class="glass-card mt-6 rounded-2xl border border-slate-800/90 p-4 sm:p-5">
-  {% if entries %}
-  <div class="overflow-x-auto">
-    <table class="w-full text-left text-xs sm:text-sm">
-      <thead class="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
-        <tr>
-          <th class="py-2 pr-3">Item</th>
-          <th class="py-2 pr-3">Bought</th>
-          <th class="py-2 pr-3 text-right">Qty × Buy</th>
-          <th class="py-2 pr-3 text-right">Cashback</th>
-          <th class="py-2 pr-3">Exit</th>
-          <th class="py-2 pr-3 text-right">Sold</th>
-          <th class="py-2 text-right">Net</th>
-        </tr>
-      </thead>
-      <tbody class="divide-y divide-slate-800/70">
-        {% for e in entries %}
-        <tr class="align-top" id="ledger-{{ e.id }}">
-          <td class="py-2.5 pr-3">
-            <div class="font-semibold text-slate-100">{% if e.deal_id %}<a href="/reports/{{ e.deal_id }}" class="hover:text-emerald-300">{{ e.title }}</a>{% else %}{{ e.title }}{% endif %}</div>
-            <div class="text-[11px] text-slate-500">{{ e.retailer }}{% if e.order_number %} · #{{ e.order_number }}{% endif %} · <span class="uppercase">{{ e.source }}</span>{% if history_links and history_links.get(e.id) %} · <a href="/price-history?url={{ history_links[e.id]|urlencode }}" data-price-history class="text-cyan-300 hover:underline">📈 price history</a>{% endif %}</div>
-            {% if not e.is_sold %}<a href="/listing/ledger/{{ e.id }}" data-window-title="Your eBay listing" class="mt-1.5 inline-flex min-h-[32px] items-center rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/20">Prep eBay Listing</a>{% endif %}
-          </td>
-          <td class="py-2.5 pr-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">{{ e.bought_at.strftime('%d %b %Y') if e.bought_at else '' }}</td>
-          <td class="py-2.5 pr-3 text-right font-mono whitespace-nowrap">{{ e.quantity_bought }} × £{{ "%.2f"|format(e.actual_buy_gbp) }}</td>
-          <td class="py-2.5 pr-3 text-right font-mono text-emerald-300">{% if e.cashback_earned_gbp %}£{{ "%.2f"|format(e.cashback_earned_gbp) }}{% endif %}</td>
-          <td class="py-2.5 pr-3 text-[11px] text-slate-300">{{ e.target_exit_platform or '—' }}</td>
-          <td class="py-2.5 pr-3 text-right">
-            {% if e.is_sold %}
-            <div class="font-mono">£{{ "%.2f"|format(e.actual_sell_gbp) }}</div>
-            <div class="font-mono text-[11px] text-slate-500">{{ e.sold_at.strftime('%d %b %Y') }}</div>
-            {% else %}
-            <form method="post" action="/ledger/{{ e.id }}/sold" class="flex flex-wrap justify-end gap-1">
-              <input type="number" name="actual_sell_gbp" step="0.01" min="0" required placeholder="Sold £/unit" class="w-24 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white" />
-              <input type="date" name="sold_at" value="{{ today }}" class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white" />
-              <select name="target_exit_platform" class="rounded-lg border border-slate-700 bg-slate-950 px-1 py-1 text-xs text-white">
-                {% if e.target_exit_platform and e.target_exit_platform not in exit_platforms %}<option value="{{ e.target_exit_platform }}" selected>{{ e.target_exit_platform }}</option>{% endif %}{% for p in exit_platforms %}<option value="{{ p }}" {% if p == e.target_exit_platform %}selected{% endif %}>{{ p }}</option>{% endfor %}
-              </select>
-              <button type="submit" class="rounded-lg bg-emerald-500 px-2.5 py-1 text-xs font-bold text-slate-950">Mark Sold</button>
-            </form>
-            {% endif %}
-          </td>
-          <td class="py-2.5 text-right font-mono font-bold {% if (e.realized_profit_gbp or 0) >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
-            {% if e.realized_profit_gbp is not none %}£{{ "%.2f"|format(e.realized_profit_gbp) }}{% else %}<span class="text-slate-600">—</span>{% endif %}
-            <form method="post" action="/ledger/{{ e.id }}/delete" onsubmit="return confirm('Delete this ledger entry?')"><button class="mt-1 text-[10px] font-normal text-slate-600 hover:text-rose-300">delete</button></form>
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
+<section id="lines" class="mt-4 space-y-3" aria-label="Purchases and sales">
+  <h2 class="text-sm font-bold text-white">Purchases and sales</h2>
+  {% for e in entries %}
+  <article id="ledger-{{ e.id }}" class="glass-card scroll-mt-32 rounded-2xl border border-slate-800/90 p-4">
+    <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+      <div class="min-w-0 flex-1 basis-64">
+        <h3 class="text-sm font-semibold leading-snug text-slate-100">{% if e.deal_id %}<a href="/reports/{{ e.deal_id }}" class="hover:text-emerald-300">{{ e.title }}</a>{% else %}{{ e.title }}{% endif %}</h3>
+        <p class="mt-0.5 text-xs text-slate-400">Bought {{ e.bought_at.strftime('%-d %b %Y') if e.bought_at else '' }}{% if e.retailer %} at {{ e.retailer }}{% endif %}{% if e.order_number %} · #{{ e.order_number }}{% endif %}{% if e.source and e.source != 'manual' %} · {{ {'email': 'from an order email', 'scan': 'scanned'}.get(e.source, e.source) }}{% endif %}{% if history_links and history_links.get(e.id) %} · <a href="/price-history?url={{ history_links[e.id]|urlencode }}" data-price-history class="text-sky-300 hover:underline">price history</a>{% endif %}</p>
+      </div>
+      <div class="text-right">
+        {% if e.is_sold %}<div data-line-profit class="font-mono text-base font-bold {% if (e.realized_profit_gbp or 0) >= 0 %}text-emerald-300{% else %}text-rose-300{% endif %}">{{ gbp(e.realized_profit_gbp or 0) }}</div><div class="text-[11px] text-slate-400">profit</div>
+        {% else %}<span class="rounded-md border border-slate-700 bg-slate-900/80 px-2 py-0.5 text-[11px] text-slate-300">In stock</span>{% endif %}
+      </div>
+    </div>
+    <p class="mt-2 text-xs text-slate-300"><span class="font-mono">{{ e.quantity_bought }} × {{ gbp(e.actual_buy_gbp) }}</span>{% if e.cashback_earned_gbp %} less <span class="font-mono">{{ gbp(e.cashback_earned_gbp) }}</span> cashback{% endif %}{% if e.is_sold %} · sold {{ e.sold_at.strftime('%-d %b %Y') }} for <span class="font-mono">{{ gbp(e.actual_sell_gbp) }}</span>{% if e.quantity_bought > 1 %} each{% endif %}{% if e.target_exit_platform %} on {{ e.target_exit_platform }}{% endif %}{% elif e.target_exit_platform %} · to sell on {{ e.target_exit_platform }}{% endif %}</p>
+    {% if e.split_from_id or e.sale_group %}<p class="mt-1 text-[11px] text-slate-400">{% if e.sale_group %}One sale, taken from more than one purchase: the oldest first.{% else %}Part of a bigger purchase.{% endif %}</p>{% endif %}
+    <div class="mt-3 flex flex-wrap items-start gap-2">
+      {% if not e.is_sold %}
+      <details class="w-full sm:w-auto" data-sell>
+        <summary class="flex min-h-[40px] cursor-pointer list-none items-center rounded-xl bg-emerald-500 px-3.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 sm:inline-flex">Mark as sold</summary>
+        <form method="post" action="/ledger/{{ e.id }}/sold" class="mt-2 grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs text-slate-300 sm:grid-cols-3">
+          <label>Sold for, each £<input name="actual_sell_gbp" required inputmode="decimal" class="{{ field }} font-mono" /></label>
+          <label>How many, of {{ held.get(e.id, e.quantity_bought) }}<input name="quantity_sold" inputmode="numeric" value="{{ e.quantity_bought }}" class="{{ field }} font-mono" /></label>
+          <label>Date<input type="date" name="sold_at" value="{{ today }}" class="{{ field }}" /></label>
+          <label class="col-span-2 sm:col-span-1">Where<select name="target_exit_platform" class="{{ field }}">
+            {% if e.target_exit_platform and e.target_exit_platform not in exit_platforms %}<option value="{{ e.target_exit_platform }}" selected>{{ e.target_exit_platform }}</option>{% endif %}{% for p in exit_platforms %}<option value="{{ p }}" {% if p == e.target_exit_platform %}selected{% endif %}>{{ p }}</option>{% endfor %}
+          </select></label>
+          <label>Real postage, in all £<input name="sale_postage_gbp" inputmode="decimal" placeholder="estimated" class="{{ field }} font-mono" /></label>
+          <label>Real fees, in all £<input name="sale_fees_gbp" inputmode="decimal" placeholder="estimated" class="{{ field }} font-mono" /></label>
+          <p class="col-span-2 text-[11px] text-slate-400 sm:col-span-2">{% if held.get(e.id, e.quantity_bought) > e.quantity_bought %}You bought this more than once, so the oldest ones are counted as sold first.{% else %}Leave postage and fees empty to use the usual ones.{% endif %}</p>
+          <button type="submit" class="col-span-2 min-h-[40px] rounded-lg bg-emerald-500 px-3 text-xs font-bold text-slate-950 sm:col-span-1">Save sale</button>
+        </form>
+      </details>
+      <a href="/listing/ledger/{{ e.id }}" data-window-title="Your eBay listing" class="flex min-h-[40px] items-center rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20">Prep eBay Listing</a>
+      {% else %}
+      <form method="post" action="/ledger/{{ e.id }}/unsold" data-confirm="Take this sale back? The item counts as stock again."><button class="min-h-[40px] rounded-xl border border-slate-700 bg-slate-900 px-3.5 text-xs font-semibold text-slate-200 hover:border-slate-500">Undo sale</button></form>
+      {% endif %}
+      <form method="post" action="/ledger/{{ e.id }}/delete" data-confirm="Delete this line from the ledger?"><button class="min-h-[40px] rounded-xl border border-slate-800 px-3 text-xs text-slate-400 hover:text-rose-300">Delete</button></form>
+    </div>
+  </article>
   {% else %}
-  <p class="text-sm text-slate-400">No purchases logged yet. Use <strong>＋ Log Purchase</strong> on any deal, connect your mailbox in <a href="/settings#mail" class="text-emerald-300">Settings</a>, or scan a shelf label.</p>
-  {% endif %}
+  <p class="glass-card rounded-2xl border border-slate-800/90 p-5 text-sm text-slate-400">No purchases logged yet. Use <strong>＋ Log Purchase</strong> on any deal, connect your mailbox in <a href="/settings#mail" class="text-emerald-300">Settings</a>, or scan a shelf label.</p>
+  {% endfor %}
 </section>
 {% endblock %}

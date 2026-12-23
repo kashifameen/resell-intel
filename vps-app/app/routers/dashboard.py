@@ -14,9 +14,11 @@ from app.auth import get_current_user, guest_user, login_redirect
 from app.models import Deal, LedgerEntry, User, UserDealState
 from app.services.links import uk_deep_links
 from app.services.normalizer import CATEGORY_LABELS
-from app.services.payouts import KNOWN_PLATFORMS, PLATFORMS, FeeConfig, compute_payout_matrix, net_profit_for_platform
+from app.services import stock
+from app.services.payouts import KNOWN_PLATFORMS, PLATFORMS, FeeConfig, compute_payout_matrix
 from app.services.user_state import attach_user_state, get_state, get_visible_deal, utcnow, visible_to
 from app.services.link_checker import DEAD_STATUSES
+from app.services.stacking import stack_of
 from app.services.worker import _new_settings_row, get_or_create_runtime_settings, reanalyze_deal
 
 router = APIRouter(tags=["dashboard"])
@@ -349,33 +351,26 @@ async def update_deal_profit(
                 target_exit_platform=deal.best_exit_platform or "",
             )
             db.add(entry)
+            db.flush()
         elif buy_val is not None:
             entry.actual_buy_gbp = buy_val
 
+        rows = [entry]
         if sell_val is not None:
-            entry.actual_sell_gbp = sell_val
-            entry.sold_at = entry.sold_at or utcnow()
+            runtime = get_or_create_runtime_settings(db, request.app.state.settings, user.id)
+            if entry.is_sold:  # the same sale, with its price put right
+                platform = entry.target_exit_platform if entry.target_exit_platform in KNOWN_PLATFORMS else PLATFORMS[0]
+                rows = stock.record(db, stock.sale_rows(db, entry), runtime, price=sell_val, when=entry.sold_at, platform=platform).rows
+            else:
+                rows = stock.sell(db, entry, runtime, price=sell_val, when=utcnow()).rows
         if profit_val is not None:
-            entry.realized_profit_gbp = profit_val
-        elif sell_val is not None:
-            entry.realized_profit_gbp = _realized_for_entry(entry, get_or_create_runtime_settings(db, request.app.state.settings, user.id))
+            stock.set_profit(rows, profit_val)
 
         state = get_state(db, user.id, deal.id, create=True)
         if state.status in ("new", "watching"):
             state.status = "bought"
         db.commit()
     return _render_card(request, user, deal_id)
-
-
-def _realized_for_entry(entry: LedgerEntry, runtime_settings) -> float:
-    platform = entry.target_exit_platform if entry.target_exit_platform in KNOWN_PLATFORMS else PLATFORMS[0]
-    per_unit = net_profit_for_platform(
-        platform,
-        buy_gbp=entry.actual_buy_gbp,
-        sell_gbp=entry.actual_sell_gbp or 0.0,
-        cfg=FeeConfig.from_settings(runtime_settings),
-    )
-    return round(per_unit * entry.quantity_bought + entry.cashback_earned_gbp, 2)
 
 
 def _payout_context(deal: Deal, runtime_settings, cashback_pct: float) -> dict:
@@ -408,7 +403,8 @@ async def deal_report_page(report_id: str, request: Request):
         "ship_pct": min(100.0, round((deal.shipping_gbp / total_rev) * 100.0, 1)),
         "profit_pct": max(0.0, min(100.0, round((max(deal.net_profit_gbp, 0.0) / total_rev) * 100.0, 1))),
     }
-    cashback_pct = deal.user_cashback_pct if deal.user_cashback_pct is not None else runtime_settings.default_cashback_pct
+    stack = None if is_guest else stack_of(deal, user.id)
+    cashback_pct = deal.user_cashback_pct if deal.user_cashback_pct is not None else stack.pct if stack else runtime_settings.default_cashback_pct
 
     return request.app.state.templates.TemplateResponse(
         request=request,

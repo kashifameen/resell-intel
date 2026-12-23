@@ -1,0 +1,207 @@
+"""Gift-card and cashback discounts: the shop they belong to, the two profits, and what may make a deal High Priority."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from app.models import AppSettings, Deal, RetailerDiscount, SoldComp
+from app.services import stacking
+from app.services.alert_tier import HIGH, alert_tier
+from app.services.notifier import build_deal_alert
+from app.services.stacking import Rate, shop_key
+from tests.conftest import register_user
+
+
+def deal(**kw) -> Deal:
+    base = dict(id="st-1", title="LEGO Marvel Daily Bugle 76178", category="lego_toys", source_platform="retail", retailer="Argos", brand="LEGO",
+                buy_url="https://www.argos.co.uk/product/123", buy_price_gbp=100.0, avg_sold_price_gbp=140.0, fee_amount_gbp=0.0, shipping_gbp=4.5,
+                net_profit_gbp=35.5, net_roi_pct=35.5, qualified=True, price_basis="verified", sold_30d_count=14, stock_urgency="In stock",
+                best_exit_platform="eBay UK Private Seller", best_exit_net_gbp=35.5, best_exit_roi_pct=35.5)
+    d = Deal(**{**base, **kw})
+    today = datetime.now(timezone.utc).date().isoformat()
+    d.comps = [SoldComp(marketplace="eBay UK", sold_date=today, condition="Brand New", price_gbp=p, title=d.title, url=f"https://www.ebay.co.uk/itm/{n}")
+               for n, p in enumerate((138, 139, 140, 140, 141, 142), 100)]
+    return d
+
+
+def put(app, user_id=1, **kw):
+    base = dict(shop="Argos", gift_pct=4.0, gift_via="JamDoughnut", cashback_pct=0.0, cashback_via="", checked_at=datetime.now(timezone.utc))
+    row = {**base, **kw}
+    with app.state.session_factory() as db:
+        db.add(RetailerDiscount(user_id=user_id, shop_key=shop_key(row["shop"]), **row))
+        db.commit()
+    app.state.discounts.forget()
+
+
+def setting(app, **kw):
+    with app.state.session_factory() as db:
+        row = db.query(AppSettings).filter_by(user_id=1).one()
+        for k, v in kw.items():
+            setattr(row, k, v)
+        db.commit()
+    app.state.discounts.forget()
+
+
+@pytest.mark.parametrize("names", [
+    ("Argos", "argos.co.uk", "https://www.argos.co.uk/product/1", "Argos UK", "ARGOS"),
+    ("John Lewis", "John Lewis & Partners", "https://www.johnlewis.com/lego/p1"),
+    ("Smyths Toys", "Smyths", "https://www.smythstoys.com/uk/en-gb/x", "smyths toys superstores".replace(" superstores", "")),
+    ("Currys", "https://www.currys.co.uk/products/x", "Currys PC World"),
+    ("Amazon UK", "Amazon", "https://www.amazon.co.uk/dp/B0"),
+    ("Marks & Spencer", "https://www.marksandspencer.com/x"),
+])
+def test_one_shop_has_one_key(names):
+    assert len({shop_key(n) for n in names}) == 1, [shop_key(n) for n in names]
+
+
+def test_other_shops_do_not_share_a_key():
+    keys = [shop_key(n) for n in ("Game", "The Game Collection", "Argos", "Total Cards", "Magic Madhouse", "Very", "Boots", "The Entertainer", "ShopTo", "eBay")]
+    assert len(set(keys)) == len(keys) and all(keys) and shop_key("") == "" and shop_key("  ") == ""
+
+
+def test_both_together_are_taken_one_after_the_other():
+    assert Rate("x", gift_pct=4, gift_via="JamDoughnut").pct == 4 and Rate("x", 4, "JamDoughnut", 5, "TopCashback").pct == 8.8
+    assert Rate("x", 4, "JamDoughnut", 5, "").label == "JamDoughnut 4% + cashback 5%"
+
+
+def test_raw_and_stacked_profit(app, client):
+    assert app.state.discounts.stack(deal(), 1) is None  # nothing in the table: nothing to show
+    put(app)
+    s = app.state.discounts.stack(deal(), 1)
+    assert (s.raw_net, s.net, s.saving, s.pct, s.label) == (35.5, 39.5, 4.0, 4.0, "JamDoughnut 4%")
+    assert s.raw_roi == 35.5 and s.roi == pytest.approx(39.5 / 96 * 100, abs=0.05)
+    assert app.state.discounts.stack(deal(retailer="Currys", buy_url="https://www.currys.co.uk/x"), 1) is None
+
+
+def test_the_shop_in_the_link_wins_over_its_name(app, client):
+    put(app)
+    assert app.state.discounts.rate_for(deal(retailer="Currys"), 1).shop == "Argos"
+    assert app.state.discounts.rate_for(deal(buy_url=""), 1).shop == "Argos"
+    assert app.state.discounts.rate_for(deal(buy_url="https://t.co/x", retailer="Argos"), 1).shop == "Argos"
+
+
+def test_cashback_already_in_the_profit_is_not_counted_twice(app, client):
+    setting(app, default_cashback_pct=2.0)
+    stored = deal(cashback_gbp=2.0, net_profit_gbp=37.5, best_exit_net_gbp=37.5)  # priced with the "every other shop" 2%
+    s = app.state.discounts.stack(stored, 1)
+    assert (s.raw_net, s.net, s.saving) == (35.5, 37.5, 2.0)
+    put(app)  # the shop's own rate takes its place, it is not added to it
+    s = app.state.discounts.stack(stored, 1)
+    assert (s.raw_net, s.net) == (35.5, 39.5)
+    setting(app, default_cashback_pct=0.0)
+    s = app.state.discounts.stack(stored, 1)
+    assert s.raw_net == 35.5
+
+
+def tier_deal(net: float, **kw) -> Deal:
+    return deal(net_profit_gbp=net, net_roi_pct=net, best_exit_net_gbp=net, best_exit_roi_pct=net, **kw)
+
+
+def test_only_raw_profit_makes_a_deal_high_priority_unless_switched_on(app, client):
+    """The bar is £30 and 40%."""
+    app.state.discounts.forget()
+    assert alert_tier(tier_deal(45)).name == HIGH and alert_tier(tier_deal(36)).name != HIGH
+    put(app, gift_pct=10.0)
+    assert alert_tier(tier_deal(36)).name != HIGH  # £46 on £90 stacked, £36 on £100 raw
+    assert alert_tier(tier_deal(48, cashback_gbp=12.0)).name != HIGH  # nor does cashback already inside a stored profit
+    setting(app, high_priority_on_stacked=True)
+    assert alert_tier(tier_deal(36)).name == HIGH and alert_tier(tier_deal(48, cashback_gbp=12.0)).name == HIGH
+    setting(app, high_priority_on_stacked=False)
+    assert alert_tier(tier_deal(36)).name != HIGH
+
+
+def test_a_private_deal_is_ranked_by_its_owners_settings(app, client):
+    register_user(app, "bob@example.com")
+    put(app, gift_pct=10.0)
+    setting(app, high_priority_on_stacked=True)
+    assert alert_tier(tier_deal(36, owner_user_id=2)).name != HIGH and alert_tier(tier_deal(36, owner_user_id=1)).name == HIGH
+
+
+def test_a_broken_table_never_stops_an_alert(app, client, monkeypatch):
+    monkeypatch.setattr("app.services.alert_tier._counted_discount", lambda d: 1 / 0)
+    assert alert_tier(tier_deal(45)).name == HIGH
+
+
+def test_the_alert_says_both_profits(app, client):
+    plain = build_deal_alert(deal(), "https://x/r")
+    assert "Est. profit £35.50" in "\n".join(plain.lines) and "Stacked" not in "\n".join(plain.lines)
+    put(app)
+    alert = build_deal_alert(deal(), "https://x/r", user_id=1)
+    text = "\n".join(alert.lines)
+    assert "Raw profit £35.50 (36% ROI)" in text and "Stacked profit £39.50 (41% ROI) with JamDoughnut 4%" in text
+    assert "+£36" in alert.headline or "+£35" in alert.headline  # the headline stays on the raw figure
+
+
+def test_card_and_report_show_both(app, client):
+    with app.state.session_factory() as db:
+        db.add(deal())
+        db.commit()
+    page = client.get("/?view=all").text
+    assert "Est. Net" in page and "data-stacked-net" not in page
+    put(app)
+    page = client.get("/?view=all").text
+    assert "Raw Net" in page and "Stacked £39.50" in page and "JamDoughnut 4%" in page
+    report = client.get("/reports/st-1").text
+    assert "Raw Net Profit" in report and "Stacked Net Profit" in report and "£39.50" in report and "£35.50" in report
+    assert "4.00 expected" in report  # the purchase form says what to expect back
+
+
+def test_a_guest_and_another_user_see_no_ones_rates(app, client, anon_client):
+    with app.state.session_factory() as db:
+        db.add(deal())
+        db.commit()
+    put(app)
+    assert "JamDoughnut" not in anon_client.get("/reports/st-1").text and "JamDoughnut" not in anon_client.get("/?view=all").text
+    other = register_user(app, "bob@example.com")
+    assert "JamDoughnut" not in other.get("/reports/st-1").text
+
+
+def test_the_settings_table(app, client):
+    page = client.get("/settings").text
+    assert 'id="discounts"' in page and "Let stacked profit make a deal High Priority" in page
+    save = lambda **kw: client.post("/settings/discounts", data=kw, follow_redirects=False)  # noqa: E731
+    assert save(shop="Argos", gift_pct="4", gift_via="JamDoughnut").status_code == 303
+    assert save(shop="argos.co.uk", gift_pct="5", gift_via="JamDoughnut").status_code == 303  # the same shop: changed, not added
+    with app.state.session_factory() as db:
+        row = db.query(RetailerDiscount).one()
+        assert (row.gift_pct, row.shop_key, row.user_id) == (5.0, "argos", 1)
+        row_id = row.id
+    assert 'data-discount="argos"' in client.get("/settings").text
+    for bad in ({"shop": "Argos"}, {"shop": " ", "gift_pct": "4"}, {"shop": "Argos", "gift_pct": "-1"}, {"shop": "Argos", "gift_pct": "nan"},
+                {"shop": "Argos", "gift_pct": "99"}, {"shop": "Argos", "gift_pct": "x"}):
+        assert save(**bad).status_code == 400, bad
+    other = register_user(app, "bob@example.com")
+    assert other.post(f"/settings/discounts/{row_id}/delete").status_code == 404
+    assert client.post(f"/settings/discounts/{row_id}/delete", follow_redirects=False).status_code == 303
+    assert app.state.discounts.stack(deal(), 1) is None
+
+
+def test_the_options_and_the_old_settings_form(app, client):
+    assert client.post("/settings/discounts/options", data={"other_pct": "1.5", "high_priority_on_stacked": "1"}, follow_redirects=False).status_code == 303
+    assert app.state.discounts.stack(deal(), 1).net == 37.0
+    with app.state.session_factory() as db:
+        row = db.query(AppSettings).filter_by(user_id=1).one()
+        assert row.high_priority_on_stacked and row.default_cashback_pct == 1.5
+    form = {"min_roi_pct": "25", "min_net_profit_gbp": "15", "platform_fee_pct": "13", "default_shipping_gbp": "4.5"}
+    assert client.post("/settings", data=form).status_code == 200  # no longer has the field: it must not wipe the rate
+    with app.state.session_factory() as db:
+        assert db.query(AppSettings).filter_by(user_id=1).one().default_cashback_pct == 1.5
+    assert client.post("/settings/discounts/options", data={"other_pct": "80"}).status_code == 400
+    assert client.post("/settings/discounts/options", data={"other_pct": "0"}, follow_redirects=False).status_code == 303
+    with app.state.session_factory() as db:
+        assert not db.query(AppSettings).filter_by(user_id=1).one().high_priority_on_stacked
+
+
+def test_signed_out_people_cannot_change_it(anon_client):
+    for path in ("/settings/discounts", "/settings/discounts/options", "/settings/discounts/1/delete"):
+        reply = anon_client.post(path, data={"shop": "Argos", "gift_pct": "4"}, follow_redirects=False)
+        assert reply.status_code == 303 and "/login" in reply.headers["location"]
+
+
+def test_an_old_rate_is_marked(app, client):
+    now = datetime.now(timezone.utc)
+    assert stacking.is_old(None) and stacking.is_old(now - timedelta(days=31)) and not stacking.is_old(now - timedelta(days=5))
+    put(app, checked_at=now - timedelta(days=60))
+    assert "Check it: last looked" in client.get("/settings").text

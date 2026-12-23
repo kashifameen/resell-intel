@@ -11,8 +11,11 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy import select
 
 from app.auth import get_current_user, login_redirect
-from app.models import Deal, LedgerEntry, User
-from app.services.payouts import KNOWN_PLATFORMS, PLATFORMS, FeeConfig, net_profit_for_platform
+from app.models import Deal, LedgerEntry, LedgerExpense, User
+from app.routers.holdings import number, units
+from app.services import stock
+from app.services.accounts import CATEGORIES, REPEATS, by_month, costs, csv_text, months_of, statement, tax_year_period
+from app.services.payouts import PLATFORMS
 from app.services.tax import (
     parse_tax_year_label,
     tax_year_bounds,
@@ -81,29 +84,6 @@ def _history_links(request: Request, entries: list[LedgerEntry]) -> dict[int, st
             if e.deal_id in urls and urls[e.deal_id] and history.count(urls[e.deal_id]) >= 2}
 
 
-def monthly_real_roi(entries: list[LedgerEntry], months: int = 12) -> list[dict]:
-    """What was really spent and made on items SOLD in each month, newest first: the app's true hit rate."""
-    rows: dict[str, dict] = {}
-    for e in entries:
-        if not e.is_sold or e.sold_at is None:
-            continue
-        key = _aware(e.sold_at).strftime("%Y-%m")
-        row = rows.setdefault(key, {"month": key, "items": 0, "spent": 0.0, "sales": 0.0, "profit": 0.0})
-        row["items"] += e.quantity_bought or 1
-        row["spent"] += (e.actual_buy_gbp or 0.0) * (e.quantity_bought or 1)
-        row["sales"] += e.gross_sales_gbp
-        row["profit"] += e.realized_profit_gbp or 0.0
-    out = []
-    for key in sorted(rows, reverse=True)[:months]:
-        row = rows[key]
-        row["label"] = datetime.strptime(key, "%Y-%m").strftime("%b %Y")
-        row["roi_pct"] = round(row["profit"] / row["spent"] * 100, 1) if row["spent"] > 0 else None
-        for k in ("spent", "sales", "profit"):
-            row[k] = round(row[k], 2)
-        out.append(row)
-    return out
-
-
 def _user_entries(request: Request, user: User) -> list[LedgerEntry]:
     with request.app.state.session_factory() as db:
         return list(
@@ -115,7 +95,7 @@ def _user_entries(request: Request, user: User) -> list[LedgerEntry]:
 
 def _selected_tax_year(raw: str) -> int:
     parsed = parse_tax_year_label(raw) if raw else None
-    return parsed if parsed is not None else tax_year_start_year(date.today())
+    return parsed if parsed is not None and 2000 <= parsed <= 2100 else tax_year_start_year(date.today())
 
 
 def profit_by_channel(request: Request, entries: list[LedgerEntry]) -> list[dict]:
@@ -142,15 +122,27 @@ def profit_by_channel(request: Request, entries: list[LedgerEntry]) -> list[dict
     return out
 
 
+def _spent(paid: list) -> dict[int, float]:
+    """{expense id: what it has come to so far}, over every payment of one that repeats."""
+    out: dict[int, float] = {}
+    for c in paid:
+        out[c.expense_id] = round(out.get(c.expense_id, 0.0) + c.amount, 2)
+    return out
+
+
 @router.get("/ledger", response_class=HTMLResponse)
 async def ledger_page(request: Request, tax_year: str = ""):
     user = get_current_user(request)
     if user is None:
         return login_redirect(request)
     entries = _user_entries(request, user)
+    with request.app.state.session_factory() as db:
+        expenses = list(db.execute(select(LedgerExpense).where(LedgerExpense.user_id == user.id)
+                                   .order_by(LedgerExpense.spent_on.desc(), LedgerExpense.id.desc())).scalars())
+    paid = costs(expenses)
     ty_start = _selected_tax_year(tax_year)
     years = sorted(
-        {tax_year_start_year(date.today())}
+        {tax_year_start_year(date.today())} | {tax_year_start_year(c.day) for c in paid}
         | {tax_year_start_year(_aware(e.sold_at)) for e in entries if e.sold_at}
         | {tax_year_start_year(_aware(e.bought_at)) for e in entries if e.bought_at},
         reverse=True,
@@ -162,7 +154,14 @@ async def ledger_page(request: Request, tax_year: str = ""):
             "entries": entries,
             "summary": compute_ledger_summary(entries, ty_start),
             "by_channel": profit_by_channel(request, entries),
-            "by_month": monthly_real_roi(entries),
+            "by_month": by_month(entries, paid),
+            "accounts": statement(entries, paid, tax_year_period(ty_start)),
+            "months": months_of(ty_start),
+            "held": stock.held_together(entries),
+            "expenses": expenses,
+            "spent": _spent(paid),
+            "cost_kinds": CATEGORIES,
+            "repeats": REPEATS,
             "history_links": _history_links(request, entries),
             "tax_years": [f"{y}/{str(y + 1)[-2:]}" for y in years],
             "exit_platforms": PLATFORMS,
@@ -173,6 +172,13 @@ async def ledger_page(request: Request, tax_year: str = ""):
     )
 
 
+def _own(db, user, entry_id: int) -> LedgerEntry:
+    entry = db.get(LedgerEntry, entry_id)
+    if entry is None or entry.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Ledger entry not found.")
+    return entry
+
+
 @router.post("/ledger/{entry_id}/sold")
 async def ledger_mark_sold(
     entry_id: int,
@@ -180,31 +186,47 @@ async def ledger_mark_sold(
     actual_sell_gbp: str = Form(...),
     sold_at: str = Form(default=""),
     target_exit_platform: str = Form(default=""),
+    quantity_sold: str = Form(default=""),
+    sale_fees_gbp: str = Form(default=""),
+    sale_postage_gbp: str = Form(default=""),
 ):
+    """Sell some or all of a line. The units come out of the oldest purchase of that product first (services/stock.py)."""
     user = get_current_user(request)
     if user is None:
         return login_redirect(request)
     try:
-        sell = round(float(actual_sell_gbp.replace("£", "").replace(",", "")), 2)
-        sold_dt = (
-            datetime.fromisoformat(sold_at).replace(tzinfo=timezone.utc) if sold_at.strip() else datetime.now(timezone.utc)
-        )
+        sold_dt = datetime.fromisoformat(sold_at).replace(tzinfo=timezone.utc) if sold_at.strip() else datetime.now(timezone.utc)
+        if not 2000 <= sold_dt.year <= 2100:
+            raise ValueError
     except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid sell price or date.")
+        raise HTTPException(status_code=400, detail="Please check the date it was sold.")
+    price = number(actual_sell_gbp, "price it sold for")
+    if price is None:
+        raise HTTPException(status_code=400, detail="Please give the price it sold for.")
 
     with request.app.state.session_factory() as db:
-        entry = db.get(LedgerEntry, entry_id)
-        if entry is None or entry.user_id != user.id:
-            raise HTTPException(status_code=404, detail="Ledger entry not found.")
-        if target_exit_platform in KNOWN_PLATFORMS:
-            entry.target_exit_platform = target_exit_platform
-        entry.actual_sell_gbp = sell
-        entry.sold_at = sold_dt
-        platform = entry.target_exit_platform if entry.target_exit_platform in KNOWN_PLATFORMS else PLATFORMS[0]
-        cfg = FeeConfig.from_settings(get_or_create_runtime_settings(db, request.app.state.settings, user.id))
-        per_unit = net_profit_for_platform(platform, buy_gbp=entry.actual_buy_gbp, sell_gbp=sell, cfg=cfg)
-        entry.realized_profit_gbp = round(per_unit * entry.quantity_bought + entry.cashback_earned_gbp, 2)
+        entry = _own(db, user, entry_id)
+        try:
+            stock.sell(db, entry, get_or_create_runtime_settings(db, request.app.state.settings, user.id), price=price, when=sold_dt,
+                       units=units(quantity_sold) if quantity_sold.strip() else None, platform=target_exit_platform,
+                       fees=number(sale_fees_gbp, "fees"), postage=number(sale_postage_gbp, "postage"))
+        except stock.NotEnoughStock as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
         db.commit()
+    return RedirectResponse(url="/ledger", status_code=303)
+
+
+@router.post("/ledger/{entry_id}/unsold")
+async def ledger_undo_sale(entry_id: int, request: Request):
+    """A sale logged by mistake, or an item that came back: hold it again."""
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    with request.app.state.session_factory() as db:
+        entry = _own(db, user, entry_id)
+        if entry.is_sold:
+            stock.undo(db, entry)
+            db.commit()
     return RedirectResponse(url="/ledger", status_code=303)
 
 
@@ -214,10 +236,7 @@ async def ledger_delete(entry_id: int, request: Request):
     if user is None:
         return login_redirect(request)
     with request.app.state.session_factory() as db:
-        entry = db.get(LedgerEntry, entry_id)
-        if entry is None or entry.user_id != user.id:
-            raise HTTPException(status_code=404, detail="Ledger entry not found.")
-        db.delete(entry)
+        db.delete(_own(db, user, entry_id))
         db.commit()
     return RedirectResponse(url="/ledger", status_code=303)
 
@@ -247,10 +266,10 @@ async def ledger_export_csv(request: Request):
             f"{trading_allowance_gbp(tax_year_start_year(sold)):.2f}" if sold else "",
             _aware(e.bought_at).date().isoformat() if e.bought_at else "",
             sold.date().isoformat() if sold else "",
-            e.title,
-            e.retailer,
-            e.sku,
-            e.order_number,
+            csv_text(e.title),
+            csv_text(e.retailer),
+            csv_text(e.sku),
+            csv_text(e.order_number),
             e.quantity_bought,
             f"{e.actual_buy_gbp:.2f}",
             f"{e.actual_buy_gbp * e.quantity_bought:.2f}",

@@ -6,9 +6,9 @@ import json
 import re
 
 import secrets
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -77,6 +77,7 @@ class AppSettings(Base):
     notify_min_tier: Mapped[str] = mapped_column(String(16), default="watchlist", nullable=False)  # or "high"
     packaging_gbp: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)  # box, tape, label per sale
     min_roi_box_pct: Mapped[float] = mapped_column(Float, default=8.0, nullable=False)  # new sealed hobby boxes (services/card_box.py)
+    high_priority_on_stacked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # services/stacking.py
 
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -351,6 +352,13 @@ class LedgerEntry(Base):
     internet_message_id: Mapped[str | None] = mapped_column(String(512), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
+    # What the sale cost, for the whole line (services/stock.py). Empty on sales logged before these were kept
+    sale_fees_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    sale_postage_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    sale_packaging_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    sale_group: Mapped[str] = mapped_column(String(16), default="", nullable=False)  # the lines one sale was taken from
+    split_from_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # the purchase this part was sold out of
+
     # While it is held (services/holdings.py): the price to sell at, and what one is worth on eBay UK today
     target_sell_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # per unit
     target_roi_pct: Mapped[float | None] = mapped_column(Float, nullable=True)  # after fees, postage and cashback
@@ -383,6 +391,40 @@ class LedgerEntry(Base):
     @property
     def gross_sales_gbp(self) -> float:
         return round((self.actual_sell_gbp or 0.0) * self.quantity_bought, 2) if self.is_sold else 0.0
+
+
+class RetailerDiscount(Base):
+    """What a shop's gift cards and cashback take off, for one user (services/stacking.py)."""
+
+    __tablename__ = "retailer_discounts"
+    __table_args__ = (UniqueConstraint("user_id", "shop_key", name="uq_discount_user_shop"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    shop: Mapped[str] = mapped_column(String(80), nullable=False)
+    shop_key: Mapped[str] = mapped_column(String(60), nullable=False)
+    gift_pct: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    gift_via: Mapped[str] = mapped_column(String(40), default="", nullable=False)
+    cashback_pct: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    cashback_via: Mapped[str] = mapped_column(String(40), default="", nullable=False)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class LedgerExpense(Base):
+    """A cost of selling that belongs to no single sale: packaging, postage, miles driven, subscriptions (services/accounts.py)."""
+
+    __tablename__ = "ledger_expenses"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    category: Mapped[str] = mapped_column(String(16), nullable=False)
+    description: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    amount_gbp: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)  # of each payment; mileage is worked out from the miles
+    miles: Mapped[float | None] = mapped_column(Float, nullable=True)
+    spent_on: Mapped[date] = mapped_column(Date, nullable=False)  # the first payment, when it repeats
+    repeats: Mapped[str] = mapped_column(String(8), default="", nullable=False)  # "", monthly, yearly
+    ends_on: Mapped[date | None] = mapped_column(Date, nullable=True)  # no payment after this day
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
 class PortfolioPoint(Base):

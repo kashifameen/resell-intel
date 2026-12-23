@@ -164,12 +164,15 @@
         </div>
         <span class="text-slate-700">|</span>
         <div>
-          <span class="text-[10px] uppercase text-slate-500 block">Est. Net</span>
-          <span class="font-extrabold {% if deal.net_profit_gbp >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
-            £{{ "%.2f"|format(deal.net_profit_gbp) }}
-            <span class="text-xs font-semibold">({{ "%.1f"|format(deal.net_roi_pct) }}%)</span>
+          {% set stack = stack_of(deal, current_user.id) if stack_of is defined and current_user is defined and current_user else none %}
+          {% set net, roi = (stack.raw_net, stack.raw_roi) if stack else (deal.net_profit_gbp, deal.net_roi_pct) %}
+          <span class="text-[10px] uppercase text-slate-500 block">{% if stack and stack.saving %}Raw Net{% else %}Est. Net{% endif %}</span>
+          <span data-raw-net class="font-extrabold {% if net >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
+            £{{ "%.2f"|format(net) }}
+            <span class="text-xs font-semibold">({{ "%.1f"|format(roi) }}%)</span>
           </span>
-          {% if deal.cashback_gbp %}<span class="cashback-note block text-[10px] text-emerald-300/80">incl. £{{ "%.2f"|format(deal.cashback_gbp) }} cashback</span>{% endif %}
+          {% if stack and stack.saving %}<span data-stacked-net class="cashback-note block text-xs font-semibold text-emerald-200" title="With £{{ '%.2f'|format(stack.saving) }} off: {{ stack.label }}">Stacked £{{ "%.2f"|format(stack.net) }} ({{ "%.1f"|format(stack.roi) }}%)<span class="block text-[10px] font-normal text-slate-400">{{ stack.label }}</span></span>
+          {% elif deal.cashback_gbp and not stack %}<span class="cashback-note block text-[10px] text-emerald-300/80">incl. £{{ "%.2f"|format(deal.cashback_gbp) }} cashback</span>{% endif %}
           {% if model_note is defined and model_note(deal) %}<span data-model-note class="block max-w-xs whitespace-normal text-[10px] font-semibold text-amber-300">{{ model_note(deal) }}</span>{% endif %}
           {% if code_note is defined and code_note(deal) %}<span data-code-note class="block text-[10px] font-semibold text-amber-300">{{ code_note(deal) }}</span>{% endif %}
           {% if deal.price_signal %}<span data-price-signal class="block text-[10px] font-semibold text-amber-300">{{ deal.price_signal }}</span>{% endif %}

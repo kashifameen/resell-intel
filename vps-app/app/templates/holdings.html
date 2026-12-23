@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Holdings — Resell Intel UK{% endblock %}
 
-{% macro gbp(v) %}{% if v < 0 %}−{% endif %}£{{ "{:,.2f}".format(v|abs) }}{% endmacro %}
+{% from "partials/money.html" import gbp %}
 
 {% block content %}
 <div class="flex flex-wrap items-end justify-between gap-3">

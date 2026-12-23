@@ -117,6 +117,18 @@
     showDelivery(kit);
   });
 
+  // ---- logging a cost: a journey has miles, everything else an amount -----------------------------------------------------------
+  function costFields(form) {
+    const driven = form.querySelector('[data-cost-kind]').value === 'mileage';
+    form.querySelector('[data-cost-miles]').hidden = !driven;
+    form.querySelector('[data-cost-amount]').hidden = driven;
+  }
+  document.addEventListener('change', function (event) {
+    if (event.target.matches('[data-cost-kind]')) costFields(event.target.form);
+  });
+  document.addEventListener('DOMContentLoaded', function () { document.querySelectorAll('[data-cost-form]').forEach(costFields); });
+  document.querySelectorAll('[data-cost-form]').forEach(costFields);
+
   // ---- confirm before a form is sent ----------------------------------------------------------------------------------------
   document.addEventListener('submit', function (event) {
     const ask = event.target.dataset ? event.target.dataset.confirm : '';

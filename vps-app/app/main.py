@@ -419,7 +419,13 @@ def create_app(
     from app.services import alert_tier as _alert_tier
     from app.services.channel_picker import is_priority_channel as _is_priority
 
-    _alert_tier.configure(app_settings, lambda name: channel_picker.is_proven(name) or _is_priority(name))
+    from app.services import stacking
+
+    stacking.BOOK = application.state.discounts = stacking.Discounts(session_factory)
+    application.state.templates.env.globals["stack_of"] = stacking.stack_of
+    application.state.templates.env.globals["discount_is_old"] = stacking.is_old
+    _alert_tier.configure(app_settings, lambda name: channel_picker.is_proven(name) or _is_priority(name),
+                          counted_discount=stacking.BOOK.counted_for_priority)
     application.state.templates.env.globals["alert_tier"] = _alert_tier.alert_tier
     from app.services.sales_speed import speed_of as _speed_of
     from app.services.valuation import confidence_of as _confidence_of, floor_net as _floor_net
@@ -506,8 +512,10 @@ def create_app(
     application.include_router(dashboard.router)
     application.include_router(settings_router.router)
     application.include_router(ledger.router)
-    from app.routers import holdings as holdings_router, listing as listing_router
+    from app.routers import accounts as accounts_router, discounts as discounts_router, holdings as holdings_router, listing as listing_router
 
+    application.include_router(accounts_router.router)
+    application.include_router(discounts_router.router)
     application.include_router(holdings_router.router)
     application.include_router(listing_router.router)
     from app.routers import watchlist as watchlist_router

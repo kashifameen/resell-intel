@@ -14,6 +14,7 @@ A pure function of the stored deal, so the feed, the report and every alert agre
   three or more real sold prices, the same offer seen at a second shop or posted by a second source (Discord and
   HotUKDeals both carrying it), a proven or priority channel, a gem,
   or a price well under what the same shop charged before.
+* Gift cards and cashback do not count towards it, unless that is switched on in Settings (services/stacking.py).
 * WATCHLIST: everything else that qualifies: a moderate margin, or a strong one we can't yet back up.
 """
 
@@ -35,15 +36,19 @@ HIGH_MIN_PROFIT_GBP = 30.0
 HIGH_MIN_ROI_PCT = 40.0
 FLOOR_SHARE = 0.5  # of both, still there when it only fetches the conservative price
 _trusted_channel = lambda name: False  # noqa: E731  (set by configure)
+_counted_discount = lambda deal: 0.0  # noqa: E731
 
 
-def configure(settings: Any, trusted_channel=None) -> None:
-    """Thresholds from the app settings; ``trusted_channel(name)`` says whether a channel is proven or priority."""
-    global HIGH_MIN_PROFIT_GBP, HIGH_MIN_ROI_PCT, _trusted_channel
+def configure(settings: Any, trusted_channel=None, counted_discount=None) -> None:
+    """Thresholds from the app settings; ``trusted_channel(name)`` says whether a channel is proven or priority, and
+    ``counted_discount(deal)`` how many pounds of gift-card and cashback discount may count."""
+    global HIGH_MIN_PROFIT_GBP, HIGH_MIN_ROI_PCT, _trusted_channel, _counted_discount
     HIGH_MIN_PROFIT_GBP = float(getattr(settings, "tier_high_min_profit_gbp", HIGH_MIN_PROFIT_GBP))
     HIGH_MIN_ROI_PCT = float(getattr(settings, "tier_high_min_roi_pct", HIGH_MIN_ROI_PCT))
     if trusted_channel is not None:
         _trusted_channel = trusted_channel
+    if counted_discount is not None:
+        _counted_discount = counted_discount
 
 
 @dataclass
@@ -97,6 +102,13 @@ def confidence_reasons(deal: Any) -> list[str]:
     return reasons
 
 
+def _discount(deal: Any) -> float:
+    try:
+        return float(_counted_discount(deal) or 0)
+    except Exception:  # a database hiccup must never stop an alert: rank it on its raw profit
+        return 0.0
+
+
 def alert_tier(deal: Any) -> Tier:
     if not getattr(deal, "qualified", False):
         return Tier(IGNORE, ["below your profit bar"])
@@ -104,6 +116,10 @@ def alert_tier(deal: Any) -> Tier:
         return Tier(IGNORE, ["no longer available"])
     net = deal.best_exit_net_gbp if getattr(deal, "best_exit_net_gbp", None) is not None else deal.net_profit_gbp
     roi = deal.best_exit_roi_pct if getattr(deal, "best_exit_roi_pct", None) is not None else deal.net_roi_pct
+    buy, inside, counted = float(getattr(deal, "buy_price_gbp", 0) or 0), float(getattr(deal, "cashback_gbp", 0) or 0), _discount(deal)
+    if inside or counted:  # the stored profit has the usual cashback in it: take that out, and put in what may count
+        net = (net or 0) - inside + counted
+        roi = net / max(buy - counted, 0.01) * 100
     reasons = confidence_reasons(deal)
     speed = speed_of(deal)
     if speed is not None and speed["rating"] == "slow":
@@ -112,7 +128,7 @@ def alert_tier(deal: Any) -> Tier:
     sure = confidence_of(deal)
     if sure.level == LOW:
         return Tier(WATCH, [f"low price confidence: {sure.why or 'no real sales behind it'}", *([hot] if hot else []), *reasons])
-    floor = floor_net(deal)
+    floor = floor_net(deal) - inside + counted
     if floor <= 0:
         return Tier(WATCH, [f"no profit at the cautious price of £{deal.value_low_gbp:.2f}" if getattr(deal, "value_low_gbp", None)
                             else "no profit at a cautious price", *reasons])
@@ -121,7 +137,7 @@ def alert_tier(deal: Any) -> Tier:
     if is_new_release(deal):
         return Tier(HIGH, ["just released", *reasons])
     if (net or 0) >= HIGH_MIN_PROFIT_GBP and (roi or 0) >= HIGH_MIN_ROI_PCT:
-        cost = max(float(getattr(deal, "buy_price_gbp", 0) or 0) - float(getattr(deal, "cashback_gbp", 0) or 0), 0.01)
+        cost = max(buy - counted, 0.01)
         if floor < HIGH_MIN_PROFIT_GBP * FLOOR_SHARE or floor / cost * 100 < HIGH_MIN_ROI_PCT * FLOOR_SHARE:
             return Tier(WATCH, [f"only £{floor:.0f} profit at the cautious price", *reasons])
         if reasons:

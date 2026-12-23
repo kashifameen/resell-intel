@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
 from app.models import AppSettings, Deal, DeviceToken, User
+from app.services.stacking import stack_line, stack_of
 from app.services.alert_tier import HIGH, HOT_URGENCY, IGNORE, alert_tier, rrp_of
 from app.services.code_price import code_note
 from app.services.link_checker import link_badge
@@ -96,7 +97,7 @@ async def send_deal_notifications(
 
     try:
         if settings.ntfy_base_url and topic:
-            results["ntfy"] = await _send_ntfy(client, deal, report_url, settings, alert_reason=alert_reason, topic=topic)
+            results["ntfy"] = await _send_ntfy(client, deal, report_url, settings, alert_reason=alert_reason, topic=topic, user_id=user_id)
 
         if is_global and settings.telegram_alerts_enabled and settings.telegram_bot_token and settings.telegram_chat_id:
             results["telegram"] = await _send_telegram(client, deal, report_url, settings, alert_reason=alert_reason)
@@ -135,7 +136,8 @@ async def _send_fcm(
 
     from firebase_admin import messaging
 
-    alert = build_deal_alert(deal, report_url, alert_reason=alert_reason)
+    alert = build_deal_alert(deal, report_url, alert_reason=alert_reason, user_id=user_id)
+    stack = stack_of(deal, user_id)
     title = alert.headline
     best_line = best_exit_summary(deal.best_exit_platform, deal.best_exit_net_gbp, deal.best_exit_roi_pct)
     body = " | ".join(alert.lines[1:])
@@ -152,6 +154,8 @@ async def _send_fcm(
         "retailer": str(deal.retailer),
         "net_profit_gbp": f"{deal.net_profit_gbp:.2f}",
         "net_roi_pct": f"{deal.net_roi_pct:.1f}",
+        "raw_net_profit_gbp": f"{stack.raw_net if stack else deal.net_profit_gbp:.2f}",
+        "stacked_net_profit_gbp": f"{stack.net if stack else deal.net_profit_gbp:.2f}",
         "best_exit_platform": str(deal.best_exit_platform or ""),
         "best_exit_net_gbp": f"{deal.best_exit_net_gbp:.2f}" if deal.best_exit_net_gbp is not None else "",
         "best_exit_roi_pct": f"{deal.best_exit_roi_pct:.1f}" if deal.best_exit_roi_pct is not None else "",
@@ -318,11 +322,15 @@ def _stock_line(deal: Deal) -> str:
     return {"Restock": "Back in stock", "Hot list": "Posted as in stock"}.get(urgency, urgency) or "Not confirmed"
 
 
-def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High ROI Flip") -> DealAlert:
-    """Name, price, RRP, estimated profit and stock in four short lines, plus buy and eBay-sold links."""
+def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High ROI Flip", user_id: int | None = None) -> DealAlert:
+    """Name, price, RRP, estimated profit and stock in four short lines, plus buy and eBay-sold links. The profit is the raw one;
+    with a gift card or cashback at this shop (of ``user_id``, or of whoever prices the shared deals) the stacked one follows."""
     tier = alert_tier(deal)
     net = deal.best_exit_net_gbp if deal.best_exit_net_gbp is not None else deal.net_profit_gbp
     roi = deal.best_exit_roi_pct if deal.best_exit_roi_pct is not None else deal.net_roi_pct
+    stack = stack_of(deal, user_id, best_exit=True)
+    if stack is not None:
+        net, roi = stack.raw_net, stack.raw_roi
     stale = is_stale(deal)
     check_first, model_warning = caution(deal)
     # an unproven model opens the report, not the shop, however fast the stock moves
@@ -341,10 +349,12 @@ def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High R
     lines = [
         deal.title[:120],
         price_line,
-        f"Est. profit £{net:.2f} ({roi:.0f}% ROI) · sells about £{sells:.2f}"
+        f"{'Raw' if stack is not None and stack.saving > 0 else 'Est.'} profit £{net:.2f} ({roi:.0f}% ROI) · sells about £{sells:.2f}"
         + (f" on {deal.best_exit_platform}" if deal.best_exit_platform else ""),
         f"Stock: {_stock_line(deal)}" + (f" · posted {age_text(deal.posted_at)}" if deal.posted_at else "") + (f" · {tier.why}" if tier.why else ""),
     ]
+    if stacked := stack_line(deal, user_id):
+        lines.insert(3, stacked)
     if worth := range_line(deal):
         lines.append(worth)
     if deal.price_basis == ASK_ESTIMATE:
@@ -376,10 +386,11 @@ async def _send_ntfy(
     *,
     alert_reason: str = "High ROI Flip",
     topic: str = "",
+    user_id: int | None = None,
 ) -> bool:
     topic = topic or settings.ntfy_topic
     url = f"{settings.ntfy_base_url.rstrip('/')}/{topic.lstrip('/')}"
-    alert = build_deal_alert(deal, report_url, alert_reason=alert_reason)
+    alert = build_deal_alert(deal, report_url, alert_reason=alert_reason, user_id=user_id)
     actions = [f"view, {label}, {link}" for label, link in alert.links][:3]
     headers = {
         "Title": _ascii(alert.headline)[:200] or "Qualifying UK Flip",

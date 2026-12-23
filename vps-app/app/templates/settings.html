@@ -174,11 +174,6 @@
           <p class="mb-1.5 text-[11px] text-slate-500">Box, tape and label. Taken off every new deal's profit along with postage (0 if you reuse boxes).</p>
           <input id="packaging_gbp" name="packaging_gbp" type="number" step="0.01" min="0" value="{{ runtime_settings.packaging_gbp or 0 }}" class="w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none" />
         </div>
-        <div>
-          <label for="default_cashback_pct" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">Default Cashback / Voucher (%)</label>
-          <p class="mb-1.5 text-[11px] text-slate-500">Counted in every new deal's profit and ROI. Set it to what you reliably get (0 if unsure): not every shop pays cashback.</p>
-          <input id="default_cashback_pct" name="default_cashback_pct" type="number" step="0.1" min="0" value="{{ runtime_settings.default_cashback_pct }}" class="w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none" />
-        </div>
       </div>
     </div>
 
@@ -232,6 +227,8 @@
   </form>
 
   <!-- 2. Push Notifications: Native Android FCM + Free VPS ntfy -->
+  {% include "partials/discount_table.html" %}
+
   <section class="glass-card rounded-2xl border border-slate-800/90 p-5 sm:p-6 space-y-5">
     <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-400">Instant Push Notifications (Zero Paid Services)</h2>
 

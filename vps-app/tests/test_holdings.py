@@ -378,15 +378,19 @@ def test_an_older_database_gains_the_new_columns(tmp_path, test_settings):
 
     engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
     Base.metadata.create_all(engine)
-    new = [c.name for c in LedgerEntry.__table__.columns if c.name.startswith(("value", "target_")) and c.name != "target_exit_platform"]
-    assert len(new) == 14
+    new = [c.name for c in LedgerEntry.__table__.columns if c.name.startswith(("value", "target_", "sale_", "split_")) and c.name != "target_exit_platform"]
+    assert len(new) == 19
     with engine.begin() as c:
-        c.execute(text("DROP TABLE portfolio_points"))
+        for table in ("portfolio_points", "ledger_expenses", "retailer_discounts"):
+            c.execute(text(f"DROP TABLE {table}"))
+        c.execute(text("ALTER TABLE app_settings DROP COLUMN high_priority_on_stacked"))
         for name in new:
             c.execute(text(f"ALTER TABLE ledger_entries DROP COLUMN {name}"))
         c.execute(text("INSERT INTO ledger_entries (user_id, title, created_at, bought_at, quantity_bought, actual_buy_gbp, retailer, sku, target_exit_platform, cashback_earned_gbp, order_number, source) "
                        "VALUES (1, 'Kept', '2026-11-01 00:00:00', '2026-11-01 00:00:00', 1, 10, '', '', '', 0, '', 'manual')"))
     init_db(engine, test_settings)
     assert set(new) <= {c["name"] for c in inspect(engine).get_columns("ledger_entries")} and inspect(engine).has_table(PortfolioPoint.__tablename__)
+    assert inspect(engine).has_table("ledger_expenses") and inspect(engine).has_table("retailer_discounts")
+    assert "high_priority_on_stacked" in {c["name"] for c in inspect(engine).get_columns("app_settings")}
     with engine.begin() as c:
         assert c.execute(text("SELECT title, value_gbp FROM ledger_entries")).one() == ("Kept", None)
