@@ -37,6 +37,7 @@ MAX_AUTO_PER_USER = 100
 WELL_ABOVE_RETAIL = 1.25
 TRY_AGAIN_DAYS = 28
 GROUPS = ("radar", "cards", "lego", "collectibles")
+WANTS_AN_HOUR = 3
 SILENT_HOURS = 3  # wait this long when the price service answers nothing at all
 NO_SEARCH, NO_ANSWER = "no search to be had", "eBay prices could not be read"
 
@@ -172,6 +173,7 @@ class WeeklySweep:
                  known_which=lambda texts, radar=True: [False] * len(texts), now=_now) -> None:
         self.settings, self.session_factory, self.auto_watch = settings, session_factory, auto_watch
         self.guard, self.worker_pool, self.shop_targets = guard, worker_pool, shop_targets
+        self._wanted = 0  # products still to check, as far as the last look could tell
         self.known_which, self._now = known_which, now  # (texts, radar=) -> [bool]: priced lately, so no news
         self.path = Path(settings.version_file_path).with_name("weekly_sweep.json")
         try:
@@ -240,11 +242,14 @@ class WeeklySweep:
         if self.state.get("silent_until", "") > self._now().isoformat():
             return 0  # eBay prices could not be read at all a moment ago
         left = self.settings.weekly_sweep_targets - len(self.state["checked"])
+        self._wanted = max(0, left)
         if left <= 0 or self.guard.room(WEEKLY_CHECK) <= 0:
             return 0
         silent: list[tuple[str, dict[str, Any]]] = []  # got no answer this time
         answered = False
-        for key, target in (await asyncio.to_thread(self.targets))[:left]:
+        found = (await asyncio.to_thread(self.targets))[:left]
+        self._wanted = len(found)
+        for key, target in found:
             if self.guard.room(WEEKLY_CHECK) <= 0:
                 break
             result = await self._check(target)
@@ -268,6 +273,10 @@ class WeeklySweep:
             self.state["silent_until"] = "" if answered else (self._now() + timedelta(hours=SILENT_HOURS)).isoformat()
             self._save()
         return done
+
+    def wants(self) -> int:
+        """Searches the shops should leave free this hour, so that a busy day at the shops does not starve the weekly check."""
+        return min(WANTS_AN_HOUR, self._wanted) if self.settings.weekly_sweep_enabled and self.settings.auto_watch_enabled else 0
 
     def _note(self, key: str, target: dict[str, Any], result: str) -> None:
         self.state["tried"][key] = self._now().date().isoformat()

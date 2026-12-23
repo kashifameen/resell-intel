@@ -9,6 +9,7 @@
     <span class="min-w-0 flex-1">
       <span class="block text-sm font-semibold text-white">{{ s.label }}
         {% if s.needs_keys and not s.ready %}<span class="ml-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">needs keys</span>{% endif %}
+        {% if s.paused and s.enabled %}<span class="ml-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">paused by the shop · next try {{ s.paused }}</span>{% endif %}
       </span>
       <span class="block text-[11px] text-slate-400">{{ s.help }}</span>
     </span>

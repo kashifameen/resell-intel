@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
 from app.models import SourceSwitch
+from app.services.raffles import LONDON
 from app.services.search_guard import DISCORD, HOTUKDEALS, REDDIT, WEEKLY_CHECK
 from app.services.shop_list import SHOPS, shop_channel
 
@@ -98,14 +100,20 @@ def save_switches(session_factory: sessionmaker[Session], settings: Settings, wa
     return changed
 
 
-def source_status(settings: Settings, guard=None) -> list[dict]:
+def shops_paused(state) -> dict[str, float]:
+    watch = getattr(state, "shop_watch", None)
+    return watch.paused() if watch is not None else {}
+
+
+def source_status(settings: Settings, guard=None, paused: dict[str, float] | None = None) -> list[dict]:
     """The switches in their groups: [{"name", "sources": [...]}]. With the search guard, each says how many eBay searches
-    it has used today (None for a source that makes none)."""
+    it has used today (None for a source that makes none). ``paused``: switch -> until when that shop is left alone."""
     groups: dict[str, list[dict]] = {}
     for s in SOURCES:
         missing = [n for n in s.needs.split(",") if n and not getattr(settings, n, "")]
         groups.setdefault(s.group, []).append({
             "key": s.key, "label": s.label, "help": s.help, "enabled": bool(getattr(settings, s.key, False)),
+            "paused": datetime.fromtimestamp(paused[s.key], LONDON).strftime("%a %H:%M") if s.key in (paused or {}) else "",
             "ready": not missing, "needs_keys": bool(s.needs),
             "searches": guard.used_by(s.channel) if guard is not None and s.channel else None})
     return [{"name": name, "sources": rows, "on": sum(1 for r in rows if r["enabled"])} for name, rows in groups.items()]

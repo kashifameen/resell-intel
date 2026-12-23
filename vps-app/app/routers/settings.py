@@ -19,7 +19,7 @@ from app.auth import get_current_user, login_redirect
 from app.models import DeviceToken, OAuthMailAccount, User
 from app.security import hash_password, verify_password_hash
 from app.services.notifier import send_test_fcm, send_test_ntfy
-from app.services.sources import source_status
+from app.services.sources import shops_paused, source_status
 from app.services.worker import get_or_create_runtime_settings
 
 router = APIRouter(tags=["settings"])
@@ -105,7 +105,7 @@ def _render_settings(
             "bulk_reanalyze": getattr(request.app.state, "bulk_reanalyze", None),
             "comps_searches": request.app.state.comps_api.status() if user.is_admin and hasattr(request.app.state, "comps_api") else None,
             "search_guard": request.app.state.search_guard.status() if user.is_admin and hasattr(request.app.state, "search_guard") else None,
-            "source_groups": source_status(settings, getattr(request.app.state, "search_guard", None)) if user.is_admin else [],
+            "source_groups": source_status(settings, getattr(request.app.state, "search_guard", None), shops_paused(request.app.state)) if user.is_admin else [],
             "sources_saved": request.query_params.get("sources") == "saved",
             "ai_budget": request.app.state.ai_budget.status() if hasattr(request.app.state, "ai_budget") else None,
             "channel_top": request.app.state.worker_pool.channels.top(20) if user.is_admin else [],

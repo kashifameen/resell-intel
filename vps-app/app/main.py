@@ -225,7 +225,7 @@ def create_app(
         auto_watch.expire()
         await weekly_sweep.tick()
 
-    shop_watch.weekly_check = _weekly_check
+    shop_watch.weekly_check, shop_watch.weekly_wants = _weekly_check, weekly_sweep.wants
     reddit_feed = RedditFeed(app_settings, _feed_handle)
     from app.services.sold_compare import SoldCompare
 

@@ -1,7 +1,9 @@
 """Shop watchers: new products, restocks and price drops straight from a shop's own public product list, with no AI.
 
 * ``ShopifyProducts`` reads the public product lists of the shops in services/shop_list.py once an hour, with an honest
-  User-Agent and a pause between reads. Every price goes into the price history (services/price_history.py).
+  User-Agent, spread evenly over the hour (about one read a minute). A shop that says "too many requests" is left alone for
+  as long as it asks, and longer each time it says so again; one that refuses is left alone for a day. Every price goes into
+  the price history (services/price_history.py).
 * ``SitemapTail`` reads the last page of a shop's product sitemap. A sitemap has no prices, so a new page there is only
   checked against the watchlist.
 
@@ -48,11 +50,13 @@ logger = logging.getLogger("resell-intel.shop-watch")
 
 USER_AGENT = "shop-stock-reader/1.0 (personal stock tracker; a few small reads per shop per hour)"
 MAX_BYTES = 3_000_000
-REFUSED_STATUSES = (401, 403, 429, 430, 451)
+REFUSED_STATUSES = (401, 403, 430, 451)
 REFUSED_PAUSE_SECONDS = 24 * 3600
+SLOW_DOWN_SECONDS = 55 * 60  # "too many requests" (429): sit out the next hour, then two, four... up to a day
 MIXED_FROM = 1.2  # versions on one page this far apart in price are different things
 PRICE_DROP_RATIO = 0.85  # a tracked product now at 85% of its last price or less is posted again
-READ_PAUSE_SECONDS = 2.0  # between two reads, whichever the shop
+READ_PAUSE_SECONDS = (5.0, 90.0)  # between two reads, whichever the shop: as evenly over the hour as this allows
+IN_FLIGHT_SECONDS = 3600  # a listing sent on this long ago without an answer is not coming back
 WAIT_HOURS, MAX_WAITING = 24, 200
 SENT_DAYS = 3  # a listing that had its search is not sent again this soon, unless it gets cheaper
 TARGET_HOURS = 3  # a weekly target must have been in stock this recently
@@ -340,6 +344,9 @@ class ShopWatch:
         self.targets: dict[str, dict[str, Any]] = {}  # product key -> in-stock listing for the weekly check
         self.shop_reads: dict[str, dict[str, Any]] = {}  # shop -> what the last round found
         self.refused_until: dict[str, float] = {}
+        self.slow_downs: dict[str, int] = {}  # shop -> how many times in a row it said "too many requests"
+        self.weekly_wants = lambda: 0  # searches an hour the weekly check still needs (set in main.py)
+        self._gap, self._round = READ_PAUSE_SECONDS[0], Counter()
         self.last_run: str | None = None
         self.weekly_check = None  # async: takes its few searches before the shops take theirs (set in main.py)
         self._task: asyncio.Task | None = None
@@ -355,7 +362,9 @@ class ShopWatch:
                     shop.load(data["shops"][shop.name])
             self.waiting = {u: Waiting(**{**w, "payload": IngestPayload.model_validate(w["payload"])}) for u, w in data["waiting"].items()}
             self.sent = OrderedDict((u, (price, when)) for u, (price, when) in data["sent"].items())
-            self.refused_until = data["refused_until"]
+            self.refused_until, self.slow_downs = data["refused_until"], data.get("slow_downs", {})
+            if "slow_downs" not in data:  # from before 23 Dec 2026, when 429 also meant a day
+                self.refused_until = {n: until - REFUSED_PAUSE_SECONDS + SLOW_DOWN_SECONDS for n, until in self.refused_until.items()}
         except FileNotFoundError:
             pass
         except Exception as exc:  # a damaged file only means starting afresh
@@ -365,7 +374,8 @@ class ShopWatch:
         unfinished = {url: replace(item, claimed=True) for url, item in self.out.values()}  # still in the queue or being searched
         return {"shops": {s.name: s.dump() for s in self.shopify if s.read_before},
                 "waiting": {u: {**vars(w), "payload": w.payload.model_dump(mode="json")} for u, w in {**unfinished, **self.waiting}.items()},
-                "sent": {u: v for u, v in self.sent.items() if u not in unfinished}, "refused_until": dict(self.refused_until)}
+                "sent": {u: v for u, v in self.sent.items() if u not in unfinished}, "refused_until": dict(self.refused_until),
+                "slow_downs": dict(self.slow_downs)}
 
     def _save(self, data: dict[str, Any]) -> None:
         try:
@@ -382,6 +392,13 @@ class ShopWatch:
     async def _get(self, client: httpx.AsyncClient, adapter, url: str) -> str:
         resp = await client.get(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json, application/xml, text/xml"},
                                 follow_redirects=True)
+        if resp.status_code == 429:
+            times = self.slow_downs[adapter.name] = self.slow_downs.get(adapter.name, 0) + 1
+            asked = resp.headers.get("retry-after", "")
+            wait = min(SLOW_DOWN_SECONDS * 2 ** min(times - 1, 5), REFUSED_PAUSE_SECONDS)
+            self.refused_until[adapter.name] = time.time() + max(wait, int(asked) if asked.isdigit() else 0)
+            self.stats[f"{adapter.name}: asked us to slow down" + (f" (for {asked[:20]} s)" if asked else "")] += 1
+            return ""
         if resp.status_code in REFUSED_STATUSES:
             self.refused_until[adapter.name] = time.time() + REFUSED_PAUSE_SECONDS
             self.stats[f"{adapter.name}: refused (HTTP {resp.status_code}), left alone for a day"] += 1
@@ -395,20 +412,33 @@ class ShopWatch:
         return resp.text
 
     async def _pause(self) -> None:
-        await asyncio.sleep(READ_PAUSE_SECONDS if self.http_client is None else 0)
+        await asyncio.sleep(self._gap if self.http_client is None else 0)
+
+    def _spread(self) -> float:
+        """Seconds between two reads, so that a round takes most of the hour instead of asking everybody at once."""
+        reads = sum(pages for shop in self.shopify if self._on(shop) for _, pages in shop.lists) + 2 * len(self.sitemaps)
+        low, high = READ_PAUSE_SECONDS
+        return min(high, max(low, self._interval() * 0.85 / max(reads, 1)))
+
+    def _interval(self) -> float:
+        return max(self.settings.shop_watch_interval_minutes, 30) * 60
 
     # ---- one round -------------------------------------------------------------------------------------------
     async def poll(self) -> dict[str, int]:
         counts: Counter = Counter()
         client = self.http_client or httpx.AsyncClient(timeout=25.0)
+        self._gap, self._round = self._spread(), Counter()
         try:
-            for shop in self.shopify:
+            for shop in sorted(self.shopify, key=lambda s: s.read_at):  # the one not read for longest first: updates cut rounds short
                 if self._on(shop):
                     try:
                         await self._read_shop(client, shop, counts)
                     except Exception:
                         counts[f"{shop.name}: failed"] += 1
                         logger.exception("Reading %s failed", shop.name)  # the other shops still get their turn
+                    await self._send_waiting(counts)  # now, not when the round is over: that takes most of an hour
+                    self._count(counts)
+                    await asyncio.to_thread(self._save, self._snapshot())
             if self.weekly_check is not None:
                 try:
                     await self.weekly_check()
@@ -424,12 +454,16 @@ class ShopWatch:
         finally:
             if self.http_client is None:
                 await client.aclose()
-        self.stats.update(counts)
+        self._count(counts)
         self.last_run = datetime.now(timezone.utc).isoformat()
         await asyncio.to_thread(self._save, self._snapshot())
-        if counts:
-            logger.info("Shop watch: %s", dict(counts))
-        return dict(counts)
+        return dict(self._round)
+
+    def _count(self, counts: Counter) -> None:
+        """Add to the totals what has happened since the last call."""
+        self.stats.update(counts)
+        self._round.update(counts)
+        counts.clear()
 
     async def _read_list(self, client: httpx.AsyncClient, shop: ShopifyProducts, collection: str, pages: int, counts: Counter
                          ) -> ListRead:
@@ -479,6 +513,8 @@ class ShopWatch:
         shop.note_missing({c: [p["id"] for p in r.products] for c, r in reads.items() if r.whole}, set(products),
                           {c for c, r in reads.items() if r.pages > 1})
         everything = len(reads) == len(shop.lists) and all(r.whole for r in reads.values())
+        if self._on(shop):
+            self.slow_downs.pop(shop.name, None)
         if any(r.complete for r in reads.values()):
             shop.read_at = time.time()
             counts[f"{shop.name}: read"] += 1
@@ -592,18 +628,21 @@ class ShopWatch:
         """Send on the best listings, as many as the shops may search for now. The rest wait for the next round."""
         cutoff = time.time() - WAIT_HOURS * 3600
         best = sorted(((u, w) for u, w in self.waiting.items() if w.since > cutoff), key=lambda uw: -uw[1].points)[:MAX_WAITING]
-        self.waiting, self.out = dict(best), {}
+        self.waiting = dict(best)
+        self.out = {k: (url, item) for k, (url, item) in self.out.items() if time.time() - self.sent.get(url, (0, 0.0))[1] < IN_FLIGHT_SECONDS}
         if self.guard is None or not best:
             return
         room: dict[str, int] = {}
-        together, shops = self.guard.room_together(), {s.name: s for s in self.shopify}
+        together, shops = self.guard.room_together() - self.weekly_wants(), {s.name: s for s in self.shopify}
+        under_way = Counter(item.payload.embeds[0].fields[-1].value for _, item in self.out.values())  # no answer yet: may still search
+        together -= sum(n for shop, n in under_way.items() if self.guard.is_held(shop_channel(shop, "new")))
         for url, item in best:
             channel, shop = item.payload.channel_name, item.payload.embeds[0].fields[-1].value
             if shop not in shops or not getattr(self.settings, shops[shop].setting, False):
                 del self.waiting[url]
                 continue
             if shop not in room:
-                room[shop] = self.guard.room(channel)
+                room[shop] = self.guard.room(channel) - under_way[shop]
             held = self.guard.is_held(channel)
             if room[shop] <= 0 or (held and together <= 0):
                 continue
@@ -669,11 +708,12 @@ class ShopWatch:
     async def _loop(self) -> None:
         await asyncio.sleep(150)
         while True:
+            started = time.monotonic()
             try:
                 await self.poll()
             except Exception as exc:
                 logger.warning("Shop watch run failed: %s", exc)
-            await asyncio.sleep(max(self.settings.shop_watch_interval_minutes, 30) * 60)
+            await asyncio.sleep(max(60.0, self._interval() - (time.monotonic() - started)))
 
     async def start(self) -> None:
         if self._task is None:
@@ -686,8 +726,15 @@ class ShopWatch:
             self._task = None
             self._save(self._snapshot())
 
+    def paused(self) -> dict[str, float]:
+        """switch -> until when that shop is left alone, because it asked for it or refused."""
+        return {a.setting: self.refused_until[a.name] for a in [*self.shopify, *self.sitemaps]
+                if self.refused_until.get(a.name, 0.0) > time.time()}
+
     def status(self) -> dict[str, Any]:
-        return {"last_run": self.last_run,
+        return {"last_run": self.last_run, "seconds_between_reads": round(self._gap),
+                "left_alone_until": {n: datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="minutes")
+                                     for n, t in self.refused_until.items() if t > time.time()},
                 "shops": {a.name: bool(getattr(self.settings, a.setting, False)) for a in [*self.shopify, *self.sitemaps]},
                 "last_read": self.shop_reads, "waiting_for_a_search": len(self.waiting), "weekly_targets": len(self.targets),
                 **dict(self.stats)}

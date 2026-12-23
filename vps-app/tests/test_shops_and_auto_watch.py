@@ -270,7 +270,7 @@ class Shop:
     """One switched-on shop whose product list the test can change."""
 
     def __init__(self, app, guard, history, name="Jadlam", known=lambda text: False, answer=lambda payload: {"status": "queued"}):
-        self.products, self.sent, self.calls = [], [], []
+        self.products, self.sent, self.calls, self.answered = [], [], [], True
         settings = app.state.settings
         for s in SHOPS:
             setattr(settings, s.setting, s.name == name)
@@ -293,6 +293,8 @@ class Shop:
 
     def read(self, *products):
         self.products, self.sent[:] = list(products), []
+        if self.answered:  # what the last round sent on has had its search by now
+            self.watch.finished([url for url, _ in self.watch.out.values()])
         asyncio.run(self.watch.poll())
         return self.sent
 
@@ -1538,3 +1540,106 @@ def test_a_kept_entry_does_not_change_what_your_other_entries_see(app, auto, cli
     client.post("/watchlist", data={"term": "rivendell"})
     hits = app.state.watchlist.check(post("LEGO Icons Rivendell 10316", 90) + "\nWas: £430", ["https://new.example/r"], "deals")
     assert len(hits) == 2 and hits[0].title == hits[1].title and hits[0].price_gbp == hits[1].price_gbp == 90
+
+
+# ------------------------------------------------------------------------------- "too many requests": the shops' live answer
+def test_a_shop_that_says_slow_down_is_asked_less_and_less(app, guard, history, monkeypatch):
+    shop, clock = Lists(app, guard, history), SimpleNamespace(now=NOW.timestamp())
+    monkeypatch.setattr("app.services.shop_watch.time.time", lambda: clock.now)
+    shop.lists[SEALED, 1] = 429
+    waits = []
+    for _ in range(7):
+        before = len(shop.calls)
+        shop.look()
+        assert len(shop.calls) == before + 1  # one request, then nothing more this round
+        waits.append(round((shop.watch.refused_until["Titan Cards"] - clock.now) / 3600, 1))
+        clock.now = shop.watch.refused_until["Titan Cards"] - 1
+        shop.look()
+        assert len(shop.calls) == before + 1
+        clock.now += 1
+    assert waits == [0.9, 1.8, 3.7, 7.3, 14.7, 24.0, 24.0]
+    shop.lists[SEALED, 1] = [sealed(ETB)]
+    shop.look()
+    assert shop.watch.slow_downs == {} and shop.watch.paused() == {}
+
+
+def test_a_shop_gets_the_wait_it_asks_for(app, guard, history):
+    shop = Lists(app, guard, history)
+    shop.watch.http_client = httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda request: httpx.Response(429, headers={"Retry-After": "200000"})))
+    shop.look()
+    assert shop.watch.refused_until["Titan Cards"] - datetime.now(timezone.utc).timestamp() > 199_000
+    assert list(shop.watch.paused()) == ["shop_watch_titancards"] and "Titan Cards" in shop.watch.status()["left_alone_until"]
+    after = Lists(app, guard, history)
+    assert after.watch.slow_downs == {"Titan Cards": 1} and after.look() == [] and after.calls == []  # an update does not reset it
+
+
+def test_the_reads_are_spread_over_the_hour(app, guard):
+    for s in SHOPS:
+        setattr(app.state.settings, s.setting, True)
+    watch = ShopWatch(app.state.settings, None, guard=guard)
+    reads = sum(pages for s in watch.shopify for _, pages in s.lists) + 2
+    assert 45 <= watch._spread() <= 90 and watch._spread() * reads < 3600
+    for s in SHOPS[1:]:
+        setattr(app.state.settings, s.setting, False)
+    assert watch._spread() == 90  # one shop does not take the whole hour
+
+
+def test_a_find_is_sent_on_when_its_shop_has_been_read_not_after_the_round(app, guard, history):
+    shop = Lists(app, guard, history)
+    shop.look()
+    app.state.settings.shop_watch_jadlam = True
+    shop.lists[SEALED, 1] = [sealed(ETB)]
+    at = []
+    shop.on_read = lambda where: at.append(len(shop.sent))
+    for s in shop.watch.shopify:
+        s.read_at = datetime.now(timezone.utc).timestamp() - (20 if s.name == "Titan Cards" else 10)  # longest ago goes first
+    shop.look()
+    assert at[-1] == 1  # already on its way while the next shop is read
+
+
+def test_an_answer_still_awaited_is_not_forgotten_when_more_is_sent(app, guard, history):
+    shop = Lists(app, guard, history)
+    shop.look()
+    shop.lists[SEALED, 1] = [sealed(ETB)]
+    shop.look()
+    shop.lists[SEALED, 1] = [sealed(ETB), sealed("Pokemon Phantasmal Flames Booster Box")]
+    shop.answered = False
+    shop.look()
+    assert len(shop.watch.out) == 2
+    assert shop.watch.put_back(["https://titancards.co.uk/products/" + sealed(ETB)["handle"]]) and len(shop.watch.waiting) == 1
+
+
+def test_searches_still_under_way_count_against_the_hour(app, guard, history):
+    """Finds are sent on after every shop, faster than the searches are counted: together they must still keep to the limit."""
+    shop = Shop(app, guard, history)
+    shop.answered = False
+    sets = [lego(10300 + i, f"Set Number {chr(65 + i)}", price=100) for i in range(12)]
+    shop.read(*sets)
+    sale = [lego(10300 + i, f"Set Number {chr(65 + i)}", price=60) for i in range(12)]
+    assert len(shop.read(*sale)) == 5 and shop.read(*sale) == []
+    done = [url for url, _ in shop.watch.out.values()][:2]
+    shop.watch.finished(done)  # two were answered from what was known: they used no search
+    assert len(shop.read(*sale)) == 2
+
+
+def test_the_shops_leave_room_for_the_weekly_check(app, auto, guard, history):
+    shop = Shop(app, guard, history)
+    sets = [lego(10300 + i, f"Set Number {chr(65 + i)}", price=100) for i in range(8)]
+    shop.read(*sets)
+    shop.watch.weekly_wants = lambda: 3
+    guard.settings.shop_search_cap_all = 6
+    assert len(shop.read(*[lego(10300 + i, f"Set Number {chr(65 + i)}", price=60) for i in range(8)])) == 3
+    job, _ = sweep(app, auto, guard, [target("LEGO Icons Set 10316"), target("LEGO Icons Set 10307")], {})
+    assert job.wants() == 0
+    guard.settings.shop_search_cap_all = 3
+    asyncio.run(job.tick())
+    assert job.wants() == 2  # no search to be had: the shops leave some next time
+
+
+def test_settings_says_when_a_shop_is_paused(app, client, guard, history):
+    login(client)
+    watch = app.state.shop_watch
+    watch.refused_until["Jadlam"] = datetime(2099, 1, 5, 14, 30, tzinfo=timezone.utc).timestamp()
+    page = client.get("/settings").text
+    assert "paused by the shop" in page and "Mon 14:30" in page and page.count("paused by the shop") == 1

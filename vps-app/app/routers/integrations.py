@@ -16,7 +16,7 @@ from app.services.integrations import (
     save_integrations,
 )
 
-from app.services.sources import FIRST_SOURCES, KEYS as SOURCE_KEYS, save_switches, source_status
+from app.services.sources import FIRST_SOURCES, KEYS as SOURCE_KEYS, save_switches, shops_paused, source_status
 
 logger = logging.getLogger("resell-intel.integrations")
 router = APIRouter(tags=["integrations"])
@@ -55,7 +55,7 @@ def _render(request: Request, user, *, message: str = "", status_code: int = 200
             "current_user": user,
             "active_nav": "settings",
             "fields": integration_status(state.settings, overrides, state.env_integration_defaults),
-            "source_groups": source_status(state.settings, getattr(state, "search_guard", None)),
+            "source_groups": source_status(state.settings, getattr(state, "search_guard", None), shops_paused(state)),
             "message": message,
             "microsoft_configured": state.settings.microsoft_configured,
             "public_base_url": state.settings.public_base_url.rstrip("/"),
