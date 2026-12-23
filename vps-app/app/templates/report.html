@@ -206,6 +206,7 @@
     {% else %}
     <div id="bought-confirm" class="hidden mt-2 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs text-sky-200">Purchase added to your ledger. <a href="/ledger" class="underline">View ledger</a></div>
     <div class="mt-3">{% include "partials/bought_form.html" %}</div>
+    <a href="/listing/deal/{{ deal.id }}" data-window-title="Your eBay listing" class="mt-3 flex min-h-[44px] items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 text-sm font-semibold text-emerald-200 hover:bg-emerald-500/20">Prep eBay Listing</a>
     {% endif %}
   </section>
 </div>

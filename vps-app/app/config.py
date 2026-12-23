@@ -195,6 +195,13 @@ class Settings(BaseSettings):
     # The rest of the day's searches are let out hour by hour (services/compsapi.py). Proven channels never wait for the clock.
     search_head_start_hours: float = 2.0  # how far ahead of the clock the other channels may be
     search_keep_for_proven: float = 0.1  # of each day's searches, never used by any other channel
+    # Held stock is priced again once a week, late in the day, out of what the live deals left over (services/holdings.py)
+    holdings_refresh_enabled: bool = True
+    holdings_refresh_days: int = 7
+    holdings_refresh_from_hour: int = 21  # UTC; the day's searches renew at midnight
+    holdings_searches_a_day: int = 10  # never more than this
+    holdings_leave_spare: int = 3  # and never the last few that are not reserved
+    holdings_admins_only: bool = True  # other accounts' stock is priced from the app's own deals, without paid searches
     search_keep_for_boxes: int = 8  # of each day's searches, the last few are only for new sealed hobby boxes
     default_min_roi_box_pct: float = 8.0  # minimum ROI for those boxes: a £315 box that sells for £410 makes £37, or 12%
     topps_launches_enabled: bool = True  # Topps UK's own public list of launch draws (services/topps_launches.py)

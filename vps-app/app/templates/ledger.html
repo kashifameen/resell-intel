@@ -13,6 +13,7 @@
         {% for ty in tax_years %}<option value="{{ ty }}" {% if ty == summary.tax_year %}selected{% endif %}>Tax year {{ ty }}</option>{% endfor %}
       </select>
     </form>
+    <a href="/holdings" class="rounded-xl border border-slate-700 bg-slate-900/80 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:border-emerald-500/50">Holdings</a>
     <a href="/ledger/export.csv" class="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20">⬇ Export CSV</a>
   </div>
 </div>
@@ -103,6 +104,7 @@
           <td class="py-2.5 pr-3">
             <div class="font-semibold text-slate-100">{% if e.deal_id %}<a href="/reports/{{ e.deal_id }}" class="hover:text-emerald-300">{{ e.title }}</a>{% else %}{{ e.title }}{% endif %}</div>
             <div class="text-[11px] text-slate-500">{{ e.retailer }}{% if e.order_number %} · #{{ e.order_number }}{% endif %} · <span class="uppercase">{{ e.source }}</span>{% if history_links and history_links.get(e.id) %} · <a href="/price-history?url={{ history_links[e.id]|urlencode }}" data-price-history class="text-cyan-300 hover:underline">📈 price history</a>{% endif %}</div>
+            {% if not e.is_sold %}<a href="/listing/ledger/{{ e.id }}" data-window-title="Your eBay listing" class="mt-1.5 inline-flex min-h-[32px] items-center rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/20">Prep eBay Listing</a>{% endif %}
           </td>
           <td class="py-2.5 pr-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">{{ e.bought_at.strftime('%d %b %Y') if e.bought_at else '' }}</td>
           <td class="py-2.5 pr-3 text-right font-mono whitespace-nowrap">{{ e.quantity_bought }} × £{{ "%.2f"|format(e.actual_buy_gbp) }}</td>

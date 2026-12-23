@@ -274,6 +274,11 @@ async def _fetch_checked(
                 break
     if paid is None:
         return comps, ok
+    return _keep_paid(query, paid, name)[:max_items], True
+
+
+def _keep_paid(query: str, paid: list[SoldCompItem], name: str) -> list[SoldCompItem]:
+    """Sales from a paid service, tidied and remembered."""
     plain = [c for c in paid if "Best Offer" not in c.condition]
     paid = plain if len(plain) >= 2 else paid  # Best Offer prices are asking prices: drop them when we can
     if is_lego_query(query):
@@ -281,7 +286,22 @@ async def _fetch_checked(
         paid = sealed if len(sealed) >= 2 else paid  # sealed LEGO only, when there are enough sales
     _record(f"{name}_ok" if paid else f"{name}_no_results")
     _cache_put(query.strip(), paid)
-    return paid[:max_items], True
+    return paid
+
+
+async def sold_from_compsapi(query: str, *, max_items: int = 60) -> list[SoldCompItem] | None:
+    """One CompsAPI search and nothing else (no Apify, no reading of eBay), or what is remembered. None when it got no answer."""
+    cached = _cache_get(query.strip(), max_items)
+    if cached is not None:
+        return cached
+    if COMPSAPI is None or not COMPSAPI.enabled:
+        return None
+    try:
+        paid = await asyncio.wait_for(COMPSAPI.sold_comps(query), QUICK_SECONDS)
+    except asyncio.TimeoutError:
+        _record("compsapi_too_slow")
+        return None
+    return None if paid is None else _keep_paid(query, paid, "compsapi")[:max_items]
 
 
 async def _fetch_sold_direct(

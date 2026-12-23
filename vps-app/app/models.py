@@ -351,6 +351,27 @@ class LedgerEntry(Base):
     internet_message_id: Mapped[str | None] = mapped_column(String(512), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
+    # While it is held (services/holdings.py): the price to sell at, and what one is worth on eBay UK today
+    target_sell_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # per unit
+    target_roi_pct: Mapped[float | None] = mapped_column(Float, nullable=True)  # after fees, postage and cashback
+    target_hit_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    target_told_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    value_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # the price the profit is worked out at
+    value_low_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    value_market_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    value_high_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    value_comps: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    value_sold_30d: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    value_confidence: Mapped[str] = mapped_column(String(8), default="", nullable=False)  # high | medium | low
+    value_note: Mapped[str] = mapped_column(String(300), default="", nullable=False)  # why it is not higher, or why there is no price
+    valued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    value_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # last search, whatever came of it
+
+    @property
+    def unit_cost_gbp(self) -> float:
+        """What one really cost, after cashback."""
+        return round(self.actual_buy_gbp - (self.cashback_earned_gbp or 0.0) / max(1, self.quantity_bought or 1), 4)
+
     @property
     def is_sold(self) -> bool:
         return self.sold_at is not None and self.actual_sell_gbp is not None
@@ -362,6 +383,21 @@ class LedgerEntry(Base):
     @property
     def gross_sales_gbp(self) -> float:
         return round((self.actual_sell_gbp or 0.0) * self.quantity_bought, 2) if self.is_sold else 0.0
+
+
+class PortfolioPoint(Base):
+    """What a user's unsold stock was worth on one day (services/holdings.py), for the chart on the Holdings page."""
+
+    __tablename__ = "portfolio_points"
+    __table_args__ = (UniqueConstraint("user_id", "day", name="uq_portfolio_user_day"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    day: Mapped[str] = mapped_column(String(10), nullable=False)  # YYYY-MM-DD
+    units: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    unpriced_units: Mapped[int] = mapped_column(Integer, default=0, nullable=False)  # counted at what they cost
+    cost_gbp: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    value_gbp: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)  # after fees and postage
 
 
 class OAuthMailAccount(Base):

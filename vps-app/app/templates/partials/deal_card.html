@@ -221,6 +221,11 @@
           Buy Link ↗{% if lb and lb.tone == 'dead' %} (may be gone){% endif %}
         </a>
         {% endif %}
+        {% if not (is_guest is defined and is_guest) and deal.qualified %}
+        <a href="/listing/deal/{{ deal.id }}" data-window-title="Your eBay listing" class="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20 transition">
+          Prep eBay Listing
+        </a>
+        {% endif %}
         {% include "partials/link_badge.html" %}
       </div>
 

@@ -130,6 +130,16 @@ def create_app(
             also_admin_channels=is_admin,
         )
 
+    async def _holding_alert(user_id: int, title: str, body: str, sure: bool) -> bool:
+        """A holding reached the price its owner wants: to their own phone, and the shared alert channels when it is the main admin."""
+        with session_factory() as db:
+            rt = get_or_create_runtime_settings(db, app_settings, user_id)
+            is_admin = user_id == get_admin_user_id(db)
+            topic = (rt.ntfy_topic or "").strip() or (app_settings.ntfy_topic if is_admin else "")
+        page = app_settings.normalized_base_url + "/holdings"
+        return await send_user_alert(app_settings, session_factory, user_id=user_id, topic=topic, title=title, body=body, click_url=page,
+                                     kind="holding", links=[("My holdings", page)], also_admin_channels=is_admin)
+
     watchlist = Watchlist(session_factory, notify=_watch_alert, path=Path(app_settings.version_file_path).with_name("watchlist_alerts.json"))
 
     raffle_scanner = RaffleScanner(app_settings, session_factory, research_engine, notify=_raffle_alert)
@@ -236,6 +246,11 @@ def create_app(
     weekly_sweep = WeeklySweep(app_settings, session_factory, auto_watch, search_guard, worker_pool, lambda: shop_watch.weekly_targets(),
                                known_which=worker_pool.product_memory.knows_which)
 
+    from app.services.holdings import HoldingsCheck
+
+    holdings_check = HoldingsCheck(app_settings, session_factory, comps_api, search_guard, alert=_holding_alert,
+                                   runtime_for=lambda db, user_id: get_or_create_runtime_settings(db, app_settings, user_id))
+
     async def _weekly_check() -> None:
         auto_watch.expire()
         await weekly_sweep.tick()
@@ -318,6 +333,7 @@ def create_app(
         await shop_watch.start()
         await reddit_feed.start()
         await sold_compare.start()
+        await holdings_check.start()
         comps_api.start_trial()
         stockx_check.start()
         keys_filled = asyncio.create_task(_fill_in_price_keys())
@@ -333,6 +349,7 @@ def create_app(
             await shop_watch.stop()
             await reddit_feed.stop()
             await sold_compare.stop()
+            await holdings_check.stop()
             await stockx_check.stop()
             await comps_api.stop()
             worker_pool.channels.flush()
@@ -373,6 +390,7 @@ def create_app(
     application.state.shop_watch = shop_watch
     application.state.auto_watch = auto_watch
     application.state.weekly_sweep = weekly_sweep
+    application.state.holdings_check = holdings_check
     application.state.reddit_feed = reddit_feed
     application.state.sold_compare = sold_compare
     application.state.comps_api = comps_api
@@ -388,6 +406,9 @@ def create_app(
     application.state.env_integration_defaults = env_integration_defaults
     application.state.oauth_http_client = None  # tests inject an httpx.AsyncClient(MockTransport)
     application.state.templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+    from app.static_files import mount_static
+
+    application.state.templates.env.globals["static_url"] = mount_static(application)
     application.state.templates.env.globals["ebay_sold_url"] = ebay_sold_url
     application.state.templates.env.globals["ebay_sold_query_url"] = ebay_sold_query_url
     application.state.templates.env.globals["code_note"] = code_note
@@ -449,6 +470,7 @@ def create_app(
             "topps_launches": topps_launches.status(),
             "watchlist": watchlist.status(),
             "auto_watch": {**dict(auto_watch.stats), "weekly_check": weekly_sweep.status()},
+            "holdings": holdings_check.status(),
             "price_history": price_history.status(),
             "shop_watch": shop_watch.status(),
             "reddit": reddit_feed.status(),
@@ -484,6 +506,10 @@ def create_app(
     application.include_router(dashboard.router)
     application.include_router(settings_router.router)
     application.include_router(ledger.router)
+    from app.routers import holdings as holdings_router, listing as listing_router
+
+    application.include_router(holdings_router.router)
+    application.include_router(listing_router.router)
     from app.routers import watchlist as watchlist_router
 
     application.include_router(watchlist_router.router)

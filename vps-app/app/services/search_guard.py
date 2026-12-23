@@ -47,6 +47,7 @@ CARD_RULES = 3  # the same for trading cards alone (3: services/seller_words.py,
 _CARDS_RE = re.compile(r"\b(?:tcg|ccg|boosters?|trainer|yu|pokemon|lorcana|mtg|magic|yugioh|riftbound|digimon|gundam|topps|panini|s\d{4})\b")
 WEEKLY_CHECK = "weekly-release-check"  # the channel name the weekly sweep searches under
 DISCORD, HOTUKDEALS, REDDIT = "discord-*", "hotukdeals-*", "reddit-*"  # whole sources, for the counts on the Settings page
+HOLDINGS = "holdings-check"  # held stock priced again out of what is left over (services/holdings.py)
 LEGO_HUNT = "claude-lego-hunt"  # finds of the daily LEGO list (services/claude_backlog.py): nobody posted them
 SECOND_LOOK_FLOOR = 0.2  # a proven channel's second search for one post leaves this part of the day for first ones
 OVER_CAP, RESERVED, DEAD_END = "search_cap_reached", "searches_kept_for_winners", "no_usable_sales_before"
@@ -133,7 +134,7 @@ class SearchGuard:
 
         def feed(name: str) -> str:
             return HOTUKDEALS if name.startswith("hotukdeals-") else REDDIT if name.startswith("reddit-") else \
-                "" if is_strict(name) or name == LEGO_HUNT else DISCORD
+                "" if is_strict(name) or name in (LEGO_HUNT, HOLDINGS) else DISCORD
 
         return sum(used for n, used in self._data["today"].items() if feed(n) == source and n != "hotukdeals-trending-deals")
 

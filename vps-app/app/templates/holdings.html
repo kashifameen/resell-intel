@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% block title %}Holdings — Resell Intel UK{% endblock %}
+
+{% macro gbp(v) %}{% if v < 0 %}−{% endif %}£{{ "{:,.2f}".format(v|abs) }}{% endmacro %}
+
+{% block content %}
+<div class="flex flex-wrap items-end justify-between gap-3">
+  <div>
+    <h1 class="text-xl font-extrabold tracking-tight text-white sm:text-2xl">Holdings</h1>
+    <p class="mt-1 text-sm text-slate-400">Everything you have bought and not sold yet, and what it would bring in today.</p>
+  </div>
+  <a href="/ledger" class="rounded-xl border border-slate-700 bg-slate-900/80 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:border-emerald-500/50">Open the ledger →</a>
+</div>
+
+{% if stock.rows %}
+<section class="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Totals">
+  <div class="glass-card rounded-2xl border border-slate-800/90 p-4">
+    <div class="text-[11px] font-semibold text-slate-400">What you paid</div>
+    <div data-total="cost" class="mt-1.5 font-mono text-2xl font-bold text-white">{{ gbp(stock.cost) }}</div>
+    <div class="mt-1 text-[11px] text-slate-400">{{ stock.units }} item{{ '' if stock.units == 1 else 's' }}, after cashback</div>
+  </div>
+  <div class="glass-card rounded-2xl border border-slate-800/90 p-4">
+    <div class="text-[11px] font-semibold text-slate-400">What it would bring in</div>
+    <div data-total="value" class="mt-1.5 font-mono text-2xl font-bold text-white">{{ gbp(stock.value) }}</div>
+    <div class="mt-1 text-[11px] text-slate-400">{% if stock.unpriced_units %}{{ stock.unpriced_units }} without a price, counted at cost{% else %}After fees and postage{% endif %}</div>
+  </div>
+  <div class="glass-card rounded-2xl border border-slate-800/90 p-4">
+    <div class="text-[11px] font-semibold text-slate-400">Profit if all sold today</div>
+    <div data-total="profit" class="mt-1.5 font-mono text-2xl font-bold {% if stock.profit >= 0 %}text-emerald-300{% else %}text-rose-300{% endif %}">{{ gbp(stock.profit) }}</div>
+    <div class="mt-1 text-[11px] text-slate-400">{% if stock.roi_pct is not none %}{{ stock.roi_pct }}% on what is priced{% else %}No prices yet{% endif %}</div>
+  </div>
+  <div class="glass-card rounded-2xl border p-4 {% if stock.ready %}border-emerald-500/50{% else %}border-slate-800/90{% endif %}">
+    <div class="text-[11px] font-semibold text-slate-400">At your target</div>
+    <div data-total="ready" class="mt-1.5 font-mono text-2xl font-bold text-white">{{ stock.ready|length }}</div>
+    <div class="mt-1 text-[11px] text-slate-400">{% if stock.ready %}Ready to list{% else %}You get an alert when one gets there{% endif %}</div>
+  </div>
+</section>
+{% endif %}
+
+{% if chart|length >= 2 %}
+<section class="glass-card mt-4 rounded-2xl border border-slate-800/90 p-4 sm:p-5">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <h2 class="text-sm font-bold text-white">Portfolio value over time</h2>
+    <div class="flex flex-wrap gap-4 text-xs text-slate-300">
+      <span class="flex items-center gap-1.5"><span class="h-0.5 w-4 rounded" style="background:#338ced"></span>Would bring in</span>
+      <span class="flex items-center gap-1.5"><span class="h-0.5 w-4 rounded" style="background:#e76624"></span>Paid</span>
+    </div>
+  </div>
+  <div class="mt-3" data-chart="lines" data-label="What your stock would bring in after fees, and what it cost, by day. Use the left and right arrow keys to read each day.">
+    <script type="application/json">{{ {"points": chart, "series": [{"key": "value", "name": "would bring in", "colour": "#338ced"}, {"key": "cost", "name": "paid", "colour": "#e76624"}], "extra": [{"key": "profit", "name": "profit"}]}|tojson }}</script>
+  </div>
+  <details class="mt-2 text-xs text-slate-300">
+    <summary class="cursor-pointer text-slate-400 hover:text-white">Show as a table</summary>
+    <div class="mt-2 max-h-64 overflow-auto">
+      <table class="w-full text-left"><thead class="text-[11px] text-slate-400"><tr><th class="py-1 pr-3">Day</th><th class="pr-3 text-right">Items</th><th class="pr-3 text-right">Paid</th><th class="pr-3 text-right">Would bring in</th><th class="text-right">Profit</th></tr></thead>
+        <tbody class="divide-y divide-slate-800/70 font-mono">{% for p in chart|reverse %}<tr><td class="py-1 pr-3">{{ p.day }}</td><td class="pr-3 text-right">{{ p.units }}</td><td class="pr-3 text-right">{{ gbp(p.cost) }}</td><td class="pr-3 text-right">{{ gbp(p.value) }}</td><td class="text-right">{{ gbp(p.profit) }}</td></tr>{% endfor %}</tbody></table>
+    </div>
+  </details>
+</section>
+{% elif stock.rows %}
+<p class="mt-4 rounded-xl border border-slate-800 bg-slate-950/50 px-4 py-3 text-xs text-slate-400">The chart of your portfolio's value starts tomorrow: one point is saved each day.</p>
+{% endif %}
+
+<section class="mt-4 space-y-3" aria-label="Your stock">
+  {% for h in stock.rows %}
+  {% set e = h.entry %}
+  <article id="holding-{{ e.id }}" class="glass-card rounded-2xl border p-4 {% if h.at_target %}border-emerald-500/60{% else %}border-slate-800/90{% endif %}">
+    <div class="flex items-start gap-3">
+      {% if images.get(e.deal_id) %}<img src="{{ images[e.deal_id] }}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" class="h-14 w-14 shrink-0 rounded-lg border border-slate-800 object-cover" />{% endif %}
+      <div class="min-w-0 flex-1">
+        <h2 class="text-sm font-bold leading-snug text-white sm:text-base">{% if e.deal_id %}<a href="/reports/{{ e.deal_id }}" class="hover:text-emerald-300">{{ e.title }}</a>{% else %}{{ e.title }}{% endif %}</h2>
+        <p class="mt-0.5 text-xs text-slate-400">{% if e.bought_at %}Bought {{ e.bought_at.strftime('%-d %b %Y') }} · {{ h.days_held }} day{{ '' if h.days_held == 1 else 's' }}{% endif %}{% if e.retailer %} · {{ e.retailer }}{% endif %}</p>
+        <div class="mt-1.5 flex flex-wrap gap-1.5 text-[11px]">
+          {% if h.at_target %}<span data-at-target class="rounded-md border border-emerald-500/50 bg-emerald-500/15 px-2 py-0.5 font-bold text-emerald-200">✓ At your target</span>{% endif %}
+          {% if h.confidence %}<span data-confidence="{{ e.value_confidence }}" title="{{ e.value_note }}" class="rounded-md border border-slate-700 bg-slate-900/80 px-2 py-0.5 {% if e.value_confidence == 'high' %}text-emerald-300{% elif e.value_confidence == 'medium' %}text-sky-200{% else %}text-orange-300{% endif %}">{{ h.confidence }}</span>{% endif %}
+          {% if h.speed %}<span class="rounded-md border border-slate-700 bg-slate-900/80 px-2 py-0.5 text-slate-300">{{ h.speed.text }} · {{ h.speed.label }}</span>{% endif %}
+        </div>
+      </div>
+    </div>
+
+    <dl class="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
+      <div class="rounded-lg bg-slate-950/60 px-3 py-2"><dt class="text-[11px] text-slate-400">Paid</dt><dd class="font-mono text-slate-100">{{ h.units }} × {{ gbp(e.unit_cost_gbp) }}</dd></div>
+      <div class="rounded-lg bg-slate-950/60 px-3 py-2"><dt class="text-[11px] text-slate-400">Worth now, each</dt><dd class="font-mono text-slate-100">{% if h.price %}{{ gbp(h.price) }}{% else %}<span class="font-sans text-slate-400">No price yet</span>{% endif %}</dd></div>
+      <div class="rounded-lg bg-slate-950/60 px-3 py-2"><dt class="text-[11px] text-slate-400">Profit if sold</dt><dd class="font-mono font-bold {% if h.profit is none %}text-slate-400{% elif h.profit >= 0 %}text-emerald-300{% else %}text-rose-300{% endif %}">{% if h.profit is not none %}{{ gbp(h.profit) }}{% if h.roi_pct is not none %} <span class="text-xs font-normal text-slate-400">{{ "%.0f"|format(h.roi_pct) }}%</span>{% endif %}{% else %}—{% endif %}</dd></div>
+      <div class="rounded-lg bg-slate-950/60 px-3 py-2"><dt class="text-[11px] text-slate-400">Your target</dt><dd class="font-mono text-slate-100">{% if h.target %}{{ gbp(h.target) }}{% if e.target_roi_pct is not none and not e.target_sell_gbp %} <span class="text-xs text-slate-400">for {{ "%g"|format(e.target_roi_pct) }}% ROI</span>{% endif %}{% else %}<span class="font-sans text-slate-400">Not set</span>{% endif %}</dd></div>
+    </dl>
+    {% if h.target and h.price %}
+    <div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800" role="img" aria-label="{{ h.progress_pct }}% of the way to your target price"><div class="h-full rounded-full {% if h.at_target %}bg-emerald-400{% else %}bg-sky-500{% endif %}" style="width: {{ h.progress_pct }}%"></div></div>
+    {% endif %}
+    <p class="mt-2 text-xs text-slate-400">
+      {% if h.price %}Range {{ gbp(e.value_low_gbp or h.price) }} to {{ gbp(e.value_high_gbp or h.price) }} from {{ e.value_comps }} eBay UK sale{{ '' if e.value_comps == 1 else 's' }}, priced {% if h.value_age_days == 0 %}today{% elif h.value_age_days == 1 %}yesterday{% else %}{{ h.value_age_days }} days ago{% endif %}.{% if e.value_note %} {{ e.value_note[0]|upper }}{{ e.value_note[1:] }}.{% endif %}
+      {% elif e.value_note %}{{ e.value_note[0]|upper }}{{ e.value_note[1:] }}.
+      {% elif paid_checks %}It will be priced this evening, once the live deals have had their searches.
+      {% else %}It gets a price when the app next sees a deal for it.{% endif %}
+    </p>
+
+    <div class="mt-3 flex flex-wrap gap-2">
+      <a href="/listing/ledger/{{ e.id }}" data-window-title="Your eBay listing" class="flex min-h-[40px] items-center rounded-xl px-3.5 text-xs font-bold {% if h.at_target %}bg-emerald-500 text-slate-950 hover:bg-emerald-400{% else %}border border-emerald-500/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20{% endif %}">Prep eBay Listing</a>
+      <a href="/ledger#ledger-{{ e.id }}" class="flex min-h-[40px] items-center rounded-xl border border-slate-700 bg-slate-900 px-3.5 text-xs font-semibold text-slate-200 hover:border-slate-500">Mark as sold</a>
+      <details class="w-full sm:w-auto">
+        <summary class="flex min-h-[40px] cursor-pointer list-none items-center rounded-xl border border-slate-700 bg-slate-900 px-3.5 text-xs font-semibold text-slate-200 hover:border-slate-500 sm:inline-flex">Target and details</summary>
+        <form method="post" action="/holdings/{{ e.id }}" class="mt-2 grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs text-slate-300 sm:grid-cols-3">
+          <label class="col-span-2 sm:col-span-3">Name<input name="title" value="{{ e.title }}" maxlength="300" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-sm text-white" /></label>
+          <label>Sell when it reaches £<input name="target_sell_gbp" inputmode="decimal" value="{{ '%.2f'|format(e.target_sell_gbp) if e.target_sell_gbp else '' }}" placeholder="e.g. 150" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 font-mono text-sm text-white" /></label>
+          <label>or when ROI reaches %<input name="target_roi_pct" inputmode="decimal" value="{{ '%g'|format(e.target_roi_pct) if e.target_roi_pct is not none else '' }}" placeholder="e.g. 40" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 font-mono text-sm text-white" /></label>
+          <label>Paid for one £<input name="actual_buy_gbp" inputmode="decimal" value="{{ '%.2f'|format(e.actual_buy_gbp) }}" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 font-mono text-sm text-white" /></label>
+          <label>Quantity<input name="quantity_bought" inputmode="numeric" value="{{ e.quantity_bought }}" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 font-mono text-sm text-white" /></label>
+          <label>Bought on<input type="date" name="bought_at" max="{{ today }}" value="{{ e.bought_at.strftime('%Y-%m-%d') if e.bought_at else '' }}" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-sm text-white" /></label>
+          <div class="flex items-end"><button class="min-h-[40px] w-full rounded-lg bg-emerald-500 px-3 text-xs font-bold text-slate-950">Save</button></div>
+        </form>
+      </details>
+    </div>
+  </article>
+  {% else %}
+  <div class="glass-card rounded-2xl border border-slate-800/90 p-6 text-sm text-slate-300">
+    <p class="font-semibold text-white">Nothing held right now.</p>
+    <p class="mt-1 text-slate-400">Anything you log as bought on a deal shows up here until you sell it. For stock you already had, add it below.</p>
+  </div>
+  {% endfor %}
+</section>
+
+<section class="glass-card mt-6 rounded-2xl border border-slate-800/90 p-4 sm:p-5">
+  <details {% if not stock.rows %}open{% endif %}>
+    <summary class="cursor-pointer text-sm font-bold text-white">Add something you already hold</summary>
+    <form method="post" action="/holdings" class="mt-3 grid grid-cols-2 gap-3 text-xs text-slate-300 sm:grid-cols-4">
+      <label class="col-span-2 sm:col-span-4">Name, with the set or model number<input name="title" required minlength="3" maxlength="300" placeholder="LEGO Marvel Daily Bugle 76178" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white" /></label>
+      <label>Paid for one £<input name="actual_buy_gbp" required inputmode="decimal" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 font-mono text-sm text-white" /></label>
+      <label>Quantity<input name="quantity_bought" inputmode="numeric" value="1" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 font-mono text-sm text-white" /></label>
+      <label>Bought on<input type="date" name="bought_at" value="{{ today }}" max="{{ today }}" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white" /></label>
+      <label>Shop<input name="retailer" maxlength="160" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white" /></label>
+      <label>Cashback, in total £<input name="cashback_earned_gbp" inputmode="decimal" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 font-mono text-sm text-white" /></label>
+      <label>Sell when it reaches £<input name="target_sell_gbp" inputmode="decimal" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 font-mono text-sm text-white" /></label>
+      <label>or when ROI reaches %<input name="target_roi_pct" inputmode="decimal" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 font-mono text-sm text-white" /></label>
+      <div class="flex items-end"><button class="min-h-[44px] w-full rounded-lg bg-emerald-500 px-3 text-sm font-bold text-slate-950 hover:bg-emerald-400">Add</button></div>
+    </form>
+  </details>
+</section>
+<p class="mt-4 text-xs text-slate-400">Prices come from the app's own deals first. {% if paid_checks %}Anything older than {{ refresh_days }} days is looked up again in the evening, only with eBay searches the live deals did not use that day.{% endif %} Estimates, not offers.</p>
+{% endblock %}
+{% block scripts %}<script src="{{ static_url('charts.js') }}" defer></script>{% endblock %}
