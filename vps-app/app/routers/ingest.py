@@ -262,7 +262,8 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
                     free_only = ""
 
         memory = getattr(worker_pool, "product_memory", None)
-        if memory is not None and memory.knows(lead.unified_text):
+        known = memory is not None and memory.knows(lead.unified_text)
+        if known:
             free_only = ""  # checked recently: the worker answers from memory, no AI or eBay lookup needed
             worker_pool.stats["ingest_known_product"] += 1
         elif not price_drop and not picker.is_proven(payload.channel_name) and \
@@ -271,7 +272,6 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             return {"status": "ignored", "reason": "no_margin_at_rrp"}
 
     comps_api = getattr(app.state, "comps_api", None)
-    known = memory is not None and memory.knows(lead.unified_text)
     if not settings.deal_ai_enabled and not known and not price_drop and not picker.is_proven(payload.channel_name):
         if is_clothing_post(lead.unified_text, list(lead.urls or [])):
             worker_pool.stats["ingest_weak_channel_clothes"] += 1

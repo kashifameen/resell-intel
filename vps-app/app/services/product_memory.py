@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload, sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.models import Deal, Raffle, SoldComp
 from app.services.alert_speed import parse_posted
@@ -68,15 +68,31 @@ class ProductMemory:
     def __init__(self, session_factory: sessionmaker[Session]) -> None:
         self.session_factory = session_factory
         self.stats: Counter = Counter()
+        self._known: dict[tuple[str, str], tuple] = {}  # (deal id, title) -> its names and their words
 
-    def _candidates(self, db: Session) -> list[Deal]:
+    def _candidates(self, db: Session) -> list:
+        """The recent valued deals, newest first: only the few columns the match needs. This runs for every post, and
+        loading 600 whole deals with their sales each time froze the app for minutes (23 Dec)."""
         cutoff = datetime.now(timezone.utc) - timedelta(days=VERIFIED_DAYS)
         return list(db.execute(
-            select(Deal).options(selectinload(Deal.comps))
+            select(Deal.id, Deal.title, Deal.ingested_at, Deal.price_basis, Deal.qualified, Deal.bundle_items_json)
             .where(Deal.ingested_at >= cutoff, Deal.owner_user_id.is_(None), Deal.status != "passed",
                    Deal.avg_sold_price_gbp > 0, Deal.buy_price_gbp > 0)
             .order_by(Deal.ingested_at.desc()).limit(600)
-        ).scalars())
+        ).all())
+
+    def _names(self, db: Session, rows: list) -> dict[tuple[str, str], tuple]:
+        """Each deal's own title and the title of the post it came from, with their words; worked out once per deal."""
+        wanted = {(r.id, r.title) for r in rows}
+        new = [key for key in wanted if key not in self._known]
+        if len(self._known) > 3000:
+            self._known = {k: v for k, v in self._known.items() if k in wanted}
+        for start in range(0, len(new), 200):
+            part = dict(new[start:start + 200])
+            for deal_id, raw in db.execute(select(Deal.id, Deal.raw_text).where(Deal.id.in_(part))):
+                names = (part[deal_id], post_title(raw or ""))
+                self._known[(deal_id, part[deal_id])] = tuple((name, title_tokens(name)) for name in names)
+        return self._known
 
     def _match(self, db: Session, text: str) -> Deal | None:
         title = post_title(text)
@@ -84,16 +100,18 @@ class ProductMemory:
         if len(tokens) < 3:
             return None
         now = datetime.now(timezone.utc)
-        for deal in self._candidates(db):  # newest first
-            if deal.bundle_items:
+        rows = self._candidates(db)
+        names = self._names(db, rows)
+        for row in rows:  # newest first
+            if (row.bundle_items_json or "[]") not in ("[]", "null"):
                 continue
-            limit = timedelta(days=VERIFIED_DAYS) if deal.price_basis == "verified" else \
-                timedelta(days=WINNER_DAYS) if deal.qualified else timedelta(hours=LOSER_HOURS)
-            if now - _aware(deal.ingested_at) > limit:
+            limit = timedelta(days=VERIFIED_DAYS) if row.price_basis == "verified" else \
+                timedelta(days=WINNER_DAYS) if row.qualified else timedelta(hours=LOSER_HOURS)
+            if now - _aware(row.ingested_at) > limit:
                 continue
-            for known in (deal.title, post_title(deal.raw_text or "")):
-                if same_product(tokens, title_tokens(known)) and not kind_conflict(title, known):
-                    return deal
+            for known, known_tokens in names.get((row.id, row.title), ()):
+                if same_product(tokens, known_tokens) and not kind_conflict(title, known):
+                    return db.get(Deal, row.id)  # only the match is loaded in full
         return None
 
     def _radar_match(self, db: Session, text: str) -> Raffle | None:

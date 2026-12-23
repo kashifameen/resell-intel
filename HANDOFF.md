@@ -76,7 +76,7 @@ _Last updated: 14 Dec 2026 (afternoon). Update this file at the end of any sessi
   - no residential proxy rotation;
   - no use of the user's eBay login for scraping (it risks their seller account).
 - Don't work around permission denials. No foreground `sleep N; cmd` chains: use until-loops or background jobs.
-- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 639 pass.
+- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 642 pass.
 
 ## Fixed / built (all live on main)
 | Commit | What |
@@ -141,6 +141,7 @@ Checks that confirmed it works:
 | (23 Dec) | **Argos prices in the discount channels usually have a checkout code already taken off** (user saw GBP 91 on the page for a throw posted at 63.70 = 91 less 30%; voucher sites list ELEC30 for heated throws, ending about 24 Dec). The post never says so. `services/code_price.py` `code_note(deal)` warns on the card, report and alert, and works out the page price when the sums are unambiguous. The profit still assumes the code works. Argos refuses automated reads, so it cannot be confirmed. |
 | (23 Dec) | **"CHECK ALL": every deal on the feed read (155).** Two mistakes fixed: unbranded House of Resell posts (no `Author:` line, e.g. a GBP 24 pet gate valued at 90 from other makers' cat gates) are no longer priced and were hidden (`is_unbranded`, `hide_unbranded`); sealed LEGO blocked as `unsealed_lego` because the shop blurb said "brick-built". Argos furniture and LEGO prices fit 30% and 15% codes (FURN30, LEGO15), confirming the code theory. |
 | (23 Dec) | **LEGO is priced by set number only. The app cost the user money:** report `KaN1CmucvVA`, Debenhams "Lego Super Heroes Marvel Daily Bugle" at GBP 104.99, valued at 425. The post gave no number; the valuation filled in 76178 (3,772 pieces, retired) but the picture's barcode 5702018063255 is 76342 (781 pieces; the user says it sells for about 70). `services/lego.py`: the number must be in the shop's own post or link, or read off the box in a photo; the eBay search is always `lego <number>`; only sales with that number count; at least 2 needed; no number = no price, no alert, logged as `lego_no_set_number` in `/api/blocked`. Applies to the quick price, AI, photo scans, bundles and Claude's valuations (`enforce`). `recheck_stored` corrects stored deals at each start (`/health` -> `lego_recheck`). Never let a model supply an identifier the source does not give. |
+| (23 Dec) | **The app was freezing** (13 of 14 health checks timed out; ntfy on the same server was fine): Discord-to-app delay 37 s, 162 of about 230 CompsAPI lookups "too slow". `ProductMemory._match` loaded up to 600 whole deals with all their sales for every post, up to four times. Now a few columns, names worked out once, full load only for the match (72 ms to 7 ms, same answers). `services/freeze_watch.py` adds `/health` -> `responsiveness`: freezes, longest, % frozen and the function it was stuck in. Everything shares one event loop: never load whole tables per post. |
 
 ## Tried and failed / dropped
 - **eBay blocks datacenter IPs:** the VPS and cloud sessions get 403 "Error Page".

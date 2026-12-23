@@ -21,6 +21,7 @@ from app.services.code_price import code_note
 from app.services.links import ebay_sold_query_url, ebay_sold_url, marketplace_from_url
 from app.services.integrations import apply_overrides, capture_env_defaults
 from app.services.forwarder_status import ForwarderMonitor
+from app.services.freeze_watch import FreezeWatch
 from app.services.link_checker import LinkCheckScheduler, link_badge, time_ago
 from app.services.price_basis import price_basis
 from app.services.remote_fetch import RemoteFetchBroker, set_remote_fetcher
@@ -180,6 +181,7 @@ def create_app(
     feed_sweep: dict = {}
     reported_dead: dict = {}
     lego_recheck: dict = {}
+    freeze_watch = FreezeWatch()
     postage_repriced: dict = {}
 
     from app.routers.ingest import handle_payload
@@ -230,6 +232,7 @@ def create_app(
             postage_repriced.update(reprice_postage_once(session_factory, app_settings) or {})
         except Exception as exc:
             logging.getLogger("resell-intel").warning("Re-pricing recent deals failed: %s", exc)
+        freeze_watch.start()
         await worker_pool.start()
         recheck = asyncio.create_task(worker_pool.recheck_waiting())  # posts an older version could not price
         await mail_scheduler.start()
@@ -248,6 +251,7 @@ def create_app(
             yield
         finally:
             recheck.cancel()
+            await freeze_watch.stop()
             await deal_feeds.stop()
             await shop_watch.stop()
             await reddit_feed.stop()
@@ -344,6 +348,7 @@ def create_app(
             "inbound_smtp_listening": smtp_server.port is not None,
             "inbound_mail": smtp_server.status(),  # counts and a time only, never addresses or content
             "alert_speed": worker_pool.speed.status(),
+            "responsiveness": freeze_watch.status(),
             "fast_price": dict(worker_pool.fast_price.stats),
             "link_checker": link_checker.status(),
             "discord": {k: v for k, v in forwarder_monitor.status().items() if k not in ("guild",)},
