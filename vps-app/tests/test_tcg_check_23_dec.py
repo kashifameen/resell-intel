@@ -43,6 +43,10 @@ PACK, BOX = "One Piece OP-18 Dominance of God Booster Pack", "One Piece OP-18 Do
     ("One Piece Card Game EB-01 Memorial Collection Booster Pack", "One Piece EB01 Memorial Collection Extra Booster Sealed Box 24 Packs"),
     ("Pokemon TCG Surging Sparks Booster Box", "Pokemon Surging Sparks Booster Pack Fresh From Booster Box"),
     ("Ravensburger Pokemon 1000 Piece Jigsaw Puzzle", "Buffalo Games Pokemon 1000 Piece Jigsaw Puzzle New"),
+    # and by the second one: a Gift Bundle is dearer, and a post that does not say what it sells is no booster box
+    ("Magic: The Gathering Final Fantasy Bundle", "MTG Final Fantasy Gift Bundle Sealed"),
+    ("Yu-Gi-Oh! 25th Anniversary Rarity Collection II", "Yugioh 25th Anniversary Rarity Collection II Booster Box"),
+    ("One Piece Card Game Anime 25th Collection EB-02", "One Piece Card Game Anime 25th Collection EB-02 Booster Box"),
 ])
 def test_a_pack_is_never_priced_as_a_box(post, sale):
     assert not same(post, sale)
@@ -70,6 +74,13 @@ def test_a_pack_is_never_priced_as_a_box(post, sale):
     ("Pokemon TCG Prismatic Evolutions Booster Pack", "Pokemon Prismatic Evolutions Booster Pack Sealed from ETB"),
     ("Disney Lorcana Azurite Sea Gift Set 4 Booster Packs", "Disney Lorcana Azurite Sea Gift Set Box 4 Booster Packs"),
     ("Pokemon Perfect Order Build & Battle Box", "Pokemon Perfect Order Build Battle Box 4 Booster Packs"),
+    ("Magic: Final Fantasy Bundle", "Magic The Gathering Final Fantasy Bundle Sealed"), ("Magic: Final Fantasy Bundle", "MTG Final Fantasy Bundle New"),
+    ("Magic: Avatar The Last Airbender Scene Box", "Magic The Gathering Avatar The Last Airbender Scene Box"),
+    ("Magic: Foundations Beginner Box", "Magic: The Gathering Foundations Beginner Box"),
+    ("Magic: Final Fantasy Starter Kit", "Magic: The Gathering Final Fantasy Starter Kit"),
+    ("Magic: The Gathering Final Fantasy Gift Bundle", "MTG Final Fantasy Gift Bundle Sealed"),
+    ("Bandai One Piece OP-13 Double Pack Set", "One Piece Card Game OP-13 Double Pack Set Sealed"),
+    ("Magic Mixies Magic Cauldron Bundle", "Magic Mixies Magic Cauldron Bundle New"),
     ("Bandai Gundam Exia", "Bandai Gundam Exia Model Kit 1/100"), ("Bandai Pokemon Eevee Tamagotchi", "Bandai Pokemon Eevee Tamagotchi New"),
 ])
 def test_the_names_sellers_use(post, sale):
