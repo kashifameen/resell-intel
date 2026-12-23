@@ -1563,6 +1563,26 @@ def test_a_shop_that_says_slow_down_is_asked_less_and_less(app, guard, history, 
     assert shop.watch.slow_downs == {} and shop.watch.paused() == {}
 
 
+def test_a_timeout_or_a_server_error_does_not_end_the_growing_pause(app, guard, history, monkeypatch):
+    shop, clock = Lists(app, guard, history), SimpleNamespace(now=NOW.timestamp())
+    monkeypatch.setattr("app.services.shop_watch.time.time", lambda: clock.now)
+
+    def answer(reply):
+        def respond(request):
+            if isinstance(reply, Exception):
+                raise reply
+            return httpx.Response(reply, text="<h1>Too many requests</h1><style>a{}</style> from 203.0.113.9, try later")
+        shop.watch.http_client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        shop.look()
+        wait = shop.watch.refused_until.get("Titan Cards", 0) - clock.now
+        clock.now += max(wait, 0) + 1
+        return round(max(wait, 0) / 3600, 1)
+
+    assert [answer(r) for r in (429, 429, httpx.ConnectTimeout("slow"), 429, 500, 429)] == [0.9, 1.8, 0, 3.7, 0, 7.3]
+    assert shop.watch.status()["last_429"] == {
+        "shop": "Titan Cards", "list": "one category", "said": "Too many requests from (address), try later"}
+
+
 def test_a_shop_gets_the_wait_it_asks_for(app, guard, history):
     shop = Lists(app, guard, history)
     shop.watch.http_client = httpx.AsyncClient(transport=httpx.MockTransport(

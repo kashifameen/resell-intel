@@ -140,6 +140,12 @@ class Change:
     was: float | None
 
 
+def _plain(page: str) -> str:
+    """The first words of an error page, without tags or addresses."""
+    text = re.sub(r"<(script|style)\b.*?</\1>|<[^>]+>", " ", page[:20000], flags=re.IGNORECASE | re.DOTALL)
+    return re.sub(r"\b\d{1,3}(?:\.\d{1,3}){3}\b|\b[0-9a-f]*:[0-9a-f:]{6,}\b", "(address)", " ".join(text.split()))[:200]
+
+
 class ShopifyProducts:
     def __init__(self, name: str, base_url: str, setting: str, lists: tuple[tuple[str, int], ...] = (("", 1),),
                  kind: str = TCG) -> None:
@@ -348,6 +354,7 @@ class ShopWatch:
         self.targets: dict[str, dict[str, Any]] = {}  # product key -> in-stock listing for the weekly check
         self.shop_reads: dict[str, dict[str, Any]] = {}  # shop -> what the last round found
         self.refused_until: dict[str, float] = {}
+        self.last_429: dict[str, str] = {}  # which kind of list was refused last, and in what words
         self.slow_downs: dict[str, int] = {}  # shop -> how many times in a row it said "too many requests"
         self.weekly_wants = lambda: 0  # searches an hour the weekly check still needs (set in main.py)
         self._gap, self._round = READ_PAUSE_SECONDS[0], Counter()
@@ -402,6 +409,7 @@ class ShopWatch:
             wait = min(SLOW_DOWN_SECONDS * 2 ** min(times - 1, 5), REFUSED_PAUSE_SECONDS)
             self.refused_until[adapter.name] = time.time() + max(wait, int(asked) if asked.isdigit() else 0)
             self.stats[f"{adapter.name}: asked us to slow down" + (f" (for {asked[:20]} s)" if asked else "")] += 1
+            self.last_429 = {"shop": adapter.name, "list": "one category" if "/collections/" in url else "whole shop", "said": _plain(resp.text)}
             return ""
         if resp.status_code in REFUSED_STATUSES:
             self.refused_until[adapter.name] = time.time() + REFUSED_PAUSE_SECONDS
@@ -517,8 +525,8 @@ class ShopWatch:
         shop.note_missing({c: [p["id"] for p in r.products] for c, r in reads.items() if r.whole}, set(products),
                           {c for c, r in reads.items() if r.pages > 1})
         everything = len(reads) == len(shop.lists) and all(r.whole for r in reads.values())
-        if self._on(shop):
-            self.slow_downs.pop(shop.name, None)
+        if self._on(shop) and any(r.complete for r in reads.values()):
+            self.slow_downs.pop(shop.name, None)  # only a real answer ends the growing pause, not a timeout or a server error
         if any(r.complete for r in reads.values()):
             shop.read_at = time.time()
             counts[f"{shop.name}: read"] += 1
@@ -740,5 +748,5 @@ class ShopWatch:
                 "left_alone_until": {n: datetime.fromtimestamp(t, timezone.utc).isoformat(timespec="minutes")
                                      for n, t in self.refused_until.items() if t > time.time()},
                 "shops": {a.name: bool(getattr(self.settings, a.setting, False)) for a in [*self.shopify, *self.sitemaps]},
-                "last_read": self.shop_reads, "waiting_for_a_search": len(self.waiting), "weekly_targets": len(self.targets),
+                "last_429": self.last_429, "last_read": self.shop_reads, "waiting_for_a_search": len(self.waiting), "weekly_targets": len(self.targets),
                 **dict(self.stats)}
