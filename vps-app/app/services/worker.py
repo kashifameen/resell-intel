@@ -655,7 +655,7 @@ class DealWorkerPool:
                     self._put_back(lead)
                 if lead.not_priced and lead.not_priced != "not_priced_too_cheap" and not ours:
                     self.blocked.add(lead.channel_name, lead.not_priced, post_title(lead.unified_text), lead.unified_text,
-                                     f"searched: {lead.sold_query}" if lead.sold_query else "")
+                                     f"searched: {lead.sold_query or lead.searched}" if lead.sold_query or lead.searched else "")
                 if lead.not_priced != DEAD_END and not ours:  # the hourly check had it the first time
                     self._leave_for_claude(lead)  # no AI: Claude's hourly check gets the few eBay can't settle
             return None

@@ -34,6 +34,7 @@ logger = logging.getLogger("resell-intel.fast-price")
 MIN_MATCHES = 3
 AGREE_SHARE = 0.7
 _EXTRAS_RE = re.compile(r"https?://\S+|<[^>]*>|£\s*\d[\d,.]*|^\s*(?:title|product|item|name)\s*:", re.IGNORECASE)
+_NOT_A_TITLE_RE = re.compile(r"\s*(?:\[|(?:author|footer|status|stock|brand|seller|retailer|fulfil?lment|e?bay links|links|type)\s*:)", re.IGNORECASE)
 # Any price in pounds, but not "save £50", "£3.99 delivery" or "£10 off"
 _POUNDS_RE = re.compile(r"(?<!save )(?<!saves )(?<!saves you )(?<!save up to )(?<!saving )(?<!reduced by )(?<!cheaper by )(?<!spend )"
                         r"(?<!orders over )(?<!delivery )(?<!postage )(?:£\s*(\d[\d,]*(?:\.\d{1,2})?)|\b(\d[\d,]*(?:\.\d{1,2})?)\s*GBP\b)"
@@ -54,7 +55,7 @@ def read_plain_post(text: str, urls: list[str]) -> MonitorPost | None:
     """A post typed by a person: its title line, its shop link and its price, but only when it names a single price."""
     found = {float((a or b).replace(",", "")) for a, b in _POUNDS_RE.findall(text or "")}
     shop = first_shop_url(text, urls)
-    lines = (_EXTRAS_RE.sub(" ", line).strip(" -:|*#>") for line in (text or "").splitlines() if not line.lstrip().startswith("["))
+    lines = (_EXTRAS_RE.sub(" ", line).strip(" -:|*#>") for line in (text or "").splitlines() if not _NOT_A_TITLE_RE.match(line))
     title = next((" ".join(line.split()) for line in lines if len(re.findall(r"[a-zA-Z]{3,}", line)) >= 2), "")
     if len(found) != 1 or not shop or not 3 <= len(title_tokens(title)) <= 16:
         return None
@@ -120,6 +121,7 @@ class FastPrice:
                 lead.not_priced = refused
                 self.stats[refused] += 1
                 return None
+        lead.searched = query
         try:
             comps, ok = await fetch_ebay_uk_sold_comps_checked(
                 query, max_items=60, paid_fallback=post.price >= self.settings.apify_min_buy_gbp)

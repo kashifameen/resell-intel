@@ -54,7 +54,8 @@ _EXTRA_KIND_RE = re.compile(
 _LETTER_RE = re.compile(r"\b((?:[a-z]+\d+|\d+[a-z]+))\s+([xsez])\b")
 _STATE_RE = re.compile(r"\b(?:used|opened|open\s+box|damaged|dented|refurb\w*|not\s+working|faulty|built|displayed|ding|dinged)\b")
 _USED_COND = re.compile(r"used|pre-?owned|opened|open\s+box|refurb|parts|not\s+working|\(other|best\s+offer", re.IGNORECASE)
-_MULTI_RE = re.compile(r"\b\d+\s*x\b|\bx\s*\d+\b|\b(?:pack|set|box|bundle|lot|case)\s+of\s+\d+|\b\d+\s*-?\s*(?:pack|pk|boxes|bundles|sets|units)\b(?!s)"
+# ("LEGO 76294 X-Men" and "Shaver X9001" are no multipacks)
+_MULTI_RE = re.compile(r"\b\d{1,3}\s*x\b|\bx\s*\d{1,3}\b|\b(?:pack|set|box|bundle|lot|case)\s+of\s+\d+|\b\d+\s*-?\s*(?:pack|pk|boxes|bundles|sets|units)\b(?!s)"
                        r"|\b(?:[2-9]|\d\d)\s*-?\s*box\b|\b(?:two|three|four|twin\s+pack|double\s+pack|triple\s+pack|pair\s+of)\b", re.IGNORECASE)
 # With the same model number these only describe it; without one they are different products
 _TIERS = {"pro", "max", "plus", "ultra", "lite", "digital", "mini"}
@@ -94,19 +95,45 @@ _PLATFORM = r"(?:ps\s?[345]|ps|play\s?station(?:\s?[345])?|xbox(?:\s+(?:one|seri
 _PLATFORMS_RE = re.compile(rf"\b{_PLATFORM}(?:\s*(?:,|&|/|and)\s*{_PLATFORM})+\b", re.IGNORECASE)
 
 
+# How deal sites and shops end a title: where to collect it, who may buy it, how many are left, the price again
+_SHOP_TALK_RE = re.compile(
+    r"\(\s*\+[^()]*\)|\([^()]*\b(?:members?|rewards?|customers?|accounts?)\b[^()]*\)|\bee\s+one\s+(?:rewards?|members?|customers?|up)\b.*$"
+    r"|\bsold\s+by\b.*$|(?:\bw/|\busing\s+|\buse\s+)code\b.*$|\+\s*£\s*\d[\d.]*\s+(?:voucher|gift\s*card|cashback|credit)\b.*$"
+    r"|\b(?:in-?\s?store|(?:free\s+)?(?:c\s?&\s?c|click\s*(?:&|and|\+)\s*collect))\b(?:\s+only\b)?"
+    r"|\b(?:very\s+)?limited\s+stock\b(?:\s+available\b)?|\bpegi\s+\d+\b"
+    r"|\b(?:one|two|max(?:imum)?\s+\d|limit(?:ed\s+to)?\s+\d|\d)\s+per\s+(?:person|customer|household)\b"
+    r"|\bnow\s+(?:£\s*\d[\d.,]*|\d+\.\d\d)!*|£\s*\d[\d.,]*", re.IGNORECASE)
+_CODE = r"(?:fb|op|st|eb|prb|bt)"  # "FB14": a card set's code
+_SET_NUMBER_RE = re.compile(r"\b\d{4,6}\b")
+# In a LEGO title these describe the set ("Nintendo Display Model Kit"); its number says which one it is
+_LEGO_DESCRIBES = {"display", "mini", "half", "jumbo", "pro", "max", "plus", "ultra", "lite", "digital"}
+
+
+def _set_number(title: str) -> str:
+    """The LEGO set's number: five digits, before a shop's own six-digit code ("LEGO Marvel 76294 X-Men - 244502")."""
+    numbers = _SET_NUMBER_RE.findall(title)
+    return next((n for n in numbers if len(n) == 5), max(numbers, key=len, default=""))
+
+
 def core(title: str) -> str:
     """A shop's title without what sellers leave out: "with 2 cars & storage", lists of platforms, "2-in-1", part codes.
 
     Leaving out an extra that comes with it can only make our price lower, never higher."""
-    t = re.sub(r"[®™©]", " ", title or "")
+    title = title or ""
+    clean = " ".join(_SHOP_TALK_RE.sub(" ", title).split()).strip(" -–|/!+")
+    title = clean if name_length(clean) >= 3 else title
+    t = re.sub(r"[®™©]", " ", title)
     t = re.sub(rf"\bfor\s+(?={_PLATFORM}\s*,)", " ", t, flags=re.IGNORECASE)
     t = _PLATFORMS_RE.sub(" ", t)
     t = re.sub(r"(?<=\w)\s+with\s+.*$", " ", t, flags=re.IGNORECASE)
     t = re.sub(r"\b\d-in-\d\b", " ", t, flags=re.IGNORECASE)
     if "lego" not in t.lower():
         t = re.sub(r"\b(?=\w*\d{5})\w{6,}\b", " ", t)
+    if re.search(r"\bpok[eé]mon\b", t, re.IGNORECASE):  # "Scarlet & Violet 8.5: Prismatic Evolutions": sellers leave the 8.5 out
+        t = re.sub(r"\b\d{1,2}\.5\b(?!\s*-?\s*(?:inch|in|cm|mm|[\"”]))", " ", t, flags=re.IGNORECASE)
+    t = re.sub(r"\b(\d{1,2})\b(?=.*\bfb-?0?\1\b)", " ", t, flags=re.IGNORECASE)  # "Fusion World 14 ... FB14" says it twice
     t = " ".join(t.split())
-    return t if name_length(t) >= 3 else title or ""
+    return t if name_length(t) >= 3 else title
 
 
 def _models(title: str) -> list[str]:
@@ -141,13 +168,15 @@ def search_words(title: str, limit: int = 6, by_name: bool = False) -> str:
         return " ".join([*words[:1], *models[0].split("-")])
     text = re.sub(r"\([^)]*\)", " ", _plain(core(title)))
     text = re.sub(r"\bplay\s?station\s?(\d)\b", r"ps\1", text)
+    text = re.sub(r"\b\d+\.\d+[a-z]*\b", " ", text)  # "1.9L": searched as "1 9l" it finds nothing
     drop = _STOP | _DESCRIBES | _FILLER | {"limited", "edition"}
     words = [w for w in re.findall(r"[a-z0-9]+(?:'[a-z]+)?", text) if w not in drop and _stem(w) not in drop]
     if "lego" in words:
-        numbers = [w for w in words if re.fullmatch(r"\d{4,6}", w)]
-        if numbers:
-            return f"lego {max(numbers, key=len)}"
-    return " ".join(list(dict.fromkeys(words))[:limit])
+        if number := _set_number(" ".join(words)):
+            return f"lego {number}"
+    words = list(dict.fromkeys(words))
+    code = [w for w in words[limit:] if re.fullmatch(rf"{_CODE}\d\d", w)][:1]  # names the set better than the sixth word does
+    return " ".join([*words[:limit - len(code)], *code])
 
 
 def is_multi(title: str) -> bool:
@@ -204,18 +233,22 @@ def is_same_item(title: str, comp: SoldCompItem) -> bool:
         return False  # the white one is not the black one
     if _models(full) and _same_model(full, comp.title):
         return True
-    if len(_tokens(a)) < 3 or kind_conflict(title, comp.title):
+    number = _set_number(a) if "lego" in _tokens(a) else ""
+    if len(_tokens(a)) < 3 or adds_something(title, comp.title) or (_kinds(a) - (_LEGO_DESCRIBES if number else set())) - _kinds(b):
         return False
-    want = _tokens(a) - _FILLER - _DESCRIBES
-    if "lego" in want:
-        sets = {t for t in want if re.fullmatch(r"\d{4,6}", t)}
-        if sets:  # the set number is the product; piece counts and ages in the title don't matter
-            main = max(sets, key=len)
+    want = _tokens(a) - _FILLER - _DESCRIBES - {"card"}
+    if number:
+        if number in want:  # the set number is the product; piece counts and ages in the title don't matter
+            main = number
             rest = {t for t in want if t.isalpha() and t != "lego"}
             return main in got and (not rest or bool(rest & got))
     if len(want) < 2 or not {t for t in want if any(c.isdigit() for c in t)} <= got:
         return False
-    return len(want & got) / len(want) >= (0.99 if len(want) < 7 else 0.85)
+    if want <= got:
+        return True
+    # a long title may have a word that sellers leave out, but not one they swap for another ("Rebirth" for "Remake")
+    swapped = {w for w in got - _tokens(a) - _BENIGN - _DESCRIBES if not w.isdigit()}
+    return len(want) >= 7 and len(want & got) / len(want) >= 0.85 and not swapped
 
 
 def agreeing(title: str, comps: Sequence[SoldCompItem]) -> list[SoldCompItem]:

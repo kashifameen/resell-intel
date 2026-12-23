@@ -369,7 +369,7 @@ def classify_deal_category(
 _LEGO_WORD_RE = re.compile(r"\b(?:lego|minifig(?:ure)?s?)\b", re.IGNORECASE)
 _UNSEALED_RE = re.compile(
     # "used" but not "used code SAVE10"; "opened" only about the box/set, not "pre-orders opened"
-    r"\b(?:used(?!\s+(?:code|codes|voucher|discount|promo|with|at|on|to|for|in|the|by)\b)|pre[-\s]?owned|"
+    r"\b(?:(?<!\bbe\s)used(?!\s+(?:code|codes|voucher|discount|promo|with|at|on|to|for|in|the|by)\b)|pre[-\s]?owned|"
     r"box\s+opened|opened\s+(?:box|set|bags?|but)|open(?:ed)?\s+box|unsealed|no\s+box|without\s+(?:the\s+)?box|"
     r"box(?:es)?\s+missing|loose|built(?!-in)|assembled|incomplete|missing\s+(?:pieces|parts|minifig(?:ure)?s?)|job\s*lot|bulk\s+bricks?|"
     r"spares|bricks\s+only|minifig(?:ure)?s?\s+only|second[-\s]?hand|played\s+with)\b",
@@ -393,8 +393,8 @@ def is_unsealed_lego(text: str) -> bool:
 
 SECOND_HAND_HOSTS = ("vinted.", "depop.com", "preloved.co.uk", "gumtree.com", "facebook.com/marketplace",
                      "shpock.com", "musicmagpie", "cex.uk", "webuy.com", "backmarket", "mercari")
-_SECOND_HAND_RE = re.compile(
-    r"\b(?:used(?!\s+(?:code|codes|voucher|discount|promo|with|at|on|to|for|in|the|by)\b)|pre[-\s]?owned|"
+_SECOND_HAND_RE = re.compile(  # (a new one "can be used as a mouse")
+    r"\b(?:(?<!\bbe\s)used(?!\s+(?:code|codes|voucher|discount|promo|with|at|on|to|for|in|the|by)\b)|pre[-\s]?owned|"
     r"pre[-\s]?loved|second[-\s]?hand|worn(?:\s+(?:once|twice|a\s+few))?|refurb(?:ished)?|ex[-\s]?display|"
     r"box\s+opened|opened\s+(?:box|set|bags?|but)|open(?:ed)?\s+box|unsealed|played\s+with|"
     r"spares\s+(?:or|and|&)\s+repairs?)\b",
@@ -425,7 +425,7 @@ _GRADED_RE = re.compile(r"\b(?:psa|bgs|cgc|ace)\s*(?:\d{1,2}(?:\.5)?|gem\s*mint)
                         re.IGNORECASE)
 _SINGLE_WORD_RE = re.compile(
     r"\b(?:singles?|full\s+art|alt(?:ernate)?\s+art|illustration\s+rare|special\s+illustration|secret\s+rare|"
-    r"hyper\s+rare|holo\s+rare|reverse\s+holo|gold\s+star|card\s+lots?|binder|(?:ex|gx|vmax|vstar|v)\s+card)\b",
+    r"hyper\s+rare|holo\s+rare|reverse\s+holo|gold\s+star|card\s+lots?|(?<!\btcg[\s+-])(?<!\btcg%20)binder|(?:ex|gx|vmax|vstar|v)\s+card)\b",
     re.IGNORECASE,
 )
 _SEALED_TCG_RE = re.compile(

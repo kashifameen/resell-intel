@@ -26,8 +26,9 @@ _GENERIC = {"elite", "trainer", "box", "booster", "bundle", "display", "collecti
             "figure", "plush", "expansion", "core", "random", "assorted", "bag", "single", "pokemon", "2", "1"}
 # "sv08.5", "OP-09", "EB02", "ME01", "SV8a": some shops give the set's code, others only its name
 _SET_CODE_RE = re.compile(r"\b(?:sv|swsh|sm|xy|me|op|eb|prb|st|fb|bt|ex)[\s-]?\d{1,2}(?:\.\d|pt\d)?[a-z]?\b", re.IGNORECASE)
-_PACK_COUNT_RE = re.compile(r"\b(?:contains\s+)?\d+\s*(?:x\s*)?(?:booster\s+|sealed\s+)?(?:packs?|boosters?|cards?)\b(?:\s+per\s+(?:pack|box))?"
+_PACK_COUNT_RE = re.compile(r"\b(?:contains\s+)?\d+\s*(?:x\s*)?(?:(?:booster|sealed)\s+){0,2}(?:packs?|boosters|booster(?!\s+(?:box|bundle|display|case|pack))|cards?)\b(?:\s+per\s+(?:pack|box))?"
                             r"|\b(?:contains\s+)?\d+\s*x\s+(?:[\w&'’-]+\s+){1,5}booster\s+packs?\b", re.IGNORECASE)
+# (not "Pokemon 151 Booster Bundle" or "Fusion World 14 Booster Box": there the number is the name of the set)
 _BOXED_RE = re.compile(r"\b(?:box|bundle|display)\b", re.IGNORECASE)
 # These can be the whole difference between two versions, so they stay part of the name
 _VERSION_WORDS = {"wireless", "wired", "noise", "cancelling", "canceling", "cancellation"}
