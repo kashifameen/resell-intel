@@ -157,6 +157,9 @@ def create_app(
     from app.services.compsapi import CompsApi
 
     comps_api = CompsApi(app_settings)
+    from app.services.stockx_check import StockxCheck
+
+    stockx_check = StockxCheck(comps_api)
 
     def _admin_count() -> int:
         with session_factory() as db:
@@ -256,6 +259,7 @@ def create_app(
         await reddit_feed.start()
         await sold_compare.start()
         comps_api.start_trial()
+        stockx_check.start()
         try:
             yield
         finally:
@@ -265,6 +269,7 @@ def create_app(
             await shop_watch.stop()
             await reddit_feed.stop()
             await sold_compare.stop()
+            await stockx_check.stop()
             await comps_api.stop()
             worker_pool.channels.flush()
             await link_checker.stop()
@@ -305,6 +310,7 @@ def create_app(
     application.state.reddit_feed = reddit_feed
     application.state.sold_compare = sold_compare
     application.state.comps_api = comps_api
+    application.state.stockx_check = stockx_check
     application.state.search_guard = search_guard
     application.state.deal_feeds = deal_feeds
     application.state.free_screener = free_screener
