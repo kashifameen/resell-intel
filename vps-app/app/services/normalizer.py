@@ -122,7 +122,9 @@ def flatten_payload(payload: IngestPayload) -> tuple[str, list[str]]:
             raw_urls.extend(URL_REGEX.findall(embed.description))
         for field in embed.fields:
             if field.name or field.value:
-                value = _IN_DOLLARS_RE.sub(r"\1£", field.value or "") if pounds and "price" in (field.name or "").lower() else field.value
+                value = field.value
+                if pounds and "price" in (field.name or "").lower() and not re.search(r"\bUSD?\b", value or ""):
+                    value = _IN_DOLLARS_RE.sub(r"\1£", value or "")
                 embed_lines.append(f"{field.name}: {value}".strip(": "))
                 raw_urls.extend(URL_REGEX.findall(field.value))
         if embed.footer_text:

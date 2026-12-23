@@ -1,17 +1,24 @@
 """The TCG channel check of 23 December, evening. Every case is a real post, or a title sellers use for the same thing."""
 
+import hashlib
 from types import SimpleNamespace
 
 import pytest
 
+from app.models import PricePoint, User, WatchItem
 from app.schemas import IngestPayload
 from app.services.card_games import form, is_card_game
 from app.services.fast_price import plain_title, search_words
 from app.services.monitor_embed import read_monitor_post
 from app.services.normalizer import flatten_payload, normalize_ingest_payload
 from app.services.prefilter import is_sold_out
+from app.services.price_history import PriceHistory
 from app.services.product_key import product_key
+from app.services.product_memory import title_tokens
+from app.services.reprice import rekey_products
 from app.services.same_item import is_same_item
+from app.services.search_guard import SearchGuard
+from app.services.watchlist import Watchlist
 
 
 def same(post, sale):
@@ -31,6 +38,11 @@ PACK, BOX = "One Piece OP-18 Dominance of God Booster Pack", "One Piece OP-18 Do
     ("Pokemon Destined Rivals Booster Pack", "Pokemon Destined Rivals Elite Trainer Box 9 Booster Packs"),
     ("Yu-Gi-Oh! Rarity Collection II Booster Pack", "Yugioh Rarity Collection II Booster Box"),
     ("One Piece TCG: Starter Deck (ST-34)", "One Piece Card Game Starter Deck ST-35 Sealed"),
+    # found by the check: "Collection" is part of the set's name, the pack came out of a box, and the puzzle is another maker's
+    ("Yu-Gi-Oh! Rarity Collection II Booster Pack", "Yugioh Rarity Collection II Sealed Box 24 Booster Packs"),
+    ("One Piece Card Game EB-01 Memorial Collection Booster Pack", "One Piece EB01 Memorial Collection Extra Booster Sealed Box 24 Packs"),
+    ("Pokemon TCG Surging Sparks Booster Box", "Pokemon Surging Sparks Booster Pack Fresh From Booster Box"),
+    ("Ravensburger Pokemon 1000 Piece Jigsaw Puzzle", "Buffalo Games Pokemon 1000 Piece Jigsaw Puzzle New"),
 ])
 def test_a_pack_is_never_priced_as_a_box(post, sale):
     assert not same(post, sale)
@@ -51,6 +63,14 @@ def test_a_pack_is_never_priced_as_a_box(post, sale):
     ("Pokemon TCG Scarlet Violet 151 UltraPremium Collection Box", "Pokemon 151 UPC Ultra Premium Collection Box"),
     ("Pokemon TCG: Mega Forces Tin (1 Assorted Tin)", "Pokemon TCG Mega Forces Tin Sealed"),
     ("Ravensburger Disney Lorcana Trading Card Game Illumineer's Trove Hyperia City", "Lorcana Illumineer's Trove Hyperia City Sealed"),
+    ("Magic: Final Fantasy Collector Booster Box", "Magic: The Gathering - Final Fantasy Collector Booster Box Sealed"),
+    ("Magic: The Gathering Final Fantasy Collector Booster Box", "Magic Final Fantasy Collector Booster Box New Sealed"),
+    ("Yu-Gi-Oh! Rarity Collection II Booster Box", "Yugioh Rarity Collection II Sealed Box 24 Booster Packs"),
+    ("Pokemon TCG Surging Sparks Booster Pack", "Pokemon Surging Sparks Booster Pack Fresh From Booster Box"),
+    ("Pokemon TCG Prismatic Evolutions Booster Pack", "Pokemon Prismatic Evolutions Booster Pack Sealed from ETB"),
+    ("Disney Lorcana Azurite Sea Gift Set 4 Booster Packs", "Disney Lorcana Azurite Sea Gift Set Box 4 Booster Packs"),
+    ("Pokemon Perfect Order Build & Battle Box", "Pokemon Perfect Order Build Battle Box 4 Booster Packs"),
+    ("Bandai Gundam Exia", "Bandai Gundam Exia Model Kit 1/100"), ("Bandai Pokemon Eevee Tamagotchi", "Bandai Pokemon Eevee Tamagotchi New"),
 ])
 def test_the_names_sellers_use(post, sale):
     assert same(post, sale)
@@ -68,6 +88,9 @@ def test_the_names_sellers_use(post, sale):
     ("Topps Match Attax 2025/26 Mega Tin", "topps match attax 2025 26 mega tin"),  # was "s2526", which no seller writes
     ("Panini Prizm NBA 2025-26 Hobby Box", "panini prizm nba 2025 26 hobby box"),
     ("Pokemon Mega Evolution Delta Reign Booster Bundle", "mega evolution delta reign booster bundle"),
+    # what is left would be a PlayStation bundle or somebody else's tin: the game's name stays
+    ("Magic: The Gathering Final Fantasy Bundle", "magic final fantasy bundle"), ("Yu-Gi-Oh! 2025 Mega Tin", "yu gi oh 2025 mega tin"),
+    ("Yu-Gi-Oh! 25th Anniversary Tin", "yu gi oh 25th anniversary tin"), ("Ravensburger Pokemon 1000 Piece Jigsaw Puzzle", "ravensburger 1000 piece jigsaw puzzle"),
 ])
 def test_search_words(title, words):
     assert search_words(plain_title(title)) == words
@@ -96,7 +119,7 @@ def card_vault(url="https://thecardvault.co.uk/products/pokemon-tcg-scarlet-viol
 @pytest.mark.parametrize("url,price,read", [
     ("https://thecardvault.co.uk/products/a", "$24.95", 24.95), ("https://overlordgames.co.uk/products/b", "$30.0", 30.0),
     ("https://shop.example.uk/products/c", "$1,249.00", 1249.0), ("https://thecardvault.co.uk/products/a", "£24.95", 24.95),
-    ("https://thistletavern.com/products/d", "$30.0", None), ("https://example.com/shop.co.uk/e", "$30.0", None)])
+    ("https://example.co.uk/products/f", "$30.00 USD", None), ("https://thistletavern.com/products/d", "$30.0", None), ("https://example.com/shop.co.uk/e", "$30.0", None)])
 def test_a_uk_shops_dollar_sign_means_pounds(url, price, read):
     text, urls = flatten_payload(card_vault(url, price))
     post = read_monitor_post(text, urls)
@@ -109,6 +132,7 @@ def test_a_listing_with_every_option_out_of_stock():
         f'"Size {i}" [{i}]: {o}' for i, o in enumerate(options))
     assert is_sold_out(text("OOS")) and is_sold_out(text("OOS", "OOS"))
     assert not is_sold_out(text("[ATC1](http://x.co.uk/cart/1:1)")) and not is_sold_out(text("OOS", "[ATC1](http://x)"))
+    assert not is_sold_out('"Small" [1]: OOS\n"12" Figure" [2]: [ATC1](http://x)')
     assert not is_sold_out("Title: Something\nStatus: In-Stock") and not is_sold_out("")
 
 
@@ -122,3 +146,40 @@ def test_a_sold_out_post_does_not_hide_the_restock(app, client, monkeypatch):
     assert send("OOS").get("reason") == "sold_out" and not seen and not watched
     assert send("[ATC1](http://x.co.uk/cart/1:1)")["status"] == "queued" and len(seen) == 1 and len(watched) == 1
     assert "Price: £24.95" in seen[0].unified_text and normalize_ingest_payload(card_vault())[0] is not None
+
+
+# -- what was stored under a product's old name -----------------------------------------------------------------
+def test_the_watchlist_and_price_history_move_to_the_new_names(app, client, test_settings, tmp_path):
+    session_factory = app.state.session_factory
+    settings = test_settings.model_copy(update={"version_file_path": str(tmp_path / "data" / "version.json")})
+    trek, night = "Magic: The Gathering - Star Trek Collector Booster Box", "Yu-Gi-Oh! Phantom Nightmare Booster Box"
+    with session_factory() as db:
+        user = db.query(User).first() or User(email="a@example.com", password_hash="x")
+        db.add(user)
+        db.flush()
+        item = lambda title, key, **more: WatchItem(user_id=user.id, kind="product", term=title, note=title, product_key=key, source="auto", **more)  # noqa: E731
+        db.add_all([item(trek, "name:booster box collector gathering magic star trek", target_price_gbp=300),
+                    item(night, "name:booster box gi nightmare oh phantom yu", dismissed=True),
+                    WatchItem(user_id=user.id, kind="sku", term="LEGO 76178", note="LEGO 76178 Daily Bugle", product_key="lego:76178", source="auto"),
+                    WatchItem(user_id=user.id, kind="keyword", term="phantom nightmare", note="mine"),
+                    PricePoint(key="a", title=trek, price_gbp=250, product_key="name:booster box collector gathering magic star trek"),
+                    PricePoint(key="b", title="Mystery box", price_gbp=5, product_key="")])
+        db.commit()
+    assert rekey_products(session_factory, settings) == {"watched": 2, "prices": 1}
+    history = PriceHistory(session_factory)
+    assert history.fill_in_keys() == 1 and history.fill_in_keys() == 0
+    with session_factory() as db:
+        rows = db.query(WatchItem).order_by(WatchItem.id).all()
+        assert [r.product_key for r in rows] == [product_key(trek), product_key(night), "lego:76178", ""] and rows[1].dismissed
+        assert [p.product_key for p in db.query(PricePoint).order_by(PricePoint.key)] == [product_key(trek), ""]
+    hits = Watchlist(session_factory).check(f"Title: {trek}\nURL: https://shop.co.uk/products/trek\nPrice: £250", ["https://shop.co.uk/products/trek"])
+    assert len(hits) == 1
+    assert rekey_products(session_factory, settings) == {"watched": 0, "prices": 0}  # at the next start there is nothing to do
+
+
+def test_card_dead_ends_are_tried_again_with_the_better_search():
+    old = lambda product: hashlib.sha1(f"1|{product}".encode()).hexdigest()  # noqa: E731
+    for title, again in (("One Piece OP-18 Booster Box", True), ("Yu-Gi-Oh! 2025 Mega Tin", True), ("Topps Match Attax 2025/26 Mega Tin", True),
+                         ("Ninja Air Fryer AF100UK", False), ("Steam Deck OLED 512GB", False)):
+        product = " ".join(sorted(title_tokens(title)))
+        assert (SearchGuard._key(product) != old(product)) is again, title

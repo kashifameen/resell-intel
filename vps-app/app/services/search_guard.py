@@ -24,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -42,6 +43,8 @@ from app.services.shop_list import SHOP_KINDS, SHOPS, shop_bucket
 logger = logging.getLogger("resell-intel.search-guard")
 
 RULES = 1  # raise this when title matching improves: every remembered dead end is then tried again
+CARD_RULES = 2  # the same for trading cards alone (2: one spelling for each game and set, 23 Dec 2026)
+_CARDS_RE = re.compile(r"\b(?:tcg|ccg|boosters?|trainer|yu|pokemon|lorcana|mtg|magic|yugioh|riftbound|digimon|gundam|topps|panini|s\d{4})\b")
 WEEKLY_CHECK = "weekly-release-check"  # the channel name the weekly sweep searches under
 DISCORD, HOTUKDEALS, REDDIT = "discord-*", "hotukdeals-*", "reddit-*"  # whole sources, for the counts on the Settings page
 LEGO_HUNT = "claude-lego-hunt"  # finds of the daily LEGO list (services/claude_backlog.py): nobody posted them
@@ -248,7 +251,7 @@ class SearchGuard:
     # ---- dead ends -------------------------------------------------------------------------------------------
     @staticmethod
     def _key(product: str) -> str:
-        return hashlib.sha1(f"{RULES}|{product}".encode()).hexdigest()
+        return hashlib.sha1(f"{CARD_RULES if _CARDS_RE.search(product) else RULES}|{product}".encode()).hexdigest()
 
     def is_dead_end(self, product: str, could_profit=lambda best: False) -> bool:
         """False again once the price has dropped so far that the best sale seen last time would now make a profit."""

@@ -31,7 +31,7 @@ def best_case_profit(price: float, was_price: float | None, *, fee_pct: float, s
 
 
 # One monitor lists every option of a listing, each with its basket links or "OOS"
-_OPTION_RE = re.compile(r'^"[^"\n]*" \[\d+\]: *(.*)$', re.MULTILINE)
+_OPTION_RE = re.compile(r'^"[^\n]*?" \[\d+\]: *(.*)$', re.MULTILINE)
 
 
 def is_sold_out(text: str) -> bool:

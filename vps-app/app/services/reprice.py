@@ -12,7 +12,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
@@ -366,6 +366,36 @@ def recheck_brandless_once(session_factory: sessionmaker[Session], settings: Set
     try:
         flag.parent.mkdir(parents=True, exist_ok=True)
         flag.write_text(json.dumps({**counts, "at": datetime.now(timezone.utc).isoformat()}))
+    except OSError as exc:
+        logger.warning("Could not write %s: %s", flag, exc)
+    return counts
+
+
+KEYS_FLAG = "product_keys_v2.done"  # v2: card games have one spelling. Raise it whenever product_key() names a product differently
+
+
+def rekey_products(session_factory: sessionmaker[Session], settings: Settings) -> dict:
+    """What was stored under a product's old name gets the new one, or the watchlist and the other shops' prices miss it."""
+    from app.models import PricePoint, WatchItem
+    from app.services.product_key import product_key
+
+    counts = {"watched": 0, "prices": 0}
+    flag = Path(settings.version_file_path).with_name(KEYS_FLAG)
+    with session_factory() as db:
+        rows = db.execute(select(WatchItem).where(WatchItem.product_key.startswith("name:"))).scalars().all()
+        held = {(r.user_id, r.product_key) for r in rows}
+        for row in rows:
+            new = product_key(row.term if row.kind == "product" else row.note)
+            if new and new != row.product_key and (row.user_id, new) not in held:  # never two entries for one product
+                row.product_key = new
+                held.add((row.user_id, new))
+                counts["watched"] += 1
+        if not flag.exists():  # worked out again a few at a time, by PriceHistory.fill_in_keys
+            counts["prices"] = db.execute(update(PricePoint).where(PricePoint.product_key.startswith("name:")).values(product_key=None)).rowcount
+        db.commit()
+    try:
+        flag.parent.mkdir(parents=True, exist_ok=True)
+        flag.touch()
     except OSError as exc:
         logger.warning("Could not write %s: %s", flag, exc)
     return counts

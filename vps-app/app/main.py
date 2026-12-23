@@ -193,6 +193,7 @@ def create_app(
     reported_dead: dict = {}
     lego_recheck: dict = {}
     brand_recheck: dict = {}
+    renamed_products: dict = {}
     speed_counted: dict = {}
     freeze_watch = FreezeWatch()
     postage_repriced: dict = {}
@@ -273,6 +274,9 @@ def create_app(
             hide_unbranded(session_factory)
             brand_recheck.update(recheck_brandless_once(session_factory, app_settings) or {})
             drop_stockx_exit(session_factory)
+            from app.services.reprice import rekey_products
+
+            renamed_products.update(rekey_products(session_factory, app_settings))
             from app.services.lego import recheck_stored
 
             lego_recheck.update(recheck_stored(session_factory))
@@ -446,6 +450,7 @@ def create_app(
             "reported_dead": reported_dead or None,
             "lego_recheck": lego_recheck or None,
             "brand_recheck": brand_recheck or None,
+            "renamed_products": renamed_products or None,
             "postage_repriced": postage_repriced or None,
             "version": "2.2.0",
         }
