@@ -86,7 +86,8 @@ class NormalizedLead(BaseModel):
     no_profit: bool = False  # set when it cannot make money even at the best matching sale: nothing left to check
     not_priced: str = ""  # why the quick eBay price gave no answer (for the next-day triage)
     price_signal: str = ""  # "📉 35% under its usual £x" from services/price_history.py
-    kind: str = "deal"  # "deal" or "raffle" (raffle/ballot posts go to the raffle scanner)
+    kind: str = "deal"  # "deal", "raffle" (raffle/ballot posts go to the raffle scanner) or "draw" (a raffle's twin)
+    twin: NormalizedLead | None = None  # a raffle post that names its product and price: the same post as an ordinary lead
 
 
 class SoldCompItem(BaseModel):

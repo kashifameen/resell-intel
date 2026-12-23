@@ -7,6 +7,7 @@
         <div class="min-w-0">
           <div class="font-semibold text-white break-words">{{ w.term }}
             {% if w.source == "auto" %}<span class="ml-1 rounded border border-violet-500/40 bg-violet-500/10 px-1.5 py-0.5 align-middle text-[10px] font-semibold text-violet-200" data-auto>Auto</span>
+            {% elif w.source == "release" %}<span class="ml-1 rounded border border-cyan-500/40 bg-cyan-500/10 px-1.5 py-0.5 align-middle text-[10px] font-semibold text-cyan-200" data-auto>Auto · new release</span>
             {% elif w.source %}<span class="ml-1 rounded border border-violet-500/40 bg-violet-500/10 px-1.5 py-0.5 align-middle text-[10px] font-semibold text-violet-200" data-auto>Auto · weekly check</span>{% endif %}</div>
           {% if w.product_key and w.note != w.term %}<div class="mt-0.5 text-xs text-slate-300 break-words">{{ w.note }}</div>{% endif %}
           <div class="mt-0.5 text-xs text-slate-400">
@@ -14,7 +15,8 @@
             · {% if w.target_price_gbp is not none %}at or under £{{ "%.2f"|format(w.target_price_gbp) }}{% else %}any price{% endif %}
             · {{ w.hits }} hit{{ "" if w.hits == 1 else "s" }}{% if not w.active %} · paused{% endif %}
           </div>
-          {% if w.source and w.value_gbp %}<div class="mt-0.5 text-xs text-slate-400">Sells for about £{{ "%.2f"|format(w.value_gbp) }}{% if w.sold_30d is not none %} · {{ sold_text(w.sold_30d) }}{% endif %}{% if w.expires_at %} · leaves {{ w.expires_at.day }} {{ w.expires_at.strftime("%b") }} without a fresh win{% endif %}</div>{% endif %}
+          {% if w.source == "release" and w.last_win_at %}<div class="mt-0.5 text-xs text-slate-400">Out {{ w.last_win_at.day }} {{ w.last_win_at.strftime("%b %Y") }} · you are told when a shop has it at its UK retail price{% if w.expires_at %} · leaves {{ w.expires_at.day }} {{ w.expires_at.strftime("%b") }}{% endif %}</div>
+          {% elif w.source and w.value_gbp %}<div class="mt-0.5 text-xs text-slate-400">Sells for about £{{ "%.2f"|format(w.value_gbp) }}{% if w.sold_30d is not none %} · {{ sold_text(w.sold_30d) }}{% endif %}{% if w.expires_at %} · leaves {{ w.expires_at.day }} {{ w.expires_at.strftime("%b") }} without a fresh win{% endif %}</div>{% endif %}
         </div>
         <div class="flex flex-wrap items-center gap-1.5 text-xs">
           {% if w.source %}<form method="post" action="/watchlist/{{ w.id }}/keep"><button class="rounded-lg border border-violet-500/40 px-2.5 py-1.5 text-violet-200 hover:bg-violet-500/10">Keep</button></form>{% endif %}

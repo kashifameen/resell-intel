@@ -225,6 +225,17 @@ class PriceHistory:
             return PriceSignal("rrp", pct, rrp, len(others) + 1), usual
         return None, usual
 
+    def elsewhere(self, title: str, shop: str, now: datetime | None = None) -> dict[str, float]:
+        """What the other shops last asked for this very product: {shop: price}."""
+        out: dict[str, float] = {}
+        product = product_key(title)
+        if product:
+            with self.session_factory() as db:
+                for s in self._seen(db, [product], now or datetime.now(timezone.utc))[product]:  # newest first
+                    if shop_id(s.shop) != shop_id(shop) and comparable(title, s.title):
+                        out.setdefault(shop_id(s.shop), s.price)
+        return out
+
     # ---- a shop's whole list ---------------------------------------------------------------------------------
     def observe_shop(self, shop: str, products: list[dict], now: datetime | None = None
                      ) -> tuple[dict[str, PriceSignal], dict[str, float]]:

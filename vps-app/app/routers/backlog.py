@@ -38,7 +38,7 @@ async def channels(request: Request) -> dict:
             "posts_since_restart": int(seen.get("received", 0)), "queued_since_restart": int(seen.get("queued", 0)),
             "deals_since_restart": int(seen.get("deals", 0)),
             "posts_7d": int(past.get("received", 0)), "queued_7d": int(past.get("queued", 0)),
-            "deals_7d": int(past.get("deals", 0)), "left_out_7d": dict(skips[:4]),
+            "deals_7d": int(past.get("deals", 0)), "left_out_7d": dict(skips[:4]), "raffles_7d": int(past.get("raffles", 0)),
             "prices_7d": {k[6:]: int(past[k]) for k in ("price_read", "price_missed", "price_not_in_post") if past.get(k)},
             "missed_prices": activity.missed_prices.get(str(c["id"]), []),
             "last_left_out": activity.last_left_out.get(str(c["id"])),
@@ -51,6 +51,12 @@ async def channels(request: Request) -> dict:
 def blocked(request: Request, day: str = "", reason: str = "", channel: str = "", limit: int = 100, offset: int = 0) -> dict:
     """Posts from watched channels that were blocked or could not be priced, for the next day's triage."""
     return request.app.state.worker_pool.blocked.report(day[:10], reason[:40], channel[:80], limit, offset)
+
+
+@router.get("/api/raffles")
+def raffles(request: Request, days: int = 14) -> dict:
+    """Posts that went to the Raffles page instead of the deal feed, and why, for tracing a missed release."""
+    return {"raffles": request.app.state.raffle_scanner.recent(days=min(max(days, 1), 60))}
 
 
 @router.get("/api/sneaker-log")

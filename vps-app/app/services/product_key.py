@@ -13,10 +13,11 @@ from __future__ import annotations
 
 import re
 
+from app.services.card_box import box_words, one_spelling, without_box_count
 from app.services.lego import _NOT_THE_SET_RE, is_lego_set, number_in_post
 from app.services.model_check import _GAME_RE, model_numbers
 from app.services.normalizer import _CARD_PRODUCT_RE, is_second_hand, is_single_card, season_as_word
-from app.services.same_item import _DESCRIBES, _FILLER, _PART_RE, _tokens, adds_something, core, is_multi, kind_conflict, norm
+from app.services.same_item import _DESCRIBES, _FILLER, _PART_RE, _tokens, adds_something, core, is_multi, just_one, kind_conflict, norm
 
 # Words that say what sort of thing it is, not which one: a name made only of these is not a product
 _GENERIC = {"elite", "trainer", "box", "booster", "bundle", "display", "collection", "premium", "tin", "pack", "blister",
@@ -59,7 +60,7 @@ _LEGO_EXTRA_RE = re.compile(r"\b(?:stands?|covers?|mounts?|lights?|lighting|led|
 
 def _one_spelling(title: str) -> str:
     """The same words however the shop writes them: "RTX 5070 Ti", "Series X", "Booster Display", "24/25"."""
-    t = _GPU_RE.sub(lambda m: re.sub(r"\s", "", f"{m[1]}{m[2]}{m[3] or ''}"), season_as_word(title or ""))
+    t = _GPU_RE.sub(lambda m: re.sub(r"\s", "", f"{m[1]}{m[2]}{m[3] or ''}"), one_spelling(season_as_word(title or "")))
     t = re.sub(r"\bseries\s+([xs])\b", r"series\1", t, flags=re.IGNORECASE)
     t = re.sub(r"\bbooster\s+(?:display(?:\s+box)?|box\s+display)\b", "Booster Box", t, flags=re.IGNORECASE)
     t = re.sub(r"\bdisney(?:'s)?\s+(?=lorcana\b)|\bmicrosoft\s+(?=xbox\b)", "", t, flags=re.IGNORECASE)
@@ -71,7 +72,9 @@ def _storage(title: str) -> set[str]:
 
 
 def plain_title(title: str) -> str:
-    """A boxed product's title without its pack count: "Booster Box (36x Packs)" is one box, not 36 things."""
+    """The title without trade marks, a leading "1 ×" and, for a boxed product, its pack count: "Booster Box (36x Packs)" is one
+    box, not 36 things."""
+    title = without_box_count(just_one(re.sub(r"[®™©]", " ", title or "")))
     if _BOXED_RE.search(title or "") and not re.search(r"\bblister\b", title, re.IGNORECASE):
         title = re.sub(r"[(\[]\s*[)\]]", " ", _PACK_COUNT_RE.sub(" ", title))
     return " ".join((title or "").split())
@@ -107,6 +110,7 @@ def product_key(title: str, url: str = "") -> str:
     short = _tokens(norm(core(_FAMILY_RE.sub(" ", title)))) - _NOISE  # "Mega Evolution Phantasmal Flames" is Phantasmal Flames
     if short - _GENERIC - {"base", "set"}:  # each family has a "Base Set" of its own
         words = short
+    words = box_words(title, words)
     if len(words) < 3 and not (len(words) == 2 and _CARD_PRODUCT_RE.search(title)):
         return ""
     if not {w for w in words if w not in _GENERIC and len(w) > 1} or len(words) > 14:

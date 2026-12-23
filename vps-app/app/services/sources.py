@@ -46,6 +46,8 @@ SOURCES: tuple[Source, ...] = (
            "Off also stops trending.", channel=HOTUKDEALS),
     Source("deal_feed_trending", "HotUKDeals trending", "The deals the site's users are voting up right now, read every 15 minutes.",
            channel="hotukdeals-trending-deals"),
+    Source("topps_launches_enabled", "Topps UK launches", "Topps' own public list of hobby box draws, checked every 5 minutes. Most draws "
+           "are open for one hour.", channel="topps-uk-launches"),
     Source("radar_feed_enabled", "Release radar", "Upcoming releases from the daily research list."),
     Source("reddit_enabled", "Reddit (official API)", "New posts in the subreddits you list. Needs your own free Reddit API keys.", "reddit_client_id,reddit_client_secret",
            channel=REDDIT),

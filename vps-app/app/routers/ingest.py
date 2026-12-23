@@ -206,6 +206,16 @@ def _check_watchlist(app, payload: IngestPayload) -> None:
         logger.debug("Watchlist check failed: %s", exc)
 
 
+def _priced_twin(db, payload: IngestPayload):
+    """The same post as an ordinary lead, when it names a hyped product, its price and the shop's page: real eBay sales can
+    price that at once. None when it does not, or when that offer has been priced already today."""
+    lead, _ = normalize_ingest_payload(payload)
+    post = read_monitor_post(lead.unified_text, list(lead.urls or [])) if lead is not None else None
+    if post is None or not (post.title and post.price and post.product_url and is_hype(post.title)):
+        return None
+    return lead if claim_lead_if_new(db, lead) else None
+
+
 async def _handle_payload(app, payload: IngestPayload) -> dict:
     settings = app.state.settings
     session_factory = app.state.session_factory
@@ -236,7 +246,9 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             if not claim_lead_if_new(db, raffle):
                 worker_pool.stats["ingest_raffle_duplicate"] += 1
                 return {"status": "ignored", "reason": "duplicate_24h"}
+            raffle.twin = _priced_twin(db, payload)
             queued = worker_pool.enqueue_nowait(raffle)
+            worker_pool.channels.record(payload.channel_id, payload.channel_name, "raffles")
             worker_pool.stats["ingest_raffle_queued" if queued else "ingest_queue_full"] += 1
             return {"status": "queued" if queued else "ignored", "reason": "raffle"}
 

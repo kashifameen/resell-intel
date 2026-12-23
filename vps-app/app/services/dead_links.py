@@ -46,12 +46,15 @@ def switch_to_other_shop(deal: Deal, runtime) -> bool:
     if not options or not deal.avg_sold_price_gbp:
         return False
     price, url, retailer = min(options)
+    from app.services.postage import with_postage
+
+    sized = with_postage(runtime, deal.title, price, deal.category)
     cashback_pct = float(getattr(runtime, "default_cashback_pct", 0.0) or 0.0)
     roi = calculate_uk_roi(
         buy_price_gbp=price, avg_sold_price_gbp=float(deal.avg_sold_price_gbp),
         fee_pct=float(deal.fee_pct_used or runtime.platform_fee_pct),
         shipping_gbp=float(deal.shipping_gbp if deal.shipping_gbp is not None else runtime.default_shipping_gbp),
-        min_roi_pct=float(runtime.min_roi_pct), min_net_profit_gbp=float(runtime.min_net_profit_gbp),
+        min_roi_pct=float(sized.min_roi_pct), min_net_profit_gbp=float(runtime.min_net_profit_gbp),
         cashback_pct=cashback_pct,
     )
     old_shop = deal.retailer or dead_host
@@ -59,9 +62,6 @@ def switch_to_other_shop(deal: Deal, runtime) -> bool:
     deal.fee_amount_gbp, deal.net_profit_gbp, deal.net_roi_pct = roi.fee_amount_gbp, roi.net_profit_gbp, roi.net_roi_pct
     deal.cashback_gbp, deal.qualified = roi.cashback_gbp, roi.qualified
     deal.disqualification_reason = roi.disqualification_reason
-    from app.services.postage import with_postage
-
-    sized = with_postage(runtime, deal.title, price, deal.category)
     payout = compute_payout_matrix(roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(sized),
                                    cashback_pct=cashback_pct, vinted_price_gbp=deal.vinted_price_gbp)
     best = payout.best

@@ -4,6 +4,8 @@ A pure function of the stored deal, so the feed, the report and every alert agre
 
 * IGNORE: the deal does not clear the profit bar, or its buy link is dead.
 * Never HIGH PRIORITY: a slow seller (under three sales in 30 days on eBay UK), however good the margin looks.
+* A sealed Topps, Panini or Upper Deck hobby box, jumbo box or case that only just came out is not slow but new: HIGH
+  PRIORITY as soon as it clears the bar, because the shops sell out the same day.
 * HIGH PRIORITY: a winner that is back in stock, a product on the release radar, or a deal
   with a strong margin (``HIGH_MIN_PROFIT_GBP`` and ``HIGH_MIN_ROI_PCT``) plus at least one reason to trust it:
   three or more real sold prices, the same offer seen at a second shop or posted by a second source (Discord and
@@ -19,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.services.monitor_embed import read_monitor_post
-from app.services.sales_speed import speed_of
+from app.services.sales_speed import is_new_release, speed_of
 
 HIGH, WATCH, IGNORE = "high", "watchlist", "ignore"
 LABELS = {HIGH: "HIGH PRIORITY", WATCH: "WATCHLIST", IGNORE: "IGNORE"}
@@ -104,6 +106,8 @@ def alert_tier(deal: Any) -> Tier:
     hot = HOT_URGENCY.get(getattr(deal, "stock_urgency", "") or "")
     if hot:
         return Tier(HIGH, [hot, *reasons])
+    if is_new_release(deal):
+        return Tier(HIGH, ["just released", *reasons])
     if (net or 0) >= HIGH_MIN_PROFIT_GBP and (roi or 0) >= HIGH_MIN_ROI_PCT:
         if reasons:
             return Tier(HIGH, reasons)

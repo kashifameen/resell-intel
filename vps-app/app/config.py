@@ -191,6 +191,9 @@ class Settings(BaseSettings):
     search_cap_other: int = 10  # any other channel that has not earned more, an hour
     search_cap_favoured: int = 40  # proven channels and hyped products: only there to stop a runaway burst
     search_reserve_share: float = 0.6  # of each day's searches, kept for proven channels and hyped products
+    search_keep_for_boxes: int = 8  # of each day's searches, the last few are only for new sealed hobby boxes
+    default_min_roi_box_pct: float = 8.0  # minimum ROI for those boxes: a £315 box that sells for £410 makes £37, or 12%
+    topps_launches_enabled: bool = True  # Topps UK's own public list of launch draws (services/topps_launches.py)
     deal_feeds_enabled: bool = True
     deal_feed_trending: bool = True  # also read the site-wide "trending" feed (community-voted deals)
     deal_feed_tags: str = (
@@ -221,6 +224,13 @@ class Settings(BaseSettings):
     shop_watch_romulusgames: bool = True
     shop_watch_collectorsedge: bool = True
     shop_watch_tokyotoys: bool = True
+    shop_watch_sportscardsdirect: bool = True
+    shop_watch_sportstradingcardsuk: bool = True
+    shop_watch_jakesbreaks: bool = True
+    shop_watch_maniacards: bool = True
+    shop_watch_pcommando: bool = True
+    shop_watch_kaboomcards: bool = True
+    shop_watch_completeyourcollection: bool = True
     shop_watch_toybarnhaus: bool = True
     shop_watch_bargainmax: bool = True
     shop_watch_jadlam: bool = True

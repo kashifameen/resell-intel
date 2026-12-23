@@ -41,6 +41,7 @@ import httpx
 
 from app.config import Settings
 from app.schemas import EmbedFieldPayload, EmbedPayload, IngestPayload
+from app.services.card_box import is_card_product
 from app.services.price_history import page_key
 from app.services.product_key import product_key
 from app.services.shop_filter import score, weekly_target, why_skip
@@ -103,6 +104,9 @@ def parse_shopify_products(data: Any, base_url: str) -> list[dict[str, Any]]:
                 return None
             return number if number > 0 else None
 
+        if is_card_product(str(p["title"])) and not re.search(r"\bcase\b", str(p["title"]), re.IGNORECASE):
+            # one page sells the box and the case of eight: the title means the box, also while only the case is in stock
+            variants = [v for v in variants if not re.search(r"\bcase\b", str(v.get("title") or ""), re.IGNORECASE)] or variants
         in_stock = [v for v in variants if v.get("available")]
         pick = min(in_stock or variants, key=lambda v: money(v.get("price")) or 1e9)
         prices = [m for v in variants if (m := money(v.get("price")))]

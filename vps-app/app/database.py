@@ -115,6 +115,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("default_cashback_pct", "FLOAT NOT NULL DEFAULT 0.0"),
             ("notify_min_tier", "VARCHAR(16) NOT NULL DEFAULT 'watchlist'"),
             ("packaging_gbp", "FLOAT NOT NULL DEFAULT 0.0"),
+            ("min_roi_box_pct", "FLOAT NOT NULL DEFAULT 8.0"),
         ],
         "backlog_leads": [
             ("posted_at", "DATETIME"),
@@ -122,6 +123,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
         "raffles": [
             ("source", "VARCHAR(16) NOT NULL DEFAULT 'discord'"),
             ("recommendation", "VARCHAR(8) NOT NULL DEFAULT ''"),
+            ("est_profit_high_gbp", "FLOAT"),
             ("closing_alert_at", "DATETIME"),
             ("preorder_state", "VARCHAR(16) NOT NULL DEFAULT ''"),
             ("preorder_alert_at", "DATETIME"),

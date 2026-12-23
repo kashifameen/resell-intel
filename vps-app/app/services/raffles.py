@@ -6,7 +6,13 @@ Valuation, cheapest first:
   2. free demand hint: eBay UK *active* listing count and asking prices (pre-orders / "in hand"), labelled as asks;
   3. one Google-Search-grounded research-model call per raffle: hype and expected resale for a NEW release
      (pre-order/StockX-style asks, sell-out speed, allocation, how comparable past releases resold).
-Est. profit uses the LOW end of the resale range. Raffles whose research is paused by the AI budget are listed as
+Est. profit uses the LOW end of the resale range. A highly hyped release that breaks even there is judged on the middle.
+
+A post that names a hyped product, its price and the shop's page (a launch draw for a £315 hobby box, say) is first priced
+from eBay sales like any other post, because such boxes sell on eBay the same day; the guess above is only for when eBay has
+none. Until 23 Dec it was not, and the 2026 Topps Chrome Marvel Studios hobby box went by without an alert.
+
+Raffles whose research is paused by the AI budget are listed as
 "valued later" and picked up when allowance is released.
 """
 
@@ -27,7 +33,9 @@ from app.config import Settings
 from app.models import AppSettings, Raffle, User
 from app.schemas import IngestPayload, NormalizedLead
 from app.services.ai_budget import AIBudgetExceeded
+from app.services.blocked_log import tidy
 from app.services.ebay_uk import fetch_ebay_uk_active_asks
+from app.services.monitor_embed import read_monitor_post
 from app.services.normalizer import (
     PRICE_REGEX,
     URL_REGEX,
@@ -37,12 +45,13 @@ from app.services.normalizer import (
     flatten_payload,
     is_excluded_category,
 )
+from app.services.product_key import plain_title
 
 logger = logging.getLogger("resell-intel.raffles")
 LONDON = ZoneInfo("Europe/London")
 
 RAFFLE_RE = re.compile(
-    r"\b(?:raffles?|ballots?|prize\s+draws?|draws?\s+(?:open|live|closes?|ends?)|fcfs|entries\s+(?:close|open|end)\w*"
+    r"\b(?:raffles?|ballots?|prize\s+draws?|draws?\s+(?:open|live|closes?|ends?)|entries\s+(?:close|open|end)\w*"
     r"|enter\s+(?:now|here|via|the\s+draw)|in-?store\s+raffle|online\s+raffle|launch\s+draw)\b",
     re.IGNORECASE,
 )
@@ -166,6 +175,20 @@ REASONS_SCHEMA = (
     '"Price: the asking/pre-order prices or comparable releases behind the resale range", '
     '"Risk: what could make it resell for less (big print run, reprint, weak buzz)"]'
 )
+def expected_profit(raffle: Raffle) -> float | None:
+    """What to judge a release by: its low estimate or, for a highly hyped one that makes no loss there, the middle of the
+    range. A radar pick stays on the low one: weeks before release it is a guess either way."""
+    low, high = raffle.est_profit_gbp, raffle.est_profit_high_gbp
+    if low is None or high is None or low < 0 or raffle.hype != "high" or (raffle.source or "") == "radar":
+        return low
+    return round((low + high) / 2, 2)
+
+
+def profit_range(raffle: Raffle) -> str:
+    low, high = raffle.est_profit_gbp or 0, raffle.est_profit_high_gbp
+    return f"£{low:.0f} to £{high:.0f}" if high is not None and high >= low + 5 and (raffle.source or "") != "radar" else f"£{low:.0f}"
+
+
 RECOMMENDATIONS = {"enter": "Enter", "maybe": "Maybe", "skip": "Skip"}
 
 
@@ -182,6 +205,10 @@ def apply_verdict(raffle: Raffle, data: dict[str, Any], bar: float) -> None:
         rec, money = "skip", f"Likely loss: about £{profit:.0f} after fees and postage at the low resale estimate."
     if rec == "enter" and raffle.hype == "low":
         rec = "maybe"
+    middle = expected_profit(raffle)
+    if rec == "maybe" and profit is not None and middle is not None and middle > profit and middle >= bar:
+        rec = "enter"
+        money = f"Profit if won: about {profit_range(raffle)} after fees and postage. High hype, and no loss even at the low end."
     reasons = data.get("reasons")
     if isinstance(reasons, str):
         reasons = [reasons]
@@ -269,7 +296,7 @@ Return ONLY a raw JSON object:
         hype = str(data.get("hype") or "").lower().strip()
         raffle.hype = hype if hype in ("high", "medium", "low") else ""
         raffle.sources_json = json.dumps(sources[:8])
-        raffle.est_profit_gbp = self.profit(raffle)
+        raffle.est_profit_gbp, raffle.est_profit_high_gbp = self.profit(raffle), self.profit(raffle, high=True)
         apply_verdict(raffle, data, self.profit_bar())
         raffle.valuation_state = "valued"
         self._bump("valued")
@@ -282,9 +309,10 @@ Return ONLY a raw JSON object:
             rt = get_or_create_runtime_settings(db, self.settings)
             return float(rt.min_net_profit_gbp if rt.min_net_profit_gbp is not None else 30.0)
 
-    def profit(self, raffle: Raffle) -> float | None:
-        """Profit if won, from the LOW resale estimate, after eBay-style fees and postage."""
-        if not raffle.est_resale_low_gbp or not raffle.retail_price_gbp:
+    def profit(self, raffle: Raffle, *, high: bool = False) -> float | None:
+        """Profit if won, from the LOW resale estimate (or the high one), after eBay-style fees and postage."""
+        resale = raffle.est_resale_high_gbp if high else raffle.est_resale_low_gbp
+        if not resale or not raffle.retail_price_gbp:
             return None
         with self.session_factory() as db:
             from app.services.worker import get_or_create_runtime_settings
@@ -293,12 +321,37 @@ Return ONLY a raw JSON object:
             from app.services.postage import with_postage
 
             fee, ship = rt.platform_fee_pct, with_postage(rt, raffle.title, raffle.retail_price_gbp).default_shipping_gbp
-        low = raffle.est_resale_low_gbp
-        return round(low - low * fee / 100 - ship - raffle.retail_price_gbp, 2)
+        return round(resale - resale * fee / 100 - ship - raffle.retail_price_gbp, 2)
 
     # -- pipeline -------------------------------------------------------------------------------------------
+    def priced(self, lead: NormalizedLead, deal: Any) -> Raffle:
+        """A draw whose product was priced from real eBay sales a moment ago: nothing to guess, and no AI."""
+        sold = sorted(c.price_gbp for c in deal.comps) or [deal.avg_sold_price_gbp]
+        raffle = Raffle(
+            dedup_hash=lead.dedup_hash, title=deal.title[:300], retailer=(deal.retailer or "")[:160], entry_url=(deal.buy_url or "")[:2000],
+            image_url=(lead.image_urls[0] if lead.image_urls else "")[:2000], channel_name=lead.channel_name[:160],
+            raw_text=lead.unified_text[:4000], closes_at=parse_closes_at(lead.unified_text), retail_price_gbp=deal.buy_price_gbp,
+            est_resale_low_gbp=deal.avg_sold_price_gbp, est_resale_high_gbp=deal.avg_sold_price_gbp, est_profit_gbp=deal.net_profit_gbp,
+            est_profit_high_gbp=deal.net_profit_gbp, valuation_state="valued", hype="high" if deal.qualified else "",
+            sources_json=json.dumps([{"title": "eBay sold", "url": c.url} for c in deal.comps[:3]]),
+            recommendation="enter" if deal.qualified else "maybe" if deal.net_profit_gbp > 0 else "skip",
+            verdict_note=f"Profit if won: about £{deal.net_profit_gbp:.0f} after fees and postage.\n"
+                         f"Price: {len(sold)} recent eBay UK sales at £{sold[0]:.0f} to £{sold[-1]:.0f}.",
+            notified_at=deal.notified_at, closing_alert_at=deal.notified_at)
+        with self.session_factory() as db:
+            db.add(raffle)
+            db.commit()
+            db.refresh(raffle)
+            db.expunge(raffle)
+        self._bump("priced_from_sales")
+        return raffle
+
     async def process(self, lead: NormalizedLead) -> Raffle | None:
-        data = await self.extract(lead)
+        post = read_monitor_post(lead.twin.unified_text, lead.twin.urls) if lead.twin is not None else None
+        if post is not None and post.title and post.price:  # the post says it all: no AI needed to read it
+            data = {"title": plain_title(post.title), "retailer": post.retailer, "retail_price_gbp": post.price, "entry_url": post.product_url}
+        else:
+            data = await self.extract(lead)
         if not data.get("is_raffle", True) or not str(data.get("title") or "").strip():
             self._bump("not_a_raffle")
             return None
@@ -369,7 +422,7 @@ Return ONLY a raw JSON object:
         return n
 
     async def _maybe_notify(self, raffle: Raffle) -> None:
-        if self.notify is None or raffle.notified_at or (raffle.est_profit_gbp or 0) <= 0 or raffle.status != "open":
+        if self.notify is None or raffle.notified_at or (expected_profit(raffle) or 0) <= 0 or raffle.status != "open":
             return
         try:
             sent = await self.notify(raffle)
@@ -377,10 +430,11 @@ Return ONLY a raw JSON object:
             logger.warning("Raffle alert failed: %s", exc)
             return
         if sent:
+            raffle.notified_at = datetime.now(timezone.utc)
             with self.session_factory() as db:
                 row = db.get(Raffle, raffle.id)
                 if row is not None:
-                    row.notified_at = datetime.now(timezone.utc)
+                    row.notified_at = raffle.notified_at
                     db.commit()
 
     async def remind_closing(self, within_hours: float = 24.0) -> int:
@@ -393,7 +447,7 @@ Return ONLY a raw JSON object:
                 select(Raffle).where(Raffle.status == "open", Raffle.source != "radar", Raffle.closes_at.is_not(None),
                                      Raffle.closing_alert_at.is_(None), Raffle.recommendation != "skip")
             ).scalars() if now < _aware(r.closes_at) <= now + timedelta(hours=within_hours)
-                and (r.est_profit_gbp or 0) > 0]
+                and (expected_profit(r) or 0) > 0 and not (r.notified_at and now - _aware(r.notified_at) < timedelta(hours=1))]
             for raffle in rows:
                 db.expunge(raffle)
         sent_n = 0
@@ -461,6 +515,24 @@ Return ONLY a raw JSON object:
             self._task.cancel()
             self._task = None
 
+    def recent(self, days: int = 14, limit: int = 100) -> list[dict[str, Any]]:
+        """What was sent to the Raffles page lately, which words sent it there, and whether anyone was told."""
+        since = datetime.now(timezone.utc) - timedelta(days=days)
+        with self.session_factory() as db:
+            rows = db.execute(select(Raffle).where(Raffle.created_at >= since, Raffle.source != "radar")
+                              .order_by(Raffle.created_at.desc()).limit(limit)).scalars().all()
+        out = []
+        for r in rows:
+            found = RAFFLE_RE.search(r.raw_text or "")
+            out.append({
+                "title": r.title, "channel": r.channel_name, "at": _aware(r.created_at).isoformat(timespec="seconds"),
+                "words": " ".join(r.raw_text[max(0, found.start() - 40):found.end() + 40].split()) if found else "",
+                "retail": r.retail_price_gbp, "resale": [r.est_resale_low_gbp, r.est_resale_high_gbp], "profit": [r.est_profit_gbp, r.est_profit_high_gbp],
+                "hype": r.hype, "verdict": r.recommendation, "valued": r.valuation_state, "asks": [r.ask_count, r.ask_median_gbp],
+                "alerted_at": _aware(r.notified_at).isoformat(timespec="seconds") if r.notified_at else None,
+                "status": r.status, "url": r.entry_url, "text": tidy(r.raw_text)[:1500]})
+        return out
+
     def status(self) -> dict[str, Any]:
         since = datetime.now(timezone.utc) - timedelta(hours=24)
         with self.session_factory() as db:
@@ -482,7 +554,7 @@ def raffle_alert_text(raffle: Raffle, kind: str = "") -> tuple[str, str]:
     if kind == "closing":
         _, body = raffle_alert_text(raffle)
         when = _aware(raffle.closes_at).astimezone(LONDON).strftime("%a %H:%M") if raffle.closes_at else "soon"
-        return (f"⏰ Closes {when}{_rec_label(raffle)}: {raffle.title[:70]}, ~£{raffle.est_profit_gbp or 0:.0f} profit",
+        return (f"⏰ Closes {when}{_rec_label(raffle)}: {raffle.title[:70]}, ~{profit_range(raffle)} profit",
                 "Last chance to enter. " + body)
     if (raffle.source or "") == "radar":
         title = f"🔭 Upcoming{_rec_label(raffle, buy=True)}: {raffle.title[:70]} ({raffle.release_date}), ~£{raffle.est_profit_gbp:.0f} profit"
@@ -495,7 +567,7 @@ def raffle_alert_text(raffle: Raffle, kind: str = "") -> tuple[str, str]:
     closes = ""
     if raffle.closes_at:
         closes = " — closes " + _aware(raffle.closes_at).astimezone(LONDON).strftime("%a %H:%M")
-    title = f"🎟️ Raffle{_rec_label(raffle)}: {raffle.title[:70]}{closes}, ~£{raffle.est_profit_gbp:.0f} profit"
+    title = f"🎟️ Raffle{_rec_label(raffle)}: {raffle.title[:70]}{closes}, ~{profit_range(raffle)} profit"
     body = (
         f"{raffle.retailer or 'UK retailer'} raffle, retail £{raffle.retail_price_gbp or 0:.2f}. "
         f"New release, est. resale £{raffle.est_resale_low_gbp or 0:.0f}–£{raffle.est_resale_high_gbp or 0:.0f} "
@@ -523,6 +595,6 @@ def users_to_alert(db: Session, settings: Settings, raffle: Raffle) -> list[tupl
     out = []
     for user in db.execute(select(User)).scalars():
         rt = snapshot_settings(get_or_create_runtime_settings(db, settings, user.id))
-        if (raffle.est_profit_gbp or 0) >= (rt.min_net_profit_gbp or 0):
+        if (expected_profit(raffle) or 0) >= (rt.min_net_profit_gbp or 0):
             out.append((user, rt))
     return out

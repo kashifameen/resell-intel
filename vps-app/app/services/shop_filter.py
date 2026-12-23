@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from datetime import datetime, timezone
 
+from app.services.card_box import is_release_box
 from app.services.lego import _NOT_THE_SET_RE, names_lego_set, number_in_post
 from app.services.normalizer import is_second_hand, is_single_card
 from app.services.prefilter import is_bulky, is_hype
@@ -63,7 +64,7 @@ def _days_old(product: dict) -> int | None:
 def why_skip(product: dict, kind: str) -> str:
     """The reason this listing can never use a search, or "" when it may."""
     title, price = product["title"], product.get("price") or 0
-    lego = names_lego_set(title)
+    lego, card_box = names_lego_set(title), is_release_box(title)
     if _SKIP_TYPES.search(product.get("type") or "") and not lego:
         return "not a product we flip"
     if is_single_card(title) or _GRADED_RE.search(title):
@@ -74,7 +75,7 @@ def why_skip(product: dict, kind: str) -> str:
         return "under £10"
     if price > (MAX_VINYL_GBP if kind == VINYL else MAX_PRICE_GBP):
         return "too dear to risk"
-    if not_comparable(title) or is_multi(plain_title(title)):
+    if not card_box and (not_comparable(title) or is_multi(plain_title(title))):
         return "case, bundle or mystery lot"
     if (_LEGO_GOODS_RE.search(title) or _NOT_THE_SET_RE.search(title)) if lego else \
             (_ACCESSORY_RE.search(title) and not _SEALED_RE.search(title)):
@@ -85,7 +86,7 @@ def why_skip(product: dict, kind: str) -> str:
         return "LEGO without a set number"
     if name_length(title) < 3:
         return "name too short to price"
-    if kind == TCG and not _SEALED_RE.search(title):
+    if kind == TCG and not card_box and not _SEALED_RE.search(title):
         return "not a sealed box"
     return ""
 
@@ -116,9 +117,10 @@ def score(product: dict, kind: str, event: str, *, usual: float | None = None, o
         return 0
     if kind == VINYL:
         return points - 20 + (10 if _SIGNED_RE.search(title) else 0) if (limited or _SIGNED_RE.search(title) or off_pct >= 30) else 0
-    if kind == TCG or (_SEALED_RE.search(title) and not lego):
-        known = bool(_BIG_NAMES_RE.search(title))
-        return points + (10 if known else -10) + (20 if known and _BEST_SEALED_RE.search(title) else 0) \
+    card_box = is_release_box(title)
+    if kind == TCG or card_box or (_SEALED_RE.search(title) and not lego):
+        known = card_box or bool(_BIG_NAMES_RE.search(title))
+        return points + (10 if known else -10) + (20 if card_box or (known and _BEST_SEALED_RE.search(title)) else 0) \
             - (30 if _IMPORT_RE.search(title) else 0)
     age = _days_old(product)
     if lego:

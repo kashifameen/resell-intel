@@ -76,6 +76,7 @@ class AppSettings(Base):
     default_cashback_pct: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     notify_min_tier: Mapped[str] = mapped_column(String(16), default="watchlist", nullable=False)  # or "high"
     packaging_gbp: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)  # box, tape, label per sale
+    min_roi_box_pct: Mapped[float] = mapped_column(Float, default=8.0, nullable=False)  # new sealed hobby boxes (services/card_box.py)
 
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -483,7 +484,7 @@ class WatchItem(Base):
     last_hit_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
     last_hit_shop: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     # filled in on entries the app added by itself (services/auto_watch.py)
-    source: Mapped[str] = mapped_column(String(8), default="", nullable=False)  # "" by hand / auto / radar
+    source: Mapped[str] = mapped_column(String(8), default="", nullable=False)  # "" by hand / auto / radar / release
     product_key: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     value_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # what it sells for on eBay UK
     payout_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # that, less fees, postage and packaging
@@ -568,6 +569,7 @@ class Raffle(Base):
     est_resale_low_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
     est_resale_high_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
     est_profit_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # from the LOW end of the range
+    est_profit_high_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # from the high end
     hype: Mapped[str] = mapped_column(String(16), default="", nullable=False)  # high / medium / low
     verdict_note: Mapped[str] = mapped_column(Text, default="", nullable=False)
     sources_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)

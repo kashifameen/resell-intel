@@ -89,7 +89,7 @@ class WatchHit:
     url: str
     shop: str
     channel_name: str
-    source: str = ""  # "" added by hand, else "auto" / "radar"
+    source: str = ""  # "" added by hand, else "auto" / "radar" / "release", or "unsold" for a new release that is on nobody's list
     profit_gbp: float | None = None  # expected at this price, on entries the app priced itself
     product_key: str = ""
 
@@ -279,10 +279,16 @@ class Watchlist:
 def hit_alert(hit: WatchHit) -> tuple[str, str]:
     """(title, body) of the push for one hit: what, how much, against the target, where."""
     price = f"£{hit.price_gbp:.2f}" if hit.price_gbp is not None else "price not shown"
-    title = f"{'AUTO ' if hit.source else ''}WATCHLIST HIT: {hit.term[:40]} - {price}" + (f" at {hit.shop}" if hit.shop else "")
+    if hit.source == "unsold":  # services/new_release.py
+        return (f"NEW RELEASE, NO EBAY SALES YET: {hit.term[:60]} - {price}" + (f" at {hit.shop}" if hit.shop else ""),
+                "\n".join([hit.term, f"{hit.title}. These are asking prices, not sales: check before you buy", price,
+                           f"Seen in #{hit.channel_name}"]))
+    title = f"{'NEW RELEASE ' if hit.source == 'release' else 'AUTO ' if hit.source else ''}WATCHLIST HIT: {hit.term[:40]} - {price}" + (f" at {hit.shop}" if hit.shop else "")
     lines = [hit.title]
     if hit.profit_gbp is not None:
         lines.append(f"About £{hit.profit_gbp:.2f} profit at its last checked eBay price")
+    if hit.source == "release":
+        lines.append("At its UK retail price. A new release: check what it sells for before you buy a lot of them")
     money = price
     if hit.target_price_gbp is not None:
         money += f" (your target £{hit.target_price_gbp:.2f})"

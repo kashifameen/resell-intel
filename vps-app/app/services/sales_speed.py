@@ -12,11 +12,13 @@ from typing import Any, Iterable
 
 from sqlalchemy import select
 
+from app.services.card_box import newly_out
+
 DAYS = 30
 FAST_FROM = 10
 STEADY_FROM = 3
 PAGE_FULL = 60  # one search shows this many sales: a full page means "at least"
-LABELS = {"fast": "fast seller", "steady": "steady seller", "slow": "slow seller"}
+LABELS = {"fast": "fast seller", "steady": "steady seller", "slow": "slow seller", "new": "new release"}
 
 
 def _day(text: str) -> date | None:
@@ -49,12 +51,22 @@ def count_text(count: int) -> str:
     return f"{count}{'+' if count >= PAGE_FULL else ''} sold in 30 days"
 
 
+def is_new_release(deal: Any) -> bool:
+    """A sealed hobby box or the like that only began to sell in the last three weeks: a low count says nothing yet."""
+    try:
+        return newly_out(deal.title or "", [_day(c.sold_date) for c in deal.comps or []], datetime.now(timezone.utc).date())
+    except Exception:  # detached row whose sold prices were never loaded
+        return False
+
+
 def speed_of(deal: Any) -> dict | None:
     """{"rating", "label", "text"} for a deal whose sales could be counted, else None."""
     count = getattr(deal, "sold_30d_count", None)
     if count is None:
         return None
     name = rating(count)
+    if name == "slow" and is_new_release(deal):
+        name = "new"
     return {"rating": name, "label": LABELS[name], "text": count_text(count)}
 
 

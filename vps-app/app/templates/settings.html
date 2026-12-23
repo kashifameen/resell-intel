@@ -103,6 +103,22 @@
       </div>
 
       <div>
+        <label for="min_roi_box_pct" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">
+          Minimum ROI, new hobby boxes (%)
+        </label>
+        <p class="mb-1.5 text-[11px] text-slate-500">For sealed Topps, Panini and Upper Deck hobby boxes, Breaker's Delight, jumbo boxes and cases. They cost hundreds, so the profit is in pounds: your minimum net profit still applies. Set it to your usual ROI to treat them like everything else.</p>
+        <input
+          id="min_roi_box_pct"
+          name="min_roi_box_pct"
+          type="number"
+          step="0.5"
+          min="0"
+          value="{{ runtime_settings.min_roi_box_pct }}"
+          class="w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none"
+        />
+      </div>
+
+      <div>
         <label for="platform_fee_pct" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">
           Platform Selling Fees (%)
         </label>

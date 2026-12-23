@@ -12,6 +12,7 @@ from statistics import median
 from typing import Sequence
 
 from app.schemas import SoldCompItem
+from app.services.card_box import KIND_WORDS, box_search, kind_of_box, one_spelling, other_box, without_box_count, years
 from app.services.model_check import mentions, model_numbers
 
 _STOP = {"the", "a", "an", "and", "of", "for", "with", "in", "new", "sealed", "uk", "english", "pokemon", "pokémon",
@@ -55,7 +56,7 @@ _LETTER_RE = re.compile(r"\b((?:[a-z]+\d+|\d+[a-z]+))\s+([xsez])\b")
 _STATE_RE = re.compile(r"\b(?:used|opened|open\s+box|damaged|dented|refurb\w*|not\s+working|faulty|built|displayed|ding|dinged)\b")
 _USED_COND = re.compile(r"used|pre-?owned|opened|open\s+box|refurb|parts|not\s+working|\(other|best\s+offer", re.IGNORECASE)
 # ("LEGO 76294 X-Men" and "Shaver X9001" are no multipacks)
-_MULTI_RE = re.compile(r"\b\d{1,3}\s*x\b|\bx\s*\d{1,3}\b|\b(?:pack|set|box|bundle|lot|case)\s+of\s+\d+|\b\d+\s*-?\s*(?:pack|pk|boxes|bundles|sets|units)\b(?!s)"
+_MULTI_RE = re.compile(r"\b\d{1,3}\s*x\b|\b\d{1,3}\s*×|×\s*\d{1,3}\b|\bx\s*\d{1,3}\b|\b(?:pack|set|box|bundle|lot|case)\s+of\s+\d+|\b\d+\s*-?\s*(?:pack|pk|boxes|bundles|sets|units)\b(?!s)"
                        r"|\b(?:[2-9]|\d\d)\s*-?\s*box\b|\b(?:two|three|four|twin\s+pack|double\s+pack|triple\s+pack|pair\s+of)\b", re.IGNORECASE)
 # With the same model number these only describe it; without one they are different products
 _TIERS = {"pro", "max", "plus", "ultra", "lite", "digital", "mini"}
@@ -63,12 +64,19 @@ _TIERS = {"pro", "max", "plus", "ultra", "lite", "digital", "mini"}
 _PART_RE = re.compile(r"\b(?:hoses?|batter(?:y|ies)|filters?|brush(?:es)?|rollers?|(?:shaver|shaving|toothbrush|brush)?\s*heads?|blades?|foils?|"
                       r"cutters?|(?:ear\s*)?pads?|remotes?|lids?|jugs?|belts?|motors?|wands?|nozzles?|parts?|attachments?|tools?|bags?|hinges?|"
                       r"screens?|keycaps?|feet|receivers?|dongles?|bod(?:y|ies)|bare\s+unit)\b")
+_JUST_ONE_RE = re.compile(r"^\W*1\s*[x×]\s+(?=\w)", re.IGNORECASE)  # "1 × 2026 Topps Chrome ...": one of it
 _COUNTED = {"pack", "booster", "card", "pc", "pcs", "piece", "box", "x", "day", "year", "month", "hour"}
+
+
+def just_one(title: str) -> str:
+    """A title without the "1 ×" some shops and sellers start it with."""
+    return _JUST_ONE_RE.sub("", title or "")
 
 
 def _plain(text: str) -> str:
     """Lower case, no trade marks ("PlayStation®5"), and one spelling for sizes ("1 TB") and Grand Theft Auto."""
-    t = re.sub(r"[®™©]", " ", (text or "").lower()).replace("é", "e").replace("’", "'")
+    t = without_box_count(just_one(re.sub(r"[®™©]", " ", (text or "").lower()))).replace("é", "e").replace("’", "'")
+    t = one_spelling(t)
     t = re.sub(r"\b(\d+)\s+(tb|gb)\b", r"\1\2", t)
     return re.sub(r"\b(?:grand\s+theft\s+auto|gta)\s*(?:6|vi)\b", "gta vi", t)
 
@@ -175,6 +183,8 @@ def search_words(title: str, limit: int = 6, by_name: bool = False) -> str:
         if number := _set_number(" ".join(words)):
             return f"lego {number}"
     words = list(dict.fromkeys(words))
+    if box := box_search(title, words, by_name=by_name, limit=limit):
+        return box
     code = [w for w in words[limit:] if re.fullmatch(rf"{_CODE}\d\d", w)][:1]  # names the set better than the sixth word does
     return " ".join([*words[:limit - len(code)], *code])
 
@@ -195,7 +205,7 @@ def kind_conflict(title: str, other: str) -> bool:
 def adds_something(title: str, other: str) -> bool:
     """``other`` says it is something the title does not: a multipack, accessory, variant or other model."""
     a, b = norm(title), norm(other)
-    if _kinds(b) - _kinds(a) or is_multi(a) != is_multi(b):
+    if other_box(title, other) or _kinds(b) - _kinds(a) or is_multi(a) != is_multi(b):
         return True
     if set(_EXTRA_KIND_RE.findall(b)) - set(_EXTRA_KIND_RE.findall(a)):
         return True
@@ -242,10 +252,13 @@ def is_same_item(title: str, comp: SoldCompItem) -> bool:
             main = number
             rest = {t for t in want if t.isalpha() and t != "lego"}
             return main in got and (not rest or bool(rest & got))
+    boxed = bool(kind_of_box(title))
+    if boxed:
+        want -= KIND_WORDS  # the kind of box has been compared already, whatever each seller calls it
     if len(want) < 2 or not {t for t in want if any(c.isdigit() for c in t)} <= got:
         return False
-    if want <= got:
-        return True
+    if want <= got or boxed:
+        return want <= got  # "Marvel" for "Marvel Studios" is another set: nothing may be missing from a card box's name
     # a long title may have a word that sellers leave out, but not one they swap for another ("Rebirth" for "Remake")
     swapped = {w for w in got - _tokens(a) - _BENIGN - _DESCRIBES if not w.isdigit()}
     return len(want) >= 7 and len(want & got) / len(want) >= 0.85 and not swapped
@@ -254,6 +267,8 @@ def is_same_item(title: str, comp: SoldCompItem) -> bool:
 def agreeing(title: str, comps: Sequence[SoldCompItem]) -> list[SoldCompItem]:
     """The matches that also agree with each other: hidden variants, oddities and odd prices left out."""
     kept = [c for c in comps if is_same_item(title, c)]
+    if kind_of_box(title) and not years(title) and len({frozenset(years(c.title)) for c in kept if years(c.title)}) > 1:
+        return []  # sales of several years' boxes, and the post does not say which one it is
     if len(kept) < 3:
         return kept
     want = _tokens(norm(core(title)))

@@ -7,6 +7,7 @@ One burst of designer clothes used 200 searches in minutes, and #70-90-discount 
 * Hourly caps per channel, over the last 60 minutes. A channel named in ``channel_search_caps`` is held strictly to its
   number, whatever it posts, and never gets a second search for one post.
 * Reserve: most of each day's searches are kept for proven channels and hyped products.
+* The day's last few searches are kept for new sealed hobby boxes: on 23 Dec the whole day's were gone by 10:30.
 * New shops (services/shop_watch.py) and the weekly release check are the strictest: a few searches an hour each, a few
   more between them all, a small share of the day in total, never from the reserve and never a second search. A slice of
   the spare searches is set aside for them, so busy weak channels cannot use it all by breakfast. A shop that has
@@ -29,6 +30,7 @@ from sqlalchemy import delete
 
 from app.models import SearchMiss
 from app.services import ebay_uk
+from app.services.card_box import is_release_box
 from app.services.channel_picker import plain_channel_name
 from app.services.prefilter import is_hype
 from app.services.shop_list import SHOP_KINDS, SHOPS, shop_bucket
@@ -172,6 +174,8 @@ class SearchGuard:
             if self.room(channel) <= 0:
                 why = OVER_CAP if ebay_uk.COMPSAPI.has_spare(for_shops=True) else RESERVED
         elif not self._favoured(channel, title) and not ebay_uk.COMPSAPI.has_spare():
+            why = RESERVED
+        elif not is_release_box(title) and ebay_uk.COMPSAPI.left_today() <= self.settings.search_keep_for_boxes:
             why = RESERVED
         if why:
             self.stats[why if not second else "second_search_refused"] += 1

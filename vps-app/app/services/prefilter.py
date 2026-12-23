@@ -13,7 +13,7 @@ from app.services.monitor_embed import read_monitor_post
 
 _HYPE_RE = re.compile(
     r"\b(?:lego|pok[eé]mon|tcg|etb|elite\s+trainer|booster|ultra\s+premium|one\s+piece|lorcana|riftbound|"
-    r"magic\s*:?\s*the\s+gathering|mtg|yu-?gi-?oh|topps|panini|nintendo|switch\s*2?|playstation|ps5|xbox|"
+    r"magic\s*:?\s*the\s+gathering|mtg|yu-?gi-?oh|topps|panini|upper\s+deck|bowman|prizm|donruss|nintendo|switch\s*2?|playstation|ps5|xbox|"
     r"steam\s+deck|meta\s+quest|pop\s+mart|labubu|jellycat|funko|hot\s+wheels|squishmallows?|warhammer|"
     r"stanley|limited\s+edition|collector'?s|exclusive|pre-?order|numbered|sold\s+out|restock(?:ed)?\s+hype)\b",
     re.IGNORECASE,

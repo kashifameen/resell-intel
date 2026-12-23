@@ -62,7 +62,7 @@
         {% endif %}
         {% set _speed = speed_of(deal) if speed_of is defined else none %}
         {% if _speed %}
-        <span data-speed="{{ _speed.rating }}" class="rounded-full border px-2.5 py-0.5 font-semibold {% if _speed.rating == 'fast' %}border-emerald-500/40 bg-emerald-500/10 text-emerald-300{% elif _speed.rating == 'steady' %}border-sky-500/40 bg-sky-500/10 text-sky-200{% else %}border-orange-500/40 bg-orange-500/10 text-orange-200{% endif %}" title="eBay UK sales of this product in the last 30 days">{{ {'fast': '⚡', 'steady': '➡️', 'slow': '🐢'}[_speed.rating] }} {{ _speed.label|capitalize }} · {{ _speed.text }}</span>
+        <span data-speed="{{ _speed.rating }}" class="rounded-full border px-2.5 py-0.5 font-semibold {% if _speed.rating == 'fast' %}border-emerald-500/40 bg-emerald-500/10 text-emerald-300{% elif _speed.rating in ('steady', 'new') %}border-sky-500/40 bg-sky-500/10 text-sky-200{% else %}border-orange-500/40 bg-orange-500/10 text-orange-200{% endif %}" title="eBay UK sales of this product in the last 30 days">{{ {'fast': '⚡', 'steady': '➡️', 'slow': '🐢', 'new': '🆕'}[_speed.rating] }} {{ _speed.label|capitalize }} · {{ _speed.text }}</span>
         {% endif %}
         {% if time_ago is defined and deal.ingested_at %}
         {% set _age = time_ago(deal.posted_at or deal.ingested_at) %}

@@ -202,6 +202,9 @@ def create_app(
         return await handle_payload(application, payload)
 
     deal_feeds = DealFeeds(app_settings, _feed_handle)
+    from app.services.topps_launches import ToppsLaunches
+
+    topps_launches = ToppsLaunches(app_settings, _feed_handle)
     from app.services.price_history import PriceHistory
     from app.services.reddit_feed import RedditFeed
     from app.services.shop_watch import ShopWatch
@@ -209,6 +212,9 @@ def create_app(
 
     apply_switches(session_factory, app_settings)  # the admin's on/off choices beat .env
     price_history = PriceHistory(session_factory, drop_pct=app_settings.price_drop_pct)
+    from app.services.new_release import NewReleaseAlert
+
+    worker_pool.new_release = NewReleaseAlert(app_settings, session_factory, price_history, _watch_alert)
     shop_watch = ShopWatch(app_settings, _feed_handle, watchlist=watchlist, known_which=worker_pool.product_memory.knows_which,
                            guard=search_guard, history=price_history, forget=lambda payload: forget_shop_post(session_factory, payload))
     worker_pool.shop_watch = shop_watch  # gets back a listing whose search was refused or failed
@@ -218,6 +224,7 @@ def create_app(
     watchlist.auto_on = lambda: app_settings.auto_watch_enabled
     worker_pool.watchlist, worker_pool.auto_watch = watchlist, auto_watch
     claude_backlog.watchlist, claude_backlog.auto_watch = watchlist, auto_watch
+    release_radar.auto_watch = auto_watch
     weekly_sweep = WeeklySweep(app_settings, session_factory, auto_watch, search_guard, worker_pool, lambda: shop_watch.weekly_targets(),
                                known_which=worker_pool.product_memory.knows_which)
 
@@ -283,6 +290,7 @@ def create_app(
         await claude_backlog.start()
         await forwarder_monitor.start()
         await deal_feeds.start()
+        await topps_launches.start()
         await shop_watch.start()
         await reddit_feed.start()
         await sold_compare.start()
@@ -296,6 +304,7 @@ def create_app(
             keys_filled.cancel()
             await freeze_watch.stop()
             await deal_feeds.stop()
+            await topps_launches.stop()
             await shop_watch.stop()
             await reddit_feed.stop()
             await sold_compare.stop()
@@ -345,6 +354,7 @@ def create_app(
     application.state.stockx_check = stockx_check
     application.state.search_guard = search_guard
     application.state.deal_feeds = deal_feeds
+    application.state.topps_launches = topps_launches
     application.state.free_screener = free_screener
     application.state.raffle_scanner = raffle_scanner
     application.state.release_radar = release_radar
@@ -408,6 +418,7 @@ def create_app(
             "pipeline": pipeline_status(worker_pool),
             "product_memory": dict(worker_pool.product_memory.stats),
             "deal_feeds": deal_feeds.status(),
+            "topps_launches": topps_launches.status(),
             "watchlist": watchlist.status(),
             "auto_watch": {**dict(auto_watch.stats), "weekly_check": weekly_sweep.status()},
             "price_history": price_history.status(),

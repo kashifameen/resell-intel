@@ -6,7 +6,10 @@
   Pokémon, One Piece and Lorcana, limited editions, and the release radar's picks) are priced on eBay, one search each, a
   few an hour and only from spare searches. Those selling well above retail, steadily or fast, are added.
 
-The target price is what leaves the user's own minimum profit and ROI after fees, postage and packaging. An entry with no
+* ``AutoWatch.add_releases``: a sealed hobby box, jumbo box or the like that the release radar expects is watched before it
+  comes out, at its UK retail price, until 30 days after release.
+
+The target price of the first two is what leaves the user's own minimum profit and ROI after fees, postage and packaging. An entry with no
 fresh win for 30 days removes itself. One the user removes stays away until it would have expired anyway.
 """
 
@@ -24,6 +27,7 @@ from sqlalchemy import delete, select
 
 from app.models import Deal, Raffle, User, WatchItem
 from app.services.alert_tier import HIGH, alert_tier
+from app.services.card_box import is_release_box
 from app.services.normalizer import normalize_ingest_payload
 from app.services.postage import with_postage
 from app.services.product_key import comparable, plain_title, product_key
@@ -36,6 +40,8 @@ logger = logging.getLogger("resell-intel.auto-watch")
 MAX_AUTO_PER_USER = 100
 WELL_ABOVE_RETAIL = 1.25
 TRY_AGAIN_DAYS = 28
+AT_RRP = 1.02  # a shop that rounds the retail price up by pennies still counts
+RELEASE_AHEAD_DAYS, RELEASE_KEPT_DAYS = 120, 30
 GROUPS = ("radar", "cards", "lego", "collectibles")
 WANTS_AN_HOUR = 3
 SILENT_HOURS = 3  # wait this long when the price service answers nothing at all
@@ -86,6 +92,59 @@ class AutoWatch:
         self.watchlist.invalidate()
         return added
 
+    def add_releases(self, raffles: list[Raffle], today: date | None = None) -> int:
+        """Watch the radar's upcoming hobby boxes at their UK retail price. Returns how many were added. Never raises."""
+        if not self.settings.auto_watch_enabled:
+            return 0
+        today, added = today or _now().date(), 0
+        try:
+            with self.session_factory() as db:
+                admins = db.execute(select(User).where(User.is_admin.is_(True))).scalars().all()
+                for r in raffles:
+                    if r.source != "radar" or not is_release_box(r.title):
+                        continue
+                    if r.recommendation == "skip" and (r.est_profit_high_gbp or 0) <= 0:
+                        continue  # a loss even at the high estimate; one at the low estimate only is still worth hearing about
+                    try:
+                        out_on = date.fromisoformat((r.release_date or "")[:10])
+                    except ValueError:
+                        continue
+                    if not r.retail_price_gbp:
+                        self.stats["release_without_rrp"] += 1
+                        continue
+                    if not today - timedelta(days=RELEASE_KEPT_DAYS) < out_on <= today + timedelta(days=RELEASE_AHEAD_DAYS):
+                        continue
+                    added += sum(self._put_release(db, user, r, out_on) for user in admins)
+                db.commit()
+        except Exception as exc:
+            logger.warning("Could not put the coming releases on the watchlist: %s", exc)
+            return 0
+        self.stats["releases_added"] += added
+        self.watchlist.invalidate()
+        return added
+
+    def _put_release(self, db, user: User, r: Raffle, out_on: date) -> int:
+        title = plain_title(r.title)
+        product, target = product_key(title), round(r.retail_price_gbp * AT_RRP, 2)
+        if not product:
+            self.stats["no_clear_product"] += 1
+            return 0
+        mine = db.execute(select(WatchItem).where(WatchItem.user_id == user.id)).scalars().all()
+        row = next((w for w in mine if w.source and w.product_key == product), None)
+        if (row is not None and (row.dismissed or row.source != "release")) or any(
+                self._covers(w, product, title, "", target) for w in mine if not w.source):
+            return 0  # removed by the user, already priced from real sales, or their own entry has it
+        new = row is None
+        if new:
+            self._make_room(db, [w for w in mine if w.source and not w.dismissed])
+            row = WatchItem(user_id=user.id, kind="product", term=title[:300], product_key=product, source="release")
+            db.add(row)
+        row.note, row.target_price_gbp = title[:200], target
+        row.last_win_at = datetime(out_on.year, out_on.month, out_on.day, tzinfo=timezone.utc)
+        row.expires_at = row.last_win_at + timedelta(days=RELEASE_KEPT_DAYS + 1)
+        db.flush()
+        return int(new)
+
     def _put(self, db, title: str, value: float, sold_30d: int, *, source: str, url: str, price: float, shop: str,
              category: str = "", owner: int | None = None) -> int:
         from app.services.worker import get_or_create_runtime_settings, snapshot_settings
@@ -121,8 +180,8 @@ class AutoWatch:
                                 product_key=product, source=source)
                 db.add(row)
                 added += 1
-            elif source == "auto":
-                row.source = "auto"  # a weekly find that has since won for real
+            elif source == "auto" or row.source == "release":
+                row.source = source  # a weekly find or a new release that has since sold for real
             row.note, row.value_gbp, row.payout_gbp, row.target_price_gbp, row.sold_30d = title[:200], value, payout, target, sold_30d
             row.last_win_at, row.expires_at = now, now + timedelta(days=self.settings.auto_watch_days)
             if source == "auto" or not row.last_hit_at:  # so the deal it came from does not set it off again straight away
@@ -149,7 +208,7 @@ class AutoWatch:
         product = product_key(title, url)
         with self.session_factory() as db:
             return bool(product) and db.execute(select(WatchItem.id).where(
-                WatchItem.product_key == product, WatchItem.source != "", WatchItem.dismissed.is_(False)).limit(1)).first() is not None
+                WatchItem.product_key == product, WatchItem.source.not_in(("", "release")), WatchItem.dismissed.is_(False)).limit(1)).first() is not None
 
     @staticmethod
     def _make_room(db, entries: list[WatchItem]) -> None:
@@ -218,7 +277,7 @@ class WeeklySweep:
         there can be hundreds to compare with the recent deals."""
         found = {**self.shop_targets(), **self._radar_targets()}
         with self.session_factory() as db:
-            watched = set(db.execute(select(WatchItem.product_key).where(WatchItem.product_key != "")).scalars().all())
+            watched = set(db.execute(select(WatchItem.product_key).where(WatchItem.product_key != "", WatchItem.source != "release")).scalars().all())
         by_group: dict[str, list[tuple[str, dict[str, Any]]]] = {g: [] for g in GROUPS}
         for radar in (True, False):  # the radar knows its own products: for those, only the recent deals count
             fresh = [(key, t) for key, t in found.items() if (t["group"] == "radar") == radar and key not in self.state["tried"] and key not in watched]

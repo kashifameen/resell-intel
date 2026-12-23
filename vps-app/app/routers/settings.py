@@ -183,6 +183,7 @@ async def settings_update(
     stockx_shipping_gbp: float | None = Form(default=None),
     default_cashback_pct: float | None = Form(default=None),
     packaging_gbp: float | None = Form(default=None),
+    min_roi_box_pct: float | None = Form(default=None),
 ):
     settings = request.app.state.settings
     user = get_current_user(request)
@@ -194,7 +195,7 @@ async def settings_update(
     error_msg: str | None = None
     if (
         min_roi_pct < 0 or min_net_profit_gbp < 0 or platform_fee_pct < 0 or platform_fee_pct > 50 or default_shipping_gbp < 0
-        or any(v < 0 or v > 50 for v in fee_values) or any(v < 0 for v in gbp_values)
+        or any(v < 0 or v > 50 for v in fee_values) or any(v < 0 for v in gbp_values) or (min_roi_box_pct or 0) < 0
     ):
         error_msg = "Please enter valid non-negative numbers (fee % must be between 0 and 50)."
 
@@ -215,6 +216,7 @@ async def settings_update(
                 ("stockx_shipping_gbp", stockx_shipping_gbp),
                 ("default_cashback_pct", default_cashback_pct),
                 ("packaging_gbp", packaging_gbp),
+                ("min_roi_box_pct", min_roi_box_pct),
             ):
                 if value is not None:
                     setattr(runtime_settings, field, round(value, 2))

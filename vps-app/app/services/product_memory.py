@@ -196,7 +196,7 @@ class ProductMemory:
         )
         if not roi.qualified:
             self.stats["radar_no_margin"] += 1
-            return MemoryResult("skip", why="on the release radar, but no profit at the cautious estimate")
+            return None  # the estimate was a guess made before release: let real eBay sales decide
         from app.services.normalizer import classify_deal_category
 
         payout = compute_payout_matrix(roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(runtime),

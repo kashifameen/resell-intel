@@ -31,12 +31,15 @@ from app.services.ai_budget import AIBudgetExceeded
 from app.services.blocked_log import BlockedLog
 from app.services.alert_speed import AlertSpeed, parse_posted, seconds_left, still_buyable
 from app.services.alert_tier import HIGH, alert_tier
+from app.services.card_box import box_min_roi
 from app.services.fast_price import read_plain_post
 from app.services.search_guard import DEAD_END, OVER_CAP, RESERVED, is_strict
 from app.services.gems import is_gem
+from app.services.new_release import NO_ANSWER
 from app.services.monitor_embed import first_shop_url, is_shop_url, read_monitor_post, retailer_name
 from app.services.product_memory import post_title
 from app.services.lego import names_lego_set, number_in_post
+from app.services.raffles import LONDON, parse_closes_at, profit_range
 from app.services.payouts import FeeConfig as _FeeConfig, compute_payout_matrix as _compute_payout_matrix
 from app.services.research import MarketResearchEngine, calculate_uk_roi
 
@@ -64,6 +67,7 @@ def _new_settings_row(env_settings: Settings, user_id: int | None) -> AppSetting
         default_cashback_pct=0.0,
         notify_min_tier="watchlist",
         packaging_gbp=0.0,
+        min_roi_box_pct=env_settings.default_min_roi_box_pct,
     )
 
 
@@ -141,7 +145,7 @@ def should_notify_deal(deal: Deal, runtime_settings: AppSettings) -> tuple[bool,
         best_net = deal.best_exit_net_gbp if deal.best_exit_net_gbp is not None else deal.net_profit_gbp
         best_roi = deal.best_exit_roi_pct if deal.best_exit_roi_pct is not None else deal.net_roi_pct
         min_net = runtime_settings.min_net_profit_gbp if runtime_settings.min_net_profit_gbp is not None else 15.0
-        min_roi = runtime_settings.min_roi_pct if runtime_settings.min_roi_pct is not None else 25.0
+        min_roi = box_min_roi(runtime_settings, deal.title or "") if runtime_settings.min_roi_pct is not None else 25.0
         passes_user_gate = (
             (deal.buy_price_gbp or 0) > 0
             and (deal.avg_sold_price_gbp or 0) > 0
@@ -653,8 +657,13 @@ class DealWorkerPool:
                 ours = is_strict(lead.channel_name)  # a shop watcher's listing: nobody needs to look at it by hand
                 if ours and (lead.lookup_failed or lead.not_priced in (OVER_CAP, RESERVED)):
                     self._put_back(lead)
+                heads_up, told = getattr(self, "new_release", None), ""
+                if heads_up is not None and not ours and lead.kind == "deal" and lead.not_priced in NO_ANSWER:
+                    told = await heads_up.consider(lead)
+                    self.stats["new_release_told"] += bool(told)
                 if lead.not_priced and lead.not_priced != "not_priced_too_cheap" and not ours:
                     self.blocked.add(lead.channel_name, lead.not_priced, post_title(lead.unified_text), lead.unified_text,
+                                     f"told the user, {told}" if told else
                                      f"searched: {lead.sold_query or lead.searched}" if lead.sold_query or lead.searched else "")
                 if lead.not_priced != DEAD_END and not ours:  # the hourly check had it the first time
                     self._leave_for_claude(lead)  # no AI: Claude's hourly check gets the few eBay can't settle
@@ -801,6 +810,24 @@ class DealWorkerPool:
                     deal.notified_at = stored.notified_at
         return deal
 
+    async def _raffle(self, lead: NormalizedLead) -> None:
+        """A raffle or launch draw. When the post names a hyped product and its price, eBay's sales are asked first."""
+        scanner, deal = getattr(self, "raffle_scanner", None), None
+        if lead.twin is not None:
+            lead.twin.kind, closes = "draw", parse_closes_at(lead.unified_text)
+            lead.twin.price_signal = "🎟️ Launch draw: enter on the shop's page" + (
+                f" before {closes.astimezone(LONDON):%H:%M on %-d %b}" if closes else ". Winning is not certain")
+            deal = await self.process_lead(lead.twin)
+            self.stats["raffle_priced_on_ebay" if deal else "raffle_no_ebay_price"] += 1
+        if scanner is None:
+            return
+        found = scanner.priced(lead, deal) if deal is not None else await scanner.process(lead)
+        self.stats["raffle_ok" if found else "raffle_skipped"] += 1
+        if found is None or not found.notified_at:  # nobody was told: keep it for the daily check of what was left out
+            title = found.title if found else post_title(lead.unified_text)
+            self.blocked.add(lead.channel_name, "raffle_no_alert" if found else "raffle_unclear", title, lead.unified_text,
+                             f"{found.recommendation or 'no verdict'}, profit {profit_range(found)}" if found else "")
+
     async def _worker_loop(self, worker_id: int) -> None:
         while self._running:
             try:
@@ -810,9 +837,7 @@ class DealWorkerPool:
 
             try:
                 if getattr(lead, "kind", "deal") == "raffle":
-                    scanner = getattr(self, "raffle_scanner", None)
-                    found = await scanner.process(lead) if scanner is not None else None
-                    self.stats["raffle_ok" if found else "raffle_skipped"] += 1
+                    await self._raffle(lead)
                     continue
                 deal = await self.process_lead(lead)
                 self._checked(lead)

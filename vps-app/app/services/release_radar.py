@@ -130,6 +130,7 @@ class ReleaseRadar:
         self.engine = engine  # MarketResearchEngine: budgeted grounded calls
         self.raffles = raffle_scanner  # reuse profit() and _maybe_notify()
         self.stats: dict[str, int] = {}
+        self.auto_watch = None  # AutoWatch: puts upcoming hobby boxes on the watchlist (set in main.py)
         self._task: asyncio.Task | None = None
         self._feed_task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
@@ -238,7 +239,7 @@ Return ONLY a raw JSON object:
             row.valuation_state = "valued" if low else "failed"
             row.status = "open"
             row.created_at = datetime.now(timezone.utc)  # refreshed each run so the 7-day sweep keeps it
-            row.est_profit_gbp = self.raffles.profit(row)
+            row.est_profit_gbp, row.est_profit_high_gbp = self.raffles.profit(row), self.raffles.profit(row, high=True)
             apply_verdict(row, item, bar)
             db.commit()
             db.refresh(row)
@@ -276,8 +277,9 @@ Return ONLY a raw JSON object:
             for row in stored:
                 await self.raffles._maybe_notify(row)
             await self.raffles.remind_preorders()
+            watched = self.auto_watch.add_releases(stored) if self.auto_watch is not None else 0
             origin = str(payload.get("origin") or "external research").strip()[:60]
-            note = f"imported by {origin}: {counts['releases']} releases, {counts['raffles']} raffles"
+            note = f"imported by {origin}: {counts['releases']} releases, {counts['raffles']} raffles" + (f", {watched} on the watchlist" if watched else "")
             run = self._record("imported", len(stored), note)
             self._bump("imports")
             return {"status": "ok", "run_id": run.id, **counts,
@@ -317,7 +319,7 @@ Return ONLY a raw JSON object:
             row.valuation_state = "valued" if low else "failed"
             row.status = "open"
             row.created_at = now
-            row.est_profit_gbp = self.raffles.profit(row)
+            row.est_profit_gbp, row.est_profit_high_gbp = self.raffles.profit(row), self.raffles.profit(row, high=True)
             apply_verdict(row, item, bar)
             db.commit()
             db.refresh(row)

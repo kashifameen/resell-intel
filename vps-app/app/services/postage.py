@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import re
 
+from app.services.card_box import box_min_roi, is_release_box
+
 LARGE_LETTER_GBP = 1.85
 MEDIUM_PARCEL_GBP = 6.50
 LARGE_PARCEL_GBP = 9.99
@@ -35,7 +37,7 @@ _LETTER_RE = re.compile(
     r"gift\s+card|e-?voucher|card\s+sleeves|deck\s+sleeves)\b",
     re.IGNORECASE,
 )
-_LARGE_RE = re.compile(r"\b(?:ultimate\s+collector|ucs|booster\s+box\s+case|sealed\s+case|vacuum|cordless\s+cleaner)\b",
+_LARGE_RE = re.compile(r"\b(?:ultimate\s+collector|ucs|booster\s+box\s+case|(?:sealed|hobby|jumbo|hobby\s+box|delight)\s+case|vacuum|cordless\s+cleaner)\b",
                        re.IGNORECASE)
 _MEDIUM_RE = re.compile(
     r"\b(?:ultra[\s-]+premium\s+collection|upc|super[\s-]+premium\s+collection|console|switch\s*2|ps5|"
@@ -93,26 +95,29 @@ def packaging_cost(runtime) -> float:
 
 
 class _SizedRuntime:
-    """The user's settings with default_shipping_gbp replaced by this item's postage; everything else unchanged."""
+    """The user's settings with default_shipping_gbp replaced by this item's postage, and for a new sealed card box their
+    lower minimum ROI; everything else unchanged."""
 
-    def __init__(self, base, postage: float, size: str) -> None:
+    def __init__(self, base, postage: float, size: str, title: str) -> None:
         self._base = base
         self.default_shipping_gbp = round(postage + packaging_cost(base), 2)
         self.parcel_size = size
+        if is_release_box(title):
+            self.min_roi_pct = box_min_roi(base, title)
 
     def __getattr__(self, name):
         return getattr(self._base, name)
 
 
 def with_postage(runtime, title: str, price_gbp: float | None = None, category: str = ""):
-    """Settings to price this item with: the same object, but postage sized to the item."""
+    """Settings to price this item with: the same object, but postage (and the minimum ROI of a card box) set for the item."""
     if runtime is None:
         return runtime
     base = runtime._base if isinstance(runtime, _SizedRuntime) else runtime
     if getattr(base, "size_based_postage", True) is False:
-        return _SizedRuntime(base, base.default_shipping_gbp, "small") if packaging_cost(base) else base
+        return _SizedRuntime(base, base.default_shipping_gbp, "small", title) if packaging_cost(base) or is_release_box(title) else base
     size = parcel_size(title, price_gbp, category)
-    return _SizedRuntime(base, postage_for(size, base.default_shipping_gbp), size)
+    return _SizedRuntime(base, postage_for(size, base.default_shipping_gbp), size, title)
 
 
 def deal_parcel(deal) -> dict:
