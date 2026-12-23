@@ -231,6 +231,18 @@ async def fetch_ebay_uk_sold_comps_checked(
 
     paid_fallback: if eBay can't be read from home, use the Apify monthly allowance (best leads only).
     """
+    from app.services.lego import sale_is_of, set_query
+
+    query, number = set_query((query or "").strip())  # LEGO is searched by its set number, never by name
+    if number:
+        comps, ok = await _fetch_checked(query, max_items=max(max_items, 60), http_client=http_client, paid_fallback=paid_fallback)
+        return [c for c in comps if sale_is_of(number, c.title)][:max_items], ok
+    return await _fetch_checked(query, max_items=max_items, http_client=http_client, paid_fallback=paid_fallback)
+
+
+async def _fetch_checked(
+    query: str, *, max_items: int, http_client: httpx.AsyncClient | None, paid_fallback: bool,
+) -> tuple[list[SoldCompItem], bool]:
     quick = paid_fallback and COMPSAPI is not None and COMPSAPI.paid_plan and COMPSAPI.left_today() > 0
     if quick:  # speed first: the paid service answers in about 2 s, the home route can hang for 15
         cached = _cache_get((query or "").strip(), max_items)

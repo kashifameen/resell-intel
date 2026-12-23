@@ -193,7 +193,9 @@ async def test_end_to_end_forwarder_to_ingest_to_worker_to_dashboard(test_settin
         {"is_product_lead": True, "title": "LEGO Icons Orchid 10311", "brand": "LEGO", "sku": "10311", "buy_price_gbp": 27.99,
          "retailer": "Argos", "buy_url": "https://www.argos.co.uk/product/9186911", "stock_urgency": "Price Drop",
          "search_query": "LEGO 10311 Orchid", "category": "lego_toys"},
-        {"avg_sold_price_gbp": 41.0, "comps": [], "value_driver": "Popular gift set", "sell_through_velocity": "High",
+        {"avg_sold_price_gbp": 41.0, "comps": [  # LEGO needs sales that carry the set number
+             {"marketplace": "eBay UK", "price_gbp": 41.0, "title": "LEGO 10311 Orchid new", "url": ""},
+             {"marketplace": "eBay UK", "price_gbp": 41.0, "title": "Lego Icons Orchid 10311 sealed", "url": ""}], "value_driver": "Popular gift set", "sell_through_velocity": "High",
          "risk_liquidity_notes": "Box damage risk", "retail_availability": "Argos only"},
     ]
 

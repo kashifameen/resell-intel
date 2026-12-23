@@ -17,6 +17,7 @@ from statistics import quantiles
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
 from app.services import ebay_uk
 from app.services.ebay_uk import fetch_ebay_uk_sold_comps_checked
+from app.services.lego import names_lego_set, number_in_post
 from app.services.monitor_embed import MonitorPost, first_shop_url, is_unbranded, read_monitor_post, retailer_name
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
@@ -92,6 +93,15 @@ class FastPrice:
             self.stats["not_priced_too_cheap"] += 1  # not worth a search, and the home route can take 15 s
             return None
         query, started = search_words(post.title), time.monotonic()
+        number = number_in_post(text, urls) if names_lego_set(post.title) else ""
+        if names_lego_set(post.title):
+            if not number:
+                lead.not_priced, lead.no_profit = "lego_no_set_number", True
+                self.stats["lego_no_set_number"] += 1
+                return None
+            query = f"lego {number}"
+            if number not in post.title:  # the number was only in the link: judge the sales with it
+                post.title = f"{post.title} {number}"[:300]
         try:
             comps, ok = await fetch_ebay_uk_sold_comps_checked(
                 query, max_items=60, paid_fallback=post.price >= self.settings.apify_min_buy_gbp)

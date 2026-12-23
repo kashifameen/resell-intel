@@ -36,6 +36,7 @@ from app.services.same_item import adds_something
 from app.services.ai_budget import AIBudget, AIBudgetExceeded
 from app.schemas import BundleItem, ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
 from app.services import ebay_uk
+from app.services import lego
 from app.services.ebay_uk import fetch_ebay_uk_listing_counts, fetch_ebay_uk_sold_comps, verify_listing_url
 from app.services.links import marketplace_from_url
 from app.services.listing_images import ListingImage, fetch_listing_images
@@ -381,7 +382,7 @@ Return ONLY a single raw JSON object:
   "category": "One of: trading_cards, clothes, lego_toys, retail_tech, other",
   "title": "Exact product name including model/edition",
   "brand": "Brand",
-  "sku": "Model number, set number, EAN or barcode digits if visible, else N/A",
+  "sku": "Model number, set number, EAN or barcode digits if visible, else N/A. LEGO: only the set number you can read on the box or label, never one from memory",
   "buy_price_gbp": 19.99,
   "retailer": "Store name if visible on the label (e.g. Tesco, Argos, B&M, TK Maxx), else In-Store",
   "buy_url": "",
@@ -692,7 +693,13 @@ Return ONLY a single raw JSON object with this exact schema:
             return None
         if lead.sold_query and not extracted.is_bundle:
             extracted.search_query = lead.sold_query  # already looked up: no second eBay search
-        return await self.analyze_extracted(extracted, runtime_settings, images=images)
+        number = lego.number_in_post(lead.unified_text, lead.urls)
+        if number and not extracted.is_bundle and lego.is_lego_set(extracted.title, extracted.brand):
+            extracted.search_query = f"lego {number}"
+        analysis = await self.analyze_extracted(extracted, runtime_settings, images=images)
+        # a number the post doesn't give was guessed, unless it was read from the listing's photos
+        said = None if extracted.used_image and not number else lead.unified_text
+        return lego.enforce(analysis, runtime_settings, said, lead.urls)
 
     async def analyze_image(
         self,
@@ -705,7 +712,11 @@ Return ONLY a single raw JSON object with this exact schema:
         if not extracted.is_product_lead or not extracted.title or not extracted.buy_price_gbp or extracted.buy_price_gbp <= 0:
             return None
         photo = [ListingImage(url="", data=image_bytes, mime_type=mime_type)]
-        return await self.analyze_extracted(extracted, runtime_settings, force_saturation_fallback=True, images=photo)
+        number = lego.number_in(f"LEGO {extracted.sku}", extracted.title)
+        if number and lego.is_lego_set(extracted.title, extracted.brand):
+            extracted.search_query = f"lego {number}"
+        analysis = await self.analyze_extracted(extracted, runtime_settings, force_saturation_fallback=True, images=photo)
+        return lego.enforce(analysis, runtime_settings)
 
     async def analyze_extracted(
         self,
@@ -826,6 +837,10 @@ Return ONLY a single raw JSON object with this exact schema:
     async def research_bundle(self, extracted: ExtractedLead, images: list[ListingImage] | None = None) -> MarketResearchResult:
         """Price every item in a bundle on its own: eBay UK sold scrape per item + one grounded Gemini pass."""
         items = [i.model_copy(deep=True) for i in extracted.items[: max(1, self.settings.bundle_max_items)]]
+        for item in items:
+            number = lego.number_in(f"LEGO {item.identifier}", item.name)
+            if number and lego.is_lego_set(item.name, item.brand):
+                item.search_query = f"lego {number}"
         sem = asyncio.Semaphore(3)  # polite to eBay
 
         async def _scrape(item: BundleItem) -> list[SoldCompItem]:
@@ -917,6 +932,7 @@ Return ONLY a single raw JSON object:
                 if item.est_price_gbp <= 0 and scraped_prices:
                     item.est_price_gbp = round(scraped_prices[0], 2)
                 item.price_source = "ai_estimate" if item.est_price_gbp > 0 else ""
+            lego.check_bundle_item(item)
             for comp in item.comps:
                 tagged = comp.model_copy()
                 tagged.title = f"[{item.name[:50]}] {comp.title}".strip()[:280]

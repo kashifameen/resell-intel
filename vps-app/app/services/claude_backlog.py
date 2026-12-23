@@ -327,7 +327,10 @@ class ClaudeBacklog:
             cashback_pct=getattr(runtime, "default_cashback_pct", 0.0) or 0.0,
         )
         payout = compute_payout_matrix(roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(runtime), cashback_pct=getattr(runtime, "default_cashback_pct", 0.0) or 0.0)
-        return LeadAnalysis(extracted, research, roi, payout, SaturationResult())
+        from app.services.lego import enforce
+
+        # Claude's set number counts only when the shop's post gives it (23 Dec: it filled in the wrong Daily Bugle)
+        return enforce(LeadAnalysis(extracted, research, roi, payout, SaturationResult()), runtime, row.raw_text or "", [row.buy_url or ""])
 
     async def import_valuations(self, payload: dict) -> dict[str, int]:
         from app.services.worker import (  # local: worker imports research, keep this module light

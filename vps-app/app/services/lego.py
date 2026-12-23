@@ -1,0 +1,162 @@
+"""LEGO is priced by its set number, never by its name.
+
+23 Dec 2026: a shop sold "Lego Super Heroes Marvel Daily Bugle" (set 76342, 781 pieces) without giving a number. The
+valuation filled in 76178, the retired 3,772-piece Daily Bugle, and priced it at £425. The user bought it.
+
+So: the number must come from the shop's own post (or be read off the box in a photo), the eBay search is
+"lego <number>", only sales with that number in the title count, and with no number there is no price and no alert.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import replace
+
+from app.services.price_basis import realistic_price
+
+MIN_SALES = 2
+NO_NUMBER = "LEGO set number not given, so it can't be priced safely: different sets share the same name. Check the number on the box."
+
+_LEGO_RE = re.compile(r"\blego\b", re.IGNORECASE)
+_GAME_RE = re.compile(r"\b(?:ps\s?[345]|playstation\s?[345]|xbox|(?:nintendo\s+)?switch(?:\s+2)?\s+(?:game|edition)|pc\s+game)\b", re.IGNORECASE)
+_NUMBER_RE = re.compile(r"(?<![\w.,£$€#/])(\d{4,6})(?:-1)?(?![\w%]|[.,]\d)(?!\s*(?:pcs?|pieces?|parts|bricks|piece)\b)", re.IGNORECASE)
+_SLUG_RE = re.compile(r"(?<![a-z0-9])(\d{5})(?![a-z0-9])", re.IGNORECASE)
+_TITLE_RE = re.compile(r"^\s*(?:\*\*)?Title:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
+_LABELLED_RE = re.compile(r"\b(?:set|model|item|product)\s*(?:no|num|number|#)\.?\s*[:#]?\s*(\d{4,6})\b", re.IGNORECASE)
+_NOT_THE_SET_RE = re.compile(
+    r"\b(?:light(?:ing)?\s+(?:kit|set)|led\s+(?:kit|light)|display\s+(?:stand|case)|instructions?|manual|box\s+only|empty\s+box|"
+    r"stickers?\s+(?:only|sheet)|minifig(?:ure)?s?\s+(?:only|from)|spares?|no\s+(?:box|minifig\w*)|incomplete|compatible|job\s*lot|bundle)\b",
+    re.IGNORECASE)
+
+
+def is_lego_set(title: str, brand: str = "") -> bool:
+    """A LEGO product that has a set number (not a LEGO video game)."""
+    return bool(_LEGO_RE.search(f"{brand} {title}")) and not _GAME_RE.search(title or "")
+
+
+def _pick(text: str) -> str:
+    found = [n for n in _NUMBER_RE.findall(text or "") if not (len(n) == 4 and n[:2] in ("19", "20"))]
+    return next((n for n in found if len(n) == 5), found[0] if found else "")
+
+
+def number_in(*texts: str) -> str:
+    """The set number written in the first of these short texts that has one, or ""."""
+    return next((n for n in map(_pick, texts) if n), "")
+
+
+def number_in_post(text: str, urls: list[str] | None = None) -> str:
+    """The set number the shop itself gave: in the title, next to the word LEGO, labelled, or in the product link."""
+    plain = re.sub(r"https?://\S+", " ", text or "")
+    titles = _TITLE_RE.findall(plain)
+    near = [m.group(0) for m in re.finditer(r"\blego\b[^\n]{0,120}", plain, re.IGNORECASE)]
+    if number := number_in(*titles, *near):
+        return number
+    if m := _LABELLED_RE.search(plain):
+        return m.group(1)
+    for url in [*(urls or []), *re.findall(r"https?://[^\s)>\]]+", text or "")]:
+        if "lego" in url.lower() and not re.search(r"ebay\.|stockx\.|google\.|bricklink\.|/search|[?&](?:q|s|_nkw|keywords)=", url, re.IGNORECASE):
+            if m := _SLUG_RE.search(url):
+                return m.group(1)
+    return ""
+
+
+def names_lego_set(text: str) -> bool:
+    """The post's product is a LEGO set: judged on its title, or on its first lines when it has none."""
+    titles = _TITLE_RE.findall(text or "")
+    head = titles[0] if titles else re.sub(r"https?://\S+", " ", text or "")[:160]
+    return is_lego_set(head)
+
+
+def sale_is_of(number: str, sale_title: str) -> bool:
+    """This sale is of exactly that set: its number is in the title, no other set's is, and it isn't an accessory."""
+    text = sale_title or ""
+    if not re.search(rf"(?<!\d){re.escape(number)}(?!\d)", text) or _NOT_THE_SET_RE.search(text):
+        return False
+    others = {n for n in _NUMBER_RE.findall(text) if len(n) == 5} - {number}
+    return not others
+
+
+def set_query(query: str) -> tuple[str, str]:
+    """("lego 76342", "76342") for a LEGO search that names a set; the search unchanged and "" for anything else."""
+    number = number_in(query) if is_lego_set(query) else ""
+    return (f"lego {number}", number) if number else (query, "")
+
+
+def enforce(analysis, runtime, post_text: str | None = None, urls: list[str] | None = None):
+    """Hold a finished valuation to the set number, whoever made it (AI, photo or Claude). Returns the same analysis.
+
+    post_text: the shop's own words. A number that isn't in them was guessed. None for a photo of the box."""
+    from app.services.payouts import FeeConfig, compute_payout_matrix
+    from app.services.price_basis import classify_single
+    from app.services.research import calculate_uk_roi
+
+    if analysis is None:
+        return None
+    ext, res = analysis.extracted, analysis.research
+    if ext.is_bundle or not is_lego_set(ext.title, ext.brand):
+        return analysis
+    number = number_in_post(post_text, urls) if post_text is not None else number_in(f"LEGO {ext.sku}", ext.title)
+    kept = [c for c in res.comps if number and sale_is_of(number, c.title)]
+    dropped = len(res.comps) - len(kept)
+    reason = ""
+    if not number:
+        reason = NO_NUMBER
+    elif len(kept) < MIN_SALES:
+        reason = f"Fewer than {MIN_SALES} recent sales with set number {number} in the title, so its value isn't proven."
+    if not dropped and not reason:
+        ext.search_query, ext.sku = f"lego {number}", number
+        return analysis
+    res.comps = kept
+    res.comps_rejected += dropped
+    res.avg_sold_price_gbp = realistic_price([c.price_gbp for c in kept])[0] if kept else 0.0
+    if number:
+        ext.search_query, ext.sku = f"lego {number}", number
+        guessed = number_in(ext.title)
+        if guessed and guessed != number:
+            ext.title = ext.title.replace(guessed, number)
+    res.price_basis, res.price_basis_note = classify_single(kept, query=ext.search_query, model="LEGO set number check")
+    if dropped:
+        res.price_basis_note += f" {dropped} sale{'s' if dropped != 1 else ''} without this set number left out."
+    cashback = getattr(runtime, "default_cashback_pct", 0.0) or 0.0
+    roi = calculate_uk_roi(
+        buy_price_gbp=ext.buy_price_gbp, avg_sold_price_gbp=res.avg_sold_price_gbp, fee_pct=runtime.platform_fee_pct,
+        shipping_gbp=analysis.roi.shipping_gbp, min_roi_pct=runtime.min_roi_pct,
+        min_net_profit_gbp=runtime.min_net_profit_gbp, cashback_pct=cashback)
+    if reason:
+        roi = replace(roi, qualified=False, disqualification_reason=reason)
+    analysis.roi = roi
+    analysis.payout = compute_payout_matrix(roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(runtime), cashback_pct=cashback)
+    return analysis
+
+
+def check_bundle_item(item) -> None:
+    """One LEGO set inside a bundle: worth nothing to us until its number and its sales are proven."""
+    if not is_lego_set(item.name, item.brand):
+        return
+    number = number_in(f"LEGO {item.identifier}", item.name)
+    item.comps = [c for c in item.comps if number and sale_is_of(number, c.title)]
+    item.est_price_gbp = realistic_price([c.price_gbp for c in item.comps])[0] if item.comps else 0.0
+    item.price_source = "ebay_sold" if len(item.comps) >= MIN_SALES else "ai_estimate" if item.comps else ""
+
+
+def recheck_stored(session_factory) -> dict:
+    """Profitable LEGO deals already stored whose set number the shop never gave: marked unproven. Safe to repeat."""
+    from sqlalchemy import select
+
+    from app.models import Deal
+
+    counts = {"checked": 0, "unproven": 0}
+    with session_factory() as db:
+        for deal in db.execute(select(Deal).where(Deal.qualified.is_(True), Deal.title.ilike("%lego%"))).scalars():
+            if deal.owner_user_id is not None or deal.bundle_items or not (deal.raw_text or "").strip() or not is_lego_set(deal.title, deal.brand):
+                continue
+            counts["checked"] += 1
+            said = number_in_post(deal.raw_text, [deal.buy_url] if deal.buy_url else [])
+            claimed = number_in(deal.title, f"LEGO {deal.sku}")
+            if said and (not claimed or claimed == said):
+                continue
+            deal.qualified, deal.is_gem = False, False
+            deal.disqualification_reason = f"The shop's post gives set {said}, not {claimed}." if said else NO_NUMBER
+            counts["unproven"] += 1
+        db.commit()
+    return counts

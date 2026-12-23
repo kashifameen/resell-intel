@@ -35,6 +35,7 @@ from app.services.fast_price import read_plain_post
 from app.services.gems import is_gem
 from app.services.monitor_embed import first_shop_url, is_shop_url, read_monitor_post, retailer_name
 from app.services.product_memory import post_title
+from app.services.lego import names_lego_set, number_in_post
 from app.services.payouts import FeeConfig as _FeeConfig, compute_payout_matrix as _compute_payout_matrix
 from app.services.research import MarketResearchEngine, calculate_uk_roi
 
@@ -620,6 +621,12 @@ class DealWorkerPool:
         with self.session_factory() as db:
             settings_snapshot = snapshot_settings(get_or_create_runtime_settings(db, self.settings))
 
+        if names_lego_set(lead.unified_text) and not number_in_post(lead.unified_text, list(lead.urls or [])) and not lead.image_urls:
+            # sets share names (two Daily Bugles: £70 and £425), so without its number there is no price and no alert
+            self.stats["lego_without_set_number"] += 1
+            self.blocked.add(lead.channel_name, "lego_no_set_number", post_title(lead.unified_text), lead.unified_text)
+            lead.no_profit = True
+            return None
         memory = getattr(self, "product_memory", None)
         known = memory.handle(lead, settings_snapshot) if memory is not None else None
         if known is not None:  # checked recently: no AI call

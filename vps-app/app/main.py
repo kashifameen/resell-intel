@@ -179,6 +179,7 @@ def create_app(
     hidden_ebay_tracker: dict = {}
     feed_sweep: dict = {}
     reported_dead: dict = {}
+    lego_recheck: dict = {}
     postage_repriced: dict = {}
 
     from app.routers.ingest import handle_payload
@@ -222,6 +223,9 @@ def create_app(
             from app.services.reprice import hide_unbranded, reprice_postage_once
 
             hide_unbranded(session_factory)
+            from app.services.lego import recheck_stored
+
+            lego_recheck.update(recheck_stored(session_factory))
 
             postage_repriced.update(reprice_postage_once(session_factory, app_settings) or {})
         except Exception as exc:
@@ -366,6 +370,7 @@ def create_app(
             "hidden_ebay_tracker": hidden_ebay_tracker or None,
             "feed_sweep": feed_sweep or None,
             "reported_dead": reported_dead or None,
+            "lego_recheck": lego_recheck or None,
             "postage_repriced": postage_repriced or None,
             "version": "2.2.0",
         }
