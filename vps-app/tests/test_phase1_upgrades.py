@@ -68,7 +68,8 @@ def test_alert_is_four_short_lines_with_buy_and_sold_links():
     assert alert.lines[1] == "Buy £104.99 at Debenhams · RRP £299.99 (65% off)"
     assert alert.lines[2].startswith("Est. profit £258.26 (246% ROI) · sells about £425.00")
     assert alert.lines[3].startswith("Stock: Back in stock")
-    assert [label for label, _ in alert.links] == ["Buy", "eBay sold"]  # pushes stay lean
+    assert [label for label, _ in alert.links] == ["Buy", "eBay sold", "Log purchase"]  # three is all ntfy shows
+    assert alert.log_url == "https://app/log/t1"
     assert "LH_Sold=1" in alert.sold_url
     assert rrp_of(_deal()) == 299.99 and rrp_of(_deal(raw_text="Title: x\nPrice: £104.99")) is None
 

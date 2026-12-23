@@ -1,0 +1,25 @@
+{# One tap to open, one to save: everything is filled in from the deal #}
+<form method="post" action="/deals/{{ deal.id }}/bought" data-log-purchase="{{ deal.id }}" class="space-y-3 text-[13px] text-slate-400">
+  <input type="hidden" name="next" value="/holdings" />
+  <label class="block">What you bought<input name="title" maxlength="300" required value="{{ deal.title }}" class="field mt-1 text-white" /></label>
+  <div class="grid grid-cols-2 gap-3">
+    <label>Shop<input name="retailer" maxlength="160" value="{{ deal.retailer }}" class="field mt-1 text-white" /></label>
+    <label>Units<input type="number" inputmode="numeric" min="1" max="999" step="1" name="quantity_bought" value="1" class="field mt-1 font-mono text-white" /></label>
+    <label>Paid each £<input type="number" inputmode="decimal" step="0.01" min="0" name="actual_buy_gbp" required value="{{ '%.2f'|format(deal.buy_price_gbp) }}" class="field mt-1 font-mono text-white" /></label>
+    <label>Sell for £<input type="number" inputmode="decimal" step="0.01" min="0" name="target_sell_gbp" value="{{ '%.2f'|format(target) if target else '' }}" placeholder="No target" class="field mt-1 font-mono text-white" /></label>
+  </div>
+  <p class="text-slate-400">{% if target %}The target is today's eBay UK {{ 'median' if deal.value_market_gbp else 'sold price' }}{% if not verified %} (an estimate, not real sales){% endif %}. {% endif %}You are told when a held item reaches its target.</p>
+  <details{% if stack and stack.saving %} open{% endif %}>
+    <summary class="min-h-[32px] cursor-pointer select-none font-semibold text-slate-300 hover:text-white">Cashback, order number, where you will sell it</summary>
+    <div class="mt-2 grid grid-cols-2 gap-3">
+      <label>Cashback £ (all units)<input type="number" inputmode="decimal" step="0.01" min="0" name="cashback_earned_gbp" placeholder="{{ '%.2f expected'|format(stack.saving) if stack and stack.saving else '0.00' }}" class="field mt-1 font-mono text-white" /></label>
+      <label>Order number<input name="order_number" maxlength="120" autocomplete="off" class="field mt-1 text-white" /></label>
+      <label class="col-span-2">Sell on<select name="target_exit_platform" class="field mt-1 text-white">{% for p in exit_platforms %}<option value="{{ p }}" {% if p == deal.best_exit_platform %}selected{% endif %}>{{ p }}</option>{% endfor %}</select></label>
+    </div>
+  </details>
+  <p data-form-error hidden role="alert" class="rounded-lg border border-rose-500/50 bg-rose-500/10 px-3 py-2 text-rose-100"></p>
+  <div class="flex items-center gap-3">
+    <button type="submit" data-start-here class="btn btn-go flex-1 text-sm">Save purchase</button>
+    <span class="text-right">Total paid<span data-log-sum class="block font-mono text-base font-bold text-white">£{{ '%.2f'|format(deal.buy_price_gbp) }}</span></span>
+  </div>
+</form>

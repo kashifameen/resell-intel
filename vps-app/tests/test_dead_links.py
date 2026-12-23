@@ -91,7 +91,7 @@ def test_admin_dead_button_retires_a_deal_and_members_cannot(app, client: TestCl
     assert "data-dead-link" in admin.get("/?hide_dq=0").text
     resp = admin.post("/deals/d1/dead")
     assert resp.status_code == 200 and "Listing ended" in resp.text and "data-dead-link" not in resp.text
-    assert "d1" not in admin.get("/?hide_dq=0").text  # off the feed
+    assert "deal-d1" not in admin.get("/?hide_dq=0").text  # off the feed
     assert "deal-d1" in admin.get("/?filter=gone&hide_dq=0").text
 
 

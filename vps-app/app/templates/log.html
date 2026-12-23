@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Log purchase: {{ deal.title }}{% endblock %}
+{% block width %}max-w-xl{% endblock %}
+{% block content %}
+<h1 class="text-xl font-bold text-white">Log purchase</h1>
+<p class="mt-1 text-sm text-slate-400">Check it and save. It goes into your Holdings and your Ledger.</p>
+<div class="glass-card mt-4 rounded-xl border border-line p-4">{% include "partials/log_purchase.html" %}</div>
+<div class="mt-4 flex flex-wrap gap-2">
+  {% if deal.buy_url %}<a href="{{ deal.buy_url }}" target="_blank" rel="noopener noreferrer" class="btn">Open {{ deal.retailer }} ↗</a>{% endif %}
+  <a href="/reports/{{ deal.id }}" class="btn">Full report</a>
+</div>
+{% endblock %}

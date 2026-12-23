@@ -105,4 +105,4 @@ def test_card_shows_the_parcel_used(app, client):
                     fee_amount_gbp=43.55, shipping_gbp=6.5, net_profit_gbp=115.0, net_roi_pct=67, qualified=True))
         db.commit()
     html = login(client).get("/").text
-    assert 'data-parcel="medium"' in html and "Medium parcel · £6.50 post" in html
+    assert 'data-parcel="medium"' in html and "Medium parcel" in html and "£6.50" in html

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections import Counter
+from datetime import datetime
 
 from fastapi import APIRouter, Form, HTTPException, Request, Response
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.orm import selectinload
 
@@ -14,10 +16,12 @@ from app.auth import get_current_user, guest_user, login_redirect
 from app.models import Deal, LedgerEntry, User, UserDealState
 from app.services.links import uk_deep_links
 from app.services.normalizer import CATEGORY_LABELS
-from app.services import stock
+from app.services import mutes, stock
 from app.services.payouts import KNOWN_PLATFORMS, PLATFORMS, FeeConfig, compute_payout_matrix
-from app.services.user_state import attach_user_state, get_state, get_visible_deal, utcnow, visible_to
-from app.services.link_checker import DEAD_STATUSES
+from app.services.price_basis import price_basis
+from app.services.raffles import LONDON
+from app.services.user_state import attach_user_state, get_state, get_visible_deal, not_dismissed, utcnow, visible_to
+from app.services.link_checker import DEAD_STATUSES, _as_utc
 from app.services.stacking import stack_of
 from app.services.worker import _new_settings_row, get_or_create_runtime_settings, reanalyze_deal
 
@@ -28,10 +32,9 @@ VALID_FILTERS = {"all", "gems", "high_roi", "near_miss", "disqualified", "bought
 PERSONAL_FILTERS = {"bought", "passed", "watching", "scans"}
 ADMIN_FILTERS = {"gone"}
 VALID_CATEGORIES = {"all", "trading_cards", "clothes", "lego_toys", "vinted", "retail_tech", "other"}
-VALID_SORTS = {"newest", "profit", "roi"}
+VALID_SORTS = {"newest", "profit", "roi", "speed", "confidence"}
 VALID_STATUSES = {"new", "watching", "bought", "passed"}
-
-
+FEED_SIZE = 120  # cards on one page; feed.js orders and narrows them without asking again
 
 def _query_deals(
     db, user: User, *, active_filter: str, active_category: str, sort_by: str, search_q: str, hide_disqualified: bool = False,
@@ -49,6 +52,8 @@ def _query_deals(
     if hide_disqualified and active_filter not in ("disqualified", "gone", "near_miss") \
             and active_filter not in PERSONAL_FILTERS:  # your own lists always show everything in them
         query = query.where(Deal.qualified.is_(True))
+    if active_filter not in PERSONAL_FILTERS:
+        query = query.where(not_dismissed(user.id))
 
     if active_filter == "high_roi":
         query = query.where(Deal.qualified.is_(True))
@@ -90,10 +95,14 @@ def _query_deals(
         query = query.order_by(desc(Deal.net_profit_gbp), desc(Deal.ingested_at))
     elif sort_by == "roi":
         query = query.order_by(desc(Deal.net_roi_pct), desc(Deal.ingested_at))
+    elif sort_by == "speed":
+        query = query.order_by(desc(func.coalesce(Deal.sold_30d_count, -1)), desc(Deal.ingested_at))
+    elif sort_by == "confidence":
+        query = query.order_by(desc(Deal.confidence_score), desc(Deal.ingested_at))
     else:
         query = query.order_by(desc(Deal.ingested_at))
 
-    return db.execute(query.limit(120)).scalars().all()
+    return db.execute(query.limit(FEED_SIZE + 1)).scalars().all()  # one more than is shown, to know whether there are more
 
 
 HIDE_DQ_COOKIE = "hide_dq"
@@ -150,6 +159,7 @@ async def dashboard_feed(
                          hide_disqualified=hide_disqualified,
                          profit_bar=float(getattr(runtime_settings, "min_net_profit_gbp", 0) or 0))
         )
+        more, deals = len(deals) > FEED_SIZE, deals[:FEED_SIZE]
         attach_user_state(db, user, deals)
 
         vis = and_(visible_to(user.id), Deal.link_status.notin_(DEAD_STATUSES), Deal.status != "passed")
@@ -166,18 +176,21 @@ async def dashboard_feed(
             select(func.coalesce(func.sum(LedgerEntry.realized_profit_gbp), 0.0)).where(LedgerEntry.user_id == user.id)
         ).scalar_one() or 0.0
 
-        cat_rows = db.execute(select(Deal.category, func.count(Deal.id)).where(vis).group_by(Deal.category)).all()
+        # what each category holds of the deals this page can show
+        on_feed = and_(vis, not_dismissed(user.id), *([Deal.qualified.is_(True)] if hide_disqualified else []))
+        cat_rows = db.execute(select(Deal.category, func.count(Deal.id)).where(on_feed).group_by(Deal.category)).all()
         cat_counts = {row[0]: int(row[1]) for row in cat_rows}
-        cat_counts["vinted"] = int(
-            db.execute(select(func.count(Deal.id)).where(vis, Deal.source_platform == "vinted")).scalar_one()
-        )
-        cat_counts["all"] = int(total_count)
+        cat_counts["all"] = sum(cat_counts.values())
+        newest = db.execute(select(func.max(Deal.ingested_at)).where(vis)).scalar_one()
 
     response = request.app.state.templates.TemplateResponse(
         request=request,
         name="dashboard.html",
         context={
             "deals": deals,
+            "more": more,
+            "newest": _as_utc(newest).isoformat() if newest else "",
+            "shops": sorted(Counter(d.retailer for d in deals if d.retailer).items(), key=lambda s: s[0].lower()),
             "active_filter": active_filter,
             "active_category": active_category,
             "active_sort": active_sort,
@@ -204,6 +217,21 @@ async def dashboard_feed(
     return response
 
 
+@router.get("/feed/new")
+async def new_deals(request: Request, since: str = "") -> JSONResponse:
+    """How many winners reached the feed after the page was drawn (asked by the open page every half a minute)."""
+    user, _ = _viewer(request)
+    try:
+        after = _as_utc(datetime.fromisoformat(since))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="since must be a time.")
+    with request.app.state.session_factory() as db:
+        count = db.execute(select(func.count(Deal.id)).where(
+            visible_to(user.id), Deal.ingested_at > after, Deal.qualified.is_(True), Deal.status != "passed",
+            Deal.link_status.notin_(DEAD_STATUSES), not_dismissed(user.id))).scalar_one()
+    return JSONResponse({"count": int(count)}, headers={"Cache-Control": "no-store"})
+
+
 def _render_card(request: Request, user: User, deal_id: str) -> HTMLResponse:
     with request.app.state.session_factory() as db:
         deal = get_visible_deal(db, user, deal_id)
@@ -223,6 +251,13 @@ def _opt_float(raw: str, *, field: str = "value") -> float | None:
         raise HTTPException(status_code=400, detail=f"Invalid numeric {field}: {cleaned}")
 
 
+def _money(raw: str, field: str) -> float | None:
+    value = _opt_float(raw, field=field)
+    if value is not None and not 0 <= value <= 1_000_000:  # "nan" and "inf" read as numbers too
+        raise HTTPException(status_code=400, detail=f"The {field} must be an amount in pounds.")
+    return value
+
+
 @router.post("/deals/{deal_id}/status", response_class=HTMLResponse)
 async def update_deal_status(deal_id: str, request: Request, status_value: str = Form(..., alias="status")):
     user = get_current_user(request)
@@ -239,6 +274,47 @@ async def update_deal_status(deal_id: str, request: Request, status_value: str =
         state.status = cleaned
         db.commit()
     return _render_card(request, user, deal_id)
+
+
+@router.post("/deals/{deal_id}/mute")
+async def mute_product(deal_id: str, request: Request):
+    """No alerts and no cards for this product, for this user only, for 30 days."""
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request, signup=True)
+    with request.app.state.session_factory() as db:
+        row, dismissed = mutes.mute(db, user.id, get_visible_deal(db, user, deal_id))
+        db.commit()
+        return JSONResponse({"id": row.id, "until": f"{_as_utc(row.until).astimezone(LONDON):%-d %B}", "dismissed": dismissed})
+
+
+@router.post("/mutes/{mute_id}/delete")
+async def unmute_product(mute_id: int, request: Request):
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    with request.app.state.session_factory() as db:
+        if not mutes.unmute(db, user.id, mute_id):
+            raise HTTPException(status_code=404, detail="That product is not muted.")
+        db.commit()
+    return Response(status_code=204) if request.headers.get("hx-request") else RedirectResponse("/alerts#muted", status_code=303)
+
+
+@router.get("/log/{deal_id}", response_class=HTMLResponse)
+async def log_purchase(deal_id: str, request: Request):
+    """The purchase form, filled in from the deal: in a window over the page, or on its own from an alert's link."""
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    in_window = bool(request.headers.get("hx-request"))
+    with request.app.state.session_factory() as db:
+        deal = get_visible_deal(db, user, deal_id)
+        target = deal.value_market_gbp or deal.avg_sold_price_gbp or None
+        return request.app.state.templates.TemplateResponse(
+            request=request, name="partials/log_purchase.html" if in_window else "log.html",
+            context={"deal": deal, "target": target, "verified": price_basis(deal)["tone"] == "verified", "stack": stack_of(deal, user.id),
+                     "exit_platforms": PLATFORMS, "current_user": user, "active_nav": "holdings"},
+            headers={"Cache-Control": "no-store"})
 
 
 @router.post("/deals/{deal_id}/dead", response_class=HTMLResponse)
@@ -278,6 +354,10 @@ async def log_deal_bought(
     cashback_earned_gbp: str = Form(default=""),
     target_exit_platform: str = Form(default=""),
     order_number: str = Form(default=""),
+    title: str = Form(default=""),
+    retailer: str = Form(default=""),
+    target_sell_gbp: str = Form(default=""),
+    next_url: str = Form(default="", alias="next"),
 ):
     """Bought workflow: log a purchase into the user's HMRC ledger and mark the deal bought."""
     user = get_current_user(request)
@@ -287,23 +367,26 @@ async def log_deal_bought(
         qty = max(int((quantity_bought or "1").strip() or 1), 1)
     except ValueError:
         raise HTTPException(status_code=400, detail="Quantity must be a whole number.")
+    if qty > 9_999:
+        raise HTTPException(status_code=400, detail="That is more units than one purchase can hold.")
     platform = target_exit_platform.strip()
     if platform and platform not in KNOWN_PLATFORMS:
         raise HTTPException(status_code=400, detail="Unknown exit platform.")
 
     with request.app.state.session_factory() as db:
         deal = get_visible_deal(db, user, deal_id)
-        buy = _opt_float(actual_buy_gbp, field="buy price")
+        buy = _money(actual_buy_gbp, "buy price")
         db.add(
             LedgerEntry(
                 user_id=user.id,
                 deal_id=deal.id,
-                title=deal.title,
-                retailer=deal.retailer,
+                title=" ".join(title.split())[:300] or deal.title,
+                retailer=" ".join(retailer.split())[:160] or deal.retailer,
                 sku=deal.sku if deal.sku != "N/A" else "",
                 quantity_bought=qty,
+                target_sell_gbp=_money(target_sell_gbp, "target price") or None,
                 actual_buy_gbp=buy if buy is not None else deal.buy_price_gbp,
-                cashback_earned_gbp=_opt_float(cashback_earned_gbp, field="cashback") or 0.0,
+                cashback_earned_gbp=_money(cashback_earned_gbp, "cashback") or 0.0,
                 target_exit_platform=platform or (deal.best_exit_platform or ""),
                 order_number=order_number.strip()[:120],
                 source="scan" if deal.owner_user_id == user.id else "manual",
@@ -312,6 +395,8 @@ async def log_deal_bought(
         state = get_state(db, user.id, deal.id, create=True)
         state.status = "bought"
         db.commit()
+    if next_url == "/holdings" and not request.headers.get("hx-request"):  # the form sent without scripts
+        return RedirectResponse("/holdings", status_code=303)
     return _render_card(request, user, deal_id)
 
 

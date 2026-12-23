@@ -22,7 +22,7 @@
 
   {% if current_user.is_admin and comps_searches and comps_searches.enabled %}
   <section id="price-searches" class="glass-card rounded-2xl border border-slate-800/90 p-5 text-xs text-slate-400">
-    <h2 class="font-bold uppercase tracking-wider text-slate-300">eBay price searches (CompsAPI)</h2>
+    <h2 class="text-[15px] font-bold text-white">eBay price searches (CompsAPI)</h2>
     <p class="mt-2 text-sm text-slate-200">
       <strong class="text-lg text-white">{{ '{:,}'.format(comps_searches.left) }}</strong>
       left until they renew around {{ comps_searches.renews_text }} · <strong class="text-white">{{ comps_searches.left_today }}</strong> left today
@@ -43,7 +43,7 @@
   {% if current_user.is_admin %}
   <details id="sources" class="glass-card scroll-mt-32 rounded-2xl border border-slate-800/90 p-5" {% if sources_saved %}open{% endif %}>
     <summary class="cursor-pointer">
-      <span class="text-xs font-bold uppercase tracking-wider text-emerald-400">Deal sources: switches and searches today</span>
+      <span class="text-xs font-bold text-emerald-400">Deal sources: switches and searches today</span>
       <span class="mt-1 block text-xs text-slate-400">{% for g in source_groups %}{{ g.name.split(",")[0] }} {{ g.on }}/{{ g.sources|length }}{% if not loop.last %} · {% endif %}{% endfor %}</span>
     </summary>
     {% if sources_saved %}<div class="mt-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-200">Sources saved and active now.</div>{% endif %}
@@ -68,10 +68,10 @@
 
   <!-- 1. Qualification Gate & Channel Filters -->
   <form method="post" action="/settings" class="glass-card space-y-5 rounded-2xl border border-slate-800/90 p-5 sm:p-6">
-    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">UK ROI Gate &amp; Fee Assumptions</h2>
+    <h2 class="text-[15px] font-bold text-white">UK ROI Gate &amp; Fee Assumptions</h2>
     <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
       <div>
-        <label for="min_roi_pct" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">
+        <label for="min_roi_pct" class="block text-xs font-medium text-slate-400 mb-1.5">
           Minimum Net ROI (%)
         </label>
         <input
@@ -87,7 +87,7 @@
       </div>
 
       <div>
-        <label for="min_net_profit_gbp" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">
+        <label for="min_net_profit_gbp" class="block text-xs font-medium text-slate-400 mb-1.5">
           Minimum Net Profit (£)
         </label>
         <input
@@ -103,7 +103,7 @@
       </div>
 
       <div>
-        <label for="min_roi_box_pct" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">
+        <label for="min_roi_box_pct" class="block text-xs font-medium text-slate-400 mb-1.5">
           Minimum ROI, new hobby boxes (%)
         </label>
         <p class="mb-1.5 text-[11px] text-slate-500">For sealed Topps, Panini and Upper Deck hobby boxes, Breaker's Delight, jumbo boxes and cases. They cost hundreds, so the profit is in pounds: your minimum net profit still applies. Set it to your usual ROI to treat them like everything else.</p>
@@ -119,7 +119,7 @@
       </div>
 
       <div>
-        <label for="platform_fee_pct" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">
+        <label for="platform_fee_pct" class="block text-xs font-medium text-slate-400 mb-1.5">
           Platform Selling Fees (%)
         </label>
         <input
@@ -136,7 +136,7 @@
       </div>
 
       <div>
-        <label for="default_shipping_gbp" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">
+        <label for="default_shipping_gbp" class="block text-xs font-medium text-slate-400 mb-1.5">
           Default Tracked Shipping (£)
         </label>
         <p class="mb-1.5 text-[11px] text-slate-500">Your small-parcel rate. Postage is sized per item: single booster packs and minifigures go as a large letter (£1.85), Ultra Premium Collections, consoles and LEGO from about £70 as a medium parcel (at least £6.50), the biggest LEGO sets as a large parcel (at least £9.99).</p>
@@ -154,23 +154,23 @@
     </div>
 
     <div class="border-t border-slate-800 pt-4">
-      <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">Selling fees by route</h2>
+      <h2 class="text-[15px] font-bold text-white">Selling fees by route</h2>
       <p class="mt-1 text-xs text-slate-500">eBay Private uses 0% FVF + your tracked postage above; Vinted UK uses 0% seller fee and £0 seller postage.</p>
       <div class="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
         <div>
-          <label for="ebay_business_fee_pct" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">eBay Business FVF (%)</label>
+          <label for="ebay_business_fee_pct" class="block text-xs font-medium text-slate-400 mb-1.5">eBay Business FVF (%)</label>
           <input id="ebay_business_fee_pct" name="ebay_business_fee_pct" type="number" step="0.01" min="0" value="{{ runtime_settings.ebay_business_fee_pct }}" class="w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none" />
         </div>
         <div>
-          <label for="ebay_business_order_fee_gbp" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">eBay Business Order Fee (£)</label>
+          <label for="ebay_business_order_fee_gbp" class="block text-xs font-medium text-slate-400 mb-1.5">eBay Business Order Fee (£)</label>
           <input id="ebay_business_order_fee_gbp" name="ebay_business_order_fee_gbp" type="number" step="0.01" min="0" value="{{ runtime_settings.ebay_business_order_fee_gbp }}" class="w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none" />
         </div>
         <div>
-          <label for="ebay_regulatory_fee_pct" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">eBay Regulatory Fee (%)</label>
+          <label for="ebay_regulatory_fee_pct" class="block text-xs font-medium text-slate-400 mb-1.5">eBay Regulatory Fee (%)</label>
           <input id="ebay_regulatory_fee_pct" name="ebay_regulatory_fee_pct" type="number" step="0.01" min="0" value="{{ runtime_settings.ebay_regulatory_fee_pct }}" class="w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none" />
         </div>
         <div>
-          <label for="packaging_gbp" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">Packaging per sale (£)</label>
+          <label for="packaging_gbp" class="block text-xs font-medium text-slate-400 mb-1.5">Packaging per sale (£)</label>
           <p class="mb-1.5 text-[11px] text-slate-500">Box, tape and label. Taken off every new deal's profit along with postage (0 if you reuse boxes).</p>
           <input id="packaging_gbp" name="packaging_gbp" type="number" step="0.01" min="0" value="{{ runtime_settings.packaging_gbp or 0 }}" class="w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none" />
         </div>
@@ -178,13 +178,13 @@
     </div>
 
     <div>
-      <label for="ntfy_topic" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">Your Private ntfy Topic (optional)</label>
+      <label for="ntfy_topic" class="block text-xs font-medium text-slate-400 mb-1.5">Your Private ntfy Topic (optional)</label>
       <input id="ntfy_topic" name="ntfy_topic" type="text" value="{{ runtime_settings.ntfy_topic }}" placeholder="{{ 'Uses server NTFY_TOPIC when blank' if current_user.is_admin else 'e.g. resell-yourname-8f3k' }}" class="w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none" />
     </div>
 
     {% if current_user.is_admin %}
     <div>
-      <label for="ignored_channels" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">
+      <label for="ignored_channels" class="block text-xs font-medium text-slate-400 mb-1.5">
         Ignored Discord Channels — shared feed, admin only (comma-separated, whole-word match)
       </label>
       <input
@@ -200,7 +200,7 @@
         {% for chip in ["tcg-singles", "tickets", "general", "chat", "off-topic", "success"] %}
         <button
           type="button"
-          onclick="addIgnoredChip('{{ chip }}')"
+          data-add-word="{{ chip }}" data-to="#ignored_channels"
           class="rounded-lg border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[11px] text-slate-300 hover:border-emerald-500/50 hover:text-emerald-300 transition"
         >
           + {{ chip }}
@@ -230,7 +230,7 @@
   {% include "partials/discount_table.html" %}
 
   <section class="glass-card rounded-2xl border border-slate-800/90 p-5 sm:p-6 space-y-5">
-    <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-400">Instant Push Notifications (Zero Paid Services)</h2>
+    <h2 class="text-[15px] font-bold text-white">Instant Push Notifications (Zero Paid Services)</h2>
 
     <!-- Native Android FCM -->
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
@@ -305,7 +305,7 @@
 
   <!-- Order Email Sync -->
   <section id="mail" class="glass-card rounded-2xl border border-slate-800/90 p-5 sm:p-6 space-y-4">
-    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">Automated Order Email Sync</h2>
+    <h2 class="text-[15px] font-bold text-white">Automated Order Email Sync</h2>
     {% if mail_status == 'connected' %}
     <div class="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-300">Microsoft mailbox connected. Orders sync every {{ env_settings.mail_poll_minutes }} minutes.</div>
     {% elif mail_status == 'not_configured' %}
@@ -336,7 +336,7 @@
       <p class="mt-1 text-xs text-slate-400">Forward order confirmations here and they're read into your ledger automatically. No passwords or mailbox access needed.</p>
       <div class="mt-2 flex flex-wrap items-center gap-2">
         <code id="fwd-address" class="min-w-0 max-w-full break-all rounded-lg bg-slate-900 border border-slate-800 px-3 py-1.5 font-mono text-xs text-emerald-300">{{ forwarding_address }}</code>
-        <button type="button" onclick="navigator.clipboard.writeText(document.getElementById('fwd-address').textContent)" class="rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:text-white">Copy</button>
+        <button type="button" data-copy-from="#fwd-address" class="rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:text-white">Copy</button>
         <span class="text-[11px] text-slate-500">Last email received: <span class="font-mono">{{ current_user.last_inbound_at.strftime('%d %b %H:%M') if current_user.last_inbound_at else 'never' }}</span></span>
       </div>
       {% if forwarding_verification %}
@@ -372,7 +372,7 @@
 
   <!-- Account -->
   <section class="glass-card rounded-2xl border border-slate-800/90 p-5 sm:p-6">
-    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">Account</h2>
+    <h2 class="text-[15px] font-bold text-white">Account</h2>
     <p class="mt-2 text-xs text-slate-400">Signed in as <strong class="text-slate-200">{{ current_user.email }}</strong>{% if current_user.is_admin %} · <span class="text-amber-300">Admin</span>{% endif %}</p>
     {% if account_message %}<div class="mt-3 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3.5 py-2 text-xs text-cyan-200">{{ account_message }}</div>{% endif %}
     <form method="post" action="/settings/password" class="mt-3 flex flex-wrap items-end gap-2">
@@ -386,7 +386,7 @@
   <section class="glass-card rounded-2xl border border-slate-800/90 p-5 sm:p-6">
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <div>
-        <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">App Version &amp; Auto-Update</h2>
+        <h2 class="text-[15px] font-bold text-white">App Version &amp; Auto-Update</h2>
         <div class="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-400">
           <span>Commit: <strong class="rounded-md bg-slate-950 border border-slate-800 px-2 py-0.5 font-mono text-emerald-300">{{ version_info.git_sha }}</strong></span>
           <span>Updated: <strong class="font-mono text-slate-200">{{ version_info.updated_at }}</strong></span>
@@ -416,7 +416,7 @@
     {% set fs = forwarder_status %}
     <div id="discord-status" class="mt-4 border-t border-slate-800 pt-4 text-xs">
       <div class="flex flex-wrap items-center gap-2">
-        <span class="font-bold uppercase tracking-wider text-slate-300">Discord forwarder</span>
+        <span class="font-bold text-slate-300">Discord forwarder</span>
         {% if fs.connected %}
         <span class="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-300">● Connected</span>
         {% elif fs.heartbeat_seen %}
@@ -459,7 +459,7 @@
     {% set ab = ai_budget %}
     <div id="ai-budget" class="mt-4 border-t border-slate-800 pt-4 text-xs text-slate-400">
       <div class="flex flex-wrap items-center gap-2">
-        <span class="font-bold uppercase tracking-wider text-slate-300">Gemini spend (estimate)</span>
+        <span class="font-bold text-slate-300">Gemini spend (estimate)</span>
         {% if ab.paused %}
         <span class="rounded-full border border-rose-500/50 bg-rose-500/15 px-2 py-0.5 font-semibold text-rose-300">Paused until next hour</span>
         {% elif ab.searches_paused %}
@@ -480,7 +480,7 @@
     {% if current_user.is_admin %}
     <div id="channel-picker" class="mt-4 border-t border-slate-800 pt-4 text-xs text-slate-400">
       {% set watching = channel_catalogue|selectattr('watch')|list %}
-      <div class="font-bold uppercase tracking-wider text-slate-300">Watched Discord channels</div>
+      <div class="font-bold text-slate-300">Watched Discord channels</div>
       {% if not channel_auto_select %}
       <p class="mt-1">Automatic channel picking is off (CHANNEL_AUTO_SELECT=false): every channel is analysed.</p>
       {% elif not channel_catalogue %}
@@ -489,7 +489,7 @@
       <p class="mt-1">Brand-new stock only: Vinted, Depop, second-hand, graded and singles channels are skipped, as are shoes, tickets, chat, info and non-UK channels. Channels earn their place on their last 30 days of <em>new-item</em> deals: <span class="text-emerald-300">proven</span> (2+ deals over your profit bar and a 5%+ win rate) channels are always watched and get the AI budget first; one under a 2% win rate after 20 deals drops to the free eBay check only. The online-flips channel is always watched and first in line; raffle, release and drop channels are never dropped. Watching <span class="font-semibold text-emerald-300">{{ watching|length }}</span> of {{ channel_catalogue|length }}. Use Watch / Skip to override.</p>
       {% if channel_busy_skipped %}
       <div id="busy-skipped" class="mt-3 rounded-lg border border-amber-700/40 bg-amber-500/5 p-2">
-        <div class="text-[11px] font-bold uppercase tracking-wider text-amber-200">Busiest channels we skip</div>
+        <div class="text-[11px] font-bold text-amber-200">Busiest channels we skip</div>
         <p class="mt-0.5 text-[10px] text-slate-400">Posts since the last restart that were never analysed. If one sells brand-new stock you can flip, press Watch.</p>
         <ul class="mt-1 divide-y divide-slate-800/60">
           {% for c in channel_busy_skipped %}
@@ -554,7 +554,7 @@
     {% endif %}
     {% if current_user.is_admin and channel_busiest %}
     <div id="channel-activity" class="mt-4 border-t border-slate-800 pt-4 text-xs text-slate-400">
-      <div class="font-bold uppercase tracking-wider text-slate-300">Discord channels since the last restart</div>
+      <div class="font-bold text-slate-300">Discord channels since the last restart</div>
       <p class="mt-1">Channels that actually produce deals. Posts from skipped channels are counted here but never analysed.</p>
       <div class="mt-2 overflow-x-auto">
         <table class="w-full text-left">
@@ -576,7 +576,7 @@
     {% if current_user.is_admin and link_check_status %}
     <div class="mt-4 flex flex-col gap-3 border-t border-slate-800 pt-4 sm:flex-row sm:items-center sm:justify-between">
       <div class="text-xs text-slate-400">
-        <div class="font-bold uppercase tracking-wider text-slate-300">Buy-link checker</div>
+        <div class="font-bold text-slate-300">Buy-link checker</div>
         <p class="mt-1">
           {% if link_check_status.enabled %}Checks deal buy links every {{ env_settings.link_check_minutes }} min and hides sold or ended listings after 2 dead results.{% else %}Disabled (LINK_CHECK_ENABLED=false).{% endif %}
           {% if link_check_status.last_run_at %}Last run {{ link_check_status.last_run_at[:16].replace('T', ' ') }} UTC.{% endif %}
@@ -594,16 +594,4 @@
     {% endif %}
   </section>
 </div>
-
-<script>
-  function addIgnoredChip(keyword) {
-    const input = document.getElementById('ignored_channels');
-    if (!input) return;
-    const parts = input.value.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
-    if (!parts.includes(keyword)) {
-      parts.push(keyword);
-      input.value = parts.join(', ');
-    }
-  }
-</script>
 {% endblock %}

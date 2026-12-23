@@ -15,6 +15,7 @@ from app.config import Settings, get_settings
 from app.database import build_session_factory, create_app_engine, init_db
 from app.routers import auth_routes, dashboard, devices, ingest, integrations as integrations_router, ledger, oauth_mail, scan, settings as settings_router
 from app.routers import backlog as backlog_router
+from app.routers import pwa as pwa_router
 from app.routers import raffles as raffles_router
 from app.services.inbound_mail import InboundSMTPServer
 from app.services.code_price import code_note
@@ -110,6 +111,7 @@ def create_app(
         return sent
 
     from app.services.links import ebay_sold_query_url as _sold_query_url
+    from app.services.mutes import is_muted
     from app.services.watchlist import Watchlist, hit_alert
     from app.models import User
 
@@ -117,7 +119,7 @@ def create_app(
         title, body = hit_alert(hit)
         with session_factory() as db:
             user = db.get(User, hit.user_id)
-            if user is None:
+            if user is None or (hit.source and is_muted(db, user.id, hit.title, hit.url)):  # what they typed in themselves still alerts
                 return False
             rt = get_or_create_runtime_settings(db, app_settings, user.id)
             is_admin = user.id == get_admin_user_id(db)  # the first admin owns the shared alert channels
@@ -518,6 +520,7 @@ def create_app(
         }
 
     application.include_router(ingest.router)
+    application.include_router(pwa_router.router)
     application.include_router(devices.router)
     application.include_router(auth_routes.router)
     application.include_router(dashboard.router)

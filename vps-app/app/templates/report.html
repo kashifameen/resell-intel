@@ -1,7 +1,11 @@
 {% extends "base.html" %}
 {% block title %}{{ deal.title }} — Deal Report{% endblock %}
 
+{% from "partials/badges.html" import roi_badge, speed_badge, sure_badge %}
+{% from "partials/icons.html" import icon %}
 {% block content %}
+{% set stack = stack_of(deal, current_user.id) if current_user else none %}
+{% set net, roi = (stack.raw_net, stack.raw_roi) if stack else (deal.net_profit_gbp, deal.net_roi_pct) %}
 <div class="mb-4 flex items-center justify-between text-xs sm:text-sm">
   <a href="/" class="inline-flex items-center gap-1.5 text-slate-400 hover:text-emerald-400 font-medium transition">
     ← Back to Live Feed
@@ -24,31 +28,22 @@
 {% endif %}
 <!-- 1. Hero Buy Action Card -->
 <section class="rounded-2xl border p-5 sm:p-6 shadow-2xl {% if deal.qualified %}glass-qualified border-emerald-500/40 shadow-emerald-500/10{% else %}glass-disqualified border-rose-500/50 shadow-rose-950/20{% endif %}">
-  <div class="flex flex-wrap items-center gap-2 text-xs">
-    {% if deal.qualified %}
-    <span class="rounded-full bg-emerald-500/20 border border-emerald-500/40 px-2.5 py-0.5 font-bold text-emerald-300">
-      🔥 QUALIFIED FLIP
-    </span>
-    {% else %}
-    <span class="rounded-full bg-rose-500/20 border border-rose-500/50 px-2.5 py-0.5 font-bold text-rose-300">
-      ✕ DISQUALIFIED
-    </span>
-    {% endif %}
-    <span class="rounded-full bg-amber-500/15 border border-amber-500/30 px-2.5 py-0.5 font-semibold text-amber-300">
-      ⚡ {{ deal.stock_urgency }}
-    </span>
-    <span class="rounded-full bg-slate-800/90 border border-slate-700/60 px-2.5 py-0.5 font-medium text-slate-200">{{ deal.retailer }}</span>
-    <span class="rounded-full bg-slate-900/90 border border-slate-800 px-2.5 py-0.5 text-slate-400">#{{ deal.channel_name }}</span>
+  <div class="flex flex-wrap items-center gap-1.5">
+    {% if deal.qualified %}<span class="badge badge-good">QUALIFIED FLIP</span>{% else %}<span class="badge badge-bad">✕ DISQUALIFIED</span>{% endif %}
+    {% if deal.stock_urgency %}<span class="badge badge-flat">{{ deal.stock_urgency }}</span>{% endif %}
+    <span class="badge badge-flat">{{ deal.retailer }}</span>
+    <span class="badge badge-flat font-normal">#{{ deal.channel_name }}</span>
     {% include "partials/saturation_badge.html" %}
     {% if deal.is_gem %}<span data-gem class="rounded-full bg-sky-500/20 border border-sky-400/50 px-2.5 py-0.5 font-bold text-sky-200">💎 Gem: verified sales, clears your bar, not saturated</span>{% endif %}
   </div>
 
   <div class="mt-3.5 flex items-start gap-4">
     {% if deal.image_url %}
-    <a href="{{ deal.image_url }}" target="_blank" rel="noopener noreferrer" class="shrink-0"><img src="{{ deal.image_url }}" alt="Listing photo" referrerpolicy="no-referrer" onerror="this.parentElement.remove()" class="h-20 w-20 rounded-xl border border-slate-700 object-cover sm:h-28 sm:w-28" /></a>
+    <a href="{{ deal.image_url }}" target="_blank" rel="noopener noreferrer" class="shrink-0"><img src="{{ deal.image_url }}" alt="Listing photo" referrerpolicy="no-referrer" data-drop="frame" class="h-20 w-20 rounded-xl border border-slate-700 object-cover sm:h-28 sm:w-28" /></a>
     {% endif %}
     <div class="min-w-0">
       <h1 class="text-xl sm:text-2xl font-extrabold text-white leading-tight tracking-tight">{{ deal.title }}</h1>
+      <div class="mt-2.5 flex flex-wrap gap-1.5">{{ roi_badge(roi) }}{{ speed_badge(speed_of(deal)) }}{{ sure_badge(confidence_of(deal)) }}</div>
       {% if deal.identified_from_image %}<p class="mt-1 text-xs text-slate-400">🖼 Items identified from the listing photo, not just the title.</p>{% endif %}
     </div>
   </div>
@@ -77,20 +72,18 @@
   <div class="mt-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-t border-slate-800/80 pt-5">
     <div class="flex flex-wrap items-baseline gap-6">
       <div>
-        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Buy Price</div>
+        <div class="text-[11px] font-semibold text-slate-400">Buy Price</div>
         <div class="font-mono text-3xl font-extrabold text-white">£{{ "%.2f"|format(deal.buy_price_gbp) }}</div>
         {% if code_note is defined and code_note(deal) %}<div data-code-note class="mt-1 max-w-xs text-xs font-semibold text-amber-300">{{ code_note(deal) }}</div>{% endif %}
       </div>
       {% set pb = price_basis(deal) %}
       <div>
-        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">{% if deal.bundle_items %}Sold separately{% else %}Sold value{% endif %}</div>
+        <div class="text-[11px] font-semibold text-slate-400">{% if deal.bundle_items %}Sold separately{% else %}Sold value{% endif %}</div>
         <div class="font-mono text-3xl font-extrabold {% if pb.tone == 'verified' %}text-white{% else %}text-amber-200{% endif %}">{% if pb.tone != 'verified' %}~{% endif %}£{{ "%.2f"|format(deal.avg_sold_price_gbp) }}</div>
         <a href="#price-basis" class="mt-1 inline-block rounded px-1.5 py-0.5 text-[11px] font-bold {% if pb.tone == 'verified' %}bg-emerald-500/15 text-emerald-300{% else %}bg-amber-500/20 text-amber-200{% endif %}">{% if pb.tone == 'verified' %}✓{% else %}⚠{% endif %} {{ pb.label }} · how?</a>
       </div>
       <div>
-        <div class="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">Est. Net Profit</div>
-        {% set stack = stack_of(deal, current_user.id) if current_user else none %}
-        {% set net, roi = (stack.raw_net, stack.raw_roi) if stack else (deal.net_profit_gbp, deal.net_roi_pct) %}
+        <div class="text-[11px] font-semibold text-emerald-400">Est. Net Profit</div>
         <div class="font-mono text-3xl font-extrabold {% if net >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
           £{{ "%.2f"|format(net) }}
           <span class="text-base font-bold">({{ "%.1f"|format(roi) }}% ROI)</span>
@@ -118,18 +111,18 @@
   {% set mp = monitor_post(deal.raw_text) %}
   {% if mp and mp.summary() %}
   <div id="from-post" class="mt-4 rounded-xl border border-sky-500/30 bg-sky-500/5 px-4 py-2.5 text-sm text-slate-200">
-    <span class="text-[11px] font-bold uppercase tracking-wider text-sky-300">From the post:</span> {{ mp.summary() }}{% if mp.asin %} · ASIN {{ mp.asin }}{% endif %}
+    <span class="text-[11px] font-bold text-sky-300">From the post:</span> {{ mp.summary() }}{% if mp.asin %} · ASIN {{ mp.asin }}{% endif %}
   </div>
   {% endif %}
 
   <div id="price-basis" class="mt-4 rounded-xl border px-4 py-3 text-sm {% if pb.tone == 'verified' %}border-emerald-500/30 bg-emerald-500/5 text-slate-200{% else %}border-amber-500/40 bg-amber-500/10 text-amber-50{% endif %}">
-    <div class="text-[11px] font-bold uppercase tracking-wider {% if pb.tone == 'verified' %}text-emerald-300{% else %}text-amber-300{% endif %}">How the sold price was worked out</div>
+    <div class="text-[11px] font-bold {% if pb.tone == 'verified' %}text-emerald-300{% else %}text-amber-300{% endif %}">How the sold price was worked out</div>
     {% set _sure = confidence_of(deal) %}
     {% if deal.value_low_gbp and deal.value_market_gbp and deal.value_high_gbp %}
     <div id="price-range" class="mt-2 grid grid-cols-3 gap-2 font-mono">
       {% for name, hint, value in [('Conservative', '25th percentile', deal.value_low_gbp), ('Market', 'recent sales count most', deal.value_market_gbp), ('Optimistic', '75th percentile', deal.value_high_gbp)] %}
       <div class="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2">
-        <div class="font-sans text-[10px] uppercase text-slate-400">{{ name }}</div>
+        <div class="font-sans text-[11px] text-slate-400">{{ name }}</div>
         <div class="text-lg font-bold text-white">£{{ "%.2f"|format(value) }}</div>
         <div class="font-sans text-[10px] text-slate-500">{{ hint }}</div>
       </div>
@@ -151,7 +144,7 @@
 <section class="glass-card mt-6 rounded-2xl border border-emerald-500/25 p-5">
   <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
     <div>
-      <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-300">UK Net Payout Matrix (4 Exit Platforms)</h2>
+      <h2 class="text-[15px] font-bold text-white">UK Net Payout Matrix (4 Exit Platforms)</h2>
       <p class="mt-1 text-xs text-slate-400">Deterministic net £ and ROI % after each platform's fees &amp; postage, sold at {% if pb.tone == 'verified' %}the verified sold price{% elif pb.tone == 'ask' %}the price estimated from other shops{% else %}the AI-estimated sold price{% endif %} of £{{ "%.2f"|format(deal.avg_sold_price_gbp) }}.</p>
     </div>
     <label class="flex items-center gap-2 text-xs font-semibold text-slate-300">
@@ -169,7 +162,7 @@
 <!-- 1c. Market Saturation & Discord Dump Risk + Log Purchase -->
 <div class="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
   <section class="glass-card rounded-2xl border border-slate-800/90 p-5">
-    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">Market Saturation &amp; Discord Dump Risk</h2>
+    <h2 class="text-[15px] font-bold text-white">Market Saturation &amp; Discord Dump Risk</h2>
     {% set _speed = speed_of(deal) if speed_of is defined else none %}
     {% if _speed %}
     <p id="sales-speed" class="mt-3 text-sm {% if _speed.rating == 'slow' %}text-orange-200{% else %}text-slate-200{% endif %}"><strong>{{ _speed.label|capitalize }}:</strong> {{ _speed.text }} on eBay UK{% if _speed.rating == 'slow' %}. It may take a while to sell, so it is never marked High Priority{% endif %}.</p>
@@ -187,8 +180,8 @@
       {% include "partials/saturation_badge.html" %}
     </div>
     <div class="mt-3 grid grid-cols-2 gap-3 font-mono text-sm">
-      <div class="rounded-xl border border-slate-800 bg-slate-950/70 p-3"><div class="text-[10px] uppercase text-slate-500">eBay UK Active</div><div class="text-xl font-bold text-white">{{ deal.active_listings_count if deal.active_listings_count is not none else '—' }}</div></div>
-      <div class="rounded-xl border border-slate-800 bg-slate-950/70 p-3"><div class="text-[10px] uppercase text-slate-500">Sold (90 days)</div><div class="text-xl font-bold text-white">{{ deal.sold_90d_count if deal.sold_90d_count is not none else '—' }}</div></div>
+      <div class="rounded-xl border border-slate-800 bg-slate-950/70 p-3"><div class="text-[11px] text-slate-500">eBay UK Active</div><div class="text-xl font-bold text-white">{{ deal.active_listings_count if deal.active_listings_count is not none else '—' }}</div></div>
+      <div class="rounded-xl border border-slate-800 bg-slate-950/70 p-3"><div class="text-[11px] text-slate-500">Sold (90 days)</div><div class="text-xl font-bold text-white">{{ deal.sold_90d_count if deal.sold_90d_count is not none else '—' }}</div></div>
     </div>
     <p class="mt-2 text-[11px] text-slate-500">Source: {{ 'Google Search grounding (eBay rate-limited)' if deal.saturation_source == 'ai_search' else 'live eBay UK search counts' }}. Months of supply = active ÷ (90-day sold ÷ 3).</p>
     {% else %}
@@ -197,7 +190,7 @@
   </section>
 
   <section class="glass-card rounded-2xl border border-slate-800/90 p-5">
-    <h2 class="text-xs font-bold uppercase tracking-wider text-sky-300">Your Ledger</h2>
+    <h2 class="text-[15px] font-bold text-white">Your Ledger</h2>
     <p class="mt-1 text-xs text-slate-400">Status: <strong class="uppercase text-slate-200">{{ deal.user_status or 'new' }}</strong>{% if deal.user_ledger %} · {{ deal.user_ledger|length }} purchase(s) logged · <a href="/ledger" class="text-sky-300">Open ledger →</a>{% endif %}</p>
     {% if is_guest %}
     <p class="mt-3 text-sm text-slate-300">Create a free account to save this deal, log what you paid, and track profit and your HMRC tax-year totals.</p>
@@ -206,9 +199,12 @@
       <a href="/login?next=/reports/{{ deal.id }}" class="rounded-xl border border-slate-700 px-4 py-2 text-sm font-semibold text-slate-200 hover:border-slate-500">Sign in</a>
     </div>
     {% else %}
-    <div id="bought-confirm" class="hidden mt-2 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs text-sky-200">Purchase added to your ledger. <a href="/ledger" class="underline">View ledger</a></div>
-    <div class="mt-3">{% include "partials/bought_form.html" %}</div>
-    <a href="/listing/deal/{{ deal.id }}" data-window-title="Your eBay listing" class="mt-3 flex min-h-[44px] items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 text-sm font-semibold text-emerald-200 hover:bg-emerald-500/20">Prep eBay Listing</a>
+    <p data-logged-for="{{ deal.id }}" hidden class="mt-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[13px] text-emerald-100">Purchase saved. <a href="/holdings" class="font-semibold underline">See it in Holdings</a></p>
+    <p class="mt-3 text-[13px] text-slate-400">The form is filled in from this deal{% if stack and stack.saving %}, with £{{ "%.2f"|format(stack.saving) }} cashback expected{% endif %}.</p>
+    <div class="mt-3 grid gap-2 sm:grid-cols-2">
+      <a href="/log/{{ deal.id }}" data-window-title="Log purchase" class="btn btn-go">{{ icon("plus", 16) }} Log purchase</a>
+      <a href="/listing/deal/{{ deal.id }}" data-window-title="Your eBay listing" class="btn">Prep eBay Listing</a>
+    </div>
     {% endif %}
   </section>
 </div>
@@ -216,7 +212,7 @@
 <div class="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
   <!-- 2. Visual Margin Bar + ROI Breakdown Table -->
   <section class="glass-card rounded-2xl border border-slate-800/90 p-5">
-    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">ROI Breakdown (UK, qualification gate)</h2>
+    <h2 class="text-[15px] font-bold text-white">ROI Breakdown (UK, qualification gate)</h2>
 
     <!-- Visual Cost vs. Profit Stacked Bar -->
     {% if margin_bar is defined %}
@@ -254,8 +250,6 @@
           <td class="py-2.5 text-slate-400">Tracked UK Postage</td>
           <td class="py-2.5 text-right font-mono whitespace-nowrap text-rose-300">-£{{ "%.2f"|format(deal.shipping_gbp) }}</td>
         </tr>
-        {% set stack = stack_of(deal, current_user.id) if current_user else none %}
-        {% set net, roi = (stack.raw_net, stack.raw_roi) if stack else (deal.net_profit_gbp, deal.net_roi_pct) %}
         <tr class="border-t-2 border-slate-700">
           <td class="py-3 font-bold text-white">{% if stack and stack.saving %}Raw Net Profit{% else %}True Net Profit{% endif %}</td>
           <td class="py-3 text-right font-mono text-lg font-extrabold {% if net >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
@@ -285,8 +279,8 @@
   <!-- 3. Why It's Worth More + 5. Risk & Liquidity Check -->
   <div class="space-y-6">
     <section class="glass-card rounded-2xl border border-slate-800/90 p-5">
-      <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-400">Why It's Worth More</h2>
-      <p class="mt-3 text-sm leading-relaxed text-slate-200">{{ deal.value_driver }}</p>
+      <h2 class="text-[15px] font-bold text-white">Why It's Worth More</h2>
+      <p class="mt-3 text-sm leading-relaxed text-slate-200">{{ deal.value_driver or "Nothing noted for this deal." }}</p>
       {% if deal.retail_availability %}
       <div class="mt-3.5 rounded-xl border border-slate-800 bg-slate-950/75 px-3.5 py-2.5 text-xs text-slate-300">
         <span class="font-semibold text-cyan-300">UK Retail Stock Check:</span> {{ deal.retail_availability }}
@@ -295,8 +289,8 @@
     </section>
 
     <section class="rounded-2xl border border-amber-500/25 bg-amber-500/5 p-5">
-      <h2 class="text-xs font-bold uppercase tracking-wider text-amber-300">Risk &amp; Liquidity Check</h2>
-      <p class="mt-3 text-sm leading-relaxed text-slate-200">{{ deal.risk_liquidity_notes }}</p>
+      <h2 class="text-[15px] font-bold text-white">Risk &amp; Liquidity Check</h2>
+      <p class="mt-3 text-sm leading-relaxed text-slate-200">{{ deal.risk_liquidity_notes or "Nothing noted for this deal." }}</p>
     </section>
   </div>
 </div>
@@ -306,7 +300,7 @@
 <!-- Bundle breakdown: each pictured item priced on its own -->
 <section id="bundle-breakdown" class="glass-card mt-6 rounded-2xl border border-violet-500/30 p-5">
   <div class="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
-    <h2 class="text-xs font-bold uppercase tracking-wider text-violet-200">📦 Bundle breakdown · {{ bundle | sum(attribute='quantity') }} items</h2>
+    <h2 class="text-[15px] font-bold text-white">📦 Bundle breakdown · {{ bundle | sum(attribute='quantity') }} items</h2>
     <p class="text-xs text-slate-400">Bundle price £{{ "%.2f"|format(deal.buy_price_gbp) }} · sold separately ≈ <strong class="text-white">£{{ "%.2f"|format(deal.avg_sold_price_gbp) }}</strong></p>
   </div>
   <p class="mt-1 text-xs text-slate-500">Each item is searched on eBay UK sold on its own. <span class="text-emerald-300">Green</span> = median of real eBay UK sales; <span class="text-amber-200">amber</span> = AI estimate, so check it. Profit assumes one parcel per distinct item{% if bundle|length %} (£{{ "%.2f"|format(deal.shipping_gbp / bundle|length) }} each{% if deal.category == 'trading_cards' %}, large letter{% endif %}){% endif %}.</p>
@@ -331,7 +325,7 @@
 
   <div class="mt-4 hidden overflow-x-auto sm:block">
     <table class="w-full text-left text-sm">
-      <thead class="text-[11px] uppercase tracking-wider text-slate-500">
+      <thead class="text-[11px] text-slate-500">
         <tr><th class="py-2 pr-3">Item</th><th class="py-2 pr-3">Qty</th><th class="py-2 pr-3 text-right">Each</th><th class="py-2 pr-3 text-right">Subtotal</th><th class="py-2 pr-3">Price from</th><th class="py-2"></th></tr>
       </thead>
       <tbody class="divide-y divide-slate-800/80">
@@ -361,10 +355,8 @@
 <!-- 4. Sales & Price History -->
 <section class="glass-card mt-6 rounded-2xl border border-slate-800/90 p-5">
   <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">Sales &amp; Price History (Verified Sold Comps)</h2>
-    <span class="rounded-full bg-emerald-500/10 border border-emerald-500/30 px-3 py-1 text-xs font-medium text-emerald-300">
-      Velocity: {{ deal.sell_through_velocity }}
-    </span>
+    <h2 class="text-[15px] font-bold text-white">Sales &amp; Price History (Verified Sold Comps)</h2>
+    {% if deal.sell_through_velocity %}<span class="badge badge-good">Velocity: {{ deal.sell_through_velocity }}</span>{% endif %}
   </div>
 
   {% set ns = namespace(verified=0) %}
@@ -392,7 +384,7 @@
     {% set real = comp.url and comp.url.startswith('http') and 'vertexaisearch' not in comp.url and '/sch/' not in comp.url %}
     <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-3 {% if not real %}opacity-70{% endif %}">
       <div class="flex items-start justify-between gap-3">
-        {% if comp.image_url %}<img src="{{ comp.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" class="h-12 w-12 shrink-0 rounded-lg border border-slate-800 object-cover" />{% endif %}
+        {% if comp.image_url %}<img src="{{ comp.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer" data-drop class="h-12 w-12 shrink-0 rounded-lg border border-slate-800 object-cover" />{% endif %}
         <div class="min-w-0 flex-1">
           <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
             <span class="rounded-md bg-cyan-500/15 border border-cyan-500/30 px-1.5 py-0.5 font-semibold text-cyan-200">{{ comp.url|marketplace_label(comp.marketplace) }}</span>
@@ -415,7 +407,7 @@
   </div>
   <div class="mt-4 hidden sm:block overflow-x-auto">
     <table class="w-full text-left text-sm">
-      <thead class="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+      <thead class="border-b border-slate-800 text-[11px] text-slate-400">
         <tr>
           <th class="py-2 pr-4">Where Sold</th>
           <th class="py-2 pr-4">Date</th>
@@ -434,7 +426,7 @@
           </td>
           <td class="py-2.5 pr-4 font-mono text-xs text-slate-300 whitespace-nowrap">{{ comp.sold_date }}</td>
           <td class="py-2.5 pr-4 text-xs text-slate-300 whitespace-nowrap">{{ comp.condition }}</td>
-          <td class="py-2.5 pr-4 text-slate-200"><div class="flex items-center gap-2.5">{% if comp.image_url %}<img src="{{ comp.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" class="h-10 w-10 shrink-0 rounded-md border border-slate-800 object-cover" />{% endif %}<span>{{ comp.title or "Sold comparable" }}</span></div></td>
+          <td class="py-2.5 pr-4 text-slate-200"><div class="flex items-center gap-2.5">{% if comp.image_url %}<img src="{{ comp.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer" data-drop class="h-10 w-10 shrink-0 rounded-md border border-slate-800 object-cover" />{% endif %}<span>{{ comp.title or "Sold comparable" }}</span></div></td>
           <td class="py-2.5 pr-4 text-right font-mono font-bold {% if real %}text-emerald-300{% else %}text-slate-400{% endif %} whitespace-nowrap">£{{ "%.2f"|format(comp.price_gbp) }}</td>
           <td class="py-2.5 text-right whitespace-nowrap">
             {% if real %}
@@ -454,7 +446,7 @@
 
   {% if sources %}
   <div class="mt-4 border-t border-slate-800/80 pt-3">
-    <div class="text-[11px] uppercase tracking-wider text-slate-500 mb-2">Search Grounding Sources</div>
+    <div class="text-[11px] text-slate-500 mb-2">Search Grounding Sources</div>
     <div class="flex flex-wrap gap-2">
       {% for src in sources %}
       <a href="{{ src.url }}" target="_blank" rel="noopener noreferrer" class="rounded-lg bg-slate-950/90 border border-slate-800 px-2.5 py-1 text-xs text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300 transition">
@@ -478,10 +470,10 @@
   <div class="mx-auto flex max-w-6xl flex-col gap-2">
     <div class="flex gap-2">
       {% if deal.buy_url %}
-      <a href="{{ deal.buy_url }}" target="_blank" rel="noopener noreferrer" class="flex-1 rounded-xl px-3 py-2.5 text-center text-sm font-extrabold whitespace-nowrap {% if link_dead %}border border-slate-700 bg-slate-800 text-slate-400{% else %}bg-emerald-500 text-slate-950 hover:bg-emerald-400{% endif %}">Buy Now ↗{% if link_dead %} <span class="text-xs font-semibold">(gone?)</span>{% endif %}</a>
+      <a href="{{ deal.buy_url }}" target="_blank" rel="noopener noreferrer" class="btn min-h-[42px] flex-1 {% if link_dead %}btn-gone{% else %}btn-go{% endif %}">Buy Now ↗{% if link_dead %} (gone?){% endif %}</a>
       {% endif %}
-      <button type="button" onclick="copySkuModel(this)" data-copy="{{ deal.sku if deal.sku and deal.sku != 'N/A' else deal.title }}"
-        class="shrink-0 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2.5 text-sm font-semibold text-white hover:border-emerald-500/50">⧉ <span class="hidden min-[400px]:inline">Copy </span>SKU</button>
+      {% if not is_guest %}<a href="/log/{{ deal.id }}" data-window-title="Log purchase" class="btn min-h-[42px]">{{ icon("plus", 16) }} Log</a>{% endif %}
+      <button type="button" data-copy-text="{{ deal.sku if deal.sku and deal.sku != 'N/A' else deal.title }}" class="btn min-h-[42px]">Copy {{ "SKU" if deal.sku and deal.sku != 'N/A' else "name" }}</button>
     </div>
     <div class="grid grid-cols-4 gap-1.5 text-[10px] min-[400px]:text-[11px] sm:text-xs font-semibold whitespace-nowrap">
       <a href="{{ deep_links.ebay_sold }}" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-1 py-1.5 text-center text-cyan-200">eBay Sold</a>
@@ -491,12 +483,4 @@
     </div>
   </div>
 </div>
-<script>
-  async function copySkuModel(btn) {
-    const text = btn.dataset.copy || '';
-    try { await navigator.clipboard.writeText(text); }
-    catch (e) { const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
-    const old = btn.textContent; btn.textContent = '✓ Copied'; setTimeout(() => { btn.textContent = old; }, 1500);
-  }
-</script>
 {% endblock %}

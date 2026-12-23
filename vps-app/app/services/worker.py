@@ -38,6 +38,7 @@ from app.services.fast_price import read_plain_post
 from app.services.search_guard import DEAD_END, OVER_CAP, RESERVED, is_strict
 from app.services.gems import is_gem
 from app.services.new_release import NO_ANSWER
+from app.services.mutes import users_who_muted
 from app.services.monitor_embed import first_shop_url, is_shop_url, read_monitor_post, retailer_name
 from app.services.product_memory import post_title
 from app.services.lego import names_lego_set, number_in_post
@@ -406,7 +407,16 @@ async def dispatch_user_notifications(
     with session_factory() as db:
         users = db.execute(select(User).order_by(User.id.asc())).scalars().all()
         targets: list[tuple[User, AppSettings, str]] = []
+        try:
+            muted = users_who_muted(db, deal)
+            db.commit()
+        except Exception:  # better one alert too many than none at all
+            logger.exception("Could not read the muted products")
+            db.rollback()
+            muted = set()
         for user in users:
+            if user.id in muted:
+                continue
             if only_user_id is not None and user.id != only_user_id:
                 continue
             if deal.owner_user_id is not None and deal.owner_user_id != user.id:

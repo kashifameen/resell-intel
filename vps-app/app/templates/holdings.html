@@ -66,7 +66,7 @@
   {% set e = h.entry %}
   <article id="holding-{{ e.id }}" class="glass-card rounded-2xl border p-4 {% if h.at_target %}border-emerald-500/60{% else %}border-slate-800/90{% endif %}">
     <div class="flex items-start gap-3">
-      {% if images.get(e.deal_id) %}<img src="{{ images[e.deal_id] }}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" class="h-14 w-14 shrink-0 rounded-lg border border-slate-800 object-cover" />{% endif %}
+      {% if images.get(e.deal_id) %}<img src="{{ images[e.deal_id] }}" alt="" loading="lazy" referrerpolicy="no-referrer" data-drop class="h-14 w-14 shrink-0 rounded-lg border border-slate-800 object-cover" />{% endif %}
       <div class="min-w-0 flex-1">
         <h2 class="text-sm font-bold leading-snug text-white sm:text-base">{% if e.deal_id %}<a href="/reports/{{ e.deal_id }}" class="hover:text-emerald-300">{{ e.title }}</a>{% else %}{{ e.title }}{% endif %}</h2>
         <p class="mt-0.5 text-xs text-slate-400">{% if e.bought_at %}Bought {{ e.bought_at.strftime('%-d %b %Y') }} · {{ h.days_held }} day{{ '' if h.days_held == 1 else 's' }}{% endif %}{% if e.retailer %} · {{ e.retailer }}{% endif %}</p>

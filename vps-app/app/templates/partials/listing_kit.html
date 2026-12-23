@@ -7,7 +7,7 @@
 
   <section>
     <div class="flex items-center justify-between gap-2">
-      <label for="kit-title" class="text-xs font-bold uppercase tracking-wider text-slate-300">1. Title</label>
+      <label for="kit-title" class="text-xs font-bold text-slate-300">1. Title</label>
       <span data-kit-count class="font-mono text-[11px] text-slate-400">{{ kit.title_length }} / {{ title_max }}</span>
     </div>
     <textarea id="kit-title" data-kit-title maxlength="{{ title_max }}" rows="2" class="mt-1.5 w-full resize-none rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none">{{ kit.title }}</textarea>
@@ -17,7 +17,7 @@
 
   <section>
     <div class="flex flex-wrap items-baseline justify-between gap-2">
-      <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">2. Price</h3>
+      <h3 class="text-[15px] font-bold text-white">2. Price</h3>
       {% if kit.confidence %}<span data-confidence="{{ kit.confidence_level }}" class="text-[11px] {% if kit.confidence_level == 'high' %}text-emerald-300{% elif kit.confidence_level == 'medium' %}text-sky-200{% else %}text-orange-300{% endif %}">{{ kit.confidence }}{% if kit.why %}: {{ kit.why }}{% endif %}</span>{% endif %}
     </div>
     {% if kit.tiers %}
@@ -46,13 +46,13 @@
   </section>
 
   <section>
-    <label for="kit-description" class="text-xs font-bold uppercase tracking-wider text-slate-300">3. Description</label>
+    <label for="kit-description" class="text-xs font-bold text-slate-300">3. Description</label>
     <textarea id="kit-description" rows="9" class="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-xs leading-relaxed text-slate-100 focus:border-emerald-500 focus:outline-none">{{ kit.description }}</textarea>
     <button type="button" data-copy-from="#kit-description" class="mt-1.5 min-h-[44px] w-full rounded-xl bg-emerald-500 px-4 text-sm font-bold text-slate-950 hover:bg-emerald-400">Copy description</button>
   </section>
 
   <section class="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-    <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">4. Delivery and details</h3>
+    <h3 class="text-[15px] font-bold text-white">4. Delivery and details</h3>
     {% if kit.no_simple_delivery %}<p class="mt-1.5 text-xs text-amber-200">{{ kit.no_simple_delivery }}</p>{% endif %}
     <label for="kit-band" class="mt-2 block text-[11px] text-slate-400">eBay Simple Delivery size, once packed</label>
     <select id="kit-band" data-kit-band class="mt-1 min-h-[44px] w-full rounded-lg border border-slate-700 bg-slate-950 px-2 text-sm text-white">

@@ -175,9 +175,8 @@ def test_flip_sections_sold_comps_modal_and_alerts_page(client):
     # Dashboard renders Flip Type Sections and Recently Sold modal JSON with marketplace, date, and listing URL
     r_dash = client.get("/")
     assert r_dash.status_code == 200
-    assert "Trading Cards" in r_dash.text
-    assert "Clothes &amp; Fashion" in r_dash.text
-    assert "Vinted Flips" in r_dash.text
+    for kind in ("Sealed TCG", "LEGO &amp; toys", "Retail &amp; tech", "Clothes"):
+        assert kind in r_dash.text
     assert "Recently Sold (1)" in r_dash.text
     assert "https://www.ebay.co.uk/itm/555111" in r_dash.text
     assert "used-shoes" not in r_dash.text.lower()

@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from sqlalchemy import delete, select
@@ -150,6 +151,7 @@ async def _send_fcm(
         "category": str(deal.category),
         "report_id": str(deal.id),
         "report_url": report_url,
+        "log_url": alert.log_url,
         "buy_url": str(deal.buy_url or ""),
         "retailer": str(deal.retailer),
         "net_profit_gbp": f"{deal.net_profit_gbp:.2f}",
@@ -308,8 +310,13 @@ class DealAlert:
 
     @property
     def links(self) -> list[tuple[str, str]]:
-        out = [("Buy", self.buy_url), ("eBay sold", self.sold_url)]
+        """Three at most, which is what ntfy shows as buttons. "Log purchase" opens the form already filled in."""
+        out = [("Buy", self.buy_url), ("eBay sold", self.sold_url), ("Log purchase", self.log_url)]
         return [(label, url) for label, url in out if url]
+
+    @property
+    def log_url(self) -> str:
+        return self.report_url.replace("/reports/", "/log/", 1) if "/reports/" in self.report_url else ""
 
 
 def _stock_line(deal: Deal) -> str:
@@ -374,6 +381,15 @@ def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High R
                      urgent=urgent, stale=stale)
 
 
+def _header_url(url: str, in_list: bool = False) -> str:
+    """An address as an HTTP header can carry it: plain ASCII, and without the commas and semicolons that end an entry in ntfy's list."""
+    return quote(url, safe="%/:=&?~#+!$'()*@[]" + ("" if in_list else ",;"))
+
+
+def _ntfy_actions(links: list[tuple[str, str]]) -> str:
+    return "; ".join(f"view, {label}, {_header_url(url, in_list=True)}" for label, url in links[:3])
+
+
 def _ascii(text: str) -> str:
     return text.replace("£", "GBP ").encode("ascii", "ignore").decode("ascii")
 
@@ -391,13 +407,12 @@ async def _send_ntfy(
     topic = topic or settings.ntfy_topic
     url = f"{settings.ntfy_base_url.rstrip('/')}/{topic.lstrip('/')}"
     alert = build_deal_alert(deal, report_url, alert_reason=alert_reason, user_id=user_id)
-    actions = [f"view, {label}, {link}" for label, link in alert.links][:3]
     headers = {
         "Title": _ascii(alert.headline)[:200] or "Qualifying UK Flip",
         "Priority": "3" if alert.stale else "5" if alert.urgent or alert.tier == HIGH else "4",
         "Tags": "rotating_light,moneybag" if alert.tier == HIGH else "eyes",
-        "Click": (deal.buy_url or report_url) if alert.urgent else report_url,  # one tap to the shop when speed matters
-        "Actions": "; ".join(actions),
+        "Click": _header_url((deal.buy_url or report_url) if alert.urgent else report_url),  # one tap to the shop when speed matters
+        "Actions": _ntfy_actions(alert.links),
     }
     if settings.ntfy_token:
         headers["Authorization"] = f"Bearer {settings.ntfy_token}"
@@ -583,9 +598,9 @@ async def send_user_alert(
         sent = await asyncio.to_thread(_send)
     if settings.ntfy_base_url and topic:
         headers = {"Title": _ascii(title)[:120], "Priority": "5" if kind == "watchlist" else "4",
-                   "Tags": "eyes" if kind == "watchlist" else "tickets", "Click": click_url}
+                   "Tags": "eyes" if kind == "watchlist" else "tickets", "Click": _header_url(click_url)}
         if links:
-            headers["Actions"] = "; ".join(f"view, {label}, {url}" for label, url in links[:3])
+            headers["Actions"] = _ntfy_actions(links)
         if settings.ntfy_token:
             headers["Authorization"] = f"Bearer {settings.ntfy_token}"
         owns = http_client is None

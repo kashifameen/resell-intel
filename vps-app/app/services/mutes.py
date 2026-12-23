@@ -1,0 +1,84 @@
+"""Products a user does not want to hear about for a while: no alert, and their cards count as dismissed for that user.
+
+Nothing else changes: the deal is still priced and still on everyone else's feed."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models import Deal, MutedProduct
+from app.services.product_key import plain_title, product_key
+from app.services.user_state import get_state, visible_to
+
+DAYS = 30
+LOOK_BACK_DAYS = 30
+
+
+def key_of(title: str, url: str = "") -> str:
+    """The product's own key, or its plain title when the title does not pin one product down."""
+    return product_key(title or "", url or "") or f"title:{' '.join(plain_title(title or '').lower().split())}"[:120]
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def mute(db: Session, user_id: int, deal: Deal, now: datetime | None = None) -> tuple[MutedProduct, list[str]]:
+    """(the mute, the deals it took off this user's feed)."""
+    now = now or _now()
+    key = key_of(deal.title, deal.buy_url)
+    row = db.execute(select(MutedProduct).where(MutedProduct.user_id == user_id, MutedProduct.product_key == key)).scalar_one_or_none()
+    if row is None:
+        row = MutedProduct(user_id=user_id, product_key=key, title=(deal.title or "")[:300])
+        db.add(row)
+    row.until = now + timedelta(days=DAYS)
+    gone = []
+    recent = db.execute(select(Deal.id, Deal.title, Deal.buy_url).where(
+        visible_to(user_id), Deal.qualified.is_(True), Deal.ingested_at >= now - timedelta(days=LOOK_BACK_DAYS))).all()
+    for deal_id, title, url in [(deal.id, deal.title, deal.buy_url), *recent]:
+        if deal_id not in gone and (deal_id == deal.id or key_of(title, url) == key):
+            state = get_state(db, user_id, deal_id, create=True)
+            if state.status in ("new", "passed"):  # one that is watched or bought stays where the user put it
+                state.status = "passed"
+                gone.append(deal_id)
+    db.flush()
+    return row, gone
+
+
+def unmute(db: Session, user_id: int, mute_id: int) -> bool:
+    """Alerts come back, and so do the cards it took off (those under "Dismissed" of the same product)."""
+    row = db.get(MutedProduct, mute_id)
+    if row is None or row.user_id != user_id:
+        return False
+    since = _now() - timedelta(days=LOOK_BACK_DAYS)
+    for deal_id, title, url in db.execute(select(Deal.id, Deal.title, Deal.buy_url).where(visible_to(user_id), Deal.ingested_at >= since)).all():
+        state = get_state(db, user_id, deal_id)
+        if state is not None and state.status == "passed" and key_of(title, url) == row.product_key:
+            state.status = "new"
+    db.delete(row)
+    return True
+
+
+def current(db: Session, user_id: int, now: datetime | None = None) -> list[MutedProduct]:
+    return list(db.execute(select(MutedProduct).where(MutedProduct.user_id == user_id, MutedProduct.until > (now or _now())).order_by(MutedProduct.id.desc())).scalars())
+
+
+def is_muted(db: Session, user_id: int, title: str, url: str = "", now: datetime | None = None) -> bool:
+    return any(row.product_key == key_of(title, url) for row in current(db, user_id, now))
+
+
+def users_who_muted(db: Session, deal: Deal, now: datetime | None = None) -> set[int]:
+    """Who does not want this new deal; it is put under "Dismissed" for them."""
+    rows = db.execute(select(MutedProduct.user_id, MutedProduct.product_key).where(MutedProduct.until > (now or _now()))).all()
+    if not rows or deal.owner_user_id is not None:  # someone's own scan: they asked for it
+        return set()
+    key = key_of(deal.title, deal.buy_url)
+    users = {user_id for user_id, muted in rows if muted == key}
+    for user_id in users:
+        state = get_state(db, user_id, deal.id, create=True)
+        if state.status == "new":
+            state.status = "passed"
+    return users

@@ -10,12 +10,12 @@
   {% if points %}
   <div class="glass-card rounded-2xl border border-slate-800/90 p-4">
     <div class="grid grid-cols-3 gap-2 text-center text-xs">
-      <div class="rounded-xl bg-slate-900/70 p-2"><div class="text-[10px] uppercase text-slate-500">Lowest</div><div class="font-mono text-sm text-emerald-300">£{{ "%.2f"|format(low) }}</div></div>
-      <div class="rounded-xl bg-slate-900/70 p-2"><div class="text-[10px] uppercase text-slate-500">Average</div><div class="font-mono text-sm text-white">£{{ "%.2f"|format(avg) }}</div></div>
-      <div class="rounded-xl bg-slate-900/70 p-2"><div class="text-[10px] uppercase text-slate-500">Highest</div><div class="font-mono text-sm text-slate-300">£{{ "%.2f"|format(high) }}</div></div>
+      <div class="rounded-xl bg-slate-900/70 p-2"><div class="text-[11px] text-slate-500">Lowest</div><div class="font-mono text-sm text-emerald-300">£{{ "%.2f"|format(low) }}</div></div>
+      <div class="rounded-xl bg-slate-900/70 p-2"><div class="text-[11px] text-slate-500">Average</div><div class="font-mono text-sm text-white">£{{ "%.2f"|format(avg) }}</div></div>
+      <div class="rounded-xl bg-slate-900/70 p-2"><div class="text-[11px] text-slate-500">Highest</div><div class="font-mono text-sm text-slate-300">£{{ "%.2f"|format(high) }}</div></div>
     </div>
     <table class="mt-4 w-full text-left text-sm" data-price-points>
-      <thead class="text-[11px] uppercase text-slate-500"><tr><th class="py-1.5">Seen</th><th>Price</th><th>Shop's was-price</th></tr></thead>
+      <thead class="text-[11px] text-slate-500"><tr><th class="py-1.5">Seen</th><th>Price</th><th>Shop's was-price</th></tr></thead>
       <tbody class="divide-y divide-slate-800/70">
         {% for p in points %}
         <tr><td class="py-1.5 text-slate-300">{{ p.seen_at.strftime("%d %b %Y %H:%M") }}</td>

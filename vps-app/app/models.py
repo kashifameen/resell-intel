@@ -327,6 +327,20 @@ class UserDealState(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
+class MutedProduct(Base):
+    """A product this user wants no alerts and no cards for until a day (services/mutes.py)."""
+
+    __tablename__ = "muted_products"
+    __table_args__ = (UniqueConstraint("user_id", "product_key", name="uq_muted_product"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    product_key: Mapped[str] = mapped_column(String(120), nullable=False)
+    title: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class LedgerEntry(Base):
     """A purchase in a user's HMRC-aware ledger (manual Bought, email import, or scan)."""
 

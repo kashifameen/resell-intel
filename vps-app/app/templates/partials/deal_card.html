@@ -1,312 +1,133 @@
+{% from "partials/icons.html" import icon %}
+{% from "partials/badges.html" import roi_badge, speed_badge, sure_badge %}
 {% set cat_meta = category_labels.get(deal.category, ("📦", "Flip")) if category_labels is defined else ("📦", "Flip") %}
 {% set ustatus = deal.user_status or "new" %}
-{% if exit_platforms is not defined %}{% set exit_platforms = ["eBay UK Private Seller", "eBay UK Business Seller", "Vinted UK"] %}{% endif %}
-<article id="deal-{{ deal.id }}" class="rounded-2xl border transition duration-200 p-4 sm:p-5 {% if deal.qualified %}glass-qualified border-emerald-500/35 shadow-lg shadow-emerald-500/5 hover:border-emerald-400/50{% else %}glass-disqualified border-rose-500/45 shadow-lg shadow-rose-950/20 hover:border-rose-400/60{% endif %}">
-  {% set comp_list = [] %}
-  {% for c in deal.comps %}
-    {% set _ = comp_list.append({
-      "marketplace": c.marketplace,
-      "sold_date": c.sold_date,
-      "condition": c.condition,
-      "price_gbp": c.price_gbp,
-      "title": c.title,
-      "url": c.url
-    }) %}
-  {% endfor %}
-  <script type="application/json" id="comps-data-{{ deal.id }}">
-    {{ {
-      "title": deal.title,
-      "avg_sold": deal.avg_sold_price_gbp,
-      "ebay_sold": ebay_sold_url(deal),
-      "velocity": deal.sell_through_velocity,
-      "comps": comp_list
-    } | tojson }}
-  </script>
-  <div class="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-    <!-- Left: Identity + Metrics -->
-    <div class="min-w-0 flex-1">
-      <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-        {% if deal.is_gem %}
-        <span data-gem class="inline-flex items-center gap-1 rounded-full bg-sky-500/20 border border-sky-400/50 px-2.5 py-0.5 font-bold text-sky-200" title="Clears the profit bar on real eBay sales, in a market that isn't saturated">💎 GEM</span>
-        {% endif %}
-        {% if deal.qualified %}
-        <span class="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/40 px-2.5 py-0.5 font-semibold text-emerald-300">
-          🔥 QUALIFIED FLIP
-        </span>
+{% set guest = is_guest is defined and is_guest %}
+{% set member = current_user if current_user is defined else none %}
+{% set _sure = confidence_of(deal) if confidence_of is defined else none %}
+{% set _speed = speed_of(deal) if speed_of is defined else none %}
+{% set _tier = alert_tier(deal) if alert_tier is defined else none %}
+{% set lb = link_badge(deal) %}
+{% set pb = price_basis(deal) %}
+{% set bundle = deal.bundle_items %}
+{% set stack = stack_of(deal, member.id) if stack_of is defined and member else none %}
+{% set net, roi = (stack.raw_net, stack.raw_roi) if stack else (deal.net_profit_gbp, deal.net_roi_pct) %}
+{% set dead = lb and lb.tone == 'dead' %}
+{% set comp_list = [] %}
+{% for c in deal.comps %}{% set _ = comp_list.append({"marketplace": c.marketplace, "sold_date": c.sold_date, "condition": c.condition, "price_gbp": c.price_gbp, "title": c.title, "url": c.url}) %}{% endfor %}
+<article id="deal-{{ deal.id }}" class="deal" tabindex="-1" aria-label="{{ deal.title }}"
+  data-deal="{{ deal.id }}" data-ok="{{ 1 if deal.qualified else 0 }}" data-status="{{ ustatus }}" data-title="{{ deal.title }}"
+  data-net="{{ '%.2f'|format(net) }}" data-roi="{{ '%.1f'|format(roi) }}" data-sold="{{ deal.sold_30d_count if deal.sold_30d_count is not none else '' }}" data-pace="{{ _speed.rating if _speed else '' }}"
+  data-sure="{{ _sure.score if _sure and _sure.level else 0 }}" data-level="{{ _sure.level if _sure else '' }}" data-shop="{{ deal.retailer }}" data-category="{{ deal.category }}"
+  data-at="{{ (deal.ingested_at.timestamp() if deal.ingested_at else 0)|int }}" data-words="{{ [deal.title, deal.brand or '', deal.sku or '', deal.retailer or '', deal.channel_name or '']|join(' ')|lower }}">
+  <script type="application/json" id="comps-data-{{ deal.id }}">{{ {"title": deal.title, "avg_sold": deal.avg_sold_price_gbp, "ebay_sold": ebay_sold_url(deal), "velocity": deal.sell_through_velocity, "comps": comp_list} | tojson }}</script>
+  <div class="deal-hint" aria-hidden="true"><span data-hint="log">{{ icon("plus") }} Log purchase</span><span data-hint="out">Dismiss {{ icon("close") }}</span></div>
+
+  <div class="deal-face">
+    <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:gap-5">
+      <!-- what it is -->
+      <div class="flex min-w-0 flex-1 items-start gap-3">
+        {% if deal.image_url %}<a href="/reports/{{ deal.id }}" tabindex="-1" aria-hidden="true" class="block h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-raised"><img src="{{ deal.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer" data-drop="frame" class="h-full w-full object-cover" /></a>{% endif %}
+        <div class="min-w-0 flex-1">
+          <h3 class="line-clamp-2 text-[15px] font-semibold leading-snug text-white"><a href="/reports/{{ deal.id }}" class="hover:text-emerald-300">{{ deal.title }}</a></h3>
+          <p class="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-slate-400">
+            <span class="font-semibold text-slate-200">{{ deal.retailer }}</span>
+            {% if time_ago is defined and deal.ingested_at %}{% set _age = time_ago(deal.posted_at or deal.ingested_at) %}<span data-age class="{% if _age.endswith('m ago') or (_age.endswith('h ago') and _age[:-5]|int < 6) %}font-semibold text-emerald-300{% endif %}" title="{{ 'When the deal was posted' if deal.posted_at else 'When the app found it' }}">{{ _age }}</span>{% endif %}
+            <span class="truncate">#{{ deal.channel_name }}</span>
+          </p>
+          <div class="mt-2 flex flex-wrap items-center gap-1.5">
+            {{ roi_badge(roi) }}{{ speed_badge(_speed) }}{{ sure_badge(_sure) }}
+            {% if not deal.qualified %}<span class="badge badge-bad">✕ DISQUALIFIED</span>{% endif %}
+            {% if _tier and _tier.name == 'high' %}<span data-tier="high" class="badge border-rose-500 bg-rose-600 text-white" title="{{ _tier.why }}">HIGH PRIORITY</span>
+            {% elif _tier and _tier.name == 'watchlist' %}<span data-tier="watchlist" hidden></span>{% endif %}
+            {% if deal.is_gem %}<span data-gem class="badge badge-fair" title="Clears the profit bar on real eBay sales, in a market that isn't saturated">💎 GEM</span>{% endif %}
+            {% include "partials/link_badge.html" %}
+            {% if ustatus != 'new' %}<span class="badge badge-flat">{{ {'watching': '👁 Watching', 'bought': '✓ Bought', 'passed': 'Dismissed'}.get(ustatus, ustatus) }}</span>{% endif %}
+            {% if deal.owner_user_id %}<span class="badge badge-flat">My scan</span>{% endif %}
+            {% if bundle %}<span class="badge badge-flat" title="Each item in the photo priced on its own">Bundle of {{ bundle | sum(attribute='quantity') }}</span>{% endif %}
+          </div>
+        </div>
+      </div>
+
+      <!-- what it makes -->
+      <dl class="flex shrink-0 items-end justify-between gap-x-5 font-mono lg:justify-end">
+        <div class="order-last text-right lg:min-w-[7rem]">
+          <dt class="deal-label font-sans">{% if stack and stack.saving %}Raw profit{% else %}Profit{% endif %}</dt>
+          <dd data-raw-net class="text-2xl font-bold leading-none {% if net >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">£{{ "%.2f"|format(net) }}</dd>
+        </div>
+        <div><dt class="deal-label font-sans">Buy</dt><dd class="text-base font-semibold leading-none text-white">£{{ "%.2f"|format(deal.buy_price_gbp) }}</dd></div>
+        <div><dt class="deal-label font-sans">{% if bundle %}Sold separately{% else %}Sells for{% endif %}</dt><dd class="text-base font-semibold leading-none {% if pb.tone == 'verified' %}text-white{% else %}text-amber-200{% endif %}">{% if pb.tone != 'verified' %}~{% endif %}£{{ "%.2f"|format(deal.avg_sold_price_gbp) }}</dd></div>
+      </dl>
+
+      <!-- what to do about it -->
+      <div class="flex shrink-0 items-center gap-2">
+        {% if deal.buy_url %}<a href="{{ deal.buy_url }}" target="_blank" rel="noopener noreferrer" data-act="buy" class="btn flex-1 lg:flex-none {% if dead %}btn-gone{% else %}btn-go{% endif %}">Buy {{ icon("open", 15) }}{% if dead %}<span class="sr-only">(may be gone)</span>{% endif %}</a>{% endif %}
+        {% if guest %}<a href="/register?next=/reports/{{ deal.id }}" class="btn flex-1 lg:flex-none">Sign up free to save and log deals</a>
         {% else %}
-        <span class="inline-flex items-center gap-1 rounded-full bg-rose-500/20 border border-rose-500/50 px-2.5 py-0.5 font-bold text-rose-300">
-          ✕ DISQUALIFIED
-        </span>
-        {% endif %}
-        <span class="rounded-full bg-cyan-500/10 border border-cyan-500/30 px-2.5 py-0.5 font-medium text-cyan-200">
-          {{ cat_meta[0] }} {{ cat_meta[1] }}
-        </span>
-        {% if deal.source_platform == 'vinted' %}
-        <span class="rounded-full bg-teal-500/15 border border-teal-500/30 px-2.5 py-0.5 font-semibold text-teal-300">
-          ♻️ Vinted
-        </span>
-        {% endif %}
-        <span class="rounded-full bg-slate-800/90 border border-slate-700/60 px-2.5 py-0.5 font-medium text-slate-200">
-          {{ deal.retailer }}
-        </span>
-        <span class="rounded-full bg-slate-900/90 border border-slate-800 px-2.5 py-0.5 text-slate-400">
-          #{{ deal.channel_name }}
-        </span>
-        {% if alert_tier is defined %}
-        {% set _tier = alert_tier(deal) %}
-        {% if _tier.name == 'high' %}
-        <span data-tier="high" class="rounded-full border border-rose-500/50 bg-rose-500/15 px-2.5 py-0.5 font-bold text-rose-200" title="{{ _tier.why }}">🚨 HIGH PRIORITY</span>
-        {% elif _tier.name == 'watchlist' %}
-        <span data-tier="watchlist" class="rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 font-semibold text-amber-200" title="{{ _tier.why }}">👁 WATCHLIST</span>
-        {% endif %}
-        {% endif %}
-        {% set _sure = confidence_of(deal) if confidence_of is defined else none %}
-        {% if _sure and _sure.level %}
-        <span data-confidence="{{ _sure.level }}" class="rounded-full border px-2.5 py-0.5 font-semibold {% if _sure.level == 'high' %}border-emerald-500/40 bg-emerald-500/10 text-emerald-300{% elif _sure.level == 'medium' %}border-sky-500/40 bg-sky-500/10 text-sky-200{% else %}border-orange-500/50 bg-orange-500/15 text-orange-200{% endif %}" title="{{ _sure.why or 'Plenty of recent sales that agree' }}">🎯 {{ _sure.label }}</span>
-        {% endif %}
-        {% set _speed = speed_of(deal) if speed_of is defined else none %}
-        {% if _speed %}
-        <span data-speed="{{ _speed.rating }}" class="rounded-full border px-2.5 py-0.5 font-semibold {% if _speed.rating == 'fast' %}border-emerald-500/40 bg-emerald-500/10 text-emerald-300{% elif _speed.rating in ('steady', 'new') %}border-sky-500/40 bg-sky-500/10 text-sky-200{% else %}border-orange-500/40 bg-orange-500/10 text-orange-200{% endif %}" title="eBay UK sales of this product in the last 30 days">{{ {'fast': '⚡', 'steady': '➡️', 'slow': '🐢', 'new': '🆕'}[_speed.rating] }} {{ _speed.label|capitalize }} · {{ _speed.text }}</span>
-        {% endif %}
-        {% if time_ago is defined and deal.ingested_at %}
-        {% set _age = time_ago(deal.posted_at or deal.ingested_at) %}
-        <span data-age class="rounded-full border px-2.5 py-0.5 {% if _age.endswith('m ago') or (_age.endswith('h ago') and _age[:-5]|int < 6) %}border-emerald-500/30 bg-emerald-500/10 text-emerald-300{% elif _age.endswith('d ago') %}border-slate-800 bg-slate-900/90 text-slate-500{% else %}border-slate-700/60 bg-slate-800/90 text-slate-300{% endif %}" title="{{ 'When the deal was posted' if deal.posted_at else 'When the app found it' }}">🕒 {{ _age }}</span>
-        {% endif %}
-        {% include "partials/saturation_badge.html" %}
-        {% if deal.owner_user_id %}
-        <span class="rounded-full bg-fuchsia-500/15 border border-fuchsia-500/30 px-2.5 py-0.5 font-semibold text-fuchsia-300">📷 My Scan</span>
-        {% endif %}
-        <span class="rounded-full px-2.5 py-0.5 font-mono font-semibold uppercase tracking-wider text-[10px]
-          {% if ustatus == 'bought' %}bg-sky-500/15 text-sky-300 border border-sky-500/30
-          {% elif ustatus == 'watching' %}bg-amber-500/15 text-amber-300 border border-amber-500/30
-          {% elif ustatus == 'passed' %}bg-slate-800/80 text-slate-500
-          {% else %}bg-indigo-500/15 text-indigo-300 border border-indigo-500/30{% endif %}">
-          {{ ustatus }}
-        </span>
-        {% set bundle = deal.bundle_items %}
-        {% if bundle %}
-        <span class="rounded-full bg-violet-500/15 border border-violet-500/35 px-2.5 py-0.5 font-semibold text-violet-200" title="Each item in the photo priced on its own">
-          📦 Bundle · {{ bundle | sum(attribute='quantity') }} items
-        </span>
-        {% endif %}
-        {% if deal.identified_from_image %}
-        <span class="rounded-full bg-slate-800/90 border border-slate-700/60 px-2.5 py-0.5 text-slate-300" title="Items identified from the listing photo, not just the title">🖼 From photo</span>
-        {% endif %}
-        {% if deal.sku and deal.sku != 'N/A' %}
-        <span class="rounded-md bg-slate-950/70 border border-slate-800 px-2 py-0.5 font-mono text-[10px] text-slate-400">
-          SKU {{ deal.sku }}
-        </span>
-        {% endif %}
-      </div>
-
-      <div class="mt-2.5 flex items-start gap-3">
-        {% if deal.image_url %}
-        <a href="/reports/{{ deal.id }}" class="shrink-0"><img src="{{ deal.image_url }}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentElement.remove()" class="h-14 w-14 rounded-xl border border-slate-800 object-cover sm:h-16 sm:w-16" /></a>
-        {% endif %}
-      <h3 class="min-w-0 text-base sm:text-lg font-bold text-white leading-snug tracking-tight">
-        <a href="/reports/{{ deal.id }}" class="{% if deal.qualified %}hover:text-emerald-300{% else %}hover:text-rose-300{% endif %} transition">
-          {{ deal.title }}
-        </a>
-      </h3>
-      </div>
-
-      {% if not deal.qualified %}
-      <div class="mt-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
-        <span class="font-bold text-rose-300">Why Disqualified:</span>
-        {{ deal.disqualification_reason or ("Net profit £%.2f (%.1f%% ROI) did not meet your minimum ROI & profit gate." | format(deal.net_profit_gbp, deal.net_roi_pct)) }}
-      </div>
-      {% endif %}
-
-      {% if _sure and _sure.level == 'low' %}
-      <div data-low-confidence class="mt-2 rounded-xl border border-orange-500/40 bg-orange-500/10 px-3 py-2 text-xs text-orange-100"><span class="font-bold text-orange-300">Low price confidence:</span> {{ _sure.why }}. Check eBay sold before you buy.</div>
-      {% endif %}
-      <p class="mt-1.5 text-xs sm:text-sm text-slate-400 line-clamp-2 leading-relaxed">
-        {{ deal.value_driver }}
-      </p>
-      {% if bundle %}
-      <ul class="mt-2 flex flex-wrap gap-1.5 text-[11px]">
-        {% for item in bundle[:6] %}
-        <li class="rounded-lg border border-slate-800 bg-slate-950/60 px-2 py-1 text-slate-300">
-          {% if item.quantity > 1 %}{{ item.quantity }}× {% endif %}{{ item.name | truncate(38, True, '…') }}
-          <span class="font-mono {% if item.price_source == 'ebay_sold' %}text-emerald-300{% else %}text-amber-200{% endif %}">{% if item.est_price_gbp %}£{{ "%.0f"|format(item.est_price_gbp) }}{% else %}?{% endif %}</span>
-        </li>
-        {% endfor %}
-        {% if bundle|length > 6 %}<li class="px-1 py-1 text-slate-500">+{{ bundle|length - 6 }} more</li>{% endif %}
-      </ul>
-      {% endif %}
-
-      {% set bq = buy_quantity(deal) %}
-      {% if bq %}
-      <div class="buy-qty mt-2 text-xs text-emerald-200/90">Suggested: buy up to <span class="font-bold">{{ bq.qty }}</span>
-        <span class="text-slate-400">(about {{ bq.weekly }} sold a week{% if bq.active is not none %}, {{ bq.active }} listed{% endif %}{% if bq.note %}; {{ bq.note }}{% endif %})</span>
-      </div>
-      {% endif %}
-      {% if deal.also_at %}
-      <div class="also-at mt-2 text-xs text-slate-400">Also at:
-        {% for a in deal.also_at %}<a href="{{ a.url }}" target="_blank" rel="noopener noreferrer" class="text-sky-300 hover:underline">{{ a.retailer }} £{{ '%.2f'|format(a.price_gbp) }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
-      </div>
-      {% endif %}
-      <!-- Price Spread Strip -->
-      <div class="mt-3.5 inline-flex flex-wrap items-center gap-3 rounded-xl border border-slate-800/90 bg-slate-950/75 px-3.5 py-2 font-mono text-xs sm:text-sm">
-        <div>
-          <span class="text-[10px] uppercase text-slate-500 block">Buy</span>
-          <span class="font-bold text-white">£{{ "%.2f"|format(deal.buy_price_gbp) }}</span>
-        </div>
-        <span class="text-slate-600">→</span>
-        <div>
-          <span class="text-[10px] uppercase text-slate-500 block">{% if bundle %}Sold separately{% else %}Avg Sold{% endif %}</span>
-          {% set pb = price_basis(deal) %}
-          <span class="font-bold {% if pb.tone == 'verified' %}text-slate-200{% else %}text-amber-200{% endif %}">{% if pb.tone != 'verified' %}~{% endif %}£{{ "%.2f"|format(deal.avg_sold_price_gbp) }}</span>
-          <span data-price-basis="{{ pb.basis }}" title="{{ pb.note }}" class="mt-0.5 block w-fit rounded px-1.5 py-px font-sans text-[10px] font-bold {% if pb.tone == 'verified' %}bg-emerald-500/15 text-emerald-300{% elif pb.tone == 'mixed' %}bg-amber-500/10 text-amber-200{% else %}bg-amber-500/20 text-amber-200{% endif %}">{% if pb.tone == 'verified' %}✓ {{ pb.label }}{% else %}⚠ {{ pb.label }}{% endif %}</span>
-          {% if deal.value_low_gbp and deal.value_market_gbp and deal.value_high_gbp %}
-          <span data-range class="mt-1 block font-sans text-[10px] text-slate-400" title="Cautious (25th percentile), market (weighted median) and best case (75th percentile) of the sold prices"><span class="text-slate-300">£{{ "%.0f"|format(deal.value_low_gbp) }}</span> cautious · <span class="text-slate-200">£{{ "%.0f"|format(deal.value_market_gbp) }}</span> market · <span class="text-slate-300">£{{ "%.0f"|format(deal.value_high_gbp) }}</span> best</span>
-          {% endif %}
-        </div>
-        <span class="text-slate-700">|</span>
-        <div>
-          {% set stack = stack_of(deal, current_user.id) if stack_of is defined and current_user is defined and current_user else none %}
-          {% set net, roi = (stack.raw_net, stack.raw_roi) if stack else (deal.net_profit_gbp, deal.net_roi_pct) %}
-          <span class="text-[10px] uppercase text-slate-500 block">{% if stack and stack.saving %}Raw Net{% else %}Est. Net{% endif %}</span>
-          <span data-raw-net class="font-extrabold {% if net >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
-            £{{ "%.2f"|format(net) }}
-            <span class="text-xs font-semibold">({{ "%.1f"|format(roi) }}%)</span>
-          </span>
-          {% if stack and stack.saving %}<span data-stacked-net class="cashback-note block text-xs font-semibold text-emerald-200" title="With £{{ '%.2f'|format(stack.saving) }} off: {{ stack.label }}">Stacked £{{ "%.2f"|format(stack.net) }} ({{ "%.1f"|format(stack.roi) }}%)<span class="block text-[10px] font-normal text-slate-400">{{ stack.label }}</span></span>
-          {% elif deal.cashback_gbp and not stack %}<span class="cashback-note block text-[10px] text-emerald-300/80">incl. £{{ "%.2f"|format(deal.cashback_gbp) }} cashback</span>{% endif %}
-          {% if model_note is defined and model_note(deal) %}<span data-model-note class="block max-w-xs whitespace-normal text-[10px] font-semibold text-amber-300">{{ model_note(deal) }}</span>{% endif %}
-          {% if code_note is defined and code_note(deal) %}<span data-code-note class="block text-[10px] font-semibold text-amber-300">{{ code_note(deal) }}</span>{% endif %}
-          {% if deal.price_signal %}<span data-price-signal class="block text-[10px] font-semibold text-amber-300">{{ deal.price_signal }}</span>{% endif %}
-          {% if deal_parcel is defined and deal.shipping_gbp is not none and not deal.bundle_items %}{% set parcel = deal_parcel(deal) %}
-          <span data-parcel="{{ parcel.size }}" class="block text-[10px] text-slate-400" title="Postage counted in the profit, estimated from the item's size">📦 {{ parcel.label }} · £{{ "%.2f"|format(deal.shipping_gbp) }} post</span>
-          {% endif %}
-        </div>
-        {% if deal.best_exit_platform and deal.best_exit_net_gbp is not none %}
-        <span class="text-slate-700">|</span>
-        <div>
-          <span class="text-[10px] uppercase text-emerald-400/80 block">Best Exit</span>
-          <span class="font-bold text-emerald-300">{{ deal.best_exit_platform }} £{{ "%.2f"|format(deal.best_exit_net_gbp) }}</span>
-        </div>
-        {% endif %}
-        {% if deal.user_realized is not none and deal.user_realized is defined %}
-        <span class="text-slate-700">|</span>
-        <div>
-          <span class="text-[10px] uppercase text-sky-400/80 block">Realized</span>
-          <span class="font-extrabold text-sky-300">£{{ "%.2f"|format(deal.user_realized) }}</span>
-        </div>
+        <a href="/log/{{ deal.id }}" data-act="log" data-window-title="Log purchase" class="btn flex-1 lg:flex-none">{{ icon("plus", 15) }} Log</a>
+        <button type="button" data-act="dismiss" class="btn btn-icon" aria-label="{% if ustatus == 'passed' %}Put back on the feed{% else %}Dismiss{% endif %}" title="{% if ustatus == 'passed' %}Put back on the feed{% else %}Dismiss (X){% endif %}">{% if ustatus == 'passed' %}{{ icon("up") }}{% else %}{{ icon("close") }}{% endif %}</button>
         {% endif %}
       </div>
     </div>
 
-    <!-- Right: CTAs + Recently Sold Modal Button + HTMX Controls -->
-    <div class="flex flex-col gap-2.5 lg:items-end shrink-0">
-      <div class="flex flex-wrap gap-2">
-        <button
-          type="button"
-          onclick="openSoldModal('{{ deal.id }}')"
-          class="rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/20 transition"
-        >
-          🕒 Recently Sold ({{ deal.comps|length }})
-        </button>
-        <a
-          href="/reports/{{ deal.id }}"
-          class="rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 shadow-md shadow-emerald-500/20 transition"
-        >
-          Full Report →
-        </a>
-        {% set lb = link_badge(deal) %}
-        {% if deal.buy_url %}
-        <a
-          href="{{ deal.buy_url }}"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="rounded-xl border border-slate-700 bg-slate-800/90 px-3.5 py-2 text-xs font-semibold text-slate-100 hover:border-emerald-500/50 hover:text-white transition {% if lb and lb.tone == 'dead' %}opacity-50 line-through{% endif %}"
-        >
-          Buy Link ↗{% if lb and lb.tone == 'dead' %} (may be gone){% endif %}
-        </a>
-        {% endif %}
-        {% if not (is_guest is defined and is_guest) and deal.qualified %}
-        <a href="/listing/deal/{{ deal.id }}" data-window-title="Your eBay listing" class="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20 transition">
-          Prep eBay Listing
-        </a>
-        {% endif %}
-        {% include "partials/link_badge.html" %}
-      </div>
+    <!-- what must be read before buying -->
+    {% if not deal.qualified %}
+    <p class="mt-2.5 text-[13px] text-rose-200"><span class="font-semibold">Why Disqualified:</span> {{ deal.disqualification_reason or ("Net profit £%.2f (%.1f%% ROI) did not meet your minimum ROI & profit gate." | format(deal.net_profit_gbp, deal.net_roi_pct)) }}</p>
+    {% endif %}
+    {% if _sure and _sure.level == 'low' %}<p data-low-confidence class="mt-2 text-[13px] text-amber-200"><span class="font-semibold">Low price confidence:</span> {{ _sure.why }}. Check eBay sold before you buy.</p>{% endif %}
+    {% if model_note is defined and model_note(deal) %}<p data-model-note class="mt-2 text-[13px] font-semibold text-amber-200">{{ model_note(deal) }}</p>{% endif %}
+    {% if code_note is defined and code_note(deal) %}<p data-code-note class="mt-2 text-[13px] font-semibold text-amber-200">{{ code_note(deal) }}</p>{% endif %}
+    {% if deal.price_signal %}<p data-price-signal class="mt-2 text-[13px] font-semibold text-amber-200">{{ deal.price_signal }}</p>{% endif %}
+    {% if stack and stack.saving %}<p data-stacked-net class="cashback-note mt-2 text-[13px] text-slate-300" title="With £{{ '%.2f'|format(stack.saving) }} off: {{ stack.label }}"><span class="font-mono font-bold text-emerald-300">£{{ "%.2f"|format(stack.net) }}</span> stacked ({{ "%.1f"|format(stack.roi) }}%): {{ stack.label }}</p>
+    {% elif deal.cashback_gbp and not stack %}<p class="cashback-note mt-2 text-[13px] text-slate-300">incl. £{{ "%.2f"|format(deal.cashback_gbp) }} cashback</p>{% endif %}
 
-      {% if is_guest is defined and is_guest %}
-      <a href="/register?next=/reports/{{ deal.id }}" class="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20 transition">
-        ☆ Sign up free to save, track buys &amp; get alerts
-      </a>
-      {% else %}
-      <!-- One-click HTMX status controls -->
-      <div class="flex flex-wrap gap-1.5">
-        {% for st, label in [("watching", "Watch"), ("bought", "Bought"), ("passed", "Pass")] %}
-        <button
-          type="button"
-          hx-post="/deals/{{ deal.id }}/status"
-          hx-vals='{"status": "{{ st }}"}'
-          hx-target="#deal-{{ deal.id }}"
-          hx-swap="outerHTML"
-          class="rounded-lg px-2.5 py-1 text-xs font-semibold transition border {% if ustatus == st %}border-emerald-500/60 bg-emerald-500/20 text-emerald-200{% else %}border-slate-800 bg-slate-950/70 text-slate-400 hover:text-white hover:border-slate-600{% endif %}"
-        >
-          {{ label }}
-        </button>
-        {% endfor %}
-        {% if deal.buy_url and deal.link_status not in ('sold', 'expired') and current_user is defined and current_user and (current_user.is_admin or (deal.owner_user_id and deal.owner_user_id == current_user.id)) %}
-        <button
-          type="button"
-          data-dead-link
-          hx-post="/deals/{{ deal.id }}/dead"
-          hx-target="#deal-{{ deal.id }}"
-          hx-swap="outerHTML"
-          hx-confirm="Buy link dead? This moves the deal to another shop that had it, or takes it off the feed for everyone."
-          title="The Buy link doesn't work"
-          class="rounded-lg px-2.5 py-1 text-xs font-semibold transition border border-rose-900/60 bg-slate-950/70 text-rose-300/80 hover:text-rose-200 hover:border-rose-500/60"
-        >
-          ⛔ Dead link
-        </button>
-        <button
-          type="button"
-          data-out-of-stock
-          hx-post="/deals/{{ deal.id }}/out-of-stock"
-          hx-target="#deal-{{ deal.id }}"
-          hx-swap="outerHTML"
-          hx-confirm="Out of stock? This moves the deal to another shop that had it, or takes it off the feed until it's back in stock."
-          title="The shop has sold out"
-          class="rounded-lg px-2.5 py-1 text-xs font-semibold transition border border-amber-900/60 bg-slate-950/70 text-amber-300/80 hover:text-amber-200 hover:border-amber-500/60"
-        >
-          🚫 Out of stock
-        </button>
-        {% endif %}
+    <details class="deal-more mt-1 -mb-1.5">
+      <summary class="inline-flex min-h-[32px] cursor-pointer select-none list-none items-center gap-1 text-[13px] font-medium text-slate-400 hover:text-white"><span class="when-shut inline-flex items-center gap-1">Details {{ icon("down", 14) }}</span><span class="when-open inline-flex items-center gap-1">Less {{ icon("up", 14) }}</span></summary>
+      <div class="mt-1 grid gap-4 border-t border-line pt-3 text-[13px] text-slate-300 lg:grid-cols-[1fr_auto]">
+        <div class="min-w-0 space-y-2">
+          {% if deal.value_driver %}<p class="line-clamp-3">{{ deal.value_driver }}</p>{% endif %}
+          <dl class="grid gap-x-4 gap-y-1.5 sm:grid-cols-[auto_1fr]">
+            {% if deal.value_low_gbp and deal.value_market_gbp and deal.value_high_gbp %}<dt class="text-slate-500">Price range</dt><dd data-range title="Cautious (25th percentile), market (weighted median) and best case (75th percentile) of the sold prices"><span class="font-mono text-white">£{{ "%.0f"|format(deal.value_low_gbp) }}</span> cautious · <span class="font-mono text-white">£{{ "%.0f"|format(deal.value_market_gbp) }}</span> market · <span class="font-mono text-white">£{{ "%.0f"|format(deal.value_high_gbp) }}</span> best</dd>{% endif %}
+            <dt class="text-slate-500">Priced from</dt><dd><span data-price-basis="{{ pb.basis }}" title="{{ pb.note }}" class="{% if pb.tone != 'verified' %}font-semibold text-amber-200{% endif %}">{% if pb.tone == 'verified' %}✓{% else %}⚠{% endif %} {{ pb.label }}</span></dd>
+            {% if deal.best_exit_platform and deal.best_exit_net_gbp is not none %}<dt class="text-slate-500">Best Exit</dt><dd>{{ deal.best_exit_platform }} <span class="font-mono text-white">£{{ "%.2f"|format(deal.best_exit_net_gbp) }}</span></dd>{% endif %}
+            {% if deal_parcel is defined and deal.shipping_gbp is not none and not bundle %}{% set parcel = deal_parcel(deal) %}<dt class="text-slate-500">Postage</dt><dd data-parcel="{{ parcel.size }}" title="Counted in the profit, estimated from the item's size">{{ parcel.label }} · <span class="font-mono text-white">£{{ "%.2f"|format(deal.shipping_gbp) }}</span></dd>{% endif %}
+            {% set bq = buy_quantity(deal) %}{% if bq %}<dt class="text-slate-500">How many</dt><dd class="buy-qty">Suggested: buy up to <span class="font-bold text-white">{{ bq.qty }}</span> (about {{ bq.weekly }} sold a week{% if bq.active is not none %}, {{ bq.active }} listed{% endif %}{% if bq.note %}; {{ bq.note }}{% endif %})</dd>{% endif %}
+            {% if deal.also_at %}<dt class="text-slate-500">Also at</dt><dd class="also-at">{% for a in deal.also_at %}<a href="{{ a.url }}" target="_blank" rel="noopener noreferrer" class="text-sky-300 underline">{{ a.retailer }} £{{ '%.2f'|format(a.price_gbp) }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</dd>{% endif %}
+            {% if deal.saturation_label %}<dt class="text-slate-500">Competition</dt><dd>{% include "partials/saturation_badge.html" %}</dd>{% endif %}
+            <dt class="text-slate-500">Kind</dt><dd>{{ cat_meta[1] }}{% if deal.sku and deal.sku != 'N/A' %} · SKU <span class="font-mono">{{ deal.sku }}</span>{% endif %}{% if deal.source_platform == 'vinted' %} · Vinted{% endif %}{% if deal.identified_from_image %} · read from the photo{% endif %}</dd>
+            {% if deal.user_realized is defined and deal.user_realized is not none %}<dt class="text-slate-500">You made</dt><dd class="font-mono font-bold text-sky-300">£{{ "%.2f"|format(deal.user_realized) }}</dd>{% endif %}
+          </dl>
+          {% if bundle %}
+          <ul class="flex flex-wrap gap-1.5 text-xs">
+            {% for item in bundle[:6] %}<li class="rounded-md border border-line px-2 py-1">{% if item.quantity > 1 %}{{ item.quantity }}× {% endif %}{{ item.name | truncate(38, True, '…') }} <span class="font-mono {% if item.price_source == 'ebay_sold' %}text-emerald-300{% else %}text-amber-200{% endif %}">{% if item.est_price_gbp %}£{{ "%.0f"|format(item.est_price_gbp) }}{% else %}?{% endif %}</span></li>{% endfor %}
+            {% if bundle|length > 6 %}<li class="px-1 py-1 text-slate-500">+{{ bundle|length - 6 }} more</li>{% endif %}
+          </ul>
+          {% endif %}
+        </div>
+        <div class="flex flex-wrap content-start gap-2 lg:w-72 lg:justify-end">
+          <button type="button" data-sold-for="{{ deal.id }}" class="btn">Recently Sold ({{ deal.comps|length }})</button>
+          <a href="/reports/{{ deal.id }}" class="btn">Full report</a>
+          {% if not guest %}
+          {% if deal.qualified %}<a href="/listing/deal/{{ deal.id }}" data-act="listing" data-window-title="Your eBay listing" class="btn">Prep eBay Listing</a>{% endif %}
+          {% for st, label, on in [("watching", "Watch", "Watching"), ("bought", "Mark bought", "Bought")] %}
+          <button type="button" {% if st == 'watching' %}data-act="watch" {% endif %}hx-post="/deals/{{ deal.id }}/status" hx-vals='{"status": "{{ 'new' if ustatus == st else st }}"}' hx-target="#deal-{{ deal.id }}" hx-swap="outerHTML" aria-pressed="{{ 'true' if ustatus == st else 'false' }}" class="btn {% if ustatus == st %}btn-on{% endif %}">{{ on if ustatus == st else label }}</button>
+          {% endfor %}
+          <button type="button" data-act="mute" class="btn" title="No alerts and no cards for this product for 30 days">{{ icon("mute", 15) }} Mute product</button>
+          {% if deal.buy_url and deal.link_status not in ('sold', 'expired') and member and (member.is_admin or (deal.owner_user_id and deal.owner_user_id == member.id)) %}
+          <button type="button" data-dead-link hx-post="/deals/{{ deal.id }}/dead" hx-target="#deal-{{ deal.id }}" hx-swap="outerHTML" title="The Buy link doesn't work" class="btn"
+            hx-confirm="Buy link dead? This moves the deal to another shop that had it, or takes it off the feed for everyone.">Dead link</button>
+          <button type="button" data-out-of-stock hx-post="/deals/{{ deal.id }}/out-of-stock" hx-target="#deal-{{ deal.id }}" hx-swap="outerHTML" title="The shop has sold out" class="btn"
+            hx-confirm="Out of stock? This moves the deal to another shop that had it, or takes it off the feed until it's back in stock.">Out of stock</button>
+          {% endif %}
+          <form hx-post="/deals/{{ deal.id }}/profit" hx-target="#deal-{{ deal.id }}" hx-swap="outerHTML" class="flex items-center gap-2">
+            <label class="sr-only" for="made-{{ deal.id }}">What you made on it, in pounds</label>
+            <input id="made-{{ deal.id }}" type="number" step="0.01" name="realized_profit_gbp" value="{{ '%.2f'|format(deal.user_realized) if deal.user_realized is defined and deal.user_realized is not none else '' }}" placeholder="Made £" class="field w-28 font-mono" />
+            <button type="submit" class="btn">Save</button>
+          </form>
+          {% if deal.user_ledger %}<a href="/ledger" class="btn">{{ deal.user_ledger|length }} in your ledger</a>{% endif %}
+          {% endif %}
+        </div>
       </div>
-
-      <!-- Manual realized profit tracking -->
-      <form
-        hx-post="/deals/{{ deal.id }}/profit"
-        hx-target="#deal-{{ deal.id }}"
-        hx-swap="outerHTML"
-        class="flex flex-wrap items-center gap-1.5 text-xs"
-      >
-        <input
-          type="number"
-          step="0.01"
-          name="realized_profit_gbp"
-          value="{{ '%.2f'|format(deal.user_realized) if deal.user_realized is defined and deal.user_realized is not none else '' }}"
-          placeholder="Actual £"
-          class="w-24 rounded-lg border border-slate-700/90 bg-slate-950/90 px-2.5 py-1 font-mono text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
-        />
-        <button
-          type="submit"
-          class="rounded-lg border border-slate-700 bg-slate-800/90 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700 transition"
-        >
-          Log £
-        </button>
-      </form>
-      {% set compact = true %}
-      {% include "partials/bought_form.html" %}
-      {% if deal.user_ledger %}
-      <a href="/ledger" class="text-[11px] text-sky-300 hover:text-sky-200">{{ deal.user_ledger|length }} ledger entr{{ 'y' if deal.user_ledger|length == 1 else 'ies' }} →</a>
-      {% endif %}
-      {% endif %}
-    </div>
+    </details>
   </div>
 </article>

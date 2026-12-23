@@ -191,7 +191,7 @@ def test_bundle_is_stored_and_rendered(bundle_engine, client, app):
     assert "Bundle breakdown" in report and "Charizard ex 199/165" in report and "eBay sold median" in report
     assert "Sold separately (total)" in report and "£233.00" in report
     feed = client.get("/").text
-    assert "📦 Bundle · 3 items" in feed and "🖼 From photo" in feed
+    assert "Bundle of 3" in feed and "read from the photo" in feed
 
 
 def test_single_item_without_photos_keeps_text_path(test_settings, monkeypatch):

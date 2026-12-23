@@ -57,11 +57,11 @@ def test_report_payout_matrix_htmx_cashback_and_checkout_bar(client):
     assert 'hx-post="/reports/pay-01/payout"' in html
     assert "Best on Vinted UK: +£50.00 / 100% ROI" in html
     # Speed-to-Checkout bar
-    assert "Buy Now ↗" in html and "copySkuModel(this)" in html
+    assert "Buy Now ↗" in html and "Copy SKU" in html
     assert "LH_Sold=1" in html and "LH_PrefLoc=1" in html
     assert "vinted.co.uk/catalog?search_text=" in html
     assert "topcashback.co.uk/search/merchants/?s=Smyths" in html
-    assert 'data-copy="UPC151"' in html
+    assert 'data-copy-text="UPC151"' in html
 
     partial = client.post(f"/reports/{deal_id}/payout", data={"cashback_pct": "10"})
     assert partial.status_code == 200

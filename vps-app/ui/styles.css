@@ -1,0 +1,102 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('fonts/inter.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url('fonts/jetbrains-mono.woff2') format('woff2');
+}
+
+@layer base {
+  html { color-scheme: dark; -webkit-text-size-adjust: 100%; scroll-padding-top: 5rem; }
+  body { background-color: theme('colors.ink'); color: theme('colors.slate.200'); -webkit-tap-highlight-color: transparent; }
+  /* figures line up under each other wherever there are any */
+  body { font-variant-numeric: tabular-nums; }
+  :focus-visible { outline: 2px solid theme('colors.emerald.400'); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  ::-webkit-calendar-picker-indicator { filter: invert(0.7); }
+}
+
+@layer components {
+  .glass-card { background-color: theme('colors.panel'); }
+  .glass-qualified { background-color: theme('colors.panel'); box-shadow: inset 3px 0 0 theme('colors.emerald.500'); }
+  .glass-disqualified { background-color: theme('colors.panel'); box-shadow: inset 3px 0 0 theme('colors.rose.500'); }
+
+  /* ---- buttons: a finger needs 44px, a mouse 36 ---- */
+  .btn { @apply inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-line bg-raised px-3 text-[13px] font-semibold text-slate-200 transition-colors; }
+  .btn:hover { @apply border-slate-600 text-white; }
+  .btn-go { @apply border-emerald-500 bg-emerald-500 text-slate-950; }
+  .btn-go:hover { @apply border-emerald-400 bg-emerald-400 text-slate-950; }
+  .btn-gone { @apply text-slate-400 line-through; }
+  .btn-on { @apply border-emerald-500/60 bg-emerald-500/15 text-emerald-200; }
+  .btn-quiet { @apply border-transparent bg-transparent text-slate-400; }
+  .btn-icon { @apply w-9 px-0; }
+  @media (pointer: coarse) {
+    .btn { min-height: 44px; }
+    .btn-icon { width: 44px; }
+  }
+
+  /* ---- badges: always an icon or a word as well as the colour ---- */
+  .badge { @apply inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs font-semibold leading-5; }
+  .badge b { @apply font-mono font-bold; }
+  .badge-good { @apply border-emerald-500/35 bg-emerald-500/10 text-emerald-300; }
+  .badge-fair { @apply border-sky-500/35 bg-sky-500/10 text-sky-200; }
+  .badge-weak { @apply border-amber-500/40 bg-amber-500/10 text-amber-200; }
+  .badge-bad { @apply border-rose-500/45 bg-rose-500/10 text-rose-200; }
+  .badge-flat { @apply border-line bg-raised text-slate-300; }
+
+  .field { @apply min-h-[36px] w-full rounded-lg border border-line bg-ink px-2.5 text-[13px] text-slate-100 placeholder-slate-500; }
+  .field:focus { @apply border-emerald-500 outline-none; }
+  /* under 16px an iPhone zooms the whole page in when a field is tapped */
+  @media (pointer: coarse) { .field, input, select, textarea { min-height: 44px; font-size: 16px !important; } input[type='checkbox'], input[type='radio'], input[type='range'] { min-height: 0; } }
+
+  .tab { @apply inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-2.5 text-[13px] font-semibold text-slate-400 transition-colors; }
+  .tab:hover { @apply text-white; }
+  .tab[aria-current='page'] { @apply border-emerald-400 text-white; }
+  .chip { @apply inline-flex min-h-[32px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-line px-3 text-[13px] font-medium text-slate-300 transition-colors; }
+  .chip:hover { @apply border-slate-600 text-white; }
+  .chip[aria-pressed='true'] { @apply border-emerald-500/60 bg-emerald-500/15 text-emerald-200; }
+  .chip small { @apply font-mono text-[11px] text-slate-500; }
+  .chip[aria-pressed='true'] small { @apply text-emerald-300; }
+  .no-bar { scrollbar-width: none; }
+  .no-bar::-webkit-scrollbar { display: none; }
+  .key { @apply inline-flex min-w-[1.5rem] items-center justify-center rounded border border-slate-600 bg-raised px-1.5 font-mono text-[11px] leading-5 text-slate-200; }
+
+  /* ---- a deal ---- */
+  .deal { @apply relative overflow-hidden rounded-xl border border-line; }
+  .deal-face { @apply relative bg-panel px-3 py-3 sm:px-4; box-shadow: inset 3px 0 0 theme('colors.emerald.500'); touch-action: pan-y; }
+  .deal[data-ok='0'] .deal-face { box-shadow: inset 3px 0 0 theme('colors.rose.500'); }
+  .deal:hover { @apply border-slate-600; }
+  .deal:focus, .deal.is-picked { @apply border-emerald-400 outline-none; box-shadow: 0 0 0 1px theme('colors.emerald.400'); }
+  .deal-hint { @apply absolute inset-0 hidden items-center justify-between px-5 text-sm font-bold; }
+  .deal.is-moving .deal-hint { display: flex; }
+  .deal.is-moving .deal-face { transition: none; user-select: none; }
+  .deal-face { transition: transform 160ms ease-out; }
+  .deal.goes-log .deal-hint { @apply bg-sky-600 text-white; }
+  .deal.goes-out .deal-hint { @apply bg-slate-700 text-white; }
+  .deal.goes-log [data-hint='out'], .deal.goes-out [data-hint='log'] { visibility: hidden; }
+  .deal-label { @apply block text-[11px] font-medium text-slate-500; }
+  .deal-more[open] > summary .when-shut, .deal-more:not([open]) > summary .when-open { display: none; }
+
+  .box { @apply fixed inset-0 z-50 hidden items-end justify-center bg-slate-950/80 sm:items-center sm:p-4; }
+  .box.is-open { display: flex; }
+  .box-panel { @apply flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-700 bg-panel shadow-2xl sm:rounded-2xl; }
+
+  /* what htmx shows while it waits (its own inline style is switched off) */
+  .htmx-indicator { opacity: 0; }
+  .htmx-request .htmx-indicator, .htmx-request.htmx-indicator { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

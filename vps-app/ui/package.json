@@ -1,0 +1,7 @@
+{
+  "name": "resell-intel-styles",
+  "private": true,
+  "description": "Builds app/static/app.css. Only needed when a template uses a new class: ./build.sh",
+  "scripts": { "build": "tailwindcss -c tailwind.config.js -i styles.css -o ../app/static/app.css --minify" },
+  "devDependencies": { "tailwindcss": "3.4.17" }
+}

@@ -19,7 +19,7 @@ class _Kept(StaticFiles):
     async def get_response(self, path: str, scope):
         response = await super().get_response(path, scope)
         if response.status_code in (200, 304):
-            versioned = b"v=" in scope.get("query_string", b"")
+            versioned = b"v=" in scope.get("query_string", b"") or path.startswith("fonts/")  # a font file never changes
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if versioned else "no-cache"
         return response
 

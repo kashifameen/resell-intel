@@ -4,7 +4,7 @@
 {% block content %}
 <div class="mx-auto max-w-3xl space-y-6">
   <div class="flex items-center justify-between">
-    <h1 class="text-lg font-bold text-white">Integrations <span class="ml-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-300">Admin</span></h1>
+    <h1 class="text-lg font-bold text-white">Integrations <span class="ml-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-300">Admin</span></h1>
     <a href="/settings" class="text-xs text-slate-400 hover:text-white">← Settings</a>
   </div>
   <p class="text-xs text-slate-400">Keys are encrypted in the app database and apply straight away, with no redeploy. They override values in the VPS <code>.env</code>. Saved secrets are never displayed again. Leave a field blank to keep the current value.</p>
@@ -12,7 +12,7 @@
 
   <form method="post" action="/settings/sources" class="glass-card space-y-5 rounded-2xl border border-slate-800/90 p-5" id="sources">
     <div>
-      <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-400">Deal sources and alert channels</h2>
+      <h2 class="text-[15px] font-bold text-white">Deal sources and alert channels</h2>
       <p class="mt-1 text-[11px] text-slate-500">Switch each one on or off. Changes apply straight away. The number beside a source is how many eBay searches it has used today.</p>
     </div>
     {% include "partials/source_switches.html" %}
@@ -22,7 +22,7 @@
     {% for f in fields %}
     <div>
       <div class="flex items-center justify-between gap-2">
-        <label for="{{ f.key }}" class="text-xs font-semibold uppercase tracking-wider text-slate-300">{{ f.label }}</label>
+        <label for="{{ f.key }}" class="text-xs font-semibold text-slate-300">{{ f.label }}</label>
         <span class="text-[11px] {% if f.is_set %}text-emerald-300{% else %}text-slate-500{% endif %}">
           {% if f.is_set %}✓ set{% if f.source == 'site' %} here{% elif f.source == 'env' %} in .env{% endif %}{% else %}not set{% endif %}
         </span>
@@ -40,7 +40,7 @@
   </form>
 
   <section class="glass-card rounded-2xl border border-slate-800/90 p-5 text-xs text-slate-300 space-y-2">
-    <h2 class="font-bold uppercase tracking-wider text-slate-300">Order emails: forwarding inbox (all providers, no keys)</h2>
+    <h2 class="text-[15px] font-bold text-white">Order emails: forwarding inbox (all providers, no keys)</h2>
     <p>Receiver: {% if smtp_listening %}<span class="text-emerald-300">listening</span>{% else %}<span class="text-amber-300">not listening</span>{% endif %} for <code>*@{{ forwarding_domain }}</code>.</p>
     <ol class="list-decimal space-y-1 pl-5 text-slate-400">
       <li>In <code>vps-app/.env</code> set <code>COMPOSE_PROFILES=mail</code>. The next auto-update publishes port 25.</li>
@@ -50,7 +50,7 @@
   </section>
 
   <section class="glass-card rounded-2xl border border-slate-800/90 p-5 text-xs text-slate-300 space-y-2">
-    <h2 class="font-bold uppercase tracking-wider text-slate-300">Optional: one-click Outlook sync (Microsoft {{ '✓ configured' if microsoft_configured else 'not configured' }})</h2>
+    <h2 class="text-[15px] font-bold text-white">Optional: one-click Outlook sync (Microsoft {{ '✓ configured' if microsoft_configured else 'not configured' }})</h2>
     <ol class="list-decimal space-y-1 pl-5 text-slate-400">
       <li>Go to entra.microsoft.com → App registrations → New registration (any Microsoft account works, and it's free).</li>
       <li>Supported accounts: <em>Accounts in any organizational directory and personal Microsoft accounts</em>.</li>

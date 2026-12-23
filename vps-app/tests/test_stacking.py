@@ -139,13 +139,14 @@ def test_card_and_report_show_both(app, client):
         db.add(deal())
         db.commit()
     page = client.get("/?view=all").text
-    assert "Est. Net" in page and "data-stacked-net" not in page
+    assert "£35.50" in page and "Raw profit" not in page and "data-stacked-net" not in page
     put(app)
     page = client.get("/?view=all").text
-    assert "Raw Net" in page and "Stacked £39.50" in page and "JamDoughnut 4%" in page
+    assert "Raw profit" in page and "£39.50</span> stacked (41.1%): JamDoughnut 4%" in page
     report = client.get("/reports/st-1").text
     assert "Raw Net Profit" in report and "Stacked Net Profit" in report and "£39.50" in report and "£35.50" in report
-    assert "4.00 expected" in report  # the purchase form says what to expect back
+    assert "£4.00 cashback expected" in report
+    assert "4.00 expected" in client.get("/log/st-1").text  # and so does the purchase form
 
 
 def test_a_guest_and_another_user_see_no_ones_rates(app, client, anon_client):

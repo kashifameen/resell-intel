@@ -1,174 +1,74 @@
 {% extends "base.html" %}
-{% block title %}Live Deal Feed — Resell Intel UK{% endblock %}
+{% from "partials/icons.html" import icon %}
+{% block title %}Deals | Resell Intel UK{% endblock %}
+{% block width %}max-w-7xl{% endblock %}
 
 {% block content %}
+{% macro address(category=active_category, view=active_filter, sort=active_sort, q=search_q) %}/?category={{ category }}&filter={{ view }}&sort={{ sort }}{% if q %}&q={{ q|urlencode }}{% endif %}{% endmacro %}
 {% if is_guest %}
-<section class="mb-5 flex flex-col gap-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 sm:flex-row sm:items-center sm:justify-between">
+<section class="mb-4 flex flex-col gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 sm:flex-row sm:items-center sm:justify-between">
   <div>
-    <h1 class="text-sm font-bold text-emerald-200">Live UK flip deals, researched against eBay sold prices</h1>
-    <p class="mt-1 text-xs text-slate-300">You're browsing as a guest. Sign up free to save deals, log buys in your profit &amp; HMRC ledger, scan shelves and get push alerts.</p>
+    <h1 class="text-base font-bold text-white">Live UK flip deals, priced against real eBay sales</h1>
+    <p class="mt-1 text-[13px] text-slate-300">You're browsing as a guest. An account saves deals, logs what you buy for profit and tax, and sends alerts to your phone.</p>
   </div>
-  <div class="flex shrink-0 gap-2">
-    <a href="/register" class="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400">Sign up free</a>
-    <a href="/login" class="rounded-xl border border-slate-700 px-4 py-2 text-sm font-semibold text-slate-200 hover:border-slate-500">Sign in</a>
-  </div>
+  <div class="flex shrink-0 gap-2"><a href="/register" class="btn btn-go">Sign up free</a><a href="/login" class="btn">Sign in</a></div>
 </section>
-{% endif %}
-<!-- KPI Bento Strip -->
-<section class="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-  <div class="glass-card rounded-2xl border border-slate-800/90 p-4 shadow-lg">
-    <div class="flex items-center justify-between">
-      <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Leads Analyzed</span>
-      <span class="rounded-md bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">LIVE</span>
-    </div>
-    <div class="mt-2 font-mono text-2xl sm:text-3xl font-bold text-white">{{ stats.total }}</div>
-    <div class="mt-1 text-[11px] text-slate-500">Newest-first 6-worker scan</div>
-  </div>
+{% else %}<h1 class="sr-only">Deals</h1>{% endif %}
 
-  <div class="glass-qualified rounded-2xl border border-emerald-500/30 p-4 shadow-lg shadow-emerald-500/5">
-    <div class="flex items-center justify-between">
-      <span class="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">Qualifying Flips</span>
-      <span class="rounded-md bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
-        ≥{{ "%.0f"|format(runtime_settings.min_roi_pct) }}% / £{{ "%.0f"|format(runtime_settings.min_net_profit_gbp) }}
-      </span>
-    </div>
-    <div class="mt-2 font-mono text-2xl sm:text-3xl font-bold text-emerald-300">{{ stats.qualified }}</div>
-    <div class="mt-1 text-[11px] text-emerald-400/70">Passed ROI &amp; profit gate</div>
-  </div>
+<!-- The day in one line -->
+<dl class="mb-3 grid grid-cols-4 divide-x divide-line rounded-xl border border-line bg-panel py-2.5 text-center sm:flex sm:justify-start sm:text-left">
+  {% for label, value, tone in [("Winners", stats.qualified, "text-emerald-400"), ("Checked", stats.total, "text-white"), ("Bought", stats.bought, "text-white"), ("Profit made", "£%.0f"|format(stats.realized_total), "text-emerald-400" if stats.realized_total >= 0 else "text-rose-400")] %}
+  <div class="px-2 sm:px-5"><dt class="text-[11px] text-slate-400 sm:text-xs">{{ label }}</dt><dd class="font-mono text-lg font-bold leading-tight {{ tone }}">{{ value }}</dd></div>
+  {% endfor %}
+  <div class="hidden px-5 lg:block"><dt class="text-xs text-slate-400">Your profit bar</dt><dd class="font-mono text-lg font-bold leading-tight text-white">£{{ "%.0f"|format(runtime_settings.min_net_profit_gbp) }} · {{ "%.0f"|format(runtime_settings.min_roi_pct) }}%</dd></div>
+</dl>
 
-  <div class="glass-card rounded-2xl border border-slate-800/90 p-4 shadow-lg">
-    <div class="flex items-center justify-between">
-      <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Purchased</span>
-      <span class="rounded-md bg-sky-500/15 border border-sky-500/30 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">ACTIVE</span>
-    </div>
-    <div class="mt-2 font-mono text-2xl sm:text-3xl font-bold text-sky-300">{{ stats.bought }}</div>
-    <div class="mt-1 text-[11px] text-slate-500">Marked as bought</div>
-  </div>
+<!-- Which list -->
+<nav class="no-bar -mx-3 mb-3 flex items-center overflow-x-auto border-b border-line px-3 sm:mx-0 sm:px-0" aria-label="Lists">
+  {% for key, label in [("all", "Live"), ("gems", "Gems"), ("near_miss", "Near misses"), ("watching", "Watching"), ("bought", "Bought"), ("passed", "Dismissed"), ("scans", "My scans"), ("disqualified", "Disqualified")] if not is_guest or key in ("all", "gems", "near_miss", "disqualified") %}
+  <a href="{{ address(view=key) }}" class="tab" {% if active_filter == key or (key == 'all' and active_filter == 'high_roi') %}aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+  {% if current_user and current_user.is_admin %}<a href="{{ address(view='gone') }}" title="Deals hidden because the buy link sold out or the listing ended" class="tab" {% if active_filter == 'gone' %}aria-current="page"{% endif %}>Sold out{% if gone_count %} <span class="font-mono text-xs text-slate-500">{{ gone_count }}</span>{% endif %}</a>{% endif %}
+  {% if active_filter in ('all', 'high_roi', 'gems') %}<a href="{{ address() }}&hide_dq={{ '0' if hide_disqualified else '1' }}" title="Remembered on this device" class="tab ml-auto font-medium">{{ "Show disqualified too" if hide_disqualified else "Hide disqualified" }}</a>{% endif %}
+</nav>
 
-  <div class="glass-card rounded-2xl border border-slate-800/90 p-4 shadow-lg">
-    <div class="flex items-center justify-between">
-      <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Realized Profit</span>
-      <span class="rounded-md bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">GBP</span>
-    </div>
-    <div class="mt-2 font-mono text-2xl sm:text-3xl font-bold {% if stats.realized_total >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
-      £{{ "%.2f"|format(stats.realized_total) }}
-    </div>
-    <div class="mt-1 text-[11px] text-slate-500">Logged net profit</div>
+<!-- Narrowing it down: works at once on the cards already here (static/feed.js), and through the server without scripts -->
+<form id="feedTools" method="get" action="/" class="sticky top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-30 -mx-3 mb-3 border-b border-line bg-ink/95 px-3 py-2.5 backdrop-blur" data-category="{{ active_category }}" data-sort="{{ active_sort }}" data-view="{{ active_filter }}">
+  <input type="hidden" name="category" value="{{ active_category }}" />
+  <input type="hidden" name="filter" value="{{ active_filter }}" />
+  <div class="flex items-center gap-2">
+    <label class="relative min-w-0 flex-1"><span class="sr-only">Search the deals</span><span class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-slate-500">{{ icon("search", 16) }}</span><input type="search" name="q" id="feedSearch" value="{{ search_q }}" placeholder="Search deals" autocomplete="off" class="field pl-8" /></label>
+    <label class="shrink-0"><span class="sr-only">Order</span><select name="sort" id="feedSort" class="field w-auto">{% for key, label in [("newest", "Newest"), ("profit", "Profit"), ("roi", "ROI"), ("speed", "Sales speed"), ("confidence", "Confidence")] %}<option value="{{ key }}" {% if active_sort == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <button type="button" id="feedMore" aria-expanded="false" aria-controls="feedFilters" class="btn btn-icon lg:hidden" aria-label="Filters">{{ icon("filter") }}</button>
+    <noscript><button type="submit" class="btn">Go</button></noscript>
   </div>
-</section>
-
-<!-- Flip Type Category Bar -->
-<section class="mb-4 overflow-x-auto pb-1">
-  <div class="flex items-center gap-2 min-w-max">
-    {% set cat_tabs = [
-      ("all", "✨", "Latest Deals"),
-      ("trading_cards", "🃏", "Sealed TCG"),
-      ("clothes", "🧥", "Clothes & Fashion"),
-      ("lego_toys", "🧱", "LEGO & Toys"),
-      ("retail_tech", "🏷️", "Retail & Tech")
-    ] %}
-    {% for key, icon, label in cat_tabs %}
-    <a
-      href="/?category={{ key }}&filter={{ active_filter }}&sort={{ active_sort }}{% if search_q %}&q={{ search_q }}{% endif %}"
-      class="inline-flex items-center gap-2 rounded-2xl px-3.5 py-2 text-xs sm:text-sm font-semibold transition border {% if active_category == key %}border-cyan-400/50 bg-cyan-500/15 text-cyan-200 shadow-md shadow-cyan-500/10{% else %}border-slate-800 bg-slate-900/75 text-slate-300 hover:border-slate-700 hover:text-white{% endif %}"
-    >
-      <span>{{ icon }}</span>
-      <span>{{ label }}</span>
-      <span class="rounded-full bg-slate-950/80 px-2 py-0.5 font-mono text-[10px] {% if active_category == key %}text-cyan-300{% else %}text-slate-400{% endif %}">
-        {{ cat_counts.get(key, 0) }}
-      </span>
-    </a>
+  <div id="feedFilters" class="mt-2.5 hidden grid-cols-2 gap-2 sm:grid-cols-3 lg:grid lg:grid-cols-6">
+    {% for name, label, choices in [("min", "Profit", [("", "Any profit"), ("20", "£20 or more"), ("30", "£30 or more"), ("50", "£50 or more"), ("100", "£100 or more")]),
+                                    ("roi", "ROI", [("", "Any ROI"), ("30", "30% or more"), ("50", "50% or more"), ("75", "75% or more"), ("100", "100% or more")]),
+                                    ("pace", "Sales speed", [("", "Any speed"), ("fast", "Fast sellers"), ("steady", "Fast or steady"), ("known", "Speed known")]),
+                                    ("sure", "Confidence", [("", "Any confidence"), ("high", "High only"), ("medium", "Medium or high")])] %}
+    <label><span class="sr-only">{{ label }}</span><select data-narrow="{{ name }}" class="field">{% for value, text in choices %}<option value="{{ value }}">{{ text }}</option>{% endfor %}</select></label>
     {% endfor %}
+    <label><span class="sr-only">Shop</span><select data-narrow="shop" class="field"><option value="">Any shop</option>{% for name, n in shops %}<option value="{{ name }}">{{ name }} ({{ n }})</option>{% endfor %}</select></label>
+    <button type="button" id="feedClear" class="btn" disabled>Clear filters</button>
   </div>
-</section>
-
-<!-- Status Filter, Search & Sort Toolbar -->
-<section class="glass-card mb-6 rounded-2xl border border-slate-800/90 p-3.5 sm:p-4">
-  <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-    <div class="flex flex-wrap gap-1.5 text-xs sm:text-sm">
-      {% set tabs = [
-        ("all", "All"),
-        ("gems", "💎 Gems"),
-        ("high_roi", "🔥 High ROI"),
-        ("near_miss", "≈ Near misses"),
-        ("disqualified", "✕ Disqualified"),
-        ("watching", "Watching"),
-        ("bought", "Bought"),
-        ("passed", "Passed"),
-        ("scans", "📷 My Scans")
-      ] %}
-      {% for key, label in tabs if not is_guest or key in ("all", "gems", "high_roi", "near_miss", "disqualified") %}
-      <a
-        href="/?category={{ active_category }}&filter={{ key }}&sort={{ active_sort }}{% if search_q %}&q={{ search_q }}{% endif %}"
-        class="rounded-xl px-3 py-1.5 font-semibold transition {% if active_filter == key %}{% if key == 'disqualified' %}bg-rose-500 text-white shadow-md shadow-rose-500/25{% else %}bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20{% endif %}{% else %}border border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700 hover:text-white{% endif %}"
-      >
-        {{ label }}
-      </a>
-      {% endfor %}
-      {% if current_user and current_user.is_admin %}
-      <a
-        href="/?category={{ active_category }}&filter=gone&sort={{ active_sort }}{% if search_q %}&q={{ search_q }}{% endif %}"
-        title="Deals hidden because the buy link sold out or the listing ended"
-        class="rounded-xl px-3 py-1.5 font-semibold transition {% if active_filter == 'gone' %}bg-slate-200 text-slate-950{% else %}border border-dashed border-slate-700 bg-slate-950/60 text-slate-400 hover:text-white{% endif %}"
-      >
-        Sold / expired{% if gone_count %} <span class="opacity-70">({{ gone_count }})</span>{% endif %}
-      </a>
-      {% endif %}
-      <a
-        href="/?category={{ active_category }}&filter={{ 'all' if active_filter in ('disqualified', 'gone', 'near_miss') else active_filter }}&sort={{ active_sort }}{% if search_q %}&q={{ search_q }}{% endif %}&hide_dq={{ '0' if hide_disqualified else '1' }}"
-        title="Remembered on this device"
-        class="ml-auto inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-semibold transition {% if hide_disqualified %}border-emerald-500/50 bg-emerald-500/15 text-emerald-200{% else %}border-slate-800 bg-slate-950/60 text-slate-300 hover:text-white{% endif %}"
-      >
-        <span class="inline-block h-3.5 w-6 rounded-full {% if hide_disqualified %}bg-emerald-500{% else %}bg-slate-700{% endif %} relative"><span class="absolute top-0.5 h-2.5 w-2.5 rounded-full bg-white {% if hide_disqualified %}right-0.5{% else %}left-0.5{% endif %}"></span></span>
-        Hide disqualified
-      </a>
-    </div>
-
-    <form method="get" action="/" class="flex flex-wrap items-center gap-2">
-      <input type="hidden" name="category" value="{{ active_category }}" />
-      <input type="hidden" name="filter" value="{{ active_filter }}" />
-      <div class="relative flex-1 sm:w-52">
-        <input
-          type="search"
-          name="q"
-          value="{{ search_q }}"
-          placeholder="Search item, SKU, retailer..."
-          class="w-full rounded-xl border border-slate-700/90 bg-slate-950/90 px-3 py-1.5 text-xs sm:text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/50"
-        />
-      </div>
-      <select
-        name="sort"
-        onchange="this.form.submit()"
-        class="rounded-xl border border-slate-700/90 bg-slate-950/90 px-3 py-1.5 text-xs sm:text-sm text-slate-200 focus:border-emerald-500 focus:outline-none"
-      >
-        <option value="newest" {% if active_sort == 'newest' %}selected{% endif %}>Sort: Newest</option>
-        <option value="profit" {% if active_sort == 'profit' %}selected{% endif %}>Sort: Highest Profit £</option>
-        <option value="roi" {% if active_sort == 'roi' %}selected{% endif %}>Sort: Highest ROI %</option>
-      </select>
-      <button
-        type="submit"
-        class="rounded-xl border border-slate-700 bg-slate-800/90 px-3 py-1.5 text-xs sm:text-sm font-medium text-slate-200 hover:bg-slate-700 transition"
-      >
-        Go
-      </button>
-    </form>
-  </div>
-</section>
-
-<!-- Deal Feed: one list in the chosen order (newest first), whatever the category -->
-{% if deals %}
-  <div class="space-y-3.5">
-    {% for deal in deals %}
-      {% include "partials/deal_card.html" %}
+  <div class="no-bar -mx-3 mt-2.5 flex items-center gap-2 overflow-x-auto px-3 sm:mx-0 sm:px-0">
+    {% for key, label in [("all", "Everything"), ("trading_cards", "Sealed TCG"), ("lego_toys", "LEGO & toys"), ("retail_tech", "Retail & tech"), ("clothes", "Clothes")] %}
+    <a href="{{ address(category=key) }}" role="button" data-kind="{{ key }}" aria-pressed="{{ 'true' if active_category == key else 'false' }}" class="chip">{{ label }} <small>{{ cat_counts.get(key, 0) }}</small></a>
     {% endfor %}
+    <span id="feedCount" class="ml-auto shrink-0 pl-3 text-[13px] text-slate-400" aria-live="polite">{{ deals|length }} deal{{ '' if deals|length == 1 else 's' }}</span>
   </div>
-{% else %}
-  <div class="glass-card rounded-2xl border border-dashed border-slate-800 px-6 py-16 text-center">
-    <div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-900 border border-slate-800 text-emerald-400 font-mono text-lg">£</div>
-    <p class="text-base font-semibold text-slate-200">No flips match this section &amp; filter yet.</p>
-    <p class="mt-1.5 text-sm text-slate-500 max-w-md mx-auto">
-      Your Proxmox LXC forwarder streams Discord alerts in real time — new drops appear within seconds.
-    </p>
-  </div>
-{% endif %}
+</form>
+
+<button type="button" id="feedNew" hidden class="btn btn-go mb-3 w-full"></button>
+
+<div id="feed" class="space-y-2.5" data-newest="{{ newest }}" data-more="{{ 1 if more else 0 }}">
+  {% for deal in deals %}{% include "partials/deal_card.html" %}{% endfor %}
+</div>
+<div id="feedEmpty" {% if deals %}hidden{% endif %} class="rounded-xl border border-dashed border-line px-6 py-14 text-center">
+  <p class="text-base font-semibold text-white">{% if deals %}None of these deals fit your filters{% elif active_filter == 'passed' %}Nothing dismissed{% elif active_filter in ('watching', 'bought', 'scans') %}Nothing here yet{% else %}No deals here right now{% endif %}</p>
+  <p class="mx-auto mt-1.5 max-w-md text-sm text-slate-400">{% if deals %}Loosen one of them, or clear them all.{% elif active_filter in ('all', 'high_roi', 'gems') %}New ones appear within seconds of being posted. <a href="{{ address(view='near_miss') }}" class="font-semibold text-emerald-300 underline">Near misses</a> are the ones just under your profit bar.{% else %}Deals you mark show up in this list.{% endif %}</p>
+</div>
+{% if more %}<p id="feedMoreNote" class="mt-4 text-center text-[13px] text-slate-400">The first {{ deals|length }} are shown. Search or pick a category and press Enter to look through all of them.</p>{% endif %}
 {% endblock %}
+{% block scripts %}<script src="{{ static_url('feed.js') }}" defer></script>{% endblock %}

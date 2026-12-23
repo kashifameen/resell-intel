@@ -104,7 +104,7 @@ def test_feed_hides_dead_deals_but_personal_tabs_keep_them(client: TestClient, a
     feed = client.get("/")
     assert "Still Selling Booster Box" in feed.text
     assert "Sold Out Elite Trainer Box" not in feed.text
-    assert "Sold / expired" in feed.text  # admin audit tab
+    assert "filter=gone" in feed.text  # admin audit tab
 
     bought = client.get("/?filter=bought")
     assert "Sold Out Elite Trainer Box" in bought.text

@@ -18,6 +18,7 @@ from sqlalchemy import func, select
 from app.auth import get_current_user, login_redirect
 from app.models import DeviceToken, OAuthMailAccount, RetailerDiscount, User
 from app.security import hash_password, verify_password_hash
+from app.services import mutes
 from app.services.notifier import send_test_fcm, send_test_ntfy
 from app.services.sources import shops_paused, source_status
 from app.services.worker import get_or_create_runtime_settings
@@ -59,6 +60,7 @@ def _render_settings(
         global_settings = get_or_create_runtime_settings(db, settings)
         shop_discounts = list(db.execute(select(RetailerDiscount).where(RetailerDiscount.user_id == user.id)
                                          .order_by(func.lower(RetailerDiscount.shop))).scalars())
+        muted = mutes.current(db, user.id)
     ntfy_topic = runtime_settings.ntfy_topic or (settings.ntfy_topic if user.is_admin else "")
     ntfy_subscribe_url = f"{settings.ntfy_public_url.rstrip('/')}/{ntfy_topic.lstrip('/')}" if ntfy_topic else ""
     mail_status = request.query_params.get("mail", "")
@@ -119,6 +121,7 @@ def _render_settings(
                 {k: c["received"] for k, c in request.app.state.worker_pool.channels.counts.items()}
             ) if user.is_admin and hasattr(request.app.state, "channel_picker") else [],
             "channel_auto_select": settings.channel_auto_select,
+            "muted": muted,
         },
         status_code=status_code,
     )

@@ -16,6 +16,11 @@ def visible_to(user_id: int):
     return or_(Deal.owner_user_id.is_(None), Deal.owner_user_id == user_id)
 
 
+def not_dismissed(user_id: int):
+    """SQL clause: without the deals this user dismissed. They stay under "Dismissed"."""
+    return Deal.id.notin_(select(UserDealState.deal_id).where(UserDealState.user_id == user_id, UserDealState.status == "passed"))
+
+
 def get_visible_deal(db: Session, user: User, deal_id: str) -> Deal:
     deal = db.execute(
         select(Deal).options(selectinload(Deal.comps)).where(Deal.id == deal_id, visible_to(user.id))

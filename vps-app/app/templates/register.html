@@ -31,7 +31,7 @@
     ] %}
     {% for name, label, type, val, ac in fields if invite_required or name != "invite_code" %}
     <div>
-      <label for="{{ name }}" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">{{ label }}</label>
+      <label for="{{ name }}" class="block text-xs font-medium text-slate-400 mb-1.5">{{ label }}</label>
       <input id="{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ val or '' }}" autocomplete="{{ ac }}"
         {% if name != 'display_name' %}required{% endif %} {% if name == 'password' %}minlength="8"{% endif %}
         class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none" />
@@ -40,10 +40,10 @@
     <button type="submit" class="w-full rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400 transition">Create Account</button>
   </form>
   {% if microsoft_enabled %}
-  <button type="button" onclick="const el=document.getElementById('invite_code');window.location='/auth/microsoft/login?next={{ (next_url or '/')|urlencode }}'+(el?'&invite='+encodeURIComponent(el.value):'')"
+  <a href="/auth/microsoft/login?next={{ (next_url or '/')|urlencode }}" data-with-invite
     class="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-slate-600 bg-white px-4 py-2.5 text-sm font-semibold text-slate-900 hover:bg-slate-100">
     Sign up with Microsoft{% if invite_required %} (uses invite code above){% endif %}
-  </button>
+  </a>
   {% endif %}
   {% endif %}
   <p class="mt-5 text-center text-xs text-slate-400">Already registered? <a href="/login?next={{ (next_url or '/')|urlencode }}" class="font-semibold text-emerald-300">Sign in</a> · <a href="/" class="text-slate-300 hover:text-white">Keep browsing</a></p>

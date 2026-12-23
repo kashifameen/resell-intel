@@ -45,7 +45,8 @@ def test_scan_page_and_upload_redirects_to_owned_report(test_settings, monkeypat
 
     page = web.get("/scan")
     assert page.status_code == 200
-    assert 'capture="environment"' in page.text and 'accept="image/*"' in page.text and "Capacitor" in page.text
+    assert 'capture="environment"' in page.text and 'accept="image/*"' in page.text and "/static/scan.js" in page.text
+    assert "Capacitor" in web.get("/static/scan.js").text
 
     r = web.post("/api/scan", files={"image": ("shelf.jpg", b"\xff\xd8\xff fakejpeg", "image/jpeg")}, follow_redirects=False)
     assert r.status_code == 303

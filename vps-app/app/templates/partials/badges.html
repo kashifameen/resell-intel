@@ -1,0 +1,7 @@
+{% from "partials/icons.html" import icon %}
+{# The three things to know about a deal at a glance, the same on the feed and on its report: return, how fast it sells, how sure the price is #}
+{% macro roi_badge(roi) %}<span data-roi-badge class="badge {% if roi >= 40 %}badge-good{% elif roi >= 25 %}badge-fair{% elif roi >= 0 %}badge-weak{% else %}badge-bad{% endif %}" title="Profit after fees and postage, as a share of what you pay"><b>{{ "%.0f"|format(roi) }}%</b> ROI</span>{% endmacro %}
+
+{% macro speed_badge(speed) %}{% if speed %}<span data-speed="{{ speed.rating }}" class="badge {{ {'fast': 'badge-good', 'steady': 'badge-fair', 'new': 'badge-fair', 'slow': 'badge-weak'}[speed.rating] }}" title="eBay UK sales of this product in the last 30 days">{{ icon('speed', 14) }}{{ speed.label|capitalize }}<span class="font-normal opacity-80">{{ speed.text }}</span></span>{% else %}<span data-speed="" class="badge badge-flat" title="The sales of the last 30 days could not be counted">{{ icon('speed', 14) }}Speed not known</span>{% endif %}{% endmacro %}
+
+{% macro sure_badge(sure) %}{% if sure and sure.level %}<span data-confidence="{{ sure.level }}" class="badge {{ {'high': 'badge-good', 'medium': 'badge-fair', 'low': 'badge-weak'}[sure.level] }}" title="{{ sure.why or 'Plenty of recent sales that agree' }}">{{ icon('sure', 14) }}{{ sure.label }}{% if sure.score %}<b class="opacity-80">{{ sure.score }}</b>{% endif %}</span>{% endif %}{% endmacro %}
