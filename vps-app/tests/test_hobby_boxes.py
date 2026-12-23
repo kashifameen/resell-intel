@@ -25,7 +25,7 @@ from app.services.same_item import agreeing, is_multi, is_same_item, search_word
 from app.services.sales_speed import speed_of
 from app.services.search_guard import RESERVED, SearchGuard
 from app.services.shop_filter import score, why_skip
-from app.services.shop_list import TCG
+from app.services.shop_list import SHOPS, TCG
 from app.services.shop_watch import parse_shopify_products
 from app.services.topps_launches import CHANNEL, ToppsLaunches, open_launches, to_payload
 from app.services.worker import get_or_create_runtime_settings, snapshot_settings
@@ -439,3 +439,9 @@ def test_a_shops_hobby_boxes_compete_with_sealed_pokemon():
         assert score(listing(title), TCG, "restock") == score(listing("Pokemon Prismatic Evolutions Elite Trainer Box"), TCG, "restock")
     assert why_skip(listing("2026 Topps Chrome Marvel Iron Man Refractor PSA 10"), TCG)
     assert score(listing(VALUE), TCG, "restock") < score(listing(HOBBY), TCG, "restock")
+
+
+def test_a_shop_whose_robots_txt_rules_out_collections_is_only_asked_for_its_newest_products():
+    """Gathering Games: "Disallow: /collections/*/*". Its collection lists were read for a morning before that was noticed."""
+    shop = next(s for s in SHOPS if s.name == "Gathering Games")
+    assert shop.lists == (("", 1),)

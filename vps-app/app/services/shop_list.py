@@ -37,9 +37,8 @@ SHOPS: tuple[Shop, ...] = (
          "Sealed Pokémon, One Piece and Lorcana"),
     Shop("Ultimate TCG", "https://www.ultimatetcg.co.uk", "shop_watch_ultimatetcg", TCG,
          (("booster-boxes", 1), ("pokemon", 1), ("one-piece", 1)), "Booster boxes, Pokémon and One Piece"),
-    Shop("Gathering Games", "https://gatheringgames.co.uk", "shop_watch_gatheringgames", TCG,
-         (("pokemon-tcg-elite-trainer-boxes", 1), ("pokemon-tcg-available", 1), ("topps", 1), ("disney-lorcana", 1)),
-         "Pokémon, Topps and Lorcana"),
+    # its robots.txt rules out every collection's list ("Disallow: /collections/*/*") but not the shop's newest products
+    Shop("Gathering Games", "https://gatheringgames.co.uk", "shop_watch_gatheringgames", TCG, (("", 1),), "Pokémon, Topps and Lorcana"),
     Shop("Romulus Games", "https://www.romulusgames.com", "shop_watch_romulusgames", TCG,
          (("pkm-elite-trainer-boxes", 1), ("pokemon-booster-boxes", 1), ("one-piece-booster-boxes", 1), ("topps-all-products", 1)),
          "Pokémon, One Piece and Topps"),
