@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block title %}Analytics and backtester — Resell Intel UK{% endblock %}
+{% from "partials/money.html" import gbp %}
+
+{% macro tile(label, value, note, colour="text-white") %}
+<div class="glass-card rounded-2xl border border-slate-800/90 p-4">
+  <div class="text-[11px] font-semibold text-slate-400">{{ label }}</div>
+  <div class="mt-1.5 font-mono text-2xl font-bold {{ colour }}">{{ value }}</div>
+  <div class="mt-1 text-[11px] text-slate-400">{{ note }}</div>
+</div>
+{% endmacro %}
+
+{% macro slider(name, label, value, top, unit_before="", unit_after="", step=1, hint="") %}
+<label class="block">
+  <span class="flex items-baseline justify-between gap-2 text-xs"><span class="font-semibold text-slate-200">{{ label }}</span>
+    <output data-slider-value class="font-mono text-sm font-bold text-white" data-before="{{ unit_before }}" data-after="{{ unit_after }}">{{ unit_before }}{{ value }}{{ unit_after }}</output></span>
+  <input type="range" name="{{ name }}" min="0" max="{{ [top, value]|max }}" step="{{ step }}" value="{{ value }}" data-start="{{ value }}" class="mt-2 h-6 w-full cursor-pointer accent-emerald-400" />
+  {% if hint %}<span class="block text-[11px] text-slate-400">{{ hint }}</span>{% endif %}
+</label>
+{% endmacro %}
+
+{% block content %}
+<div class="flex flex-wrap items-end justify-between gap-3">
+  <div>
+    <h1 class="text-xl font-extrabold tracking-tight text-white sm:text-2xl">Analytics and backtester</h1>
+    <p class="mt-1 text-sm text-slate-400">Read from the app's own records. Nothing on this page uses an eBay search.</p>
+  </div>
+  <div class="flex rounded-xl border border-slate-800 bg-slate-900/80 p-1 text-xs font-semibold" role="group" aria-label="Period">
+    {% for d in periods %}<a href="/analytics?days={{ d }}" {% if d == days %}aria-current="true"{% endif %} class="rounded-lg px-3 py-1.5 {% if d == days %}bg-emerald-500/20 text-emerald-200{% else %}text-slate-400 hover:text-white{% endif %}">{{ d }} days</a>{% endfor %}
+  </div>
+</div>
+<nav class="mt-3 flex gap-4 text-xs font-semibold text-emerald-300" aria-label="On this page"><a href="#what-if-rules" class="hover:underline">What if</a><a href="#drops" class="hover:underline">When drops land</a><a href="#channels" class="hover:underline">Channels</a></nav>
+
+{% if not history.checks %}
+<div class="glass-card mt-6 rounded-2xl border border-slate-800/90 p-8 text-center text-sm text-slate-300">No deals were priced in the last {{ days }} days, so there is nothing to look back on yet.</div>
+{% else %}
+
+<section class="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-5" aria-label="Totals">
+  {{ tile("Searches used", "{:,}".format(total.searches), "about " ~ a_day ~ " a day in your plan" if a_day else "CompsAPI searches") }}
+  {{ tile("Wins", "{:,}".format(total.wins), (total.free_wins ~ " of them needed no search") if total.free_wins else "deals over your bar", "text-emerald-300") }}
+  {{ tile("Wins per 100 searches", total.per_100 if total.per_100 is not none else "–", "higher is better") }}
+  {{ tile("Dead ends", (total.dead_share ~ "%") if total.dead_share is not none else "–", "searches that found no usable sales") }}
+  {{ tile("Average profit of a win", gbp(total.average) if total.average is not none else "–", "after fees and postage") }}
+</section>
+{% if not history.complete or history.recorded_from is none or history.recorded_from > history.since %}
+<p class="mt-2 text-xs text-slate-400">
+  {% if history.counted_from is none %}Dead ends are not known for this period, so the share of them is too low.
+  {% elif not history.complete %}The numbers above and the channels are counted from {{ history.counted_from.strftime('%-d %b') }}, because dead ends from before then were not kept.{% endif %}
+  {% if history.recorded_from is none %}Searches are worked out from the stored deals for now.{% elif history.recorded_from > history.since %}Searches from before {{ history.recorded_from.day }} {{ history.recorded_from.strftime('%b') }} are worked out from the stored deals, and are exact after that.{% endif %}
+</p>
+{% endif %}
+
+<section id="what-if-rules" class="glass-card mt-5 scroll-mt-24 rounded-2xl border border-slate-800/90 p-4 sm:p-5">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <h2 class="text-sm font-bold text-white">What if the rules had been different?</h2>
+    <button type="button" data-what-if-reset class="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:border-emerald-500/50 hover:text-white">Back to my rules</button>
+  </div>
+  <p class="mt-1 text-xs text-slate-400">Runs the last {{ days }} days through other rules. Your real settings do not change.{% if not history.complete %} It covers every deal of the period, but only from {{ history.counted_from.strftime('%-d %b') if history.counted_from else 'now' }} on does it know the searches that found nothing.{% endif %}</p>
+  <form id="what-if-form" action="/analytics/what-if" method="get" hx-get="/analytics/what-if" hx-trigger="input delay:150ms, submit" hx-target="#what-if" hx-sync="this:replace" class="mt-4 grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
+    <input type="hidden" name="days" value="{{ days }}" />
+    {{ slider("min_profit", "Minimum net profit", rules.min_profit|round|int, 100, "£") }}
+    {{ slider("min_roi", "Minimum ROI", rules.min_roi|round|int, 100, "", "%", 1, ("New sealed hobby boxes keep their own " ~ "%g"|format(rules.box_roi) ~ "%.") if rules.box_roi is not none and rules.box_roi < rules.min_roi else "") }}
+    {{ slider("min_speed", "Minimum sales in 30 days", 0, 40, "", "", 1, "Leaves out deals nobody counted the sales of.") }}
+    {{ slider("min_confidence", "Minimum price confidence", 0, 100, "", "/100", 5) }}
+    {{ slider("cap_proven", "Searches an hour, proven channels", rules.cap_proven, 60, "", "", 1, "Each channel, and hyped products anywhere.") }}
+    {{ slider("cap_other", "Searches an hour, other channels", rules.cap_other, 30, "", "", 1, "Each channel. New shops stay at " ~ rules.shop_cap ~ " at most.") }}
+    <div class="grid gap-x-6 gap-y-3 sm:col-span-2 sm:grid-cols-2 lg:col-span-3 lg:grid-cols-3">
+      <label class="block text-xs"><span class="font-semibold text-slate-200">Give one channel its own limit</span>
+        <select name="channel" data-start="" class="mt-2 w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none">
+          <option value="">No channel</option>
+          {% for r in rows if r.searches or r.refused %}<option value="{{ r.name }}">{{ r.label }}{% if r.cap is not none %} (now {{ r.cap }}){% endif %}</option>{% endfor %}
+        </select></label>
+      {{ slider("channel_cap", "Its searches an hour", 2, 40) }}
+      <p class="self-center text-[11px] text-slate-400">{% if rules.fixed %}Limits already set: {% for name, n in rules.fixed %}#{{ name }} {{ n }}{{ ", " if not loop.last }}{% endfor %}.{% endif %}</p>
+    </div>
+    <noscript><button class="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950">Work it out</button></noscript>
+  </form>
+  <div id="what-if" class="mt-4 border-t border-slate-800 pt-4" aria-live="polite">{% include "partials/what_if.html" %}</div>
+</section>
+
+<section id="drops" class="glass-card mt-4 scroll-mt-24 rounded-2xl border border-slate-800/90 p-4 sm:p-5">
+  <h2 class="text-sm font-bold text-white">When profitable drops land</h2>
+  <p class="mt-1 text-xs text-slate-400">Wins by weekday and hour, UK time.{% if heat.best %} Busiest: {% for b in heat.best %}{{ b.day }} {{ "%02d:00"|format(b.hour) }} ({{ b.n }}){{ ", " if not loop.last }}{% endfor %}.{% endif %}</p>
+  {% if heat.total %}
+  <div class="mt-3" data-chart="heatmap" data-label="Profitable drops by weekday and hour, UK time. Use the arrow keys to read each hour.">
+    <script type="application/json">{{ {"rows": day_names, "cells": heat.cells, "max": heat.max}|tojson }}</script>
+  </div>
+  <details class="mt-2 text-xs text-slate-300">
+    <summary class="cursor-pointer text-slate-400 hover:text-white">Show as a table</summary>
+    <div class="mt-2 overflow-x-auto"><table class="font-mono text-[11px]"><thead class="text-slate-400"><tr><th class="py-1 pr-2 text-left">Hour</th>{% for h in range(24) %}<th class="px-1 text-right">{{ "%02d"|format(h) }}</th>{% endfor %}</tr></thead>
+      <tbody>{% for row in heat.cells %}<tr class="border-t border-slate-800/70"><th class="py-1 pr-2 text-left font-normal">{{ day_names[loop.index0] }}</th>{% for c in row %}<td class="px-1 text-right">{{ c.n or "·" }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+  </details>
+  {% else %}<p class="mt-3 text-sm text-slate-300">No wins in this period.</p>{% endif %}
+</section>
+
+<section id="channels" class="glass-card mt-4 scroll-mt-24 rounded-2xl border border-slate-800/90 p-4 sm:p-5">
+  <h2 class="text-sm font-bold text-white">What each channel gives for its searches</h2>
+  <p class="mt-1 text-xs text-slate-400">Best first. A dead end is a search that found no sales the app could use. A free win is one whose price was already known from an earlier check.</p>
+  {% set top = rows|map(attribute="per_100")|reject("none")|list %}{% set top = ([top|max, 1]|max) if top else 1 %}
+  <div class="mt-3 overflow-x-auto">
+    <table class="w-full text-left text-sm">
+      <thead class="text-[11px] text-slate-400"><tr><th class="py-2 pr-3 font-semibold">Channel</th><th class="pr-3 text-right font-semibold">Searches</th><th class="pr-3 text-right font-semibold">Wins</th><th class="pr-3 text-right font-semibold sm:min-w-[9rem] sm:text-left">Wins per 100<span class="hidden sm:inline"> searches</span></th><th class="pr-3 text-right font-semibold">Dead ends</th><th class="pr-3 text-right font-semibold">Average profit</th><th class="text-right font-semibold">Over the limit</th></tr></thead>
+      <tbody class="divide-y divide-slate-800/70">
+        {% for r in rows %}
+        <tr>
+          <td class="py-2 pr-3"><span class="text-slate-100">{{ r.label }}</span>{% if r.proven %} <span class="whitespace-nowrap rounded border border-emerald-500/40 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">✓ Proven</span>{% endif %}{% if r.cap is not none %} <span class="whitespace-nowrap rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300">max {{ r.cap }} an hour</span>{% endif %}</td>
+          <td class="pr-3 text-right font-mono">{{ r.searches }}</td>
+          <td class="pr-3 text-right font-mono">{{ r.wins }}{% if r.free_wins %}<span class="block whitespace-nowrap text-[10px] text-slate-400">{{ r.free_wins }} free</span>{% endif %}</td>
+          <td class="pr-3">{% if r.per_100 is not none %}<span class="flex items-center justify-end gap-2"><span class="hidden h-2 flex-1 rounded-r bg-slate-800/60 sm:block"><span class="block h-2 rounded-r" style="background:#338ced;width:{{ (r.per_100 / top * 100)|round(1) }}%"></span></span><span class="w-10 text-right font-mono">{{ r.per_100 }}</span></span>{% else %}<span class="text-slate-500">–</span>{% endif %}</td>
+          <td class="pr-3 text-right font-mono">{% if r.dead_share is not none %}{{ r.dead_share }}%{% else %}–{% endif %}</td>
+          <td class="pr-3 text-right font-mono">{% if r.average is not none %}{{ gbp(r.average) }}{% else %}–{% endif %}</td>
+          <td class="text-right font-mono">{{ r.refused or "–" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ static_url('charts.js') }}" defer></script>
+{% endblock %}

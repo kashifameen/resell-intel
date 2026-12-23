@@ -151,6 +151,7 @@ class FastPrice:
                 lead.not_priced = refused
                 self.stats[refused] += 1
                 return None
+            lead.searches += int(not known)
         lead.searched, asked = query, time.monotonic()
         try:
             comps, ok = await fetch_ebay_uk_sold_comps_checked(
@@ -163,6 +164,7 @@ class FastPrice:
         if not ok:
             if guard is not None and not known and time.monotonic() - asked < ebay_uk.QUICK_SECONDS:
                 guard.refund(lead.channel_name, post.title)  # refused at once: nothing was charged. A slow one may have been
+                lead.searches -= 1
             lead.not_priced = "not_priced_no_ebay"
             self.stats["not_priced_no_ebay"] += 1
             lead.lookup_failed = True
@@ -188,6 +190,7 @@ class FastPrice:
             # every searched word must be in a listing's title: ask again with fewer, and judge the titles just as strictly
             self.stats["second_search"] += 1
             known, asked = ebay_uk.is_cached(shorter), time.monotonic()
+            lead.searches += int(guard is not None and not known)
             try:
                 more, answered = await fetch_ebay_uk_sold_comps_checked(shorter, max_items=60, paid_fallback=True)
             except Exception as exc:
@@ -196,6 +199,7 @@ class FastPrice:
             thorough = answered  # no answer is no dead end
             if guard is not None and not answered and not known and time.monotonic() - asked < ebay_uk.QUICK_SECONDS:
                 guard.refund(lead.channel_name, post.title)
+                lead.searches -= 1
             wider = usable_of(more)
             found = agreeing(post.title, wider)[:30]
             if len(found) > len(matches):

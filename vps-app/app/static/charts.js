@@ -146,7 +146,64 @@
     box.insertBefore(svg, box.firstChild);
   }
 
-  const KINDS = { lines: lines };
+  // ---- a week of hours: {"rows": ["Mon", ...], "cells": [[{"n": 2, "profit": 81.5} x 24] x 7], "max": 7}. One colour, more is lighter
+  const RAMP = ['#0e3d7e', '#0f55ae', '#1f6fd0', '#4a92ea', '#86b8f5', '#cce3fd'];
+  function heatmap(box, data) {
+    const old = box.querySelector('svg');
+    if (old) old.remove();
+    const width = Math.max(260, box.clientWidth), left = 30, gap = 2, cell = Math.max(7, (width - left) / 24), tall = Math.min(26, Math.max(15, cell)), bottom = 40;
+    const height = data.rows.length * tall + bottom;
+    const svg = el('svg', { width: width, height: height, viewBox: '0 0 ' + width + ' ' + height, role: 'img', tabindex: 0, 'aria-label': box.dataset.label || 'Chart' });
+    svg.style.cssText = 'display:block;max-width:100%;touch-action:pan-y;outline-offset:4px';
+    const steps = Math.min(RAMP.length, data.max), first = steps < 3 ? 2 : 0;
+    const shade = function (n) { return n ? RAMP[steps < 2 ? 3 : Math.min(RAMP.length - 1, first + Math.round((n - 1) / Math.max(1, data.max - 1) * (RAMP.length - 1 - first)))] : '#141d31'; };
+    data.rows.forEach(function (name, r) {
+      text(svg, 0, r * tall + tall / 2 + 4, name);
+      data.cells[r].forEach(function (c, h) {
+        el('rect', { x: left + h * cell, y: r * tall, width: cell - gap, height: tall - gap, rx: 2, fill: shade(c.n) }, svg);
+      });
+    });
+    const base = data.rows.length * tall;
+    [0, 6, 12, 18, 23].forEach(function (h) { text(svg, left + h * cell + (h === 23 ? cell - gap : 0), base + 13, (h < 10 ? '0' : '') + h + ':00', { 'text-anchor': h === 23 ? 'end' : 'start' }); });
+    const keys = data.max > 1 ? Array.from(new Set([1, Math.ceil((1 + data.max) / 2), data.max])) : [1];
+    let x = left;
+    [0].concat(keys).forEach(function (n) {
+      el('rect', { x: x, y: base + 24, width: 11, height: 11, rx: 2, fill: shade(n) }, svg);
+      text(svg, x + 16, base + 34, n + (n === 1 ? ' win' : ' wins'));
+      x += 64;
+    });
+    const ring = el('rect', { width: cell - gap + 2, height: tall - gap + 2, rx: 3, fill: 'none', stroke: INK.text, 'stroke-width': 1.5, visibility: 'hidden' }, svg);
+    const tip = tooltip(box);
+    let at = null;
+    function show(r, h) {
+      const c = data.cells[r][h];
+      at = [r, h];
+      ring.setAttribute('x', left + h * cell - 1);
+      ring.setAttribute('y', r * tall - 1);
+      ring.setAttribute('visibility', 'visible');
+      const hour = function (v) { return (v < 10 ? '0' : '') + v + ':00'; };
+      tip.show(left + (h + 0.5) * cell, (r + 0.5) * tall, data.rows[r] + ' ' + hour(h) + ' to ' + hour((h + 1) % 24),
+        c.n ? [{ value: String(c.n), name: c.n === 1 ? 'win' : 'wins' }, { value: pounds(c.profit / c.n), name: 'average profit' }] : [{ value: 'None', name: 'in this period' }]);
+    }
+    function hide() { at = null; ring.setAttribute('visibility', 'hidden'); tip.hide(); }
+    svg.addEventListener('pointermove', function (event) {
+      const place = svg.getBoundingClientRect(), h = Math.floor((event.clientX - place.left - left) / cell), r = Math.floor((event.clientY - place.top) / tall);
+      if (h >= 0 && h < 24 && r >= 0 && r < data.rows.length) show(r, h); else hide();
+    });
+    svg.addEventListener('pointerleave', hide);
+    svg.addEventListener('blur', hide);
+    svg.addEventListener('focus', function () { if (!at && svg.matches(':focus-visible')) show(0, 0); });
+    svg.addEventListener('keydown', function (event) {
+      const move = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] }[event.key];
+      if (!move) return;
+      event.preventDefault();
+      const from = at || [0, 0];
+      show(Math.max(0, Math.min(data.rows.length - 1, from[0] + move[0])), Math.max(0, Math.min(23, from[1] + move[1])));
+    });
+    box.insertBefore(svg, box.firstChild);
+  }
+
+  const KINDS = { lines: lines, heatmap: heatmap };
   window.appCharts = { kinds: KINDS, el: el, text: text, pounds: pounds, ticks: ticks, tooltip: tooltip, dayText: dayText, INK: INK };
 
   function draw(box) {

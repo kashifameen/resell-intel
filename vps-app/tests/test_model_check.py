@@ -62,7 +62,7 @@ def test_too_few_sales_of_the_model_falls_back_to_the_name(test_settings, monkey
     monkeypatch.setattr("app.services.fast_price.fetch_ebay_uk_sold_comps_checked", lookup)
     monkeypatch.setattr(ebay_uk, "COMPSAPI", N(paid_plan=True, has_spare=lambda: True))
     text = "Title: Braun NEVO 15000C Electric Foil Shaver with Care System\nPrice: £200\nhttps://www.argos.co.uk/product/1"
-    lead = N(unified_text=text, urls=["https://www.argos.co.uk/product/1"], image_urls=[], sold_query="", not_priced="", no_profit=False)
+    lead = N(unified_text=text, urls=["https://www.argos.co.uk/product/1"], image_urls=[], sold_query="", not_priced="", no_profit=False, searches=0)
     runtime = N(platform_fee_pct=0, default_shipping_gbp=5, min_roi_pct=25, min_net_profit_gbp=15, default_cashback_pct=0,
                 model_copy=lambda update=None: runtime)
     monkeypatch.setattr("app.services.fast_price.with_postage", lambda r, *a: r)

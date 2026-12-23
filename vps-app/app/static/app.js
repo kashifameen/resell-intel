@@ -134,4 +134,18 @@
     const ask = event.target.dataset ? event.target.dataset.confirm : '';
     if (ask && !window.confirm(ask)) event.preventDefault();
   });
+
+  // ---- sliders (Analytics): the number beside each one, and "Back to my rules" -------------------------------------------
+  document.addEventListener('input', function (event) {
+    const shown = event.target.type === 'range' && event.target.closest('label') ? event.target.closest('label').querySelector('[data-slider-value]') : null;
+    if (shown) shown.textContent = shown.dataset.before + event.target.value + shown.dataset.after;
+  });
+  document.addEventListener('click', function (event) {
+    if (!event.target.closest('[data-what-if-reset]')) return;
+    const form = document.getElementById('what-if-form');
+    form.querySelectorAll('[data-start]').forEach(function (field) {
+      field.value = field.dataset.start;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  });
 })();

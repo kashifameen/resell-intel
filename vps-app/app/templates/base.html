@@ -88,6 +88,11 @@
           <a href="/holdings" class="rounded-xl px-2 sm:px-3 py-1.5 font-medium transition {% if active_nav == 'holdings' %}bg-emerald-500/15 text-emerald-300 border border-emerald-500/30{% else %}text-slate-400 hover:text-white hover:bg-slate-800/70{% endif %}">
             Holdings
           </a>
+          {% if current_user is defined and current_user and current_user.is_admin %}
+          <a href="/analytics" class="rounded-xl px-2 sm:px-3 py-1.5 font-medium transition {% if active_nav == 'analytics' %}bg-emerald-500/15 text-emerald-300 border border-emerald-500/30{% else %}text-slate-400 hover:text-white hover:bg-slate-800/70{% endif %}">
+            Analytics
+          </a>
+          {% endif %}
           <a href="/alerts" class="rounded-xl px-2.5 sm:px-3 py-1.5 font-medium transition {% if active_nav == 'alerts' %}bg-emerald-500/15 text-emerald-300 border border-emerald-500/30{% else %}text-slate-400 hover:text-white hover:bg-slate-800/70{% endif %}">
             Alerts
           </a>

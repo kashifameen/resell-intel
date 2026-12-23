@@ -186,6 +186,10 @@ def create_app(
     comps_api.set_aside, comps_api.spare_used = search_guard.set_aside, search_guard.spare_used
     comps_api.shops_now = search_guard.shops_now
     market_check.guard = search_guard
+    from app.services.search_log import SearchLog
+
+    search_log = SearchLog(session_factory)  # what every paid search was for and what came of it (the Analytics page)
+    worker_pool.search_log = market_check.log = search_log
     worker_pool.market_check = market_check
     worker_pool.backlog = claude_backlog
     claude_backlog.market_check = market_check
@@ -250,6 +254,7 @@ def create_app(
 
     holdings_check = HoldingsCheck(app_settings, session_factory, comps_api, search_guard, alert=_holding_alert,
                                    runtime_for=lambda db, user_id: get_or_create_runtime_settings(db, app_settings, user_id))
+    holdings_check.log = search_log
 
     async def _weekly_check() -> None:
         auto_watch.expire()
@@ -353,6 +358,7 @@ def create_app(
             await stockx_check.stop()
             await comps_api.stop()
             worker_pool.channels.flush()
+            search_log.flush()
             await link_checker.stop()
             await raffle_scanner.stop()
             await release_radar.stop()
@@ -396,6 +402,10 @@ def create_app(
     application.state.comps_api = comps_api
     application.state.stockx_check = stockx_check
     application.state.search_guard = search_guard
+    application.state.search_log = search_log
+    from app.services.analytics import Analytics
+
+    application.state.analytics = Analytics(session_factory, search_guard, search_log)
     application.state.deal_feeds = deal_feeds
     application.state.topps_launches = topps_launches
     application.state.free_screener = free_screener
@@ -489,6 +499,7 @@ def create_app(
             "apify": apify_sold.status(),
             "compsapi": comps_api.status(),
             "search_guard": search_guard.status(),
+            "search_log": search_log.status(),
             "sales_speed_counted": speed_counted or None,
             "market_check": dict(market_check.stats),
             "priced_from_shops": dict(worker_pool.ask_estimator.stats),
@@ -518,6 +529,9 @@ def create_app(
     application.include_router(discounts_router.router)
     application.include_router(holdings_router.router)
     application.include_router(listing_router.router)
+    from app.routers import analytics as analytics_router
+
+    application.include_router(analytics_router.router)
     from app.routers import watchlist as watchlist_router
 
     application.include_router(watchlist_router.router)

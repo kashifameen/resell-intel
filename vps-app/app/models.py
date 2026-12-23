@@ -538,6 +538,22 @@ class SearchMiss(Base):
     best_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # dearest sale, when even that made no profit
 
 
+class SearchEvent(Base):
+    """One price check that used paid eBay searches, or was refused one (services/search_log.py)."""
+
+    __tablename__ = "search_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
+    channel: Mapped[str] = mapped_column(String(120), default="", nullable=False)  # all of one shop's posts under one name
+    title: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    searches: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    outcome: Mapped[str] = mapped_column(String(16), default="", nullable=False)  # won | priced | no_price | refused | last_look | holding
+    reason: Mapped[str] = mapped_column(String(40), default="", nullable=False)
+    deal_id: Mapped[str] = mapped_column(String(32), default="", nullable=False)
+    favoured: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # a proven channel or a hyped product at the time
+
+
 class SneakerMention(Base):
     """Look-only count of products mentioned in the sneaker channels (one-week study; nothing reaches the feed)."""
 

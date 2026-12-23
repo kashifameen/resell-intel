@@ -588,6 +588,7 @@ class DealWorkerPool:
 
         self.fast_price = FastPrice(settings)
         self.ask_estimator = None  # AskEstimator, set in main.py
+        self.search_log = None  # SearchLog, set in main.py
         self.settings = settings
         self.research_engine = research_engine
         self.concurrency = max(1, concurrency)
@@ -640,6 +641,16 @@ class DealWorkerPool:
 
     async def process_lead(self, lead: NormalizedLead) -> Deal | None:
         """Analyze one lead, persist Deal + SoldComps, then dispatch per-user instant alerts."""
+        deal = None
+        try:
+            deal = await self._process_lead(lead)
+            return deal
+        finally:
+            if self.search_log is not None:  # what its searches bought, noted once the alert is out
+                guard = self.fast_price.guard
+                self.search_log.add_lead(lead, deal, guard.is_favoured if guard is not None else None)
+
+    async def _process_lead(self, lead: NormalizedLead) -> Deal | None:
         with self.session_factory() as db:
             settings_snapshot = snapshot_settings(get_or_create_runtime_settings(db, self.settings))
 
@@ -667,7 +678,7 @@ class DealWorkerPool:
             self.stats["priced_from_shops"] += int(analysis is not None)
         if analysis is None and not self.settings.deal_ai_enabled:
             if lead.lookup_failed and not lead.retried:
-                again = lead.model_copy(update={"retried": True, "lookup_failed": False})
+                again = lead.model_copy(update={"retried": True, "lookup_failed": False, "searches": 0})
                 asyncio.get_running_loop().call_later(RETRY_SECONDS, self.enqueue_nowait, again)
                 self.stats["lookup_retried"] += 1
             elif not lead.no_profit:

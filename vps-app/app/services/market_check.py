@@ -76,6 +76,7 @@ class MarketCheck:
     def __init__(self, api: CompsApi, settings, session_factory) -> None:
         self.api, self.settings, self.session_factory = api, settings, session_factory
         self.guard = None  # SearchGuard: these searches count towards the channel's day (set in main.py)
+        self.log = None  # SearchLog: what every search was for (set in main.py)
         self.stats: Counter = Counter()
 
     def _due(self, deal: Deal) -> bool:
@@ -118,6 +119,8 @@ class MarketCheck:
         count_sales = self._count_missing(deal) and (known or self._room(deal) >= 3)
         if self.guard is not None:
             self.guard.note(deal.channel_name or "", 2 + (count_sales and not known))
+        if self.log is not None:
+            self.log.add(deal.channel_name or "", deal.title, 2 + (count_sales and not known), "last_look", deal_id=deal.id)
 
         # Each request starts at once, in the same step as the check above: winners that arrive together must see each
         # other's searches, or between them they would use the ones kept for the best posts

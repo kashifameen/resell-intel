@@ -254,6 +254,7 @@ class HoldingsCheck:
     def __init__(self, settings, session_factory, comps, guard, runtime_for: Callable[[Any, int], Any],
                  alert: Alert | None = None, now: Callable[[], datetime] = _now) -> None:
         self.settings, self.session_factory, self.comps, self.guard = settings, session_factory, comps, guard
+        self.log = None  # SearchLog: what every search was for (set in main.py)
         self.runtime_for, self.alert, self._now = runtime_for, alert, now
         self.stats: Counter = Counter()
         self.waiting = 0  # products due for a search
@@ -371,6 +372,8 @@ class HoldingsCheck:
                 break
             if not known:
                 self.guard.note(HOLDINGS, 1, spare=True)  # counted first: other searches start while this one waits
+                if self.log is not None:
+                    self.log.add(HOLDINGS, query, 1, "holding")
             sales = await ebay_uk.sold_from_compsapi(query)
             if sales is None:  # it may have been charged, so it stays counted
                 self.stats["no_answer"] += 1

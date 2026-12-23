@@ -175,7 +175,7 @@ class SearchGuard:
     def any_shop_on(self) -> bool:
         return any(getattr(self.settings, shop.setting, False) for shop in SHOPS)
 
-    is_held = _held
+    is_held, is_favoured = _held, _favoured
 
     def room_together(self) -> int:
         """How many searches all the unproven shops and the weekly check may use between them right now."""
