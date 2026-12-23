@@ -38,6 +38,7 @@ from app.schemas import BundleItem, ExtractedLead, MarketResearchResult, Normali
 from app.services import ebay_uk
 from app.services import lego
 from app.services.ebay_uk import fetch_ebay_uk_listing_counts, fetch_ebay_uk_sold_comps, verify_listing_url
+from app.services.safe_web import host_of
 from app.services.links import marketplace_from_url
 from app.services.listing_images import ListingImage, fetch_listing_images
 from app.services.payouts import FeeConfig, PayoutMatrix, compute_payout_matrix
@@ -1007,12 +1008,18 @@ def _extracted_from_dict(data: dict[str, Any], *, fallback_url: str) -> Extracte
         sku=str(data.get("sku") or "N/A").strip(),
         buy_price_gbp=price,
         retailer=str(data.get("retailer") or "Unknown Retailer").strip(),
-        buy_url=str(data.get("buy_url") or fallback_url).strip(),
+        buy_url=_web_address(data.get("buy_url")) or fallback_url.strip(),
         stock_urgency=str(data.get("stock_urgency") or "Check Stock").strip(),
         search_query=str(data.get("search_query") or data.get("title") or "").strip(),
         category=str(data.get("category") or "").strip().lower(),
         items=_items_from_list(data.get("items")),
     )
+
+
+def _web_address(value: Any) -> str:
+    """The AI's link if it is one. It becomes a button on the page, so "javascript:…" or a bare name is left out."""
+    url = str(value or "").strip()
+    return url[:2000] if url.lower().startswith(("https://", "http://")) and host_of(url) else ""
 
 
 def _items_from_list(raw: Any, limit: int = 20) -> list[BundleItem]:
@@ -1122,7 +1129,7 @@ def _dedup_sources(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
     seen: set[str] = set()
     unique: list[dict[str, Any]] = []
     for src in sources:
-        url = str(src.get("url") or "")
+        url = _web_address(src.get("url"))
         if url and url not in seen:
             seen.add(url)
             unique.append({"title": str(src.get("title") or url), "url": url})

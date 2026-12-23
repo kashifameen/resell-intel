@@ -21,7 +21,6 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable
-from urllib.parse import urlsplit
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -32,6 +31,7 @@ from app.services.lego import is_accessory
 from app.services.monitor_embed import MonitorPost, is_shop_url, read_monitor_post, retailer_name
 from app.services.product_key import comparable, product_key
 from app.services.product_memory import post_title
+from app.services.safe_web import split_url
 
 logger = logging.getLogger("resell-intel.watchlist")
 
@@ -57,7 +57,7 @@ def detect_kind(term: str) -> str:
 
 def _page(url: str) -> str:
     """host + path with no scheme, www, query or trailing slash: two addresses of the same page compare equal."""
-    parts = urlsplit((url or "").strip())
+    parts = split_url(url)
     host = (parts.hostname or "").lower().removeprefix("www.")
     return f"{host}{parts.path.rstrip('/')}".lower()
 

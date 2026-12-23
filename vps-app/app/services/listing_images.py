@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import logging
 import re
 from dataclasses import dataclass
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin
 
 import httpx
+
+from app.services.safe_web import host_of, is_safe_public_url, read_page, safe_client
 
 logger = logging.getLogger("resell-intel.images")
 
@@ -18,10 +19,10 @@ SUPPORTED_MIME = {"image/jpeg", "image/png", "image/webp", "image/heic", "image/
 # Marketplace listing pages whose og:image is the seller's own photo (worth fetching when Discord had none)
 OG_IMAGE_HOSTS = ("vinted.co.uk", "vinted.com", "ebay.co.uk", "ebay.com", "depop.com", "facebook.com")
 OG_IMAGE_RE = re.compile(
-    r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)(?::secure_url)?["\'][^>]*content=["\']([^"\']+)', re.I
+    r'<meta\s[^<>]{0,300}?(?:property|name)=["\'](?:og:image|twitter:image)(?::secure_url)?["\'][^<>]{0,300}?content=["\']([^"\']{1,2000})', re.I
 )
 OG_IMAGE_RE_REV = re.compile(
-    r'<meta[^>]+content=["\']([^"\']+)["\'][^>]*(?:property|name)=["\'](?:og:image|twitter:image)["\']', re.I
+    r'<meta\s[^<>]{0,300}?content=["\']([^"\'<>]{1,2000})["\'][^<>]{0,300}?(?:property|name)=["\'](?:og:image|twitter:image)["\']', re.I
 )
 
 
@@ -30,24 +31,6 @@ class ListingImage:
     url: str
     data: bytes
     mime_type: str
-
-
-def is_safe_public_url(url: str) -> bool:
-    """https only, and never an IP literal in a private range or a bare internal hostname (e.g. "ntfy")."""
-    try:
-        parsed = urlparse(url)
-    except ValueError:
-        return False
-    if parsed.scheme != "https" or not parsed.hostname:
-        return False
-    host = parsed.hostname.lower()
-    if host == "localhost" or host.endswith((".local", ".internal", ".lan", ".localhost")):
-        return False
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        return "." in host
-    return ip.is_global
 
 
 def _sniff_mime(data: bytes, header: str) -> str:
@@ -65,53 +48,39 @@ def _sniff_mime(data: bytes, header: str) -> str:
     return ""
 
 
-async def _refuse_unsafe_request(request: httpx.Request) -> None:
-    """Runs for every hop, redirects included, so a redirect can't point the server at an internal address."""
-    if not is_safe_public_url(str(request.url)):
-        raise httpx.RequestError(f"refused non-public URL {request.url.host}", request=request)
-
-
 async def _download(client: httpx.AsyncClient, url: str, max_bytes: int) -> ListingImage | None:
     if not is_safe_public_url(url):
         return None
     try:
-        async with client.stream("GET", url, headers={"User-Agent": USER_AGENT, "Accept": "image/*"}) as resp:
-            if resp.status_code != 200 or not is_safe_public_url(str(resp.url)):
-                return None
-            declared = int(resp.headers.get("content-length") or 0)
-            if declared > max_bytes:
-                return None
-            chunks: list[bytes] = []
-            size = 0
-            async for chunk in resp.aiter_bytes():
-                size += len(chunk)
-                if size > max_bytes:
-                    return None
-                chunks.append(chunk)
-            data = b"".join(chunks)
-            mime = _sniff_mime(data, resp.headers.get("content-type", ""))
-            if not mime or len(data) < 512:
-                return None
-            return ListingImage(url=url, data=data, mime_type=mime)
-    except (httpx.HTTPError, ValueError) as exc:
+        page = await read_page(client, url, {"User-Agent": USER_AGENT, "Accept": "image/*"}, max_bytes=max_bytes)
+    except httpx.HTTPError as exc:
         logger.debug("Image download failed for %s: %s", url[:80], exc)
         return None
+    if page.status_code != 200 or page.cut or not is_safe_public_url(page.url):
+        return None
+    mime = _sniff_mime(page.data, page.content_type)
+    if not mime or len(page.data) < 512:
+        return None
+    return ListingImage(url=url, data=page.data, mime_type=mime)
 
 
 async def find_og_image(client: httpx.AsyncClient, page_url: str) -> str:
     """The listing page's own preview photo (og:image), for marketplace listings only."""
-    host = (urlparse(page_url).hostname or "").lower()
+    host = host_of(page_url)
     if not is_safe_public_url(page_url) or not any(host == h or host.endswith("." + h) for h in OG_IMAGE_HOSTS):
         return ""
     try:
-        resp = await client.get(page_url, headers={"User-Agent": USER_AGENT, "Accept-Language": "en-GB,en;q=0.9"})
+        page = await read_page(client, page_url, {"User-Agent": USER_AGENT, "Accept-Language": "en-GB,en;q=0.9"})
     except httpx.HTTPError:
         return ""
-    if resp.status_code != 200:
+    if page.status_code != 200:
         return ""
-    head = resp.text[:200_000]
+    head = page.text[:200_000]
     match = OG_IMAGE_RE.search(head) or OG_IMAGE_RE_REV.search(head)
-    return urljoin(str(resp.url), match.group(1).replace("&amp;", "&")) if match else ""
+    try:
+        return urljoin(page.url, match.group(1).replace("&amp;", "&")) if match else ""
+    except ValueError:
+        return ""
 
 
 async def fetch_listing_images(
@@ -126,9 +95,7 @@ async def fetch_listing_images(
     if max_images <= 0:
         return []
     owns = http_client is None
-    client = http_client or httpx.AsyncClient(
-        timeout=8.0, follow_redirects=True, event_hooks={"request": [_refuse_unsafe_request]}
-    )
+    client = http_client or safe_client(8.0)
     max_bytes = int(max_mb * 1024 * 1024)
     try:
         urls = [u for u in image_urls if is_safe_public_url(u)][: max_images + 2]

@@ -283,7 +283,7 @@ def no_sales(reason: str, score: int = 10) -> Valuation:
 
 def judge(title: str, price: float, basis: str, comps: Sequence[Any], *, bundle: bool = False, today: date | None = None) -> Valuation:
     """The range and confidence of a price that was reached some way: from sales, by an AI, item by item or from shops' asks."""
-    from app.services.price_basis import AI_ESTIMATE, ASK_ESTIMATE, MIXED, VERIFIED, is_verified_url
+    from app.services.price_basis import AI_ESTIMATE, AI_FOUND, ASK_ESTIMATE, MIXED, VERIFIED, is_verified_url
 
     if bundle:
         v = Valuation(confidence=MEDIUM if basis == VERIFIED else LOW, score=55 if basis == VERIFIED else 25,
@@ -296,6 +296,9 @@ def judge(title: str, price: float, basis: str, comps: Sequence[Any], *, bundle:
     if basis == AI_ESTIMATE or not sales:
         return no_sales("an AI estimate, not real sales" if basis == AI_ESTIMATE else "no sold prices to check it against")
     v = value_sales(title, real if len(real) >= 2 else sales, today)
+    if basis == AI_FOUND:  # whoever wrote the post may have written the "sales" too: never enough for HIGH PRIORITY
+        v.confidence, v.score = LOW, min(v.score, 35)
+        v.reasons = ["Claude looked these sales up and the app has not opened them, so open them before buying", *v.reasons]
     if basis == MIXED:
         v.confidence, v.score = LOW, min(v.score, 30)
         v.reasons = ["only 1 sale could be checked, the rest is an AI estimate", *[r for r in v.reasons if not r.startswith("only")]]

@@ -22,7 +22,7 @@ NOT_KEPT = {"not_watched", "ignored_channel", "duplicate_24h", "raffle"}
 KEEP_DAYS = 14
 PER_CHANNEL_REASON = 40  # different posts a day; the busiest scraper must not crowd out the rest
 PER_DAY = 3000
-_PEOPLE_RE = re.compile(r"<[@#][^>]*>|(?<![\w/.])@[\w.]{2,}|\b[\w.+-]+@[\w-]+\.[\w.-]+\b")
+_PEOPLE_RE = re.compile(r"<[@#][^>]*>|(?<![\w/.])@[\w.]{2,}|\b[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{1,190}\b")
 
 
 def tidy(text: str) -> str:

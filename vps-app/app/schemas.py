@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Any
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field
 
 # The forwarder contract is strict: an unknown key is a 422, never silently dropped (tests/test_contract.py)
 _STRICT = ConfigDict(extra="forbid")
@@ -17,21 +18,35 @@ def _at_most(n: int) -> BeforeValidator:
     return BeforeValidator(lambda value: value[:n] if isinstance(value, list) else value)
 
 
+MAX_TEXT = 8000  # Discord's longest text is 4,096 characters
+_BLANKS_RE = re.compile(r"[^\S\n]{3,}")
+_EMPTY_LINES_RE = re.compile(r"(?:[^\S\n]{0,2}\n){3,}")
+
+
+def tidy_text(text: str) -> str:
+    """No long runs of blanks or empty lines. Many of the readers look for "a line that starts with …", which on thousands of
+    line breaks in a row takes seconds, and nobody gets a page or an alert meanwhile. One empty line at a time is kept."""
+    return _EMPTY_LINES_RE.sub("\n\n", _BLANKS_RE.sub("  ", text[:MAX_TEXT]))
+
+
+PostText = Annotated[str, AfterValidator(tidy_text)]
+
+
 class EmbedFieldPayload(BaseModel):
     model_config = _STRICT
-    name: str = ""
-    value: str = ""
+    name: PostText = ""
+    value: PostText = ""
     inline: bool = False
 
 
 class EmbedPayload(BaseModel):
     model_config = _STRICT
-    title: str = ""
-    description: str = ""
+    title: PostText = ""
+    description: PostText = ""
     url: str = ""
-    author_name: str = ""
+    author_name: PostText = ""
     author_url: str = ""
-    footer_text: str = ""
+    footer_text: PostText = ""
     image_url: str = ""
     thumbnail_url: str = ""
     fields: Annotated[list[EmbedFieldPayload], _at_most(25)] = Field(default_factory=list)
@@ -44,7 +59,7 @@ class IngestPayload(BaseModel):
     channel_id: str = ""
     category_name: str = ""
     message_id: str = ""
-    content: str = ""
+    content: PostText = ""
     embeds: Annotated[list[EmbedPayload], _at_most(20)] = Field(default_factory=list)
     attachments: Annotated[list[str], _at_most(50)] = Field(default_factory=list)
     timestamp: str = ""

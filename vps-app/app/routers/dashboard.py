@@ -13,7 +13,7 @@ from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.orm import selectinload
 
 from app.auth import get_current_user, guest_user, login_redirect
-from app.models import Deal, LedgerEntry, User, UserDealState
+from app.models import Deal, LedgerEntry, User, UserDealState, web_link
 from app.services.links import uk_deep_links
 from app.services.normalizer import CATEGORY_LABELS
 from app.services import mutes, stock
@@ -479,7 +479,7 @@ async def deal_report_page(report_id: str, request: Request):
         runtime_settings = _runtime_settings_for(db, request, user, is_guest)
 
     try:
-        sources = json.loads(deal.sources_json or "[]")
+        sources = [s for s in json.loads(deal.sources_json or "[]") if isinstance(s, dict) and web_link(str(s.get("url") or ""))]
     except json.JSONDecodeError:
         sources = []
 

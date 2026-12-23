@@ -10,15 +10,15 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from urllib.parse import urlsplit
 
 from app.models import Deal
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.research import calculate_uk_roi
+from app.services.safe_web import host_of
 
 
 def _host(url: str) -> str:
-    return (urlsplit(url or "").hostname or "").lower().removeprefix("www.")
+    return host_of(url).removeprefix("www.")
 
 
 def mark_gone(deal: Deal, detail: str, now: datetime | None = None, status: str = "expired") -> None:

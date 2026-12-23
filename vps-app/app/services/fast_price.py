@@ -43,7 +43,7 @@ _EXTRAS_RE = re.compile(r"https?://\S+|<[^>]*>|£\s*\d[\d,.]*|^\s*(?:title|produ
 _NOT_A_TITLE_RE = re.compile(r"\s*(?:\[|(?:author|footer|status|stock|brand|seller|retailer|fulfil?lment|e?bay links|links|type)\s*:)", re.IGNORECASE)
 # Any price in pounds, but not "save £50", "£3.99 delivery" or "£10 off"
 _POUNDS_RE = re.compile(r"(?<!save )(?<!saves )(?<!saves you )(?<!save up to )(?<!saving )(?<!reduced by )(?<!cheaper by )(?<!spend )"
-                        r"(?<!orders over )(?<!delivery )(?<!postage )(?:£\s*(\d[\d,]*(?:\.\d{1,2})?)|\b(\d[\d,]*(?:\.\d{1,2})?)\s*GBP\b)"
+                        r"(?<!orders over )(?<!delivery )(?<!postage )(?:£\s*(\d[\d,]{0,12}(?:\.\d{1,2})?)|\b(\d[\d,]{0,12}(?:\.\d{1,2})?)\s*GBP\b)"
                         r"(?![\d.,]*\d)(?!\s*(?:off|delivery|postage|shipping|cashback|p&p|discount|savings?|saved|cheaper|less|voucher|credit|"
                         r"(?:a|per|each|/)\s*(?:month|mo|week)|/\s*(?:mth|m|wk)|monthly|pm|pcm|p/m)\b)", re.IGNORECASE)
 DOUBT_MARKUP = 2.0  # a LEGO title that might be an accessory's, worth over 2x as the set: let the hourly check read it

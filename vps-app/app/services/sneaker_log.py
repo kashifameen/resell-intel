@@ -23,7 +23,7 @@ _PRODUCT_FIELD_RE = re.compile(r"^\s*(?:product|item|name|shoe|sku\s*name)\s*:?\
 _PRICE_FIELD_RE = re.compile(r"price", re.IGNORECASE)
 _PRICE_RE = re.compile(r"(?:£|GBP\s?)\s?(\d{1,4}(?:\.\d{1,2})?)|(\d{1,4}(?:\.\d{1,2})?)\s?(?:£|GBP)")
 _GENERIC_TITLE_RE = re.compile(r"success|checkout|checked\s+out|cook|copped|order\s+placed", re.IGNORECASE)
-_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_MD_LINK_RE = re.compile(r"\[([^\[\]]{1,500})\]\([^)]{0,2000}\)")
 _SPACE_RE = re.compile(r"\s+")
 
 

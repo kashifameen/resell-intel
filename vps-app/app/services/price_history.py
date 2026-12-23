@@ -23,14 +23,14 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from statistics import median
-from urllib.parse import urlsplit
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models import PriceDrop, PricePoint
 from app.services.product_key import comparable, product_key
-from app.services.shop_list import shop_name
+from app.services.safe_web import split_url
+from app.services.shop_list import known_shop, only_an_address
 
 logger = logging.getLogger("resell-intel.price-history")
 
@@ -47,7 +47,7 @@ STRONG = ("drop", "shops", "rrp")
 
 
 def page_key(url: str) -> str:
-    parts = urlsplit((url or "").strip())
+    parts = split_url(url)
     host = (parts.hostname or "").lower().removeprefix("www.")
     path = parts.path.rstrip("/").lower()
     return hashlib.sha1(f"{host}{path}".encode()).hexdigest() if host and path else ""
@@ -137,7 +137,7 @@ class PriceHistory:
         key = page_key(url)
         if not key or not price or price <= 0:
             return None
-        now, shop = now or datetime.now(timezone.utc), shop_name(url) or shop
+        now, shop = now or datetime.now(timezone.utc), known_shop(url) or shop
         mixed = key in self.mixed
         try:
             product = "" if mixed else product_key(title, url)
@@ -237,7 +237,8 @@ class PriceHistory:
         return out
 
     def asks(self, title: str, shop: str, days: int = 30, now: datetime | None = None) -> list[dict]:
-        """The other shops' newest price for this very product in the last ``days``: [{"shop", "price", "was", "days"}], one each."""
+        """The other shops' newest price for this very product in the last ``days``: [{"shop", "price", "was", "days"}], one each.
+        Only shops the app knows: anyone can put up a page that "asks" £200."""
         now, out = now or datetime.now(timezone.utc), {}
         product, here = product_key(title), shop_id(shop)
         if not product:
@@ -245,7 +246,7 @@ class PriceHistory:
         with self.session_factory() as db:
             rows = self._seen(db, [product], now)[product]  # newest first
         for s in rows:
-            name = shop_id(s.shop)
+            name = "" if only_an_address(s.shop) else shop_id(s.shop)
             if name and name != here and name not in out and now - s.when <= timedelta(days=days) and comparable(title, s.title):
                 out[name] = {"shop": s.shop or name, "price": s.price, "was": s.was, "days": (now - s.when).days}
         return list(out.values())

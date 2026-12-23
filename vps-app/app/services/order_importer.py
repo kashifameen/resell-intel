@@ -25,7 +25,7 @@ from app.services.research import extract_json_object
 
 logger = logging.getLogger("resell-intel.orders")
 
-TAG_RE = re.compile(r"<[^>]+>")
+TAG_RE = re.compile(r"<[^<>]+>")
 WS_RE = re.compile(r"\s+")
 
 
@@ -47,8 +47,25 @@ class ImportResult:
     skipped_duplicates: int = 0
 
 
+def _without_code(raw: str) -> str:
+    """The mail without its <script> and <style> blocks. One look for each closing tag, and none for a kind that has no more of
+    them: a mail made of "<script" over and over used to be read to its end at every single one, which took minutes."""
+    out, at, kinds = [], 0, {"script", "style"}
+    while kinds:
+        start = re.compile(f"<({'|'.join(sorted(kinds))})", re.IGNORECASE).search(raw, at)
+        if start is None:
+            break
+        end = re.compile(rf"</{start.group(1)}\s{{0,20}}>", re.IGNORECASE).search(raw, start.end())
+        if end is None:
+            kinds.discard(start.group(1).lower())
+            continue
+        out.append(raw[at:start.start()])
+        at = end.end()
+    return " ".join([*out, raw[at:]])
+
+
 def html_to_text(raw_html: str) -> str:
-    text = re.sub(r"(?is)<(script|style).*?</\1>", " ", raw_html or "")
+    text = _without_code(raw_html or "")
     text = re.sub(r"(?i)<br\s*/?>|</p>|</tr>|</div>", "\n", text)
     text = TAG_RE.sub(" ", text)
     return WS_RE.sub(" ", html_lib.unescape(text)).strip()

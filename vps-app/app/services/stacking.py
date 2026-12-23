@@ -15,9 +15,10 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from urllib.parse import urlsplit
 
 from sqlalchemy import select
+
+from app.services.safe_web import host_of
 
 MAX_PCT = 50.0
 STALE_DAYS = 30  # rates change often, so an old one is marked
@@ -33,7 +34,7 @@ def shop_key(name: str) -> str:
     """One key for "Argos", "argos.co.uk", "https://www.argos.co.uk/product/1" and "Argos UK"."""
     text = (name or "").strip().lower().replace("'", "").replace("’", "")
     if "://" in text or re.fullmatch(r"[\w-]+(?:\.[\w-]+)+", text):
-        host = (urlsplit(text if "://" in text else f"//{text}").hostname or "").split(".")
+        host = host_of(text if "://" in text else f"//{text}").split(".")
         words = [w for w in host if w not in _TLDS][-1:]
     else:
         words = re.findall(r"[a-z0-9]+", text)

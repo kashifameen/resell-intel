@@ -39,7 +39,7 @@ from app.services.search_guard import DEAD_END, OVER_CAP, RESERVED, is_strict
 from app.services.gems import is_gem
 from app.services.new_release import NO_ANSWER
 from app.services.mutes import users_who_muted
-from app.services.monitor_embed import first_shop_url, is_shop_url, read_monitor_post, retailer_name
+from app.services.monitor_embed import first_shop_url, honest_retailer, is_shop_url, read_monitor_post, retailer_name
 from app.services.product_memory import post_title
 from app.services.lego import names_lego_set, number_in_post
 from app.services.raffles import LONDON, parse_closes_at, preorder_note, profit_range
@@ -260,7 +260,7 @@ def build_deal_from_analysis(analysis, *, lead_meta: dict, owner_user_id: int | 
         title=extracted.title[:300],
         brand=extracted.brand[:120],
         sku=extracted.sku[:120],
-        retailer=extracted.retailer[:160],
+        retailer=honest_retailer(extracted.retailer, extracted.buy_url)[:160],
         buy_url=extracted.buy_url,
         buy_price_gbp=roi.buy_price_gbp,
         stock_urgency=extracted.stock_urgency[:64],

@@ -14,6 +14,7 @@ from bs4 import BeautifulSoup
 
 from app.schemas import SoldCompItem
 from app.services.remote_fetch import get_remote_fetcher
+from app.services.safe_web import read_page, safe_client
 
 logger = logging.getLogger("resell-intel.ebay-uk")
 
@@ -433,13 +434,13 @@ async def verify_listing_url(
         "Accept": "text/html,application/xhtml+xml",
     }
     owns_client = http_client is None
-    client = http_client or httpx.AsyncClient(timeout=4.0, follow_redirects=True)
+    client = http_client or safe_client(4.0)
     try:
-        resp = await client.get(cleaned, headers=headers)
-        if resp.status_code != 200:
-            logger.debug("Dropped dead listing URL (HTTP %d): %s", resp.status_code, cleaned)
+        page = await read_page(client, cleaned, headers, seconds=8.0)
+        if page.status_code != 200:
+            logger.debug("Dropped dead listing URL (HTTP %d): %s", page.status_code, cleaned)
             return ""
-        body_lower = resp.text[:25000].lower()
+        body_lower = page.text[:25000].lower()
         if any(marker in body_lower for marker in DEAD_PAGE_MARKERS):
             logger.debug("Dropped dead/missing listing page: %s", cleaned)
             return ""

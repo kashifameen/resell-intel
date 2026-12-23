@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.models import BacklogLead, Deal
 from app.services.link_checker import DEAD_STATUSES, LinkCheck, apply_check, classify_buy_link
+from app.services.safe_web import safe_client
 
 logger = logging.getLogger("resell-intel.alert-speed")
 
@@ -86,7 +87,7 @@ async def still_buyable(deal: Deal, settings, session_factory: sessionmaker[Sess
     """
     if not getattr(settings, "alert_stock_check_enabled", True) or deal.owner_user_id is not None or not deal.buy_url:
         return True
-    owns, client = client is None, client or httpx.AsyncClient(timeout=3.0, follow_redirects=True)
+    owns, client = client is None, client or safe_client(3.0)
     try:
         result = await asyncio.wait_for(
             classify_buy_link(deal.buy_url, client, deal.buy_price_gbp, user_agent=USER_AGENT), timeout=timeout)

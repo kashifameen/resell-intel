@@ -94,6 +94,7 @@ def _is_product_url(url: str) -> bool:
 # One monitor writes "$49.95" for shops whose currency it does not know. The Card Vault and Overlord Games (.co.uk) ask £49.95:
 # their own pages say so (checked 23 Dec 2026). A ".uk" shop sells in pounds; for a ".com" there is no telling.
 _UK_SHOP_RE = re.compile(r"https?://[^/\s]+\.uk(?=[/:?]|$)", re.IGNORECASE)
+MAX_POST = 24_000  # characters; Discord allows about 10,000 in one post, embeds included
 _IN_DOLLARS_RE = re.compile(r"(^|[\s~*>])\$(?=\s?\d)")
 
 
@@ -133,7 +134,7 @@ def flatten_payload(payload: IngestPayload) -> tuple[str, list[str]]:
         if embed_lines:
             sections.append(f"[Embed {idx}]\n" + "\n".join(embed_lines))
 
-    unified_text = "\n\n".join(sections).strip()
+    unified_text = "\n\n".join(sections)[:MAX_POST].strip()
 
     seen_urls: set[str] = set()
     product_urls: list[str] = []
@@ -173,7 +174,7 @@ def is_likely_chatter(unified_text: str, urls: list[str], has_embeds: bool) -> b
 PRICE_SIGNAL_REGEX = re.compile(
     r"£\s*\d|\b\d+(?:[.,]\d{1,2})?\s*(?:gbp|quid)\b"
     r"|\b(?:price|now|was|rrp|cost|only|reduced\s+to|deal)\b\s*[:=\-]?\s*\d"
-    r"|\b\d{1,5}\.\d{2}\b|\d+\s*%\s*off\b",
+    r"|\b\d{1,5}\.\d{2}\b|\d{1,3}\s*%\s*off\b",
     re.IGNORECASE,
 )
 
@@ -194,7 +195,7 @@ def lacks_price_signal(unified_text: str, has_images: bool) -> bool:
 
 # Lines that change between repeat posts of the same item (stock pings, timestamps, monitor branding)
 VOLATILE_LINE_RE = re.compile(
-    r"^\s*(?:footer|author|url|stock|qty|quantity|sizes?|size\s+run|available|time|date|posted|updated|last\s+seen|"
+    r"^[^\S\n]*(?:footer|author|url|stock|qty|quantity|sizes?|size\s+run|available|time|date|posted|updated|last\s+seen|"
     r"checked|views|watchers|likes|favourites|seller\s+rating|feedback|ping|pinged|powered\s+by|via|status)\b.*$",
     re.IGNORECASE | re.MULTILINE,
 )
@@ -212,7 +213,7 @@ def content_fingerprint(unified_text: str) -> str:
     text = URL_REGEX.sub(" ", unified_text or "")
     text = _MENTION_RE.sub(" ", text)
     text = re.sub(r"\[embed \d+\]", " ", text, flags=re.IGNORECASE)
-    text = re.sub(r"^\s*(?:title|description)\s*:\s*", "", text, flags=re.IGNORECASE | re.MULTILINE)
+    text = re.sub(r"^[^\S\n]*(?:title|description)\s*:\s*", "", text, flags=re.IGNORECASE | re.MULTILINE)
     text = VOLATILE_LINE_RE.sub(" ", text)
     text = _TIME_RE.sub(" ", text)
     text = _RELATIVE_RE.sub(" ", text)

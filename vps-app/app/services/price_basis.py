@@ -9,6 +9,7 @@ from app.services.valuation import WIDE_SPREAD, Valuation, value_prices, value_s
 VERIFIED = "verified"  # median of sold listings we could open
 MIXED = "mixed"  # some real sales, some AI
 AI_ESTIMATE = "ai_estimate"  # nothing we could open
+AI_FOUND = "ai_found"  # sales an AI says it found, which the app has not opened (services/claude_backlog.py)
 ASK_ESTIMATE = "ask_estimate"  # too few eBay sales: what other UK shops ask (services/ask_estimate.py)
 ASK_LABEL = "Retail Ask Estimate (Low eBay Comps)"
 
@@ -126,6 +127,7 @@ LABELS = {
     VERIFIED: ("Real sales", "verified"),
     MIXED: ("Partly AI estimate", "mixed"),
     AI_ESTIMATE: ("AI estimate", "ai"),
+    AI_FOUND: ("Found by Claude, not checked", "mixed"),
     ASK_ESTIMATE: (ASK_LABEL, "ask"),
 }
 

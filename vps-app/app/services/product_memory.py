@@ -14,7 +14,6 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from threading import Lock
-from urllib.parse import urlsplit
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -29,6 +28,7 @@ from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
 from app.services.price_basis import ASK_ESTIMATE
 from app.services.research import calculate_uk_roi
+from app.services.safe_web import host_of
 from app.services.same_item import adds_something, kind_conflict, title_tokens
 
 WINNER_DAYS = 7  # a stored sold value is reused for this long
@@ -80,7 +80,7 @@ def post_title(text: str) -> str:
 
 
 def _host(url: str) -> str:
-    return urlsplit(url or "").netloc.lower().removeprefix("www.")
+    return host_of(url).removeprefix("www.")
 
 
 def _aware(dt: datetime | None) -> datetime:

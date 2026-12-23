@@ -15,7 +15,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs
 
 import httpx
 from sqlalchemy import and_, or_, select
@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import Settings
 from app.models import Deal
 from app.services.ebay_uk import BOT_CHECK_MARKERS, DEAD_PAGE_MARKERS
+from app.services.safe_web import host_of as _host, public_name, read_page, safe_client, split_url
 
 logger = logging.getLogger("resell-intel.link-checker")
 
@@ -69,8 +70,11 @@ GENERIC_GONE = (
 GENERIC_BUY_BUTTONS = ("add to basket", "add to cart", "add to bag", "add to trolley", "buy it now", "buy now")
 
 AVAILABILITY_RE = re.compile(r'"availability"\s*:\s*"(?:https?://schema\.org/)?([A-Za-z]+)"')
-ITEMPROP_AVAIL_RE = re.compile(r'itemprop=["\']availability["\'][^>]*(?:href|content)=["\'](?:https?://schema\.org/)?([A-Za-z]+)', re.I)
-META_AVAIL_RE = re.compile(r'<meta[^>]+(?:property|name)=["\'](?:og|product):availability["\'][^>]*content=["\']([^"\']+)', re.I)
+# Never an open-ended "[^>]*" here: a page made of half tags then takes hours to read (the audit's page of 33 kB took 30 seconds)
+ITEMPROP_AVAIL_RE = re.compile(
+    r'itemprop=["\']availability["\'][^<>]{0,300}?(?:href|content)=["\'](?:https?://schema\.org/)?([A-Za-z]{1,40})', re.I)
+META_AVAIL_RE = re.compile(
+    r'<meta\s[^<>]{0,300}?(?:property|name)=["\'](?:og|product):availability["\'][^<>]{0,300}?content=["\']([^"\']{1,100})', re.I)
 LIVE_AVAILABILITY = {"instock", "preorder", "presale", "limitedavailability", "onlineonly", "backorder"}
 DEAD_AVAILABILITY = {"outofstock", "soldout", "discontinued"}
 
@@ -82,22 +86,18 @@ class LinkCheck:
     certain: bool = False  # a definite answer: hide on the first result, no second strike needed
 
 
-def _host(url: str) -> str:
-    return (urlsplit(url).hostname or "").lower()
-
-
 def _host_is(host: str, *domains: str) -> bool:
     return any(host == d or host.endswith("." + d) for d in domains)
 
 
 def unwrap_affiliate(url: str) -> str:
     """Follow common affiliate redirectors to the real product URL (no request needed)."""
-    parts = urlsplit(url)
+    parts = split_url(url)
     if _host_is((parts.hostname or "").lower(), *REDIRECTOR_HOSTS):
         query = parse_qs(parts.query)
         for key in REDIRECTOR_PARAMS:
             for value in query.get(key, []):
-                if value.startswith("http"):
+                if value.startswith("http") and public_name(_host(value)):
                     return value
     return url
 
@@ -124,7 +124,7 @@ def classify_page(original_url: str, final_url: str, status_code: int, body: str
     if any(marker in lower for marker in BOT_CHECK_MARKERS):
         return LinkCheck("unknown", "bot check / captcha")
 
-    orig, final = urlsplit(original_url), urlsplit(final_url)
+    orig, final = split_url(original_url), split_url(final_url)
     orig_path = orig.path.rstrip("/")
     final_path = final.path.rstrip("/")
     if orig_path and not final_path:
@@ -176,17 +176,17 @@ def classify_product_json(data, buy_price: float | None) -> LinkCheck | None:
 
 async def _shop_product_check(url: str, client: httpx.AsyncClient, buy_price: float | None,
                               user_agent: str = USER_AGENT) -> LinkCheck | None:
-    parts = urlsplit(url)
+    parts = split_url(url)
     if not _SHOPIFY_PRODUCT_RE.match(parts.path or ""):
         return None
     try:
-        resp = await client.get(f"{parts.scheme}://{parts.netloc}{parts.path.rstrip('/')}.js",
-                                headers={"User-Agent": user_agent, "Accept": "application/json"})
-        if resp.status_code == 429:
+        page = await read_page(client, f"{parts.scheme}://{parts.netloc}{parts.path.rstrip('/')}.js",
+                               {"User-Agent": user_agent, "Accept": "application/json"})
+        if page.status_code == 429:
             return LinkCheck("unknown", "HTTP 429")  # asked to slow down: do not follow up with the page itself
-        if resp.status_code != 200 or "json" not in (resp.headers.get("content-type") or "").lower():
+        if page.status_code != 200 or "json" not in page.content_type:
             return None
-        return classify_product_json(resp.json(), buy_price)
+        return classify_product_json(page.json(), buy_price)
     except (httpx.HTTPError, ValueError):
         return None
 
@@ -199,15 +199,16 @@ async def classify_buy_link(url: str, client: httpx.AsyncClient, buy_price: floa
     url = unwrap_affiliate(url)
     if _host_is(_host(url), *SKIP_HOSTS):
         return LinkCheck("skip", "not a shop link")
+    if not public_name(_host(url)):
+        return LinkCheck("unknown", "not a public web address")
     product = await _shop_product_check(url, client, buy_price, user_agent)
     if product is not None:
         return product
     try:
-        resp = await client.get(url, headers={"User-Agent": user_agent, "Accept-Language": "en-GB,en;q=0.9", "Accept": "text/html,*/*"})
+        page = await read_page(client, url, {"User-Agent": user_agent, "Accept-Language": "en-GB,en;q=0.9", "Accept": "text/html,*/*"})
     except (httpx.HTTPError, ValueError) as exc:
         return LinkCheck("unknown", f"network: {type(exc).__name__}")
-    body = resp.text[:400_000] if resp.status_code == 200 else ""
-    return classify_page(url, str(resp.url), resp.status_code, body)
+    return classify_page(url, page.url, page.status_code, page.text[:400_000])
 
 
 def apply_check(deal: Deal, result: LinkCheck, now: datetime, fallback=None) -> None:
@@ -339,7 +340,7 @@ async def run_link_check(
         return moved
 
     owns_client = http_client is None
-    client = http_client or httpx.AsyncClient(timeout=8.0, follow_redirects=True)
+    client = http_client or safe_client(8.0)
     sem = asyncio.Semaphore(MAX_PARALLEL_DOMAINS)
 
     async def _domain_worker(items: list[tuple[str, str, float | None]]) -> None:
@@ -376,7 +377,11 @@ async def run_link_check(
                     break
 
     try:
-        await asyncio.gather(*(_domain_worker(items) for items in by_domain.values()))
+        done = await asyncio.gather(*(_domain_worker(items) for items in by_domain.values()), return_exceptions=True)
+        for error in done:  # one shop's trouble must never stop the others' links being checked
+            if isinstance(error, Exception):
+                counts["failed"] += 1
+                logger.warning("Link check failed for one shop: %s: %s", type(error).__name__, error)
     finally:
         if owns_client:
             await client.aclose()

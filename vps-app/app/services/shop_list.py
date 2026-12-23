@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from urllib.parse import urlsplit
+
+from app.services.safe_web import host_of
 
 TCG, TOYS, GAMES, VINYL = "tcg", "toys", "games", "vinyl"
 SHOP_GUILD = "Shop watchers"  # the "server" their posts come from
@@ -90,9 +91,63 @@ def shop_bucket(channel: str) -> str:
     return name if name in _BUCKETS else ""
 
 
-_NAMES = {(urlsplit(s.base_url).hostname or "").removeprefix("www."): s.name for s in SHOPS}
+_NAMES = {host_of(s.base_url).removeprefix("www."): s.name for s in SHOPS}
 
 
 def shop_name(url: str) -> str:
     """"Jadlam" for a jadlamracingmodels.com link, so a shop has one name whoever posts it. "" for a shop not read here."""
-    return _NAMES.get((urlsplit(url or "").hostname or "").lower().removeprefix("www."), "")
+    return _NAMES.get(host_of(url).removeprefix("www."), "")
+
+
+# Shops whose name the app may use, by their real web address. Any other shop is shown by its address: a name taken from the
+# first part of an address would let "argos.deals-today.co.uk" call itself Argos in an alert with a Buy button.
+_KNOWN = {
+    "amazon.co.uk": "Amazon UK", "amazon.com": "Amazon", "amazon.de": "Amazon", "amazon.fr": "Amazon", "amazon.es": "Amazon",
+    "amazon.it": "Amazon", "amazon.nl": "Amazon", "amazon.ie": "Amazon", "amazon.co.jp": "Amazon Japan", "argos.co.uk": "Argos",
+    "johnlewis.com": "John Lewis", "currys.co.uk": "Currys", "smythstoys.com": "Smyths", "lego.com": "LEGO", "boots.com": "Boots",
+    "very.co.uk": "Very", "littlewoods.com": "Littlewoods", "asda.com": "Asda", "tesco.com": "Tesco", "sainsburys.co.uk": "Sainsburys",
+    "waitrose.com": "Waitrose", "morrisons.com": "Morrisons", "aldi.co.uk": "Aldi", "lidl.co.uk": "Lidl", "costco.co.uk": "Costco",
+    "marksandspencer.com": "Marks & Spencer", "next.co.uk": "Next", "debenhams.com": "Debenhams", "selfridges.com": "Selfridges",
+    "harrods.com": "Harrods", "houseoffraser.co.uk": "House of Fraser", "frasers.com": "Frasers", "flannels.com": "Flannels",
+    "sportsdirect.com": "Sports Direct", "jdsports.co.uk": "JD Sports", "game.co.uk": "GAME", "playstation.com": "PlayStation Direct",
+    "xbox.com": "Xbox", "microsoft.com": "Microsoft", "nintendo.com": "Nintendo", "nintendo.co.uk": "Nintendo", "apple.com": "Apple",
+    "samsung.com": "Samsung", "dyson.co.uk": "Dyson", "ao.com": "AO", "diy.com": "B&Q", "screwfix.com": "Screwfix",
+    "toolstation.com": "Toolstation", "halfords.com": "Halfords", "homebase.co.uk": "Homebase", "wickes.co.uk": "Wickes",
+    "robertdyas.co.uk": "Robert Dyas", "dunelm.com": "Dunelm", "ikea.com": "IKEA", "therange.co.uk": "The Range", "wilko.com": "Wilko",
+    "bmstores.co.uk": "B&M", "studio.co.uk": "Studio", "wayfair.co.uk": "Wayfair", "superdrug.com": "Superdrug",
+    "lookfantastic.com": "Lookfantastic", "theperfumeshop.com": "The Perfume Shop", "hmv.com": "HMV", "waterstones.com": "Waterstones",
+    "whsmith.co.uk": "WHSmith", "zavvi.com": "Zavvi", "topps.com": "Topps", "launchesuk.topps.com": "Topps UK", "panini.co.uk": "Panini",
+    "paninistore.com": "Panini", "pokemoncenter.com": "Pokemon Center", "disneystore.co.uk": "Disney Store",
+    "shopdisney.co.uk": "Disney Store", "thetoyshop.com": "The Entertainer", "hamleys.com": "Hamleys", "character.com": "Character",
+    "forbiddenplanet.com": "Forbidden Planet", "magicmadhouse.co.uk": "Magic Madhouse", "chaoscards.co.uk": "Chaos Cards",
+    "zatu.com": "Zatu Games", "board-game.co.uk": "Zatu Games", "overlordgames.co.uk": "Overlord Games",
+    "hodgestradingcards.co.uk": "Hodges Trading Cards", "bournetoys.co.uk": "Bourne Toys", "jellycat.com": "Jellycat",
+    "funko.com": "Funko", "warhammer.com": "Warhammer", "richersounds.com": "Richer Sounds", "ebuyer.com": "Ebuyer", "scan.co.uk": "Scan",
+    "overclockers.co.uk": "Overclockers UK", "box.co.uk": "Box", "laptopsdirect.co.uk": "Laptops Direct", "cclonline.com": "CCL",
+    "hughes.co.uk": "Hughes", "prodirectsport.com": "Pro:Direct", "nike.com": "Nike", "adidas.co.uk": "Adidas", "size.co.uk": "Size?",
+    "endclothing.com": "END.", "hotukdeals.com": "HotUKDeals", **_NAMES,
+}
+
+
+def known_shop(url: str) -> str:
+    """"Argos" for argos.co.uk and any address under it (direct.asda.com is Asda); "" for a shop the app does not know."""
+    parts = host_of(url).split(".")
+    return next((name for i in range(len(parts) - 1) if (name := _KNOWN.get(".".join(parts[i:])))), "")
+
+
+def _plain(name: str) -> str:
+    words = re.findall(r"[a-z0-9]+", (name or "").lower().replace("é", "e").replace("'", ""))
+    return "".join(w for w in words if w not in {"uk", "gb", "co", "com", "www", "the", "toys", "online", "store", "shop", "direct", "official", "ltd"})
+
+
+_KNOWN_PLAIN = {_plain(name) for name in _KNOWN.values()} - {""}
+
+
+def is_known_name(name: str) -> bool:
+    """Whether a name reads as one of the shops above: "Argos UK", "argos.co.uk"."""
+    return _plain(name) in _KNOWN_PLAIN
+
+
+def only_an_address(shop: str) -> bool:
+    """A shop the app does not know is shown by its address, "cards-4-less.co.uk", and never counts as proof of a price."""
+    return bool(re.fullmatch(r"[\w-]+(?:\.[\w-]+)+", shop or ""))

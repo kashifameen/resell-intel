@@ -27,7 +27,7 @@ from app.services.links import marketplace_from_url
 from app.services.monitor_embed import first_shop_url, is_shop_url
 from app.services.normalizer import is_excluded_category, is_second_hand, is_single_card, is_unsealed_lego
 from app.services.payouts import FeeConfig, compute_payout_matrix
-from app.services.price_basis import classify_single, realistic_of, verified_median
+from app.services.price_basis import AI_FOUND, VERIFIED, classify_single, realistic_of, verified_median
 from app.services.release_radar import feed_payload
 from app.services.research import LeadAnalysis, SaturationResult, calculate_uk_roi
 
@@ -339,7 +339,13 @@ class ClaudeBacklog:
         from app.services.lego import enforce
 
         # Claude's set number counts only when the shop's post gives it (23 Dec: it filled in the wrong Daily Bugle)
-        return enforce(LeadAnalysis(extracted, research, roi, payout, SaturationResult()), runtime, row.raw_text or "", [row.buy_url or ""])
+        analysis = enforce(LeadAnalysis(extracted, research, roi, payout, SaturationResult()), runtime, row.raw_text or "", [row.buy_url or ""])
+        if analysis is not None and analysis.research.price_basis == VERIFIED:
+            # Claude read a stranger's post and says what it sold for. The links look like sales, but nobody here has opened them
+            analysis.research.price_basis = AI_FOUND
+            analysis.research.price_basis_note = (
+                f"{analysis.research.price_basis_note} Claude found these sales; the app has not opened them. Open them before you buy.").strip()
+        return analysis
 
     async def import_valuations(self, payload: dict) -> dict[str, int]:
         from app.services.worker import (  # local: worker imports research, keep this module light

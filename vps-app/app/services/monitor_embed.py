@@ -10,9 +10,10 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs
 
-from app.services.shop_list import shop_name
+from app.services.safe_web import host_of, public_name, split_url
+from app.services.shop_list import is_known_name, known_shop
 
 # Never a place to buy: resale marketplaces, Discord, link shorteners/monitor redirects, add-to-cart/checkout links.
 _NOT_A_SHOP = ("ebay.", "vinted.", "depop.", "discord", "bit.ly", "tinyurl.", "neptun-monitors", "stockx.", "cdn.",
@@ -78,16 +79,15 @@ def is_shop_url(url: str) -> bool:
     low = (url or "").lower()
     if not low.startswith(("https://", "http://")):
         return False
-    host = (urlsplit(low).hostname or "")
-    if not host or any(n in host for n in _NOT_A_SHOP):
+    host = host_of(low)
+    if not public_name(host) or any(n in host for n in _NOT_A_SHOP):  # nor this server's own network
         return False
     return not _CART_RE.search(low)
 
 
 def canonical_shop_url(url: str) -> str:
     """Amazon product links reduced to amazon.co.uk/dp/<ASIN> (no affiliate tag); others unchanged."""
-    host = (urlsplit(url).hostname or "").lower()
-    if "amazon." in host:
+    if "amazon." in host_of(url):
         m = _AMAZON_DP_RE.search(url)
         if m:
             return f"https://www.amazon.co.uk/dp/{m.group(1).upper()}"
@@ -95,16 +95,19 @@ def canonical_shop_url(url: str) -> str:
 
 
 def retailer_name(url: str) -> str:
-    host = (urlsplit(url).hostname or "").lower()
-    for prefix in ("www.", "uk.", "direct.", "en-gb.", "shop."):
-        if host.startswith(prefix):
-            host = host[len(prefix):]
-    name = host.split(".")[0] if host else ""
-    known = {"argos": "Argos", "amazon": "Amazon UK", "johnlewis": "John Lewis", "lego": "LEGO", "currys": "Currys",
-             "smyths": "Smyths", "smythstoys": "Smyths", "boots": "Boots", "very": "Very", "asda": "Asda",
-             "playstation": "PlayStation Direct", "houseoffraser": "House of Fraser", "ao": "AO", "diy": "B&Q",
-             "topps": "Topps", "launchesuk": "Topps UK", "zavvi": "Zavvi", "game": "GAME", "selfridges": "Selfridges", "tesco": "Tesco"}
-    return shop_name(url) or known.get(name, name.capitalize())
+    """The shop's name when its address is one the app knows, else the address itself, so a stranger can't borrow a name."""
+    return known_shop(url) or host_of(url).removeprefix("www.")
+
+
+def honest_retailer(claimed: str, url: str) -> str:
+    """The shop name an AI or a post gave, unless it is a well-known name that the link does not belong to."""
+    host = host_of(url)
+    if not host or "(via " in (claimed or ""):
+        return claimed or ""
+    known = known_shop(url)
+    if known or not (claimed or "").strip():
+        return known or host.removeprefix("www.")
+    return host.removeprefix("www.") if is_known_name(claimed) else claimed
 
 
 def first_shop_url(text: str, urls: list[str] | None = None) -> str:
@@ -267,7 +270,7 @@ def read_monitor_post(text: str, urls: list[str] | None = None) -> MonitorPost |
         post.product_url = first_shop_url(text, urls)
         post.retailer = retailer_name(post.product_url) if post.product_url else ""
         named = _RETAILER_LINE_RE.search(text or "")  # deal-site posts name the shop; the link is the deal page
-        if named and post.product_url and "hotukdeals." in post.product_url:
+        if named and post.retailer == "HotUKDeals":
             post.retailer = f"{named.group(1).strip()[:60]} (via HotUKDeals)"
     post.price, before = read_price(text, post.product_url)
     m = _WAS_RE.search(text)
@@ -284,7 +287,7 @@ def read_monitor_post(text: str, urls: list[str] | None = None) -> MonitorPost |
     post.seller = m.group(1).strip()[:40] if m else ""
     for u in _URL_RE.findall(text):
         if "ebay." in u.lower() and "/sch/" in u.lower():
-            q = parse_qs(urlsplit(u).query).get("_nkw", [""])[0].strip()
+            q = parse_qs(split_url(u).query).get("_nkw", [""])[0].strip()
             if q:
                 post.ebay_query = q[:120]
                 break

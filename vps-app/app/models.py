@@ -9,7 +9,7 @@ import secrets
 from datetime import date, datetime, timezone
 
 from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.database import Base
 
@@ -25,6 +25,12 @@ def generate_report_id() -> str:
 def generate_forwarding_token() -> str:
     # Lowercase alphanumeric so it is a valid email local-part (<token>@orders.kashjelly.vip)
     return secrets.token_hex(10)
+
+
+def web_link(value: str | None) -> str:
+    """A link from a post, a feed or an AI becomes a button on a page: http(s) or nothing, never "javascript:…"."""
+    value = (value or "").strip()
+    return value if value.lower().startswith(("https://", "http://")) else ""
 
 
 class User(Base):
@@ -223,6 +229,10 @@ class Deal(Base):
     confidence_score: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     confidence_note: Mapped[str] = mapped_column(String(300), default="", nullable=False)  # why it is not higher
 
+    @validates("buy_url", "image_url")
+    def _only_links(self, key: str, value: str | None) -> str:
+        return web_link(value)
+
     @property
     def live_market(self) -> dict:
         try:
@@ -297,6 +307,10 @@ class SoldComp(Base):
     image_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
 
     deal: Mapped["Deal"] = relationship("Deal", back_populates="comps")
+
+    @validates("url", "image_url")
+    def _only_links(self, key: str, value: str | None) -> str:
+        return web_link(value)
 
 
 class DeviceToken(Base):
@@ -613,6 +627,10 @@ class WatchItem(Base):
     dismissed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # removed by the user until it expires
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
+    @validates("last_hit_url")
+    def _only_links(self, key: str, value: str | None) -> str:
+        return web_link(value)
+
 
 class PricePoint(Base):
     """A price we saw for one product page, to spot a price well under its own recent average."""
@@ -704,11 +722,15 @@ class Raffle(Base):
     closing_alert_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # "closes soon"
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
+    @validates("entry_url", "image_url")
+    def _only_links(self, key: str, value: str | None) -> str:
+        return web_link(value)
+
     @property
     def sources(self) -> list[dict]:
         try:
             data = json.loads(self.sources_json or "[]")
-            return data if isinstance(data, list) else []
+            return [{**d, "url": web_link(str(d.get("url") or ""))} for d in data if isinstance(d, dict)] if isinstance(data, list) else []
         except ValueError:
             return []
 
@@ -748,3 +770,7 @@ class BacklogLead(Base):
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # the original post
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    @validates("buy_url", "image_url")
+    def _only_links(self, key: str, value: str | None) -> str:
+        return web_link(value)
