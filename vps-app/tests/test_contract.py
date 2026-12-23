@@ -228,7 +228,7 @@ async def test_end_to_end_forwarder_to_ingest_to_worker_to_dashboard(test_settin
     assert deal is not None
     assert deal.category == "lego_toys"
     assert deal.best_exit_platform == "Vinted UK"
-    assert deal.payout_matrix_json.count("platform") == 4
+    assert deal.payout_matrix_json.count("platform") == 3
 
     with app.state.session_factory() as db:
         stored = db.get(Deal, deal.id)

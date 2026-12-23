@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import json
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from threading import Lock
 from urllib.parse import urlsplit
 
 from sqlalchemy import select
@@ -34,11 +35,15 @@ REPEAT_HOURS = 6  # the same shop at the same price inside this window is the sa
 _TITLE_RE = re.compile(r"^\s*Title:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
 
 
+def _numbers(tokens: frozenset[str]) -> frozenset[str]:
+    return frozenset(w for w in tokens if any(c.isdigit() for c in w))
+
+
 def same_product(a: frozenset[str], b: frozenset[str]) -> bool:
     """Strict on purpose: a wrong match would reuse the wrong sold price."""
     if len(a) < 3 or len(b) < 3:
         return False
-    if {w for w in a if any(c.isdigit() for c in w)} != {w for w in b if any(c.isdigit() for c in w)}:
+    if _numbers(a) != _numbers(b):
         return False
     return len(a & b) / len(a | b) >= 0.8
 
@@ -69,6 +74,7 @@ class ProductMemory:
         self.session_factory = session_factory
         self.stats: Counter = Counter()
         self._known: dict[tuple[str, str], tuple] = {}  # (deal id, title) -> its names and their words
+        self._names_lock = Lock()  # a shop's whole list is looked up in a thread, posts on the event loop
 
     def _candidates(self, db: Session) -> list:
         """The recent valued deals, newest first: only the few columns the match needs. This runs for every post, and
@@ -84,48 +90,77 @@ class ProductMemory:
     def _names(self, db: Session, rows: list) -> dict[tuple[str, str], tuple]:
         """Each deal's own title and the title of the post it came from, with their words; worked out once per deal."""
         wanted = {(r.id, r.title) for r in rows}
-        new = [key for key in wanted if key not in self._known]
-        if len(self._known) > 3000:
-            self._known = {k: v for k, v in self._known.items() if k in wanted}
-        for start in range(0, len(new), 200):
-            part = dict(new[start:start + 200])
-            for deal_id, raw in db.execute(select(Deal.id, Deal.raw_text).where(Deal.id.in_(part))):
-                names = (part[deal_id], post_title(raw or ""))
-                self._known[(deal_id, part[deal_id])] = tuple((name, title_tokens(name)) for name in names)
-        return self._known
+        with self._names_lock:
+            new = [key for key in wanted if key not in self._known]
+            if len(self._known) > 3000:
+                self._known = {k: v for k, v in self._known.items() if k in wanted}
+            for start in range(0, len(new), 200):
+                part = dict(new[start:start + 200])
+                for deal_id, raw in db.execute(select(Deal.id, Deal.raw_text).where(Deal.id.in_(part))):
+                    names = (part[deal_id], post_title(raw or ""))
+                    self._known[(deal_id, part[deal_id])] = tuple((name, title_tokens(name)) for name in names)
+            return self._known
 
-    def _match(self, db: Session, text: str) -> Deal | None:
-        title = post_title(text)
-        tokens = title_tokens(title)
-        if len(tokens) < 3:
-            return None
+    def _recent(self, db: Session) -> list[tuple[str, tuple]]:
+        """(deal id, its names) of every deal still good to answer from, newest first."""
         now = datetime.now(timezone.utc)
         rows = self._candidates(db)
         names = self._names(db, rows)
-        for row in rows:  # newest first
+        out = []
+        for row in rows:
             if (row.bundle_items_json or "[]") not in ("[]", "null"):
                 continue
             limit = timedelta(days=VERIFIED_DAYS) if row.price_basis == "verified" else \
                 timedelta(days=WINNER_DAYS) if row.qualified else timedelta(hours=LOSER_HOURS)
-            if now - _aware(row.ingested_at) > limit:
-                continue
-            for known, known_tokens in names.get((row.id, row.title), ()):
-                if same_product(tokens, known_tokens) and not kind_conflict(title, known):
-                    return db.get(Deal, row.id)  # only the match is loaded in full
-        return None
+            if now - _aware(row.ingested_at) <= limit:
+                out.append((row.id, names.get((row.id, row.title), ())))
+        return out
 
-    def _radar_match(self, db: Session, text: str) -> Raffle | None:
+    @staticmethod
+    def _find(text: str, recent: list[tuple[str, tuple]] | dict[frozenset[str], list]) -> str:
+        """The id of the newest recent deal for this post's product, or "". ``recent`` may come from ``_by_numbers``."""
+        title = post_title(text)
+        tokens = title_tokens(title)
+        if len(tokens) < 3:
+            return ""
+        if isinstance(recent, dict):
+            recent = recent.get(_numbers(tokens), [])
+        return next((deal_id for deal_id, names in recent for known, known_tokens in names
+                     if same_product(tokens, known_tokens) and not kind_conflict(title, known)), "")
+
+    @staticmethod
+    def _by_numbers(recent: list[tuple[str, tuple]]) -> dict[frozenset[str], list]:
+        """The recent deals by the numbers in their names, which must be the same for a match, so that a long list of titles
+        is not compared with every one of them."""
+        out: dict[frozenset[str], list] = defaultdict(list)
+        for deal_id, names in recent:
+            for name in names:
+                out[_numbers(name[1])].append((deal_id, (name,)))
+        return out
+
+    def _match(self, db: Session, text: str) -> Deal | None:
+        if len(title_tokens(post_title(text))) < 3:
+            return None
+        found = self._find(text, self._recent(db))
+        return db.get(Deal, found) if found else None  # only the match is loaded in full
+
+    @staticmethod
+    def _radar_rows(db: Session) -> list[Raffle]:
+        return list(db.execute(
+            select(Raffle).where(Raffle.status == "open", Raffle.source == "radar", Raffle.recommendation != "skip",
+                                 Raffle.retail_price_gbp > 0, Raffle.est_resale_low_gbp > 0)
+            .order_by(Raffle.created_at.desc()).limit(200)
+        ).scalars())
+
+    def _radar_names(self, db: Session) -> list[tuple[Raffle, frozenset[str]]]:
+        return [(raffle, title_tokens(raffle.title)) for raffle in self._radar_rows(db)]
+
+    def _radar_match(self, db: Session, text: str, rows: list[tuple[Raffle, frozenset[str]]] | None = None) -> Raffle | None:
         """A product on the release radar (hyped, valued by Claude/AI) that a shop now has in stock."""
         tokens = title_tokens(post_title(text))
         if len(tokens) < 3:
             return None
-        rows = db.execute(
-            select(Raffle).where(Raffle.status == "open", Raffle.source == "radar", Raffle.recommendation != "skip",
-                                 Raffle.retail_price_gbp > 0, Raffle.est_resale_low_gbp > 0)
-            .order_by(Raffle.created_at.desc()).limit(200)
-        ).scalars()
-        for raffle in rows:
-            wanted = title_tokens(raffle.title)
+        for raffle, wanted in self._radar_names(db) if rows is None else rows:
             if len(wanted) >= 3 and (wanted <= tokens or same_product(tokens, wanted)) \
                     and not adds_something(raffle.title, post_title(text)):
                 return raffle
@@ -136,6 +171,16 @@ class ProductMemory:
         or budget."""
         with self.session_factory() as db:
             return self._match(db, text) is not None or self._radar_match(db, text) is not None
+
+    def knows_which(self, texts: list[str], radar: bool = True) -> list[bool]:
+        """``knows`` for a shop's whole list with one read of the database. Slow for a long list: call it in a thread.
+
+        ``radar=False`` leaves the release radar out, for a question about the radar's own products."""
+        if not texts:
+            return []
+        with self.session_factory() as db:
+            recent, rows = self._by_numbers(self._recent(db)), self._radar_names(db) if radar else []
+            return [bool(self._find(t, recent)) or (bool(rows) and self._radar_match(db, t, rows) is not None) for t in texts]
 
     def _from_radar(self, db: Session, raffle: Raffle, lead, runtime, price: float, shop: str, text: str,
                     shop_name: str = ""):

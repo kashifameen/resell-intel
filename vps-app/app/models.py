@@ -66,7 +66,7 @@ class AppSettings(Base):
     notify_categories: Mapped[str] = mapped_column(Text, default="", nullable=False)
     ntfy_topic: Mapped[str] = mapped_column(String(160), default="", nullable=False)
 
-    # 4-platform UK Payout Matrix fee configuration
+    # selling-route UK Payout Matrix fee configuration
     ebay_business_fee_pct: Mapped[float] = mapped_column(Float, default=12.8, nullable=False)
     ebay_business_order_fee_gbp: Mapped[float] = mapped_column(Float, default=0.30, nullable=False)
     ebay_regulatory_fee_pct: Mapped[float] = mapped_column(Float, default=0.35, nullable=False)
@@ -160,7 +160,7 @@ class Deal(Base):
     model_used: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     sources_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
 
-    # 4-platform UK Payout Matrix (computed with default fees at analysis time)
+    # selling-route UK Payout Matrix (computed with default fees at analysis time)
     payout_matrix_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     best_exit_platform: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     best_exit_net_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -482,6 +482,15 @@ class WatchItem(Base):
     last_hit_price_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
     last_hit_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
     last_hit_shop: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    # filled in on entries the app added by itself (services/auto_watch.py)
+    source: Mapped[str] = mapped_column(String(8), default="", nullable=False)  # "" by hand / auto / radar
+    product_key: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    value_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # what it sells for on eBay UK
+    payout_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # that, less fees, postage and packaging
+    sold_30d: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_win_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True, nullable=True)
+    dismissed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # removed by the user until it expires
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
@@ -496,6 +505,24 @@ class PricePoint(Base):
     shop: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     price_gbp: Mapped[float] = mapped_column(Float, nullable=False)
     was_price_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
+    # the same product at any shop (services/product_key.py); "" = the title does not pin one down, None = not worked out yet
+    product_key: Mapped[str | None] = mapped_column(String(120), index=True, nullable=True)
+
+
+class PriceDrop(Base):
+    """A listing found well under what other shops charge, or under its RRP. One row per product page."""
+
+    __tablename__ = "price_drops"
+
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)  # hash of the product page address
+    product_key: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    title: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    shop: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    url: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    price_gbp: Mapped[float] = mapped_column(Float, nullable=False)
+    usual_gbp: Mapped[float] = mapped_column(Float, nullable=False)
+    why: Mapped[str] = mapped_column(String(200), default="", nullable=False)
     seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
 
 

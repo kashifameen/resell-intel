@@ -25,7 +25,7 @@ _TITLE_RE = re.compile(r"^\s*(?:\*\*)?Title:\s*(.+)$", re.IGNORECASE | re.MULTIL
 _LABELLED_RE = re.compile(r"\b(?:set|model|item|product)\s*(?:no|num|number|#)\.?\s*[:#]?\s*(\d{4,6})\b", re.IGNORECASE)
 _NOT_THE_SET_RE = re.compile(
     r"\b(?:light(?:ing)?\s+(?:kit|set)|led\s+(?:kit|light)|display\s+(?:stand|case)|instructions?|manual|box\s+only|empty\s+box|"
-    r"stickers?\s+(?:only|sheet)|minifig(?:ure)?s?\s+(?:only|from)|spares?|no\s+(?:box|minifig\w*)|incomplete|compatible|job\s*lot|bundle)\b",
+    r"wall\s+(?:mount|bracket)|dust\s+(?:cover|case)|acrylic|stickers?\s+(?:only|sheet|set)|liver(?:y|ies)|decals?|(?:for|fits)\s+(?:the\s+)?lego|minifig(?:ure)?s?\s+(?:only|from)|spares?|no\s+(?:box|minifig\w*)|incomplete|compatible|job\s*lot|bundle)\b",
     re.IGNORECASE)
 
 

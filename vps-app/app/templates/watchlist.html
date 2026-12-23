@@ -1,6 +1,45 @@
 {% extends "base.html" %}
 {% block title %}Watchlist — Resell Intel UK{% endblock %}
 {% block content %}
+{% macro card(w) %}
+    <article class="glass-card rounded-2xl border {% if w.active %}border-slate-800/90{% else %}border-slate-800/50 opacity-60{% endif %} p-4" data-watch="{{ w.id }}">
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <div class="min-w-0">
+          <div class="font-semibold text-white break-words">{{ w.term }}
+            {% if w.source == "auto" %}<span class="ml-1 rounded border border-violet-500/40 bg-violet-500/10 px-1.5 py-0.5 align-middle text-[10px] font-semibold text-violet-200" data-auto>Auto</span>
+            {% elif w.source %}<span class="ml-1 rounded border border-violet-500/40 bg-violet-500/10 px-1.5 py-0.5 align-middle text-[10px] font-semibold text-violet-200" data-auto>Auto · weekly check</span>{% endif %}</div>
+          {% if w.product_key and w.note != w.term %}<div class="mt-0.5 text-xs text-slate-300 break-words">{{ w.note }}</div>{% endif %}
+          <div class="mt-0.5 text-xs text-slate-400">
+            {{ {"keyword": "Keyword", "sku": "Set / model number", "url": "Product link", "product": "Product name"}.get(w.kind, w.kind) }}
+            · {% if w.target_price_gbp is not none %}at or under £{{ "%.2f"|format(w.target_price_gbp) }}{% else %}any price{% endif %}
+            · {{ w.hits }} hit{{ "" if w.hits == 1 else "s" }}{% if not w.active %} · paused{% endif %}
+          </div>
+          {% if w.source and w.value_gbp %}<div class="mt-0.5 text-xs text-slate-400">Sells for about £{{ "%.2f"|format(w.value_gbp) }}{% if w.sold_30d is not none %} · {{ sold_text(w.sold_30d) }}{% endif %}{% if w.expires_at %} · leaves {{ w.expires_at.day }} {{ w.expires_at.strftime("%b") }} without a fresh win{% endif %}</div>{% endif %}
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5 text-xs">
+          {% if w.source %}<form method="post" action="/watchlist/{{ w.id }}/keep"><button class="rounded-lg border border-violet-500/40 px-2.5 py-1.5 text-violet-200 hover:bg-violet-500/10">Keep</button></form>{% endif %}
+          <a href="{{ sold_url(w.term if w.kind != "product" else w.note) }}" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-slate-700 px-2.5 py-1.5 text-slate-300 hover:border-cyan-500/50 hover:text-cyan-200">eBay sold ↗</a>
+          <form method="post" action="/watchlist/{{ w.id }}/toggle"><button class="rounded-lg border border-slate-700 px-2.5 py-1.5 text-slate-300 hover:border-amber-500/50 hover:text-amber-200">{% if w.active %}Pause{% else %}Resume{% endif %}</button></form>
+          <form method="post" action="/watchlist/{{ w.id }}/delete" onsubmit="return confirm('Remove this watch?')"><button class="rounded-lg border border-slate-700 px-2.5 py-1.5 text-slate-300 hover:border-rose-500/50 hover:text-rose-200">Remove</button></form>
+        </div>
+      </div>
+      {% if w.last_hit_at and w.last_hit_title %}
+      <div class="mt-3 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3 text-sm" data-last-hit>
+        <div class="text-[11px] uppercase tracking-wider text-emerald-400">{% if w.source and not w.hits %}Added from{% else %}Latest hit{% endif %} · {{ time_ago(w.last_hit_at) }}</div>
+        <div class="mt-1 text-slate-100 break-words">{{ w.last_hit_title }}</div>
+        <div class="mt-0.5 text-xs text-slate-400">{% if w.last_hit_price_gbp is not none %}£{{ "%.2f"|format(w.last_hit_price_gbp) }}{% else %}price not shown{% endif %}{% if w.last_hit_shop %} at {{ w.last_hit_shop }}{% endif %}</div>
+        <div class="mt-2 flex flex-wrap items-center gap-2">
+          {% if w.last_hit_url %}<a href="{{ w.last_hit_url }}" target="_blank" rel="noopener noreferrer" class="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400">Buy ↗</a>{% endif %}
+          {% if w.last_hit_url and price_points(w.last_hit_url) >= 2 %}<a href="/price-history?url={{ w.last_hit_url|urlencode }}" data-price-history class="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:border-cyan-500/50 hover:text-cyan-200">📈 Price history</a>{% endif %}
+          <form method="post" action="/watchlist/{{ w.id }}/bought" class="flex items-center gap-1.5">
+            <input name="actual_buy_gbp" type="number" step="0.01" min="0" value="{{ '%.2f'|format(w.last_hit_price_gbp) if w.last_hit_price_gbp is not none else '' }}" placeholder="paid £" class="w-24 rounded-lg border border-slate-700 bg-slate-950/90 px-2 py-1.5 font-mono text-xs text-white" aria-label="What you paid" />
+            <button class="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20">I bought it → ledger</button>
+          </form>
+        </div>
+      </div>
+      {% endif %}
+    </article>
+{% endmacro %}
 <div class="mx-auto max-w-3xl space-y-5">
   <div>
     <h1 class="text-xl font-bold text-white">👁 Watchlist</h1>
@@ -27,40 +66,39 @@
   {% endif %}
 
   <div class="space-y-3">
-    {% for w in items %}
-    <article class="glass-card rounded-2xl border {% if w.active %}border-slate-800/90{% else %}border-slate-800/50 opacity-60{% endif %} p-4" data-watch="{{ w.id }}">
-      <div class="flex flex-wrap items-start justify-between gap-2">
-        <div class="min-w-0">
-          <div class="font-semibold text-white break-words">{{ w.term }}</div>
-          <div class="mt-0.5 text-xs text-slate-400">
-            {{ {"keyword": "Keyword", "sku": "Set / model number", "url": "Product link"}.get(w.kind, w.kind) }}
-            · {% if w.target_price_gbp is not none %}at or under £{{ "%.2f"|format(w.target_price_gbp) }}{% else %}any price{% endif %}
-            · {{ w.hits }} hit{{ "" if w.hits == 1 else "s" }}{% if not w.active %} · paused{% endif %}
-          </div>
-        </div>
-        <div class="flex items-center gap-1.5 text-xs">
-          <a href="{{ sold_url(w.term) }}" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-slate-700 px-2.5 py-1.5 text-slate-300 hover:border-cyan-500/50 hover:text-cyan-200">eBay sold ↗</a>
-          <form method="post" action="/watchlist/{{ w.id }}/toggle"><button class="rounded-lg border border-slate-700 px-2.5 py-1.5 text-slate-300 hover:border-amber-500/50 hover:text-amber-200">{% if w.active %}Pause{% else %}Resume{% endif %}</button></form>
-          <form method="post" action="/watchlist/{{ w.id }}/delete" onsubmit="return confirm('Remove this watch?')"><button class="rounded-lg border border-slate-700 px-2.5 py-1.5 text-slate-300 hover:border-rose-500/50 hover:text-rose-200">Remove</button></form>
-        </div>
-      </div>
-      {% if w.last_hit_at %}
-      <div class="mt-3 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3 text-sm" data-last-hit>
-        <div class="text-[11px] uppercase tracking-wider text-emerald-400">Latest hit · {{ time_ago(w.last_hit_at) }}</div>
-        <div class="mt-1 text-slate-100 break-words">{{ w.last_hit_title }}</div>
-        <div class="mt-0.5 text-xs text-slate-400">{% if w.last_hit_price_gbp is not none %}£{{ "%.2f"|format(w.last_hit_price_gbp) }}{% else %}price not shown{% endif %}{% if w.last_hit_shop %} at {{ w.last_hit_shop }}{% endif %}</div>
-        <div class="mt-2 flex flex-wrap items-center gap-2">
-          {% if w.last_hit_url %}<a href="{{ w.last_hit_url }}" target="_blank" rel="noopener noreferrer" class="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400">Buy ↗</a>{% endif %}
-          {% if w.last_hit_url and price_points(w.last_hit_url) >= 2 %}<a href="/price-history?url={{ w.last_hit_url|urlencode }}" data-price-history class="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:border-cyan-500/50 hover:text-cyan-200">📈 Price history</a>{% endif %}
-          <form method="post" action="/watchlist/{{ w.id }}/bought" class="flex items-center gap-1.5">
-            <input name="actual_buy_gbp" type="number" step="0.01" min="0" value="{{ '%.2f'|format(w.last_hit_price_gbp) if w.last_hit_price_gbp is not none else '' }}" placeholder="paid £" class="w-24 rounded-lg border border-slate-700 bg-slate-950/90 px-2 py-1.5 font-mono text-xs text-white" aria-label="What you paid" />
-            <button class="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/20">I bought it → ledger</button>
-          </form>
-        </div>
-      </div>
-      {% endif %}
-    </article>
-    {% endfor %}
+    {% for w in items %}{{ card(w) }}{% endfor %}
   </div>
+
+  {% if auto_items or auto_on %}
+  <section class="space-y-3" id="auto">
+    <div>
+      <h2 class="text-sm font-bold text-white">🤖 Added for you <span class="font-normal text-slate-400">({{ auto_items|length }})</span></h2>
+      <p class="mt-1 text-xs text-slate-400">Fast winners from your deals, and strong finds from the weekly release check. The target is what leaves your minimum profit and ROI after fees, postage and packaging. Each one leaves after 30 days without a fresh win. Press Keep to make one yours.</p>
+    </div>
+    {% if not auto_items %}
+    <div class="glass-card rounded-2xl border border-slate-800/90 p-4 text-center text-xs text-slate-400">{% if auto_on %}Nothing yet. The next High Priority deal that sells 10 or more in 30 days will show up here.{% else %}Switched off in Settings.{% endif %}</div>
+    {% endif %}
+    {% for w in auto_items %}{{ card(w) }}{% endfor %}
+  </section>
+  {% endif %}
+
+  {% if drops %}
+  <section class="space-y-2" id="price-drops">
+    <div>
+      <h2 class="text-sm font-bold text-white">📉 Big price drops this week</h2>
+      <p class="mt-1 text-xs text-slate-400">At least 30% under what the same product costs at other shops, its RRP, or its own usual price. A drop is not a profit by itself: check the eBay sales first.</p>
+    </div>
+    <ul class="glass-card divide-y divide-slate-800/80 rounded-2xl border border-slate-800/90">
+      {% for d in drops %}
+      <li class="flex items-start justify-between gap-3 p-3 text-sm" data-price-drop>
+        <span class="min-w-0"><a href="{{ d.url }}" target="_blank" rel="noopener noreferrer" class="break-words text-slate-100 hover:text-emerald-300">{{ d.title }}</a>
+          <span class="mt-0.5 block text-xs text-slate-400">{{ d.shop }} · {{ d.why }} · {{ time_ago(d.seen_at) }}</span></span>
+        <span class="shrink-0 text-right"><span class="block font-mono font-semibold text-emerald-300">£{{ "%.2f"|format(d.price_gbp) }}</span>
+          <a href="{{ sold_url(d.title) }}" target="_blank" rel="noopener noreferrer" class="text-[11px] text-slate-400 underline hover:text-cyan-200">eBay sold</a></span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
 </div>
 {% endblock %}

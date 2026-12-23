@@ -70,7 +70,7 @@ async def test_poll_sends_new_items_once_and_skips_old_ones_on_first_run(test_se
     counts = await feeds.poll()
     assert counts["new_items"] == 1 and counts["old_on_first_run"] == 1 and counts["feeds_read"] == 2
     assert seen[0].channel_name == "hotukdeals-lego-deals" and seen[0].guild_name == "HotUKDeals"
-    assert "resell-intel-feed-reader" in client.calls[0][1]["User-Agent"]
+    assert "deal-feed-reader" in client.calls[0][1]["User-Agent"]
     assert (await feeds.poll()).get("new_items", 0) == 0  # nothing new the next hour
     assert feeds.status()["feeds"] == 2 and feeds.status()["last_run"]
 

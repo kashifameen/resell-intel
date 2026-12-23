@@ -32,7 +32,7 @@ from app.services.blocked_log import BlockedLog
 from app.services.alert_speed import AlertSpeed, parse_posted, seconds_left, still_buyable
 from app.services.alert_tier import HIGH, alert_tier
 from app.services.fast_price import read_plain_post
-from app.services.search_guard import DEAD_END
+from app.services.search_guard import DEAD_END, OVER_CAP, RESERVED, is_strict
 from app.services.gems import is_gem
 from app.services.monitor_embed import first_shop_url, is_shop_url, read_monitor_post, retailer_name
 from app.services.product_memory import post_title
@@ -385,6 +385,7 @@ async def dispatch_user_notifications(
     *,
     only_user_id: int | None = None,
     market=None,
+    already_told=None,
 ) -> bool:
     """Evaluate each user's alert preferences and send FCM + ntfy to matching users. Returns True if any sent."""
     with session_factory() as db:
@@ -402,6 +403,8 @@ async def dispatch_user_notifications(
             if notify_now and (getattr(user_settings, "notify_min_tier", "") or "") == HIGH \
                     and alert_tier(deal).name != HIGH:
                 notify_now = False  # this user only wants HIGH PRIORITY alerts
+            if notify_now and already_told is not None and already_told(user.id, deal.title, deal.buy_url or "", deal.buy_price_gbp):
+                notify_now = False  # an auto-watchlist alert for this deal, profit included, went out moments ago
             if notify_now:
                 targets.append((user, user_settings, reason))
 
@@ -647,10 +650,13 @@ class DealWorkerPool:
                 asyncio.get_running_loop().call_later(RETRY_SECONDS, self.enqueue_nowait, again)
                 self.stats["lookup_retried"] += 1
             elif not lead.no_profit:
-                if lead.not_priced and lead.not_priced != "not_priced_too_cheap":
+                ours = is_strict(lead.channel_name)  # a shop watcher's listing: nobody needs to look at it by hand
+                if ours and (lead.lookup_failed or lead.not_priced in (OVER_CAP, RESERVED)):
+                    self._put_back(lead)
+                if lead.not_priced and lead.not_priced != "not_priced_too_cheap" and not ours:
                     self.blocked.add(lead.channel_name, lead.not_priced, post_title(lead.unified_text), lead.unified_text,
                                      f"searched: {lead.sold_query}" if lead.sold_query else "")
-                if lead.not_priced != DEAD_END:  # the hourly check had it the first time
+                if lead.not_priced != DEAD_END and not ours:  # the hourly check had it the first time
                     self._leave_for_claude(lead)  # no AI: Claude's hourly check gets the few eBay can't settle
             return None
         if analysis is None:
@@ -710,6 +716,18 @@ class DealWorkerPool:
 
         return await self._announce(deal)
 
+    def _put_back(self, lead: NormalizedLead) -> None:
+        """A shop's listing that never got its search goes back in the shop watchers' queue."""
+        shop_watch = getattr(self, "shop_watch", None)
+        if shop_watch is not None:
+            shop_watch.put_back(list(lead.urls or []))
+
+    def _checked(self, lead: NormalizedLead) -> None:
+        """Tell the shop watchers their listing had its check, unless its search failed and is about to be tried again."""
+        shop_watch = getattr(self, "shop_watch", None)
+        if shop_watch is not None and is_strict(lead.channel_name) and (lead.retried or not lead.lookup_failed):
+            shop_watch.finished(list(lead.urls or []))
+
     def _leave_for_claude(self, lead: NormalizedLead) -> None:
         backlog = getattr(self, "backlog", None)
         if backlog is None:
@@ -768,7 +786,11 @@ class DealWorkerPool:
     async def _announce(self, deal: Deal) -> Deal:
         # Row is committed (dashboard already shows it) before any push goes out
         started = time.monotonic()
-        sent = await dispatch_user_notifications(deal, self.settings, self.session_factory, market=getattr(self, "market_check", None))
+        watchlist, auto_watch = getattr(self, "watchlist", None), getattr(self, "auto_watch", None)
+        sent = await dispatch_user_notifications(deal, self.settings, self.session_factory, market=getattr(self, "market_check", None),
+                                                 already_told=watchlist.already_told if watchlist is not None else None)
+        if auto_watch is not None:
+            auto_watch.consider(deal.id)  # after the alert, which is also when its sales were last counted
         if sent:
             self.speed.record_stage("checks_and_send", time.monotonic() - started)
             with self.session_factory() as db:
@@ -793,6 +815,7 @@ class DealWorkerPool:
                     self.stats["raffle_ok" if found else "raffle_skipped"] += 1
                     continue
                 deal = await self.process_lead(lead)
+                self._checked(lead)
                 if deal is None:
                     self.stats["analysis_skipped"] += 1
                 else:

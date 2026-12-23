@@ -11,6 +11,8 @@ import re
 from dataclasses import dataclass
 from urllib.parse import parse_qs, urlsplit
 
+from app.services.shop_list import shop_name
+
 # Never a place to buy: resale marketplaces, Discord, link shorteners/monitor redirects, add-to-cart/checkout links.
 _NOT_A_SHOP = ("ebay.", "vinted.", "depop.", "discord", "bit.ly", "tinyurl.", "neptun-monitors", "stockx.", "cdn.",
                "twitter.com", "x.com", "instagram.", "tiktok.", "youtube.", "keepa.", "camelcamelcamel", "pricespy")
@@ -101,7 +103,7 @@ def retailer_name(url: str) -> str:
              "smyths": "Smyths", "smythstoys": "Smyths", "boots": "Boots", "very": "Very", "asda": "Asda",
              "playstation": "PlayStation Direct", "houseoffraser": "House of Fraser", "ao": "AO", "diy": "B&Q",
              "topps": "Topps", "zavvi": "Zavvi", "game": "GAME", "selfridges": "Selfridges", "tesco": "Tesco"}
-    return known.get(name, name.capitalize())
+    return shop_name(url) or known.get(name, name.capitalize())
 
 
 def first_shop_url(text: str, urls: list[str] | None = None) -> str:

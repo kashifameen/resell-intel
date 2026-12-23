@@ -3,7 +3,7 @@ really sell for on Vinted UK. Two CompsAPI requests at the same time, paid plan 
 A winner priced without a sales count (by the hourly check, say) gets a third, so a slow seller is never HIGH PRIORITY.
 
 Before this the Vinted route assumed eBay's price, which often overstated it (Vinted has no seller fee, so it usually
-came out as "best"). StockX and the other marketplaces were tried on 21 Dec and left out: US prices.
+came out as "best"). StockX was tried on 21 and 23 Dec and left out: no UK sales, prices in US dollars.
 """
 
 from __future__ import annotations
@@ -75,17 +75,24 @@ def sold_on_vinted(title: str, items: list[Any]) -> tuple[int, float | None]:
 class MarketCheck:
     def __init__(self, api: CompsApi, settings, session_factory) -> None:
         self.api, self.settings, self.session_factory = api, settings, session_factory
+        self.guard = None  # SearchGuard: these searches count towards the channel's day (set in main.py)
         self.stats: Counter = Counter()
 
     def _due(self, deal: Deal) -> bool:
-        if not (deal.qualified and self.api.paid_plan and self.api.left_today() >= 2) or deal.bundle_items \
-                or deal.owner_user_id is not None:
+        if not (deal.qualified and self.api.paid_plan and self._room(deal) >= 2) or getattr(self.api, "paused", False) \
+                or deal.bundle_items or deal.owner_user_id is not None:
             return False
         checked = deal.live_market.get("checked_at")
         try:
             return not checked or datetime.now(timezone.utc) - datetime.fromisoformat(checked) > timedelta(hours=FRESH_HOURS)
         except ValueError:
             return True
+
+    def _room(self, deal: Deal) -> int:
+        """Searches this look may use. An unproven shop never uses the ones kept for the others, not even for a winner."""
+        left = self.api.left_today()
+        held = self.guard is not None and self.guard.is_held(deal.channel_name or "")
+        return min(left, self.guard.room_for_extras()) if held else left
 
     async def enrich(self, deal: Deal) -> Deal:
         return self.apply(deal, await self.look(deal))
@@ -105,13 +112,23 @@ class MarketCheck:
         query = search_words(deal.title)
         if len(query) < 4:
             return None
+        known = ebay_uk.is_cached(query)
+        count_sales = self._count_missing(deal) and (known or self._room(deal) >= 3)
+        if self.guard is not None:
+            self.guard.note(deal.channel_name or "", 2 + (count_sales and not known))
+
+        # Each request starts at once, in the same step as the check above: winners that arrive together must see each
+        # other's searches, or between them they would use the ones kept for the best posts
+        def start(request):
+            return asyncio.Task(request, loop=asyncio.get_running_loop(), eager_start=True)
+
         live, vinted, sold_30d = await asyncio.gather(
-            self.api.fetch(ACTIVE_URL, {  # the price floor keeps accessories from filling the page
+            start(self.api.fetch(ACTIVE_URL, {  # the price floor keeps accessories from filling the page
                 "q": query, "site": "UK", "condition": "new", "format": "bin", "sort": "price_asc", "match": "strict",
-                "per_page": str(PAGE), "min_price": f"{deal.avg_sold_price_gbp * 0.5:.2f}"}),
-            self.api.fetch(SOLD_URL, {
-                "source": "vinted", "market": "uk", "q": query, "native_price": "1", "days": "60", "size": str(PAGE)}),
-            self._sold_30d(deal, query))
+                "per_page": str(PAGE), "min_price": f"{deal.avg_sold_price_gbp * 0.5:.2f}"})),
+            start(self.api.fetch(SOLD_URL, {
+                "source": "vinted", "market": "uk", "q": query, "native_price": "1", "days": "60", "size": str(PAGE)})),
+            start(self._sold_30d(deal, query, count_sales)))
         found: dict[str, Any] = {"checked_at": datetime.now(timezone.utc).isoformat()}
         if sold_30d is not None:
             found["sold_30d"] = sold_30d
@@ -124,10 +141,14 @@ class MarketCheck:
             return None
         return found
 
-    async def _sold_30d(self, deal: Deal, query: str) -> int | None:
+    @staticmethod
+    def _count_missing(deal: Deal) -> bool:
+        return deal.sold_30d_count is None and deal.stock_urgency != "Hot list"
+
+    async def _sold_30d(self, deal: Deal, query: str, wanted: bool = True) -> int | None:
         """Recent sales of a winner nobody counted yet. A new release has none to count, and no match at all says more
         about the title than about the product, so both stay unknown rather than slow."""
-        if deal.sold_30d_count is not None or deal.stock_urgency == "Hot list":
+        if not wanted or not self._count_missing(deal):
             return None
         sales, ok = await ebay_uk.fetch_ebay_uk_sold_comps_checked(query, max_items=PAGE, paid_fallback=True)
         return sold_in_30_days([c for c in sales if is_same_item(deal.title, c)]) if ok else None

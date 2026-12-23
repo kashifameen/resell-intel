@@ -1,6 +1,6 @@
 {% set cat_meta = category_labels.get(deal.category, ("📦", "Flip")) if category_labels is defined else ("📦", "Flip") %}
 {% set ustatus = deal.user_status or "new" %}
-{% if exit_platforms is not defined %}{% set exit_platforms = ["eBay UK Private Seller", "eBay UK Business Seller", "Vinted UK", "StockX / Alias"] %}{% endif %}
+{% if exit_platforms is not defined %}{% set exit_platforms = ["eBay UK Private Seller", "eBay UK Business Seller", "Vinted UK"] %}{% endif %}
 <article id="deal-{{ deal.id }}" class="rounded-2xl border transition duration-200 p-4 sm:p-5 {% if deal.qualified %}glass-qualified border-emerald-500/35 shadow-lg shadow-emerald-500/5 hover:border-emerald-400/50{% else %}glass-disqualified border-rose-500/45 shadow-lg shadow-rose-950/20 hover:border-rose-400/60{% endif %}">
   {% set comp_list = [] %}
   {% for c in deal.comps %}

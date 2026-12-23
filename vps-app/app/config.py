@@ -132,6 +132,7 @@ class Settings(BaseSettings):
     radar_budget_share: float = 0.15
     # Key-free feed: the daily research run writes its JSON into this public GitHub issue (only repo collaborators
     # can edit it); the app polls it with ETags (a 304 costs nothing) and imports changes. 0 turns the feed off.
+    radar_feed_enabled: bool = True
     radar_feed_repo: str = "kashifameen/resell-intel"
     radar_feed_issue: int = 3
     radar_feed_poll_seconds: int = 300
@@ -199,8 +200,35 @@ class Settings(BaseSettings):
     )
     deal_feed_interval_minutes: int = 60
     deal_feed_trending_minutes: int = 15  # the trending feed alone is read this often (minimum 10)
-    # Shop watchers (services/shop_watch.py): public product lists / sitemaps, one polite request an hour each
+    discord_posts_enabled: bool = True  # the Discord channels the forwarder sends in
+    # Watchlist entries the app adds by itself (services/auto_watch.py)
+    auto_watch_enabled: bool = True
+    auto_watch_days: int = 30  # without a fresh win, an entry removes itself after this long
+    weekly_sweep_enabled: bool = True
+    weekly_sweep_targets: int = 18  # products checked a week, one eBay search each
+    # New shops and the weekly release check are held tighter still, and never touch the reserve
+    shop_search_cap: int = 5  # an hour, for each shop
+    shop_search_cap_all: int = 10  # an hour, for all the unproven shops together
+    shop_search_day_share: float = 0.2  # of a day's searches, for all of them together
+    shop_search_set_aside: float = 0.1  # of a day's searches, kept for them out of the spare 40%
+    # Shop watchers (services/shop_list.py): each shop's own public product list, read once an hour
     shop_watch_totalcards: bool = True
+    shop_watch_titancards: bool = True
+    shop_watch_doublesleeved: bool = True
+    shop_watch_cardvault: bool = True
+    shop_watch_ultimatetcg: bool = True
+    shop_watch_gatheringgames: bool = True
+    shop_watch_romulusgames: bool = True
+    shop_watch_collectorsedge: bool = True
+    shop_watch_tokyotoys: bool = True
+    shop_watch_toybarnhaus: bool = True
+    shop_watch_bargainmax: bool = True
+    shop_watch_jadlam: bool = True
+    shop_watch_gamecollection: bool = True
+    shop_watch_funstock: bool = True
+    shop_watch_recordstore: bool = True
+    shop_watch_assai: bool = True
+    shop_watch_crashrecords: bool = True
     shop_watch_magicmadhouse: bool = True
     shop_watch_interval_minutes: int = 60
     # Reddit through its official API only (services/reddit_feed.py). Off until you add your own free keys.
@@ -216,7 +244,7 @@ class Settings(BaseSettings):
     free_screen_per_hour: int = 60  # free eBay-only checks on channels that haven't earned AI time (0 = off)
     unproven_budget_share: float = 0.6  # channels with no £30+ deal yet stop at this share of the released budget  # grounded search for active/sold counts when eBay won't answer
 
-    # UK exit-platform fee defaults for the 4-platform Payout Matrix
+    # UK exit-platform fee defaults for the selling-route Payout Matrix
     default_ebay_business_fee_pct: float = 12.8
     default_ebay_business_order_fee_gbp: float = 0.30
     default_ebay_regulatory_fee_pct: float = 0.35

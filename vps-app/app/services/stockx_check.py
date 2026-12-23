@@ -1,5 +1,8 @@
 """Does StockX have real UK prices for sealed cards and collectibles? One test of five searches, run on the VPS where
-the key is (user, 23 Dec). The answer is at GET /api/sold-compare under "stockx". It never runs a second time.
+the key is (user, 23 Dec). It never runs a second time.
+
+The answer (23 Dec): no. With the UK filter all three sold searches came back empty and live asks were in dollars, so
+StockX is no longer offered as a way to sell (services/payouts.py). The full result is at GET /api/sold-compare, "stockx".
 """
 
 from __future__ import annotations

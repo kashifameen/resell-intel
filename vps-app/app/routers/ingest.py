@@ -12,8 +12,11 @@ import zlib
 from fastapi import APIRouter, Header, HTTPException, Request, status
 
 from app.schemas import ChannelCatalogue, ForwarderHeartbeat, IngestPayload
+from app.services.shop_list import SHOP_GUILD, shop_bucket
 from app.services.normalizer import (
     claim_lead_if_new,
+    dedup_with_price,
+    forget_seen_lead,
     flatten_payload,
     is_clothing_post,
     is_ignored_channel,
@@ -130,6 +133,9 @@ async def ingest_discord_message(
     _require_api_key(request, x_api_key)
     request.app.state.forwarder_monitor.record_ingest()
     request.app.state.worker_pool.speed.record_received(payload.timestamp)
+    if not request.app.state.settings.discord_posts_enabled:  # switched off on the Settings page
+        request.app.state.worker_pool.stats["ingest_discord_switched_off"] += 1
+        return {"status": "ignored", "reason": "switched_off"}
     return await handle_payload(request.app, payload)
 
 
@@ -139,6 +145,21 @@ def split_products(payload: IngestPayload) -> list[IngestPayload]:
     if len(products) != len(payload.embeds) or len({e.url for e in products}) < 2 or len({e.title for e in products}) < 2:
         return [payload]
     return [payload.model_copy(update={"embeds": [e], "attachments": []}) for e in products]
+
+
+def _price_in_hash(payload: IngestPayload, lead, post) -> None:
+    """A shop's page seen again today is news when its price is a different one."""
+    if post is not None and post.price and not payload.channel_name.endswith("-new"):
+        dedup_with_price(lead, post.price)
+
+
+def forget_shop_post(session_factory, payload: IngestPayload) -> None:
+    """This listing was handed on but never got its search: when it comes again it is not a repeat."""
+    lead, _ = normalize_ingest_payload(payload)
+    if lead is not None:
+        _price_in_hash(payload, lead, read_monitor_post(lead.unified_text, list(lead.urls or [])))
+        with session_factory() as db:
+            forget_seen_lead(db, lead)
 
 
 async def handle_payload(app, payload: IngestPayload) -> dict:
@@ -180,8 +201,7 @@ def _check_watchlist(app, payload: IngestPayload) -> None:
             return  # second-hand, single cards, footwear, chatter
         for hit in watch.check(text, urls, payload.channel_name):
             app.state.worker_pool.stats["watchlist_hit"] += 1
-            if watch.notify is not None:
-                asyncio.get_running_loop().create_task(watch.notify(hit))
+            asyncio.get_running_loop().create_task(watch.send(hit))
     except Exception as exc:  # a watchlist problem must never stop a post being analysed
         logger.debug("Watchlist check failed: %s", exc)
 
@@ -199,13 +219,15 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             worker_pool.stats["ingest_ignored_channel"] += 1
             return {"status": "ignored", "reason": "ignored_channel"}
         picker, budget = app.state.channel_picker, getattr(app.state, "ai_budget", None)
-    _check_watchlist(app, payload)
+    shop_post = payload.guild_name == SHOP_GUILD and bool(shop_bucket(payload.channel_name))  # from our own shop watchers
+    if not shop_post:  # they check the watchlist themselves
+        _check_watchlist(app, payload)
     with session_factory() as db:
         runtime_settings = get_or_create_runtime_settings(db, settings)
 
         # Raffles/ballots have no buy price yet: route them before the price/chatter/channel filters.
         # Shoes/tickets are excluded inside raffle_lead; channels skipped by name (shoes, chat...) or by the admin stay out.
-        raffle = raffle_lead(payload)
+        raffle = None if shop_post else raffle_lead(payload)
         if raffle is not None:
             _, why = picker.decide(payload.channel_id, payload.channel_name, payload.category_name)
             if why.startswith("skip") or why == "skipped by admin":
@@ -219,7 +241,9 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             return {"status": "queued" if queued else "ignored", "reason": "raffle"}
 
         free_only = ""  # set => screen for free (eBay only) instead of paying for AI
-        if not picker.should_watch(payload.channel_id, payload.channel_name, payload.category_name):
+        if shop_post:
+            pass  # filtered already, and capped by the search guard
+        elif not picker.should_watch(payload.channel_id, payload.channel_name, payload.category_name):
             if not picker.free_watch_only(payload.channel_id, payload.channel_name, payload.category_name):
                 worker_pool.stats["ingest_not_watched"] += 1
                 return {"status": "ignored", "reason": "not_watched"}
@@ -241,6 +265,9 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             worker_pool.stats[f"ingest_{ignore_reason or 'filtered'}"] += 1
             return {"status": "ignored", "reason": ignore_reason or "filtered"}
 
+        post = read_monitor_post(lead.unified_text, list(lead.urls or []))
+        if shop_post:
+            _price_in_hash(payload, lead, post)
         if not claim_lead_if_new(db, lead):
             worker_pool.stats["ingest_duplicate_24h"] += 1
             return {"status": "ignored", "reason": "duplicate_24h"}
@@ -251,12 +278,11 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
 
         price_drop = False
         history = getattr(app.state, "price_history", None)
-        post = read_monitor_post(lead.unified_text, list(lead.urls or [])) if history is not None else None
-        if post is not None and post.product_url and post.price:
-            signal = history.observe(post.product_url, post.title, post.retailer, post.price, post.was_price)
+        if history is not None and post is not None and post.product_url and post.price:
+            signal = history.observe(post.product_url, post.title, post.retailer, post.price, post.was_price, shop_post=shop_post)
             if signal is not None:
                 lead.price_signal = signal.text[:160]
-                price_drop = signal.kind == "drop"  # the shop itself charged more before: worth a proper look
+                price_drop = signal.strong  # this shop, or the others, normally charge far more: worth a proper look
                 if price_drop:
                     worker_pool.stats["ingest_price_drop"] += 1
                     free_only = ""
@@ -266,13 +292,13 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
         if known:
             free_only = ""  # checked recently: the worker answers from memory, no AI or eBay lookup needed
             worker_pool.stats["ingest_known_product"] += 1
-        elif not price_drop and not picker.is_proven(payload.channel_name) and \
+        elif not price_drop and not shop_post and not picker.is_proven(payload.channel_name) and \
                 no_margin_at_rrp(lead.unified_text, list(lead.urls or []), runtime_settings, payload.channel_name):
             worker_pool.stats["ingest_no_margin_at_rrp"] += 1  # cannot clear the bar even at the shop's old price
             return {"status": "ignored", "reason": "no_margin_at_rrp"}
 
     comps_api = getattr(app.state, "comps_api", None)
-    if not settings.deal_ai_enabled and not known and not price_drop and not picker.is_proven(payload.channel_name):
+    if not settings.deal_ai_enabled and not known and not price_drop and not shop_post and not picker.is_proven(payload.channel_name):
         if is_clothing_post(lead.unified_text, list(lead.urls or [])):
             worker_pool.stats["ingest_weak_channel_clothes"] += 1
             return {"status": "ignored", "reason": "clothes_in_weak_channel"}

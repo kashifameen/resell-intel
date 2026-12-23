@@ -23,7 +23,8 @@ KETTLE, ETB = "Brabantia Cordless Kettle Matt Black", "Pokemon Prismatic Evoluti
 
 @pytest.fixture()
 def guard(app, monkeypatch):
-    monkeypatch.setattr(ebay_uk, "COMPSAPI", SimpleNamespace(has_spare=lambda: guard.spare, left_today=lambda: 300, paid_plan=True))
+    monkeypatch.setattr(ebay_uk, "COMPSAPI", SimpleNamespace(has_spare=lambda: guard.spare, left_today=lambda: 300, day_total=lambda: 400,
+                                                             paid_plan=True))
     clock = SimpleNamespace(now=datetime(2026, 12, 23, 12, tzinfo=timezone.utc).timestamp())
     guard = SearchGuard(app.state.settings, app.state.session_factory, lambda name: "proven" in name, lambda: clock.now)
     guard.spare, guard.clock = True, clock

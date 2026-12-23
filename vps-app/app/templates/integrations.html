@@ -10,23 +10,12 @@
   <p class="text-xs text-slate-400">Keys are encrypted in the app database and apply straight away, with no redeploy. They override values in the VPS <code>.env</code>. Saved secrets are never displayed again. Leave a field blank to keep the current value.</p>
   {% if message %}<div class="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-200">{{ message }}</div>{% endif %}
 
-  <form method="post" action="/settings/sources" class="glass-card space-y-3 rounded-2xl border border-slate-800/90 p-5" id="sources">
+  <form method="post" action="/settings/sources" class="glass-card space-y-5 rounded-2xl border border-slate-800/90 p-5" id="sources">
     <div>
       <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-400">Deal sources and alert channels</h2>
-      <p class="mt-1 text-[11px] text-slate-500">Switch each one on or off. Changes apply straight away.</p>
+      <p class="mt-1 text-[11px] text-slate-500">Switch each one on or off. Changes apply straight away. The number beside a source is how many eBay searches it has used today.</p>
     </div>
-    {% for s in sources %}
-    <label class="flex items-start gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3 cursor-pointer">
-      <input type="checkbox" name="{{ s.key }}" value="1" {% if s.enabled %}checked{% endif %} class="mt-0.5 h-4 w-4 accent-emerald-500" />
-      <span class="min-w-0">
-        <span class="block text-sm font-semibold text-white">{{ s.label }}
-          {% if s.needs_keys and not s.ready %}<span class="ml-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">needs keys below</span>{% endif %}
-        </span>
-        <span class="block text-[11px] text-slate-400">{{ s.help }}</span>
-      </span>
-    </label>
-    {% endfor %}
-    <button type="submit" class="rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-emerald-400">Save sources</button>
+    {% include "partials/source_switches.html" %}
   </form>
 
   <form method="post" action="/settings/integrations" class="glass-card space-y-4 rounded-2xl border border-slate-800/90 p-5" autocomplete="off">

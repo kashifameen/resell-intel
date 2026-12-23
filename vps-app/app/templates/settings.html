@@ -27,7 +27,7 @@
       <strong class="text-lg text-white">{{ '{:,}'.format(comps_searches.left) }}</strong>
       left until they renew around {{ comps_searches.renews_text }} · <strong class="text-white">{{ comps_searches.left_today }}</strong> left today
     </p>
-    <p class="mt-1">Each day gets an equal share of what is left, and most of it is kept for the channels and products that win.</p>
+    <p class="mt-1">Each day gets an equal share of what is left{% if comps_searches.day_total %}: {{ comps_searches.day_total }} today{% endif %}, and most of it is kept for the channels and products that win. The shops and the weekly check may use {{ search_guard.shops_day_max }} a day between them, {{ search_guard.shops_hour_max }} an hour and {{ search_guard.shop_hour_max }} an hour each, never from the part that is kept.</p>
     {% if comps_searches.last_error %}<p class="mt-1 text-rose-300">Last problem: {{ comps_searches.last_error }}</p>{% endif %}
     {% if search_guard and search_guard.today_by_channel %}
     <p class="mt-3 font-semibold text-slate-300">Used today by channel</p>
@@ -38,6 +38,20 @@
     </ul>
     {% endif %}
   </section>
+  {% endif %}
+
+  {% if current_user.is_admin %}
+  <details id="sources" class="glass-card scroll-mt-32 rounded-2xl border border-slate-800/90 p-5" {% if sources_saved %}open{% endif %}>
+    <summary class="cursor-pointer">
+      <span class="text-xs font-bold uppercase tracking-wider text-emerald-400">Deal sources: switches and searches today</span>
+      <span class="mt-1 block text-xs text-slate-400">{% for g in source_groups %}{{ g.name.split(",")[0] }} {{ g.on }}/{{ g.sources|length }}{% if not loop.last %} · {% endif %}{% endfor %}</span>
+    </summary>
+    {% if sources_saved %}<div class="mt-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-200">Sources saved and active now.</div>{% endif %}
+    <form method="post" action="/settings/sources" class="mt-4 space-y-5">
+      <input type="hidden" name="back" value="settings" />
+      {% include "partials/source_switches.html" %}
+    </form>
+  </details>
   {% endif %}
 
   {% if saved %}
@@ -124,7 +138,7 @@
     </div>
 
     <div class="border-t border-slate-800 pt-4">
-      <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">4-Platform UK Payout Matrix Fees</h2>
+      <h2 class="text-xs font-bold uppercase tracking-wider text-slate-300">Selling fees by route</h2>
       <p class="mt-1 text-xs text-slate-500">eBay Private uses 0% FVF + your tracked postage above; Vinted UK uses 0% seller fee and £0 seller postage.</p>
       <div class="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
         <div>
@@ -138,18 +152,6 @@
         <div>
           <label for="ebay_regulatory_fee_pct" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">eBay Regulatory Fee (%)</label>
           <input id="ebay_regulatory_fee_pct" name="ebay_regulatory_fee_pct" type="number" step="0.01" min="0" value="{{ runtime_settings.ebay_regulatory_fee_pct }}" class="w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none" />
-        </div>
-        <div>
-          <label for="stockx_fee_pct" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">StockX / Alias Fee (%)</label>
-          <input id="stockx_fee_pct" name="stockx_fee_pct" type="number" step="0.01" min="0" value="{{ runtime_settings.stockx_fee_pct }}" class="w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none" />
-        </div>
-        <div>
-          <label for="stockx_processing_pct" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">StockX Processing (%)</label>
-          <input id="stockx_processing_pct" name="stockx_processing_pct" type="number" step="0.01" min="0" value="{{ runtime_settings.stockx_processing_pct }}" class="w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none" />
-        </div>
-        <div>
-          <label for="stockx_shipping_gbp" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">StockX Shipping (£)</label>
-          <input id="stockx_shipping_gbp" name="stockx_shipping_gbp" type="number" step="0.01" min="0" value="{{ runtime_settings.stockx_shipping_gbp }}" class="w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none" />
         </div>
         <div>
           <label for="packaging_gbp" class="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5">Packaging per sale (£)</label>

@@ -17,6 +17,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models import Deal, DiscordChannel
+from app.services.shop_list import shop_bucket
 
 TOKEN_RE = re.compile(r"[a-z0-9]+")
 
@@ -150,6 +151,7 @@ class ChannelPicker:
         self.min_profit = min_profit  # the feed's profit bar (admin setting): what counts as a winner
         self._overrides: dict[str, str] = {}
         self._stats: dict[str, tuple[int, int]] = {}  # channel name -> (analysed, winners) in the window, new items
+        self._shop_stats: dict[str, tuple[int, int]] = {}  # one of our shop watchers -> the same, by different products
         self._winner_profit: dict[str, float] = {}  # channel name -> median net profit of its winners
         self._second_hand: dict[str, int] = {}  # channel name -> second-hand deals it produced (not counted above)
         self._cache: dict[str, tuple[bool, str]] = {}
@@ -176,6 +178,7 @@ class ChannelPicker:
                     .group_by(Deal.channel_name)
                 ).all()
                 self._stats = {name: (int(n or 0), int(w or 0)) for name, n, w in rows}
+                self._shop_stats = self._read_shop_stats(db, cutoff, winner)
                 profits: dict[str, list[float]] = {}
                 for name, profit in db.execute(
                     select(Deal.channel_name, Deal.net_profit_gbp)
@@ -197,6 +200,22 @@ class ChannelPicker:
             pass
         self._cache.clear()
 
+    @staticmethod
+    def _read_shop_stats(db: Session, cutoff: datetime, winner) -> dict[str, tuple[int, int]]:
+        """A shop we watch proves itself on different products it had priced on eBay. The restock of something already known
+        costs no search and says nothing about how well its own finds do."""
+        seen: dict[str, tuple[set, set]] = {}
+        for name, title, won in db.execute(
+                select(Deal.channel_name, Deal.title, winner)
+                .where(Deal.ingested_at >= cutoff, Deal.owner_user_id.is_(None), Deal.status != "passed",
+                       Deal.channel_name.like("shop-%"), ~Deal.model_used.like("Saved price%"), Deal.stock_urgency != "Hot list")):
+            if shop := shop_bucket(name):
+                products, winners = seen.setdefault(shop, (set(), set()))
+                products.add(title.lower())
+                if won:
+                    winners.add(title.lower())
+        return {shop: (len(products), len(winners)) for shop, (products, winners) in seen.items()}
+
     def stats(self, name: str) -> tuple[int, int]:
         return self._stats.get(name, (0, 0))
 
@@ -206,7 +225,8 @@ class ChannelPicker:
             return True
         if channel_tokens(name) & SKIP_TOKENS:
             return False  # a channel we skip by name (trackers, footwear...) never earns the AI budget
-        analysed, winners = self.stats(name)
+        shop = shop_bucket(name)
+        analysed, winners = self._shop_stats.get(shop, (0, 0)) if shop else self.stats(name)
         return winners >= PROVEN_WINNERS and winners >= analysed * PROVEN_WIN_RATE
 
     @property

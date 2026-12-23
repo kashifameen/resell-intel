@@ -54,6 +54,17 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
         return
 
     migrations = {
+        "price_points": [("product_key", "VARCHAR(120)")],
+        "watch_items": [
+            ("source", "VARCHAR(8) NOT NULL DEFAULT ''"),
+            ("product_key", "VARCHAR(120) NOT NULL DEFAULT ''"),
+            ("value_gbp", "FLOAT"),
+            ("payout_gbp", "FLOAT"),
+            ("sold_30d", "INTEGER"),
+            ("last_win_at", "DATETIME"),
+            ("expires_at", "DATETIME"),
+            ("dismissed", "BOOLEAN NOT NULL DEFAULT 0"),
+        ],
         "deals": [
             ("posted_at", "DATETIME"),
             ("also_at_json", "TEXT NOT NULL DEFAULT '[]'"),
@@ -136,6 +147,8 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
         "CREATE INDEX IF NOT EXISTS ix_device_tokens_user_id ON device_tokens(user_id)",
         "CREATE INDEX IF NOT EXISTS ix_deals_link_status ON deals(link_status)",
         "CREATE INDEX IF NOT EXISTS ix_raffles_source ON raffles(source)",
+        "CREATE INDEX IF NOT EXISTS ix_price_points_product_key ON price_points(product_key)",
+        "CREATE INDEX IF NOT EXISTS ix_watch_items_expires_at ON watch_items(expires_at)",
     ]
 
     with engine.begin() as conn:

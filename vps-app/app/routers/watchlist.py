@@ -1,7 +1,10 @@
 """Watchlist manager (/watchlist): add a keyword, a set/model number or a product link with a target price, see the
-latest hit for each, and log a hit as bought so it lands in the ledger."""
+latest hit for each, and log a hit as bought so it lands in the ledger. Entries the app added itself (services/auto_watch.py)
+are listed apart, with the target it worked out; "Keep" turns one into an entry of the user's own."""
 
 from __future__ import annotations
+
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -10,6 +13,7 @@ from sqlalchemy import func, select
 from app.auth import get_current_user, login_redirect
 from app.models import LedgerEntry, WatchItem
 from app.services.links import ebay_sold_query_url
+from app.services.sales_speed import count_text
 from app.services.watchlist import MAX_ITEMS_PER_USER, detect_kind
 
 router = APIRouter(tags=["watchlist"])
@@ -18,12 +22,16 @@ router = APIRouter(tags=["watchlist"])
 def _page(request: Request, user, *, error: str = "", status_code: int = 200):
     with request.app.state.session_factory() as db:
         items = db.execute(
-            select(WatchItem).where(WatchItem.user_id == user.id).order_by(WatchItem.last_hit_at.desc().nullslast(),
-                                                                           WatchItem.created_at.desc())
+            select(WatchItem).where(WatchItem.user_id == user.id, WatchItem.dismissed.is_(False))
+            .order_by(WatchItem.last_hit_at.desc().nullslast(), WatchItem.created_at.desc())
         ).scalars().all()
+    now = datetime.now(timezone.utc)
+    mine = [w for w in items if not w.source]
+    auto = [w for w in items if w.source and (w.expires_at is None or w.expires_at.replace(tzinfo=timezone.utc) > now)]
     return request.app.state.templates.TemplateResponse(
         request=request, name="watchlist.html", status_code=status_code,
-        context={"items": items, "current_user": user, "active_nav": "watchlist", "error": error,
+        context={"items": mine, "auto_items": auto, "drops": request.app.state.price_history.recent_drops(), "now": now,
+                 "auto_on": request.app.state.settings.auto_watch_enabled, "sold_text": count_text, "current_user": user, "active_nav": "watchlist", "error": error,
                  "max_items": MAX_ITEMS_PER_USER, "sold_url": ebay_sold_query_url},
     )
 
@@ -55,7 +63,7 @@ async def watchlist_add(request: Request, term: str = Form(...), target_price_gb
         if target <= 0:
             return _page(request, user, error="The target price must be above zero.", status_code=400)
     with request.app.state.session_factory() as db:
-        count = db.execute(select(func.count(WatchItem.id)).where(WatchItem.user_id == user.id)).scalar_one()
+        count = db.execute(select(func.count(WatchItem.id)).where(WatchItem.user_id == user.id, WatchItem.source == "")).scalar_one()
         if count >= MAX_ITEMS_PER_USER:
             return _page(request, user, error=f"You can watch up to {MAX_ITEMS_PER_USER} things. Remove one first.",
                          status_code=400)
@@ -79,7 +87,25 @@ async def watchlist_delete(item_id: int, request: Request):
     if user is None:
         return login_redirect(request)
     with request.app.state.session_factory() as db:
-        db.delete(_own_item(db, user, item_id))
+        item = _own_item(db, user, item_id)
+        if item.source:
+            item.dismissed = True  # remembered until it would have expired, so the next win does not bring it straight back
+        else:
+            db.delete(item)
+        db.commit()
+    request.app.state.watchlist.invalidate()
+    return RedirectResponse(url="/watchlist", status_code=303)
+
+
+@router.post("/watchlist/{item_id}/keep")
+async def watchlist_keep(item_id: int, request: Request):
+    """Make an entry the app added the user's own: it no longer expires, and its target stays as it is now."""
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    with request.app.state.session_factory() as db:
+        item = _own_item(db, user, item_id)
+        item.source, item.expires_at = "", None
         db.commit()
     request.app.state.watchlist.invalidate()
     return RedirectResponse(url="/watchlist", status_code=303)

@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from app.auth import get_current_user, login_redirect
 from app.models import Deal, LedgerEntry, User
-from app.services.payouts import PLATFORMS, FeeConfig, net_profit_for_platform
+from app.services.payouts import KNOWN_PLATFORMS, PLATFORMS, FeeConfig, net_profit_for_platform
 from app.services.tax import (
     parse_tax_year_label,
     tax_year_bounds,
@@ -196,11 +196,11 @@ async def ledger_mark_sold(
         entry = db.get(LedgerEntry, entry_id)
         if entry is None or entry.user_id != user.id:
             raise HTTPException(status_code=404, detail="Ledger entry not found.")
-        if target_exit_platform in PLATFORMS:
+        if target_exit_platform in KNOWN_PLATFORMS:
             entry.target_exit_platform = target_exit_platform
         entry.actual_sell_gbp = sell
         entry.sold_at = sold_dt
-        platform = entry.target_exit_platform if entry.target_exit_platform in PLATFORMS else PLATFORMS[0]
+        platform = entry.target_exit_platform if entry.target_exit_platform in KNOWN_PLATFORMS else PLATFORMS[0]
         cfg = FeeConfig.from_settings(get_or_create_runtime_settings(db, request.app.state.settings, user.id))
         per_unit = net_profit_for_platform(platform, buy_gbp=entry.actual_buy_gbp, sell_gbp=sell, cfg=cfg)
         entry.realized_profit_gbp = round(per_unit * entry.quantity_bought + entry.cashback_earned_gbp, 2)

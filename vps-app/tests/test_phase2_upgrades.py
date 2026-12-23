@@ -16,6 +16,7 @@ from app.services.postage import packaging_cost, with_postage
 from app.services.price_history import PriceHistory, page_key
 from app.services.reddit_feed import RedditFeed, parse_listing
 from app.services.shop_watch import ShopifyProducts, ShopWatch, SitemapTail, slug_title
+from app.services.shop_list import SHOPS
 from app.services.sources import apply_switches, save_switches, source_status
 
 URL = "https://www.argos.co.uk/product/123"
@@ -114,7 +115,7 @@ async def test_a_shop_that_refuses_is_left_alone_for_a_day(test_settings):
 
     def respond(request: httpx.Request) -> httpx.Response:
         calls.append(str(request.url))
-        assert "resell-intel-shop-watch" in request.headers["user-agent"]  # says who it is
+        assert "personal stock tracker" in request.headers["user-agent"]  # says what it is
         return httpx.Response(403, text="blocked")
 
     async def handle(payload):
@@ -123,20 +124,24 @@ async def test_a_shop_that_refuses_is_left_alone_for_a_day(test_settings):
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         watch = ShopWatch(test_settings, handle, http_client=client)
         await watch.poll()
-        assert len(calls) == 2  # one request to each shop
+        assert len(calls) == len(SHOPS) + 1  # one request to each shop (and Magic Madhouse), then it stops
         await watch.poll()
-        assert len(calls) == 2  # neither is asked again
+        assert len(calls) == len(SHOPS) + 1  # none is asked again
     assert any("refused (HTTP 403)" in key for key in watch.status())
 
 
 # ------------------------------------------------------------------------------------------ source switches
+def switches(settings) -> list[dict]:
+    return [row for group in source_status(settings) for row in group["sources"]]
+
+
 def test_source_switches_apply_at_once_and_survive_a_restart(client, app):
     settings = app.state.settings
     assert settings.deal_feed_trending is True
     page = client.get("/settings/integrations").text
-    assert "Deal sources and alert channels" in page and "HotUKDeals trending" in page and "needs keys below" in page
+    assert "Deal sources and alert channels" in page and "HotUKDeals trending" in page and "needs keys" in page
 
-    keep_on = {row["key"]: "1" for row in source_status(settings) if row["key"] not in ("deal_feed_trending", "reddit_enabled")}
+    keep_on = {row["key"]: "1" for row in switches(settings) if row["key"] not in ("deal_feed_trending", "reddit_enabled")}
     resp = client.post("/settings/sources", data=keep_on)
     assert resp.status_code == 200 and "deal_feed_trending" in resp.text
     assert settings.deal_feed_trending is False and settings.reddit_enabled is False and settings.deal_feeds_enabled is True
@@ -156,7 +161,7 @@ def test_only_the_admin_can_change_sources(app, client):
 
 
 def test_telegram_and_discord_are_off_until_keys_are_added_and_can_be_switched_off(app):
-    rows = {r["key"]: r for r in source_status(app.state.settings)}
+    rows = {r["key"]: r for r in switches(app.state.settings)}
     assert rows["discord_alerts_enabled"]["ready"] is False and rows["reddit_enabled"]["ready"] is False
     assert rows["deal_feeds_enabled"]["ready"] is True
 
@@ -189,7 +194,7 @@ async def test_reddit_stays_silent_without_keys_and_uses_only_the_official_api(t
             assert request.url.path == "/api/v1/access_token" and request.headers["authorization"].startswith("Basic ")
             return httpx.Response(200, json={"access_token": "tok", "expires_in": 3600})
         assert request.url.host == "oauth.reddit.com" and request.headers["authorization"] == "Bearer tok"
-        assert "resell-intel" in request.headers["user-agent"]
+        assert "uk-deal-reader" in request.headers["user-agent"]
         return httpx.Response(200, json=LISTING)
 
     async def handle(payload):
@@ -254,15 +259,15 @@ def test_budget_carry_forward_and_reddit_are_off_and_the_cap_is_six_dollars_by_d
     assert budget.allowance_so_far() == pytest.approx(0.6 / 24)
 
 
-def test_packaging_is_in_all_four_selling_routes():
+def test_packaging_is_in_every_selling_route():
     from app.services.payouts import FeeConfig, compute_payout_matrix
 
     plain = SimpleNamespace(default_shipping_gbp=4.5, packaging_gbp=0.0)
     packed = SimpleNamespace(default_shipping_gbp=4.5, packaging_gbp=1.0)
     before = {r.platform: r.net_profit_gbp for r in compute_payout_matrix(50, 100, FeeConfig.from_settings(plain)).rows}
     after = compute_payout_matrix(50, 100, FeeConfig.from_settings(packed)).rows
-    assert len(after) == 4
-    for row in after:  # eBay private, eBay business, Vinted (buyer pays postage, you still pay the box), StockX
+    assert len(after) == 3
+    for row in after:  # eBay private, eBay business, Vinted (buyer pays postage, you still pay the box)
         assert row.net_profit_gbp == pytest.approx(before[row.platform] - 1.0) and "packaging" in row.fee_breakdown
 
     sized = with_postage(packed, "Funko Pop", 12.0)  # sized settings already carry packaging inside the postage figure
@@ -298,7 +303,7 @@ async def test_shop_watcher_only_feeds_products_already_tracked(test_settings):
         await watch.poll()
         counts = await watch.poll()
     assert handled == ["Pokemon ETB"]  # the tracked product restocked: it goes to the feed
-    assert watched == ["https://totalcards.net/products/sleeves"]  # the rest is only checked against the watchlist
+    assert sorted(watched) == ["https://totalcards.net/products/etb", "https://totalcards.net/products/sleeves"]  # every change is checked
     assert counts["Total Cards: not tracked, watchlist only"] == 1
 
 

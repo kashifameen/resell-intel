@@ -7,6 +7,10 @@ One burst of designer clothes used 200 searches in minutes, and #70-90-discount 
 * Hourly caps per channel, over the last 60 minutes. A channel named in ``channel_search_caps`` is held strictly to its
   number, whatever it posts, and never gets a second search for one post.
 * Reserve: most of each day's searches are kept for proven channels and hyped products.
+* New shops (services/shop_watch.py) and the weekly release check are the strictest: a few searches an hour each, a few
+  more between them all, a small share of the day in total, never from the reserve and never a second search. A slice of
+  the spare searches is set aside for them, so busy weak channels cannot use it all by breakfast. A shop that has
+  produced winners is treated like any other proven channel.
 
 Counts are kept on disk, so an update does not hand a capped channel a fresh hour.
 """
@@ -27,10 +31,14 @@ from app.models import SearchMiss
 from app.services import ebay_uk
 from app.services.channel_picker import plain_channel_name
 from app.services.prefilter import is_hype
+from app.services.shop_list import SHOP_KINDS, SHOPS, shop_bucket
 
 logger = logging.getLogger("resell-intel.search-guard")
 
 RULES = 1  # raise this when title matching improves: every remembered dead end is then tried again
+WEEKLY_CHECK = "weekly-release-check"  # the channel name the weekly sweep searches under
+DISCORD, HOTUKDEALS, REDDIT = "discord-*", "hotukdeals-*", "reddit-*"  # whole sources, for the counts on the Settings page
+LEGO_HUNT = "claude-lego-hunt"  # finds of the daily LEGO list (services/claude_backlog.py): nobody posted them
 OVER_CAP, RESERVED, DEAD_END = "search_cap_reached", "searches_kept_for_winners", "no_usable_sales_before"
 
 
@@ -41,6 +49,21 @@ def read_caps(text: str) -> dict[str, int]:
         if plain_channel_name(name) and number.strip().isdigit():
             caps[plain_channel_name(name)] = int(number)
     return caps
+
+
+def bucket(channel: str) -> str:
+    """The name a channel's searches are counted under: all of one shop's posts together."""
+    name = plain_channel_name(channel)
+    return shop_bucket(name) or name
+
+
+def is_shop_channel(channel: str) -> bool:
+    return bool(shop_bucket(plain_channel_name(channel)))
+
+
+def is_strict(channel: str) -> bool:
+    """Our own shop watchers and the weekly check, as against posts from people."""
+    return is_shop_channel(channel) or plain_channel_name(channel) == WEEKLY_CHECK
 
 
 class SearchGuard:
@@ -58,12 +81,14 @@ class SearchGuard:
 
     # ---- caps and reserve ------------------------------------------------------------------------------------
     def _favoured(self, channel: str, title: str) -> bool:
-        return self.is_proven(channel) or is_hype(title)
+        return not self._held(channel) if is_strict(channel) else self.is_proven(channel) or is_hype(title)
 
     def cap(self, channel: str, title: str = "") -> int:
-        fixed = self.caps.get(plain_channel_name(channel))
+        fixed = self.caps.get(bucket(channel))
         if fixed is not None:
             return fixed
+        if self._held(channel):
+            return self.settings.shop_search_cap
         return self.settings.search_cap_favoured if self._favoured(channel, title) else self.settings.search_cap_other
 
     def _roll(self) -> None:
@@ -75,27 +100,96 @@ class SearchGuard:
 
     def last_hour(self, channel: str) -> int:
         self._roll()
-        name = plain_channel_name(channel)
+        name = bucket(channel)
         return sum(1 for r in self._data["recent"] if r[1] == name)
+
+    def today(self, channel: str) -> int:
+        self._roll()
+        return self._data["today"].get(bucket(channel), 0)
+
+    def used_by(self, source: str) -> int:
+        """Today's searches of a whole source: every Discord channel, every HotUKDeals product feed, or one named channel."""
+        self._roll()
+        if source not in (DISCORD, HOTUKDEALS, REDDIT):
+            return self.today(source)
+
+        def feed(name: str) -> str:
+            return HOTUKDEALS if name.startswith("hotukdeals-") else REDDIT if name.startswith("reddit-") else \
+                "" if is_strict(name) or name == LEGO_HUNT else DISCORD
+
+        return sum(used for n, used in self._data["today"].items() if feed(n) == source and n != "hotukdeals-trending-deals")
+
+    # ---- new shops and the weekly check ----------------------------------------------------------------------
+    def _held(self, channel: str) -> bool:
+        name = bucket(channel)
+        return is_strict(channel) and not (name != WEEKLY_CHECK and any(self.is_proven(f"{name}-{kind}") for kind in SHOP_KINDS))
+
+    def held_today(self) -> int:
+        """What the unproven shops and the weekly check have used. A proven shop's searches are not taken from the others."""
+        self._roll()
+        return sum(n for name, n in self._data["today"].items() if self._held(name))
+
+    def set_aside(self) -> int:
+        """Of the spare searches, how many are still kept for the shops today."""
+        if not self.any_shop_on():
+            return 0
+        return max(0, int(self.settings.shop_search_set_aside * ebay_uk.COMPSAPI.day_total()) - self.held_today())
+
+    def any_shop_on(self) -> bool:
+        return any(getattr(self.settings, shop.setting, False) for shop in SHOPS)
+
+    is_held = _held
+
+    def room_together(self) -> int:
+        """How many searches all the unproven shops and the weekly check may use between them right now."""
+        comps = ebay_uk.COMPSAPI
+        if comps is None or not comps.paid_plan:
+            return 0
+        self._roll()
+        hour = sum(1 for r in self._data["recent"] if self._held(r[1]))
+        day = int(self.settings.shop_search_day_share * comps.day_total()) - self.held_today()
+        return max(0, min(self.settings.shop_search_cap_all - hour, day, comps.spare(for_shops=True)))
+
+    def room_for_extras(self) -> int:
+        """Searches left for a last look at an unproven shop's winner: its day's share and the spare, not the hourly cap."""
+        comps = ebay_uk.COMPSAPI
+        day = int(self.settings.shop_search_day_share * comps.day_total()) - self.held_today()
+        return max(0, min(day, comps.spare(for_shops=True)))
+
+    def room(self, channel: str) -> int:
+        """How many searches this shop (or the weekly check) may use right now."""
+        own = max(0, self.cap(channel) - self.last_hour(channel))
+        if self._held(channel):
+            return min(own, self.room_together())
+        return own if ebay_uk.COMPSAPI is not None and ebay_uk.COMPSAPI.left_today() > 0 else 0
 
     def spend(self, channel: str, title: str, *, second: bool = False) -> str:
         """"" and the search is counted, or why this post may not have one."""
-        name, why = plain_channel_name(channel), ""
-        if self.last_hour(channel) >= self.cap(channel, title) or (second and name in self.caps):
+        name, why = bucket(channel), ""
+        if self.last_hour(channel) >= self.cap(channel, title) or (second and (name in self.caps or self._held(channel))):
             why = OVER_CAP
+        elif self._held(channel):
+            if self.room(channel) <= 0:
+                why = OVER_CAP if ebay_uk.COMPSAPI.has_spare(for_shops=True) else RESERVED
         elif not self._favoured(channel, title) and not ebay_uk.COMPSAPI.has_spare():
             why = RESERVED
         if why:
             self.stats[why if not second else "second_search_refused"] += 1
             return why
         self._data["recent"].append([round(self._clock()), name])
-        self._data["today"][name] = self._data["today"].get(name, 0) + 1
+        self.note(channel, 1)
+        return ""
+
+    def note(self, channel: str, searches: int) -> None:
+        """Count searches towards the channel's day. The last look at a winner (services/market_check.py) adds its own here."""
+        self._roll()
+        name = bucket(channel)
+        self._data["today"][name] = self._data["today"].get(name, 0) + searches
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps(self._data), encoding="utf-8")
         except OSError as exc:
             logger.warning("Could not record search counts: %s", exc)
-        return ""
 
     # ---- dead ends -------------------------------------------------------------------------------------------
     @staticmethod
@@ -114,8 +208,9 @@ class SearchGuard:
 
     def remember_dead_end(self, product: str, channel: str, title: str, *, thorough: bool = True,
                           best: float | None = None) -> None:
-        """``thorough``: every search was tried. If one was held back, the product gets another go tomorrow."""
-        days = 7 if thorough and not self._favoured(channel, title) else 1
+        """``thorough``: every search was tried. If one was held back, the product gets another go tomorrow. So does a hyped
+        one, whoever looked: a shop that saw it on release day must not close it to every other channel for a week."""
+        days = 7 if thorough and not is_hype(title) and not self._favoured(channel, title) else 1
         now = datetime.now(timezone.utc)
         with self.session_factory() as db:
             db.execute(delete(SearchMiss).where(SearchMiss.until < now))
@@ -127,5 +222,9 @@ class SearchGuard:
     def status(self) -> dict:
         self._roll()
         top = sorted(self._data["today"].items(), key=lambda kv: -kv[1])
-        return {"today_by_channel": dict(top[:8]), "last_hour": dict(Counter(r[1] for r in self._data["recent"]).most_common(8)),
-                "fixed_caps": self.caps, "since_start": dict(self.stats)}
+        paid = ebay_uk.COMPSAPI is not None and ebay_uk.COMPSAPI.paid_plan
+        return {"today_by_channel": dict(top[:20]), "last_hour": dict(Counter(r[1] for r in self._data["recent"]).most_common(8)),
+                "fixed_caps": self.caps, "since_start": dict(self.stats),
+                "shops_today": self.held_today(), "shops_day_max": int(self.settings.shop_search_day_share * ebay_uk.COMPSAPI.day_total()) if paid else 0,
+                "shops_hour_max": self.settings.shop_search_cap_all, "shop_hour_max": self.settings.shop_search_cap,
+                "set_aside_for_shops": self.set_aside() if paid else 0}

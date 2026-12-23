@@ -130,7 +130,7 @@ def create_app(
             also_admin_channels=is_admin,
         )
 
-    watchlist = Watchlist(session_factory, notify=_watch_alert)
+    watchlist = Watchlist(session_factory, notify=_watch_alert, path=Path(app_settings.version_file_path).with_name("watchlist_alerts.json"))
 
     raffle_scanner = RaffleScanner(app_settings, session_factory, research_engine, notify=_raffle_alert)
     worker_pool.raffle_scanner = raffle_scanner
@@ -173,6 +173,8 @@ def create_app(
 
     search_guard = SearchGuard(app_settings, session_factory, is_proven=lambda name: channel_picker.is_proven(name))
     worker_pool.fast_price.guard = search_guard
+    comps_api.set_aside = search_guard.set_aside
+    market_check.guard = search_guard
     worker_pool.market_check = market_check
     worker_pool.backlog = claude_backlog
     claude_backlog.market_check = market_check
@@ -193,7 +195,7 @@ def create_app(
     freeze_watch = FreezeWatch()
     postage_repriced: dict = {}
 
-    from app.routers.ingest import handle_payload
+    from app.routers.ingest import forget_shop_post, handle_payload
     from app.services.deal_feeds import DealFeeds
 
     async def _feed_handle(payload):
@@ -207,11 +209,36 @@ def create_app(
 
     apply_switches(session_factory, app_settings)  # the admin's on/off choices beat .env
     price_history = PriceHistory(session_factory, drop_pct=app_settings.price_drop_pct)
-    shop_watch = ShopWatch(app_settings, _feed_handle, watchlist=watchlist, known=worker_pool.product_memory.knows)
+    shop_watch = ShopWatch(app_settings, _feed_handle, watchlist=watchlist, known_which=worker_pool.product_memory.knows_which,
+                           guard=search_guard, history=price_history, forget=lambda payload: forget_shop_post(session_factory, payload))
+    worker_pool.shop_watch = shop_watch  # gets back a listing whose search was refused or failed
+    from app.services.auto_watch import AutoWatch, WeeklySweep
+
+    auto_watch = AutoWatch(session_factory, app_settings, watchlist)
+    watchlist.auto_on = lambda: app_settings.auto_watch_enabled
+    worker_pool.watchlist, worker_pool.auto_watch = watchlist, auto_watch
+    claude_backlog.watchlist, claude_backlog.auto_watch = watchlist, auto_watch
+    weekly_sweep = WeeklySweep(app_settings, session_factory, auto_watch, search_guard, worker_pool, lambda: shop_watch.weekly_targets(),
+                               known_which=worker_pool.product_memory.knows_which)
+
+    async def _weekly_check() -> None:
+        auto_watch.expire()
+        await weekly_sweep.tick()
+
+    shop_watch.weekly_check = _weekly_check
     reddit_feed = RedditFeed(app_settings, _feed_handle)
     from app.services.sold_compare import SoldCompare
 
     sold_compare = SoldCompare(apify_sold)
+
+    async def _fill_in_price_keys() -> None:
+        """Older price points get their product key a few at a time, so shops can be compared from the first day."""
+        await asyncio.sleep(20)
+        try:
+            while await asyncio.to_thread(price_history.fill_in_keys):
+                await asyncio.sleep(1)
+        except Exception as exc:
+            logging.getLogger("resell-intel").warning("Working out product keys failed: %s", exc)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -231,9 +258,10 @@ def create_app(
             from app.services.reprice import hide_reported_dead_once
 
             reported_dead.update(hide_reported_dead_once(session_factory, app_settings) or {})
-            from app.services.reprice import hide_unbranded, reprice_postage_once
+            from app.services.reprice import drop_stockx_exit, hide_unbranded, reprice_postage_once
 
             hide_unbranded(session_factory)
+            drop_stockx_exit(session_factory)
             from app.services.lego import recheck_stored
 
             lego_recheck.update(recheck_stored(session_factory))
@@ -260,10 +288,12 @@ def create_app(
         await sold_compare.start()
         comps_api.start_trial()
         stockx_check.start()
+        keys_filled = asyncio.create_task(_fill_in_price_keys())
         try:
             yield
         finally:
             recheck.cancel()
+            keys_filled.cancel()
             await freeze_watch.stop()
             await deal_feeds.stop()
             await shop_watch.stop()
@@ -307,6 +337,8 @@ def create_app(
     application.state.sneaker_log = SneakerLog(session_factory, app_settings)
     application.state.price_history = price_history
     application.state.shop_watch = shop_watch
+    application.state.auto_watch = auto_watch
+    application.state.weekly_sweep = weekly_sweep
     application.state.reddit_feed = reddit_feed
     application.state.sold_compare = sold_compare
     application.state.comps_api = comps_api
@@ -377,6 +409,7 @@ def create_app(
             "product_memory": dict(worker_pool.product_memory.stats),
             "deal_feeds": deal_feeds.status(),
             "watchlist": watchlist.status(),
+            "auto_watch": {**dict(auto_watch.stats), "weekly_check": weekly_sweep.status()},
             "price_history": price_history.status(),
             "shop_watch": shop_watch.status(),
             "reddit": reddit_feed.status(),

@@ -399,7 +399,7 @@ Return ONLY a raw JSON object:
     # -- key-free GitHub issue feed ----------------------------------------------------------------------------
     async def _fetch_issue(self) -> tuple[int, dict | None, str]:
         url = f"https://api.github.com/repos/{self.settings.radar_feed_repo}/issues/{self.settings.radar_feed_issue}"
-        headers = {"Accept": "application/vnd.github+json", "User-Agent": "resell-intel-radar"}
+        headers = {"Accept": "application/vnd.github+json", "User-Agent": "issue-feed-reader/1.0"}
         if self.feed["etag"]:
             headers["If-None-Match"] = self.feed["etag"]
         async with httpx.AsyncClient(timeout=15.0) as client:
@@ -440,7 +440,8 @@ Return ONLY a raw JSON object:
         await asyncio.sleep(30)
         while True:
             try:
-                await self.poll_feed()
+                if self.settings.radar_feed_enabled:
+                    await self.poll_feed()
             except Exception as exc:
                 logger.warning("Radar feed poll failed: %s", exc)
             await asyncio.sleep(max(60, int(self.settings.radar_feed_poll_seconds)))

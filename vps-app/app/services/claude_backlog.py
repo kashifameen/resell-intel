@@ -124,7 +124,7 @@ class ClaudeBacklog:
         self.junk_skipped = 0
         self.low_value_skipped = 0
         self._task: asyncio.Task | None = None
-        self.market_check = None  # set by create_app
+        self.market_check = self.watchlist = self.auto_watch = None  # set by create_app
         self.feed: dict[str, Any] = {"etag": "", "updated_at": "", "checked_at": None, "imported_at": None, "error": ""}
         # Daily Claude LEGO hunt: its own GitHub issue of {"finds": [...]} (sealed sets on sale at UK retailers)
         self.hunt_feed: dict[str, Any] = {"etag": "", "updated_at": "", "checked_at": None, "imported_at": None,
@@ -394,7 +394,8 @@ class ClaudeBacklog:
         from app.services import worker
 
         try:
-            if await worker.dispatch_user_notifications(deal, self.settings, self.session_factory, market=self.market_check):
+            if await worker.dispatch_user_notifications(deal, self.settings, self.session_factory, market=self.market_check,
+                                                        already_told=self.watchlist.already_told if self.watchlist is not None else None):
                 with self.session_factory() as db:
                     stored = db.get(Deal, deal.id)
                     if stored is not None:
@@ -402,6 +403,8 @@ class ClaudeBacklog:
                         db.commit()
         except Exception as exc:  # the deal is stored either way
             logger.warning("Backlog deal %s alert failed: %s", deal.id, exc)
+        if self.auto_watch is not None:
+            self.auto_watch.consider(deal.id)
 
     # ---- daily LEGO hunt -----------------------------------------------------------------------------------
     async def import_finds(self, payload: dict) -> dict[str, int]:
@@ -462,7 +465,7 @@ class ClaudeBacklog:
         issue_no = issue_no or self.settings.backlog_feed_issue
         state = state if state is not None else self.feed
         url = f"https://api.github.com/repos/{self.settings.radar_feed_repo}/issues/{issue_no}"
-        headers = {"Accept": "application/vnd.github+json", "User-Agent": "resell-intel-backlog"}
+        headers = {"Accept": "application/vnd.github+json", "User-Agent": "issue-feed-reader/1.0"}
         if state["etag"]:
             headers["If-None-Match"] = state["etag"]
         async with httpx.AsyncClient(timeout=15.0) as client:

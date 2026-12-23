@@ -21,7 +21,7 @@ from app.services.link_checker import DEAD_STATUSES, LinkCheck, apply_check, cla
 
 logger = logging.getLogger("resell-intel.alert-speed")
 
-USER_AGENT = "resell-intel-stock-check/1.0 (+personal deal tracker; one request before an alert)"
+USER_AGENT = "stock-check/1.0 (+personal deal tracker; one request before an alert)"
 FRESH = timedelta(minutes=5)  # shops' pages lag a restock by a minute or two: only a definite "sold out" stops these
 STALE = timedelta(minutes=30)  # older than this without confirmed stock: still sent, but not as an urgent buzz
 

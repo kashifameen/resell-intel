@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -17,6 +18,20 @@ os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 
 from app.config import Settings
 from app.main import create_app
+
+
+@pytest.fixture(autouse=True)
+def no_real_network(monkeypatch):
+    """A test that forgets to stub a sender or a reader must not reach the internet."""
+
+    def refuse(request):
+        raise httpx.ConnectError(f"tests may not reach {request.url.host}", request=request)
+
+    async def refuse_async(self, request):
+        refuse(request)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", refuse_async)
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda self, request: refuse(request))
 
 
 @pytest.fixture()

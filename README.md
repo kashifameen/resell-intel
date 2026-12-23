@@ -153,12 +153,15 @@ Add to the VPS `vps-app/.env` (see `.env.example`):
 Login is now always required (the old passwordless mode is gone). The Android APK keeps its session for 30 days.
 
 ### Features
-- **4-platform UK Net Payout Matrix** on every report: eBay Private (0% FVF + postage), eBay Business (12.8% + £0.30 + 0.35% + postage), Vinted UK (0%/£0), StockX/Alias (9.5% + 3% + £4). Fees are configurable per user in `/settings`. The **Cashback / Voucher %** box recalculates live over HTMX.
+- **UK Net Payout Matrix** on every report: eBay Private (0% FVF + postage), eBay Business (12.8% + £0.30 + 0.35% + postage) and Vinted UK (0%/£0, at real Vinted prices when there are any). StockX is left out: it has no UK sold prices to work from (tested 23 Dec 2026). Fees are configurable per user in `/settings`. The **Cashback / Voucher %** box recalculates live over HTMX.
 - **Saturation / Discord Dump Risk**: eBay UK active vs 90-day sold counts, with research-model Search Grounding fallback (off by default: `SATURATION_AI_FALLBACK`) when eBay blocks. Shows a badge: Low Competition / Moderate / High Dump Risk — Fast Flip Only.
 - **Speed-to-Checkout bar** (sticky on mobile): Buy Now, Copy SKU/Model, eBay Sold/Active, Vinted UK and TopCashback deep links.
 - **Best-exit push alerts**: FCM (non-collapsible) and ntfy include e.g. `Best on Vinted UK: +£28.50 / 63% ROI`. Alerts are routed per user, using each user's own ROI/profit gate, devices and ntfy topic.
 - **HMRC ledger** `/ledger`: shows Capital Tied Up, Realized Net Profit, and UK tax-year gross sales against the Trading Allowance (£1,000 through 2026/27, £3,000 from 6 April 2027). `/ledger/export.csv` exports your own entries only.
 - **Shelf Scanner** `/scan`: native camera in the APK (`@capacitor/camera`), with a `capture="environment"` file-input fallback on the web. It runs `POST /api/scan` and then redirects to the report.
+- **Shop watchers**: 17 UK shops' own public product lists (LEGO, sealed cards, collectibles, vinyl, games), read once an hour with an honest User-Agent. Free checks drop singles, used stock, accessories and poor margins before any eBay search is spent, and new shops are held to a few searches an hour. Each shop has its own switch and daily search count in `/settings`. Shops that refuse automated readers are left out.
+- **Cross-shop price drops**: every price seen is stored under the product (LEGO set number, model number or name), so a listing 30% or more under the other shops, or under an RRP two shops agree on, is flagged even on a page never seen before. Listed on `/watchlist`.
+- **Auto-watchlist**: High Priority deals that sell 10+ in 30 days, and strong finds from a weekly check of about 18 current releases, are watched at the price that still leaves your minimum profit. Marked "Auto", and gone after 30 days without a fresh win.
 - **Whole-word channel exclusions**: `#boots-deals` (Boots the retailer) is no longer dropped by a `boots` substring. The default list now uses `football-boots`. If your live `/settings` list still contains `boots`, consider replacing it.
 
 ### Android APK v2.2.0 (versionCode 3)

@@ -1,4 +1,4 @@
-"""4-platform UK Net Payout Matrix, HTMX cashback booster, checkout bar, and best-exit alerts."""
+"""UK Net Payout Matrix, HTMX cashback booster, checkout bar, and best-exit alerts."""
 
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ from app.services.notifier import send_deal_notifications
 from app.services.payouts import EBAY_BUSINESS, EBAY_PRIVATE, STOCKX, VINTED, FeeConfig, best_exit_summary, compute_payout_matrix
 
 
-def test_four_platform_matrix_exact_values():
-    m = compute_payout_matrix(50.0, 100.0, FeeConfig(postage_gbp=4.50))
+def test_matrix_exact_values():
+    m = compute_payout_matrix(50.0, 100.0, FeeConfig(postage_gbp=4.50), stockx_price_gbp=100.0)
     rows = {r.platform: r for r in m.rows}
     assert (rows[EBAY_PRIVATE].fees_gbp, rows[EBAY_PRIVATE].net_profit_gbp, rows[EBAY_PRIVATE].roi_pct) == (0.0, 45.5, 91.0)
     assert (rows[EBAY_BUSINESS].fees_gbp, rows[EBAY_BUSINESS].net_profit_gbp, rows[EBAY_BUSINESS].roi_pct) == (13.45, 32.05, 64.1)
@@ -51,8 +51,9 @@ def _seed(client, **overrides) -> str:
 def test_report_payout_matrix_htmx_cashback_and_checkout_bar(client):
     deal_id = _seed(client)
     html = client.get(f"/reports/{deal_id}").text
-    for platform in (EBAY_PRIVATE, EBAY_BUSINESS, VINTED, STOCKX):
+    for platform in (EBAY_PRIVATE, EBAY_BUSINESS, VINTED):
         assert platform in html
+    assert STOCKX not in html
     assert 'hx-post="/reports/pay-01/payout"' in html
     assert "Best on Vinted UK: +£50.00 / 100% ROI" in html
     # Speed-to-Checkout bar

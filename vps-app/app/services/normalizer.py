@@ -420,7 +420,7 @@ _CARD_WORD_RE = re.compile(
 )
 # A card number ("125/197", "SV-P 123", "TG05/TG30") or a grade always means a single card.
 _CARD_NUMBER_RE = re.compile(
-    r"\b(?:\d{1,3}\s*/\s*\d{2,3}|tg\d{2}\s*/\s*tg\d{2}|sv-?p\s*\d{1,3}|swsh\d{2,3})\b", re.IGNORECASE)
+    r"\b(?:\d{1,3}\s*/\s*\d{2,3}|tg\d{2}\s*/\s*tg\d{2}|sv-?p\s*\d{1,3}|swsh\d{3})\b", re.IGNORECASE)
 _GRADED_RE = re.compile(r"\b(?:psa|bgs|cgc|ace)\s*(?:\d{1,2}(?:\.5)?|gem\s*mint)\b|\bgraded\b|\bslab(?:bed|s)?\b",
                         re.IGNORECASE)
 _SINGLE_WORD_RE = re.compile(
@@ -436,9 +436,24 @@ _SEALED_TCG_RE = re.compile(
 )
 
 
+_SPORTS_CARDS_RE = re.compile(r"\b(?:topps|panini|merlin|match\s+attax|premier\s+league|uefa|champions\s+league|football|formula\s*(?:1|one)|"
+                              r"f1|nba|nfl|ufc|bundesliga|la\s+liga)\b", re.IGNORECASE)
+_SEASON_RE = re.compile(r"\b(?:20)?(\d\d)\s?[/-]\s?(?:20)?(\d\d)\b")
+
+
+def season_as_word(text: str) -> str:
+    """"Topps Chrome 24/25 Hobby Box" with its season as one word ("s2425"): two years in a row, not a card's number.
+
+    Only for sports cards: a Pokémon "24/25" is a card."""
+    t = text or ""
+    if not _SPORTS_CARDS_RE.search(t) or re.search(r"\b(?:pok[eé]mon|one\s+piece|lorcana)\b", t, re.IGNORECASE):
+        return t
+    return _SEASON_RE.sub(lambda m: f"s{m[1]}{m[2]}" if 10 <= int(m[1]) <= 40 and int(m[2]) == int(m[1]) + 1 else m[0], t)
+
+
 def is_single_card(text: str, urls: list[str] | None = None) -> bool:
     """A single (or graded) trading card: not tracked. Sealed TCG product is allowed."""
-    t = text or ""
+    t = season_as_word(text)
     if not _CARD_WORD_RE.search(t) and not any("pokemoncenter.com" in (u or "").lower() for u in urls or []):
         return False
     if _GRADED_RE.search(t):
@@ -631,6 +646,18 @@ def claim_lead_if_new(db: Session, lead: NormalizedLead) -> bool:
     except Exception:
         db.rollback()
         raise
+
+
+def dedup_with_price(lead: NormalizedLead, price: float) -> None:
+    """Let the same page through again within 24 hours when its price is a different one."""
+    lead.dedup_hash = hashlib.sha256(f"{lead.dedup_hash}|{price:.2f}".encode()).hexdigest()
+    lead.extra_hashes = []
+
+
+def forget_seen_lead(db: Session, lead: NormalizedLead) -> None:
+    """This post never got its check and will come again: it must not count as a repeat of itself."""
+    db.execute(delete(SeenLead).where(SeenLead.dedup_hash.in_([lead.dedup_hash, *lead.extra_hashes])))
+    db.commit()
 
 
 def record_seen_lead(db: Session, lead: NormalizedLead, *, commit: bool = True) -> SeenLead:

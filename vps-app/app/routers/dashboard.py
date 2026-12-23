@@ -14,7 +14,7 @@ from app.auth import get_current_user, guest_user, login_redirect
 from app.models import Deal, LedgerEntry, User, UserDealState
 from app.services.links import uk_deep_links
 from app.services.normalizer import CATEGORY_LABELS
-from app.services.payouts import PLATFORMS, FeeConfig, compute_payout_matrix, net_profit_for_platform
+from app.services.payouts import KNOWN_PLATFORMS, PLATFORMS, FeeConfig, compute_payout_matrix, net_profit_for_platform
 from app.services.user_state import attach_user_state, get_state, get_visible_deal, utcnow, visible_to
 from app.services.link_checker import DEAD_STATUSES
 from app.services.worker import _new_settings_row, get_or_create_runtime_settings, reanalyze_deal
@@ -286,7 +286,7 @@ async def log_deal_bought(
     except ValueError:
         raise HTTPException(status_code=400, detail="Quantity must be a whole number.")
     platform = target_exit_platform.strip()
-    if platform and platform not in PLATFORMS:
+    if platform and platform not in KNOWN_PLATFORMS:
         raise HTTPException(status_code=400, detail="Unknown exit platform.")
 
     with request.app.state.session_factory() as db:
@@ -368,7 +368,7 @@ async def update_deal_profit(
 
 
 def _realized_for_entry(entry: LedgerEntry, runtime_settings) -> float:
-    platform = entry.target_exit_platform if entry.target_exit_platform in PLATFORMS else PLATFORMS[0]
+    platform = entry.target_exit_platform if entry.target_exit_platform in KNOWN_PLATFORMS else PLATFORMS[0]
     per_unit = net_profit_for_platform(
         platform,
         buy_gbp=entry.actual_buy_gbp,
@@ -475,7 +475,7 @@ async def reanalyze_report(report_id: str, request: Request):
 
 @router.post("/reports/{report_id}/payout", response_class=HTMLResponse)
 async def recalc_payout_matrix(report_id: str, request: Request, cashback_pct: str = Form(default="0")):
-    """HTMX: recalculate the 4-platform matrix with a Cashback / Voucher % boost and remember it for this user."""
+    """HTMX: recalculate the selling-route matrix with a Cashback / Voucher % boost and remember it for this user."""
     user, is_guest = _viewer(request)
     try:
         pct = float((cashback_pct or "0").strip().rstrip("%") or 0)

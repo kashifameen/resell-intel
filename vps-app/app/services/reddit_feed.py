@@ -27,7 +27,7 @@ logger = logging.getLogger("resell-intel.reddit")
 
 TOKEN_URL = "https://www.reddit.com/api/v1/access_token"
 API_URL = "https://oauth.reddit.com/r/{sub}/new?limit=50&raw_json=1"
-USER_AGENT = "web:resell-intel-deal-reader:1.0 (personal UK deal tracker; read-only)"
+USER_AGENT = "web:uk-deal-reader:1.0 (personal UK deal tracker; read-only)"
 _SUB_RE = re.compile(r"^[A-Za-z0-9_]{2,21}$")
 _PRICE_RE = re.compile(r"£\s*(\d[\d,]*(?:\.\d{1,2})?)")
 _WAS_RE = re.compile(r"(?:\bwas|\bRRP|reduced\s+from|down\s+from|normally|usually)\s*:?\s*£\s*(\d[\d,]*(?:\.\d{1,2})?)", re.IGNORECASE)

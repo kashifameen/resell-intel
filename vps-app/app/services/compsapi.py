@@ -12,6 +12,7 @@ import calendar
 import json
 import logging
 import time
+from math import ceil
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -82,6 +83,8 @@ class CompsApi:
         self._paused_until = 0.0
         self._refreshed = 0.0
         self._task: asyncio.Task | None = None
+        self.set_aside = lambda: 0  # searches kept for the shop watchers today (set in main.py)
+        self._in_flight = 0  # asked for but not answered yet: they count as used, so posts checked together share one allowance
 
     @property
     def enabled(self) -> bool:
@@ -90,6 +93,11 @@ class CompsApi:
     @property
     def paid_plan(self) -> bool:
         return self.enabled and self._load()["paid"]
+
+    @property
+    def paused(self) -> bool:
+        """Told to wait, or the key was refused: no request goes out for now."""
+        return time.monotonic() < self._paused_until
 
     def _count(self, key: str) -> None:
         self.stats[key] = self.stats.get(key, 0) + 1
@@ -145,15 +153,27 @@ class CompsApi:
         return first.replace(day=min(day, calendar.monthrange(first.year, first.month)[1]))
 
     def left_today(self) -> int:
+        return max(0, self._share_left() - self._in_flight)
+
+    def _share_left(self) -> int:
         data = self._load()
         days_left = max(1, (self.renews() - self._now().date()).days)
         left = max(0, data["quota"] - data["used"])
         return min(left, max(0, int((left + data["today"]) / days_left) - data["today"]))
 
-    def has_spare(self) -> bool:
+    def day_total(self) -> int:
+        """Today's whole share: what is used plus what is left."""
+        return self._share_left() + self._load()["today"]
+
+    def spare(self, *, for_shops: bool = False) -> int:
+        """How many more searches today before only what is kept for the best posts is left. A slice of the spare is also kept
+        back for the shop watchers (``set_aside``), which only they may use."""
+        kept = self.settings.search_reserve_share * self.day_total() + (0 if for_shops else self.set_aside())
+        return max(0, ceil(self.left_today() - kept)) if self.paid_plan else 0
+
+    def has_spare(self, *, for_shops: bool = False) -> bool:
         """More of today's share left than is kept for the best posts: enough to check the weaker channels at once too."""
-        left = self.left_today()
-        return self.paid_plan and left > self.settings.search_reserve_share * (left + self._load()["today"])
+        return self.spare(for_shops=for_shops) > 0
 
     # ---- lookup ----------------------------------------------------------------------------------------------
     async def fetch(self, url: str, params: dict[str, str]) -> dict[str, Any] | None:
@@ -161,12 +181,16 @@ class CompsApi:
         return await self._get(url, params) if self.enabled and self.left_today() > 0 else None
 
     async def _get(self, url: str, params: dict[str, str]) -> dict[str, Any] | None:
-        if time.monotonic() < self._paused_until:
+        if self.paused:
             return None
         if self._client is None:
             self._client = httpx.AsyncClient(timeout=20.0)
+        self._in_flight += 1
         try:
-            resp = await self._client.get(url, headers={"X-API-Key": self.settings.compsapi_key}, params=params)
+            try:
+                resp = await self._client.get(url, headers={"X-API-Key": self.settings.compsapi_key}, params=params)
+            finally:
+                self._in_flight -= 1
             self._record(resp)
             if resp.status_code != 200:
                 self._count(f"http_{resp.status_code}")
@@ -274,5 +298,5 @@ class CompsApi:
         return {"enabled": True, "month_used": data["used"], "month_quota": data["quota"],
                 "left": max(0, data["quota"] - data["used"]), "renews": self.renews().isoformat(),
                 "renews_text": f"{self.renews().day} {self.renews():%B}", "left_today": self.left_today(),
-                "asked_first": self.paid_plan, "last_error": self.last_error or None,
+                "day_total": self.day_total(), "asked_first": self.paid_plan, "last_error": self.last_error or None,
                 "test": self.trial_report().get("state"), **self.stats}

@@ -12,6 +12,9 @@ _TOKEN_RE = re.compile(r"(?<![\w£$€/.,-])([a-z0-9]+(?:-[a-z0-9]+)*)(/\d{2}\b)
 _MEASURE_RE = re.compile(
     r"\d+(?:\.\d+)?(?:gb|tb|mb|mm|cm|m|km|ft\d*|in|inch|ml|cl|l|ltr|litres?|w|kw|v|a|mah|wh|kg|g|gsm|mg|lb|oz|hz|khz|mhz|ghz|"
     r"p|k|fps|mp|db|rpm|bar|psi|btu|tc|qt|x|pcs?|pk|pack|piece|ct|th|st|nd|rd|yr|yrs|s|bit|lm|dpi|mbps)|\d+x\d+\w*(?:x\d+\w*)?", re.IGNORECASE)
+# "1000-Piece", "180gm", "1000-Lumen", "3200MT/s": how many or how big, not which one
+_AMOUNT_RE = re.compile(r"\d+-?(?:pieces?|pcs?|gm|grams?|lumens?|mts?|watts?|volts?|inch|hours?|days?|years?|series|editions?|packs?|cards?|"
+                        r"sheets?|puffs?|strong)", re.IGNORECASE)
 _ASIN_RE = re.compile(r"b0[a-z0-9]{8}", re.IGNORECASE)
 _GAME_RE = re.compile(r"\b(?:ps\s?[345]|playstation|xbox|nintendo|switch|steam|dualsense|joy-?con)\b", re.IGNORECASE)
 _NO_MODELS = {"trading_cards", "clothes"}  # named by set or style, not by a model number
@@ -28,6 +31,8 @@ def model_numbers(text: str) -> list[str]:
             continue
         # "9610S" is a shaver, "100s" a count: a lone trailing unit only rules out short or round numbers
         if _MEASURE_RE.fullmatch(word) and not re.fullmatch(r"(?!19|20)\d{4}(?<!00)s", word, re.IGNORECASE) or _ASIN_RE.fullmatch(word):
+            continue
+        if _AMOUNT_RE.fullmatch(word):
             continue
         if any(_MEASURE_RE.fullmatch(part) for part in word.split("-")[1:]) or re.search(r"-in-\d", word, re.IGNORECASE):
             continue

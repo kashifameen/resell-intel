@@ -117,7 +117,7 @@
               <input type="number" name="actual_sell_gbp" step="0.01" min="0" required placeholder="Sold £/unit" class="w-24 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white" />
               <input type="date" name="sold_at" value="{{ today }}" class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-white" />
               <select name="target_exit_platform" class="rounded-lg border border-slate-700 bg-slate-950 px-1 py-1 text-xs text-white">
-                {% for p in exit_platforms %}<option value="{{ p }}" {% if p == e.target_exit_platform %}selected{% endif %}>{{ p }}</option>{% endfor %}
+                {% if e.target_exit_platform and e.target_exit_platform not in exit_platforms %}<option value="{{ e.target_exit_platform }}" selected>{{ e.target_exit_platform }}</option>{% endif %}{% for p in exit_platforms %}<option value="{{ p }}" {% if p == e.target_exit_platform %}selected{% endif %}>{{ p }}</option>{% endfor %}
               </select>
               <button type="submit" class="rounded-lg bg-emerald-500 px-2.5 py-1 text-xs font-bold text-slate-950">Mark Sold</button>
             </form>

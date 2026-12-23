@@ -22,6 +22,7 @@ from app.services.monitor_embed import MonitorPost, first_shop_url, is_unbranded
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
 from app.services.price_basis import VERIFIED, WIDE_SPREAD, classify_single, is_verified_url, realistic_price
+from app.services.product_key import plain_title
 from app.services.same_item import agreeing, is_multi, is_same_item, name_length, search_words, title_tokens  # noqa: F401
 from app.services.research import LeadAnalysis, SaturationResult, calculate_uk_roi
 from app.services.sales_speed import LABELS as SPEED_LABELS
@@ -34,8 +35,10 @@ MIN_MATCHES = 3
 AGREE_SHARE = 0.7
 _EXTRAS_RE = re.compile(r"https?://\S+|<[^>]*>|£\s*\d[\d,.]*|^\s*(?:title|product|item|name)\s*:", re.IGNORECASE)
 # Any price in pounds, but not "save £50", "£3.99 delivery" or "£10 off"
-_POUNDS_RE = re.compile(r"(?<!save )(?<!saving )(?<!delivery )(?<!postage )(?:£\s*(\d[\d,]*(?:\.\d{1,2})?)|\b(\d[\d,]*(?:\.\d{1,2})?)\s*GBP\b)"
-                        r"(?![\d.,]*\d)(?!\s*(?:off|delivery|postage|shipping|cashback|p&p)\b)", re.IGNORECASE)
+_POUNDS_RE = re.compile(r"(?<!save )(?<!saves )(?<!saves you )(?<!save up to )(?<!saving )(?<!reduced by )(?<!cheaper by )(?<!spend )"
+                        r"(?<!orders over )(?<!delivery )(?<!postage )(?:£\s*(\d[\d,]*(?:\.\d{1,2})?)|\b(\d[\d,]*(?:\.\d{1,2})?)\s*GBP\b)"
+                        r"(?![\d.,]*\d)(?!\s*(?:off|delivery|postage|shipping|cashback|p&p|discount|savings?|saved|cheaper|less|voucher|credit|"
+                        r"(?:a|per|each|/)\s*(?:month|mo|week)|/\s*(?:mth|m|wk)|monthly|pm|pcm|p/m)\b)", re.IGNORECASE)
 MAX_MARKUP = 4.0  # selling for over 4x the buy price is more often a wrong match than a miracle: let the AI look
 
 
@@ -81,6 +84,8 @@ class FastPrice:
         post = read_monitor_post(text, urls)
         if post is None or not (post.price and post.title):
             post = read_plain_post(text, urls)
+        if post is not None and post.title:
+            post.title = plain_title(post.title)  # "Booster Box (36x Packs)" is one box, not 36 things
         shop = (post.product_url if post else "") or first_shop_url(text, urls)
         if post is None or not (post.price and post.title and shop) or is_multi(post.title) \
                 or name_length(post.title) < 3:

@@ -1,4 +1,9 @@
-"""Deterministic 4-platform UK Net Payout Matrix (eBay Private/Business, Vinted UK, StockX/Alias)."""
+"""What a sale pays on each UK selling route (eBay private, eBay business, Vinted UK), worked out from fixed fees.
+
+StockX is only a route when a real UK price in pounds is known for the product. The test of 23 Dec 2026 found no UK
+sales at all for sealed cards and asking prices in US dollars only (services/stockx_check.py), so nothing gives one
+today and StockX is not shown. It used to borrow eBay's price, which was a made-up profit.
+"""
 
 from __future__ import annotations
 
@@ -9,7 +14,8 @@ EBAY_PRIVATE = "eBay UK Private Seller"
 EBAY_BUSINESS = "eBay UK Business Seller"
 VINTED = "Vinted UK"
 STOCKX = "StockX / Alias"
-PLATFORMS = (EBAY_PRIVATE, EBAY_BUSINESS, VINTED, STOCKX)
+PLATFORMS = (EBAY_PRIVATE, EBAY_BUSINESS, VINTED)  # offered everywhere
+KNOWN_PLATFORMS = (*PLATFORMS, STOCKX)  # also accepted on what was already logged as sold there
 
 
 @dataclass(frozen=True)
@@ -123,6 +129,7 @@ def compute_payout_matrix(
     cfg: FeeConfig | None = None,
     cashback_pct: float = 0.0,
     vinted_price_gbp: float | None = None,  # what it really sells for on Vinted UK, when known
+    stockx_price_gbp: float | None = None,  # a real UK price in pounds, or StockX is left out
 ) -> PayoutMatrix:
     """Compute net profit (£) and ROI (%) on each UK exit platform, boosted by cashback/voucher %."""
     cfg = cfg or FeeConfig()
@@ -133,11 +140,12 @@ def compute_payout_matrix(
     effective_cost = round(buy - cashback, 2)
 
     rows: list[PayoutRow] = []
-    for platform in PLATFORMS:
-        price = round(vinted_price_gbp, 2) if platform == VINTED and vinted_price_gbp else sold
+    for platform in KNOWN_PLATFORMS if stockx_price_gbp else PLATFORMS:
+        own = {VINTED: vinted_price_gbp, STOCKX: stockx_price_gbp}.get(platform)
+        price = round(own, 2) if own else sold
         fees, postage, breakdown = platform_fees(platform, price, cfg)
         if price != sold:
-            breakdown += f" · sells for about £{price:.2f} on Vinted"
+            breakdown += f" · sells for about £{price:.2f} on {platform.split()[0]}"
         payout = round(price - fees - postage, 2)
         net = round(payout - effective_cost, 2)
         roi = round(net / effective_cost * 100.0, 1) if effective_cost > 0 else 0.0
@@ -155,7 +163,7 @@ def compute_payout_matrix(
         )
 
     if rows and sold > 0:
-        best = max(rows, key=lambda r: (r.net_profit_gbp, -PLATFORMS.index(r.platform)))
+        best = max(rows, key=lambda r: (r.net_profit_gbp, -KNOWN_PLATFORMS.index(r.platform)))
         best.is_best = True
 
     return PayoutMatrix(

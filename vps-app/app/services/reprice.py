@@ -385,3 +385,25 @@ def reprice_postage_once(session_factory: sessionmaker[Session], settings: Setti
     except OSError as exc:
         logger.warning("Could not write %s: %s", flag, exc)
     return counts
+
+
+def drop_stockx_exit(session_factory: sessionmaker[Session]) -> int:
+    """Stored deals whose best route was StockX at eBay's price: moved to their best real route. Safe to repeat."""
+    from app.services.payouts import STOCKX
+
+    with session_factory() as db:
+        deals = db.execute(select(Deal).where(Deal.best_exit_platform == STOCKX)).scalars().all()
+        for deal in deals:
+            try:
+                rows = [r for r in json.loads(deal.payout_matrix_json or "[]") if r.get("platform") != STOCKX]
+            except ValueError:
+                rows = []
+            best = max(rows, key=lambda r: r.get("net_profit_gbp") or 0, default=None)
+            for row in rows:
+                row["is_best"] = row is best
+            deal.payout_matrix_json = json.dumps(rows)
+            deal.best_exit_platform = best["platform"] if best else ""
+            deal.best_exit_net_gbp = best["net_profit_gbp"] if best else None
+            deal.best_exit_roi_pct = best["roi_pct"] if best else None
+        db.commit()
+    return len(deals)
