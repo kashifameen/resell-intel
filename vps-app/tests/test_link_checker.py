@@ -269,3 +269,42 @@ def test_winners_are_rechecked_every_half_hour_and_a_slow_down_stops_that_shop(a
     counts = asyncio.run(go())
     assert len(hits) == 1 and hits[0].endswith(".js")  # one request, then the shop is left alone
     assert counts["unknown"] == 1 and counts["rate_limited_left"] == 2
+
+
+def test_the_checker_says_what_it_is_and_leaves_a_resting_shop_alone(app, test_settings):
+    """It used to call itself Chrome, and went on asking shops that had told the shop reader to slow down."""
+    with app.state.session_factory() as db:
+        db.add(_deal("rests", buy_url="https://www.titancards.co.uk/products/a", ingested_at=NOW - timedelta(hours=1)))
+        db.add(_deal("confirmed", buy_url="https://titancards.co.uk/products/c", ingested_at=NOW - timedelta(hours=60), qualified=True,
+                     link_status="live", link_checked_at=NOW - timedelta(hours=1)))
+        db.add(_deal("old-rests", buy_url="https://titancards.co.uk/products/b", ingested_at=NOW - timedelta(hours=60)))
+        db.add(_deal("asked", buy_url="https://asked.example.com/p/1", ingested_at=NOW - timedelta(hours=1)))
+        db.commit()
+    seen = []
+
+    def respond(request):
+        seen.append(request)
+        return httpx.Response(200, text="<html>Add to basket</html>")
+
+    async def go(now):
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+            return await run_link_check(app.state.session_factory, test_settings, http_client=http, now=now, gap_seconds=0,
+                                        resting=frozenset({"titancards.co.uk"}))
+
+    counts = asyncio.run(go(NOW))
+    assert counts["checked"] == 2 and counts["unknown"] == 1 and [r.url.host for r in seen] == ["asked.example.com"]
+    assert seen[0].headers["user-agent"].startswith("link-checker/") and "Mozilla" not in seen[0].headers["user-agent"]
+    asyncio.run(go(NOW + timedelta(hours=3)))
+    with app.state.session_factory() as db:
+        assert db.get(Deal, "rests").link_checked_at is None  # its turn comes when the rest is over
+        assert db.get(Deal, "confirmed").link_status == "live"  # in stock an hour before the shop asked us to slow down
+        assert db.get(Deal, "old-rests").link_status == "expired"  # nobody could confirm it for two days: hidden, as before
+
+
+def test_the_shop_reader_tells_the_checker_which_shops_are_resting(app):
+    watch = app.state.shop_watch
+    assert app.state.link_checker.resting() == frozenset()
+    watch.refused_until["Titan Cards"] = datetime.now(timezone.utc).timestamp() + 600
+    watch.refused_until["Jadlam"] = datetime.now(timezone.utc).timestamp() - 5
+    watch.refused_until["Magic Madhouse"] = datetime.now(timezone.utc).timestamp() + 600  # read through its sitemap
+    assert app.state.link_checker.resting() == {"titancards.co.uk", "magicmadhouse.co.uk"}

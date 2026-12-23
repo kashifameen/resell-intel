@@ -39,7 +39,7 @@ from app.services.new_release import NO_ANSWER
 from app.services.monitor_embed import first_shop_url, is_shop_url, read_monitor_post, retailer_name
 from app.services.product_memory import post_title
 from app.services.lego import names_lego_set, number_in_post
-from app.services.raffles import LONDON, parse_closes_at, profit_range
+from app.services.raffles import LONDON, parse_closes_at, preorder_note, profit_range
 from app.services.payouts import FeeConfig as _FeeConfig, compute_payout_matrix as _compute_payout_matrix
 from app.services.research import MarketResearchEngine, calculate_uk_roi
 
@@ -817,6 +817,7 @@ class DealWorkerPool:
             lead.twin.kind, closes = "draw", parse_closes_at(lead.unified_text)
             lead.twin.price_signal = "🎟️ Launch draw: enter on the shop's page" + (
                 f" before {closes.astimezone(LONDON):%H:%M on %-d %b}" if closes else ". Winning is not certain")
+            lead.twin.price_signal += preorder_note(lead.unified_text)
             deal = await self.process_lead(lead.twin)
             self.stats["raffle_priced_on_ebay" if deal else "raffle_no_ebay_price"] += 1
         if scanner is None:

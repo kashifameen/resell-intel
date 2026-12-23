@@ -32,7 +32,7 @@ from sqlalchemy import select
 from app.models import RadarRun, Raffle
 from app.services.ai_budget import AIBudgetExceeded
 from app.services.ebay_uk import fetch_ebay_uk_active_asks
-from app.services.raffles import LONDON, REASONS_SCHEMA, _median, _num, apply_verdict
+from app.services.raffles import LONDON, REASONS_SCHEMA, _median, _num, apply_verdict, preorder_label
 from app.services.research import extract_json_object
 
 logger = logging.getLogger("resell-intel.radar")
@@ -115,6 +115,42 @@ def _parse_dt(value: Any) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
+_ISO_RE = re.compile(r"20\d\d-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d)?(?:Z|[+-]\d\d:\d\d)?)?", re.IGNORECASE)
+
+
+_OPEN_NOW_RE = re.compile(r"\b(?:open now|now open|(?:currently|already) open|open already)\b")
+_OPEN_RE = re.compile(r"(?:yes,? )?(?:uk )?(?:pre-?orders? )?(?:(?:are|is) )?open\b(?P<later> (?:from|on|in|around|about|late|early|mid|soon|next|by)\b)?")
+
+
+def read_preorder(value: Any) -> tuple[str, str]:
+    """When UK pre-orders open, as (state, what the card says). The state is "open", "YYYY-MM-DD", "YYYY-MM-DDTHH:MM" (UK
+    time) or "" when no date is known."""
+    said = " ".join(str(value or "").split())[:100]
+    low, today = said.lower(), datetime.now(LONDON).date().isoformat()
+    if not said or re.match(r"(?:unknown|tb[ac]|n/?a|none)\b", low):
+        return "", ""
+    dates = [(m.start(), m[0]) for m in _ISO_RE.finditer(said) if _release_day(m[0])]
+    until = re.search(r"\b(?:until|till|to)\b", low)
+    starts = [d for at, d in dates if until is None or at < until.start()]
+    ends = [d for at, d in dates if until is not None and at > until.start()]
+    opened = _OPEN_RE.match(low)
+    running = opened and (bool(ends) and ends[0][:10] >= today and not (starts and starts[0][:10] >= today) if dates else not opened["later"])
+    if not re.search(r"\bnot\b", low) and (_OPEN_NOW_RE.search(low) or running):
+        return "open", "pre-orders open now"
+    if not dates:
+        return "", f"pre-orders {'' if low.startswith('open') else 'open '}{said[:40]}"
+    first = (starts or ends)[0]
+    when = _parse_dt(first) if len(first) > 10 else None
+    state = f"{when.astimezone(LONDON):%Y-%m-%dT%H:%M}" if when else first
+    state = state.removesuffix("T00:00")  # midnight is what an unknown time looks like
+    return state, f"pre-orders {'opened' if state[:10] < today else 'open'} {preorder_label(state)}"
+
+
+def _hashes(items: list[Any]) -> set[str]:
+    return {radar_hash(str(i.get("title") or "").strip()[:300], day.isoformat()) for i in items
+            if isinstance(i, dict) and (day := _release_day(i.get("release_date"))) is not None}
+
+
 def _clean_sources(value: Any) -> list[dict]:
     out = []
     for src in value if isinstance(value, list) else []:
@@ -144,19 +180,21 @@ class ReleaseRadar:
         return f"""Today is {today.isoformat()}. You find RESELL opportunities for a UK reseller.
 Use Google Search to list the most hyped UK-available trading card and collectible releases due between
 {today.isoformat()} and {horizon.isoformat()}: Pokemon TCG (sets, Elite Trainer Boxes, Pokemon Center exclusives,
-premium collections), One Piece, Disney Lorcana, Magic: The Gathering, plus LEGO or other collectibles only if
-strongly hyped. No trainers/sneakers, no event tickets.
+premium collections), One Piece, Disney Lorcana, Magic: The Gathering, sealed Topps, Bowman, Panini and Upper Deck hobby
+boxes (Marvel, Star Wars, Formula 1, football), plus LEGO or other collectibles only if strongly hyped. No trainers/sneakers,
+no event tickets, no single cards.
 These products are NOT released yet, so there are NO sold prices. Do NOT quote sold prices. Base the resale
 estimate on pre-order asking prices (eBay UK, StockX, Cardmarket), Japanese-version prices, how fast pre-orders
 sold out, print-run/allocation news and how comparable past releases resold in their first month. Be conservative.
 Pre-order windows matter most: Pokemon Center UK exclusives and big-retailer pre-orders can sell out within days of
-opening. For each item give the date UK pre-orders open (or "open now"), so the reseller can be ready in advance.
+opening, and Topps UK opens its pre-orders three to five weeks before release, often for one hour only. For each item give the
+date UK pre-orders open, with the UK time if it is known (or "open now"), so the reseller can be ready in advance.
 Only include items with a real chance of reselling above UK RRP. At most {MAX_ITEMS} items.
 
 Return ONLY a raw JSON object:
 {{"releases": [{{"title": "exact product name", "product_type": "ETB / booster box / collection / set",
  "game": "Pokemon", "release_date": "YYYY-MM-DD", "retailer": "where to buy or pre-order in the UK",
- "buy_url": "UK retailer or pre-order page, else empty", "preorders_open": "YYYY-MM-DD, open now, or unknown",
+ "buy_url": "UK retailer or pre-order page, else empty", "preorders_open": "YYYY-MM-DD, YYYY-MM-DDTHH:MM (UK time), open now, or unknown",
  "rrp_gbp": 49.99,
  "est_resale_low_gbp": 70.0, "est_resale_high_gbp": 95.0, "hype": "high|medium|low",
  "reasons": {REASONS_SCHEMA}}}]}}"""
@@ -185,10 +223,11 @@ Return ONLY a raw JSON object:
         releases = extract_json_object(text).get("releases") or []
         stored: list[Raffle] = []
         bar = self.raffles.profit_bar()
+        named = _hashes(releases[:MAX_ITEMS])
         for item in releases[:MAX_ITEMS]:
             if not isinstance(item, dict):
                 continue
-            row = await self._store(item, today, sources, bar)
+            row = await self._store(item, today, sources, bar, named)
             if row is not None:
                 stored.append(row)
         for row in stored:
@@ -196,7 +235,8 @@ Return ONLY a raw JSON object:
         self._bump("runs")
         return self._record("ok", len(stored), "", cost)
 
-    async def _store(self, item: dict[str, Any], today: date, sources: list[dict], bar: float) -> Raffle | None:
+    async def _store(self, item: dict[str, Any], today: date, sources: list[dict], bar: float, named: set[str]) -> Raffle | None:
+        """``named`` holds the hashes of everything in this batch: a card one of them owns is not taken over by another."""
         title = str(item.get("title") or "").strip()[:300]
         day = _release_day(item.get("release_date"))
         if not title or day is None or day < today:
@@ -215,6 +255,11 @@ Return ONLY a raw JSON object:
         release_end = datetime(day.year, day.month, day.day, 23, 59, tzinfo=LONDON).astimezone(timezone.utc)
         with self.session_factory() as db:
             row = db.execute(select(Raffle).where(Raffle.dedup_hash == dedup)).scalar_one_or_none()
+            if row is None:  # a release date that moved is the same product: one card, and one alert
+                row = next((r for r in db.execute(select(Raffle).where(Raffle.source == "radar", Raffle.status == "open")).scalars()
+                            if _norm(r.title) == _norm(title) and r.dedup_hash not in named), None)
+                if row is not None:
+                    row.dedup_hash = dedup
             if row is None:
                 row = Raffle(dedup_hash=dedup, source="radar")
                 db.add(row)
@@ -222,13 +267,11 @@ Return ONLY a raw JSON object:
             row.retailer = str(item.get("retailer") or "").strip()[:160]
             row.entry_url = url[:2000] if _URL_OK.match(url) else ""
             row.channel_name = str(item.get("game") or "").strip()[:160]
-            preorder = str(item.get("preorders_open") or "").strip()[:40]
-            kind = str(item.get("product_type") or "").strip()[:120]
-            if preorder and preorder.lower() != "unknown":
-                kind = f"{kind} · pre-orders {'open now' if 'open' in preorder.lower() else 'open ' + preorder}".lstrip(" ·")
-            row.raw_text = kind[:200]
-            low_pre = preorder.lower()
-            row.preorder_state = "open" if "open" in low_pre else (preorder[:10] if _release_day(preorder) else "")
+            state, said = read_preorder(item.get("preorders_open"))
+            if not said and (row.preorder_state or "")[:2] == "20":  # a run that found no date does not undo one that did
+                state, said = read_preorder(row.preorder_state)
+            row.raw_text = " · ".join(part for part in (str(item.get("product_type") or "").strip()[:120], said) if part)[:200]
+            row.preorder_state = state
             row.release_date = day.isoformat()
             row.closes_at = release_end  # leaves "upcoming" once it is out
             row.retail_price_gbp = _num(item.get("rrp_gbp"))
@@ -258,6 +301,7 @@ Return ONLY a raw JSON object:
             items = payload.get("releases") or []
             if not isinstance(items, list):
                 items = []
+            named = _hashes(items[:MAX_IMPORT_ITEMS])
             for item in items[:MAX_IMPORT_ITEMS]:
                 if not isinstance(item, dict):
                     counts["skipped"] += 1
@@ -267,7 +311,7 @@ Return ONLY a raw JSON object:
                     row = await self._store_raffle(item, sources, bar)
                     key = "raffles"
                 else:
-                    row = await self._store(item, today, sources, bar)
+                    row = await self._store(item, today, sources, bar, named)
                     key = "releases"
                 if row is None:
                     counts["skipped"] += 1

@@ -3,6 +3,11 @@
 Every one of these answered a plain request with its full list, in pounds, with stock and prices, and does not
 forbid it in robots.txt (tested 23 Dec 2026). Sealed, LEGO or limited-edition collections are read, not the whole shop.
 A shop that refuses automated readers is not here and must not be worked around: see HANDOFF.md for the list.
+
+Ultimate TCG, Sports Cards Direct, Sports Trading Cards UK, Mania Cards and Pcommando Cards answered 429 ("too many
+requests") to the first request for a collection, so only their newest products are read, one small request an hour. That
+shows every new listing and misses a restock of something older. If that is refused too, the growing pause applies as to any
+other shop; there is no third way to try.
 """
 
 from __future__ import annotations
@@ -35,8 +40,7 @@ SHOPS: tuple[Shop, ...] = (
     Shop("The Card Vault", "https://www.thecardvault.co.uk", "shop_watch_cardvault", TCG,
          (("pokemon-tcg-sealed-products", 3), ("one-piece-trading-card-game-sealed-products", 1), ("disney-lorcana-tcg", 1)),
          "Sealed Pokémon, One Piece and Lorcana"),
-    Shop("Ultimate TCG", "https://www.ultimatetcg.co.uk", "shop_watch_ultimatetcg", TCG,
-         (("booster-boxes", 1), ("pokemon", 1), ("one-piece", 1)), "Booster boxes, Pokémon and One Piece"),
+    Shop("Ultimate TCG", "https://www.ultimatetcg.co.uk", "shop_watch_ultimatetcg", TCG, (("", 1),), "Booster boxes, Pokémon and One Piece"),
     # its robots.txt rules out every collection's list ("Disallow: /collections/*/*") but not the shop's newest products
     Shop("Gathering Games", "https://gatheringgames.co.uk", "shop_watch_gatheringgames", TCG, (("", 1),), "Pokémon, Topps and Lorcana"),
     Shop("Romulus Games", "https://www.romulusgames.com", "shop_watch_romulusgames", TCG,
@@ -47,14 +51,13 @@ SHOPS: tuple[Shop, ...] = (
     Shop("Tokyo Toys", "https://www.tokyotoys.com", "shop_watch_tokyotoys", TCG,
          (("pokemon-tcg", 1), ("one-piece-tcg", 1)), "Pokémon and One Piece cards"),
     # Sports and film cards (tested 23 Dec 2026). uk.topps.com itself refuses automated readers
-    Shop("Sports Cards Direct", "https://www.sportscardsdirect.co.uk", "shop_watch_sportscardsdirect", TCG,
-         (("marvel", 1), ("entertainment", 1), ("pre-order", 1), ("all-sealed-wax", 1)), "Topps, Panini and Upper Deck boxes"),
-    Shop("Sports Trading Cards UK", "https://sportstradingcardsuk.com", "shop_watch_sportstradingcardsuk", TCG,
-         (("new-in-store", 2), ("non-sport", 1)), "Topps, Panini and Upper Deck boxes"),
+    Shop("Sports Cards Direct", "https://www.sportscardsdirect.co.uk", "shop_watch_sportscardsdirect", TCG, (("", 1),),
+         "Topps, Panini and Upper Deck boxes"),
+    Shop("Sports Trading Cards UK", "https://sportstradingcardsuk.com", "shop_watch_sportstradingcardsuk", TCG, (("", 1),),
+         "Topps, Panini and Upper Deck boxes"),
     Shop("Jake's Breaks", "https://www.jakesbreaks.co.uk", "shop_watch_jakesbreaks", TCG, (("", 1),), "Topps and Panini boxes"),
-    Shop("Mania Cards", "https://maniahobby.com", "shop_watch_maniacards", TCG, (("new-releases", 1), ("entertainment", 1)),
-         "Topps and Panini boxes"),
-    Shop("Pcommando Cards", "https://pcommandocards.co.uk", "shop_watch_pcommando", TCG, (("all-sealed-wax", 1),), "Topps and Panini boxes"),
+    Shop("Mania Cards", "https://maniahobby.com", "shop_watch_maniacards", TCG, (("", 1),), "Topps and Panini boxes"),
+    Shop("Pcommando Cards", "https://pcommandocards.co.uk", "shop_watch_pcommando", TCG, (("", 1),), "Topps and Panini boxes"),
     Shop("Kaboom Cards", "https://kaboomcards.co.uk", "shop_watch_kaboomcards", TCG, (("", 1),), "Topps and Panini boxes"),
     Shop("Complete Your Collection", "https://completeyourcollection.co.uk", "shop_watch_completeyourcollection", TCG, (("", 1),),
          "Topps and Panini boxes"),

@@ -16,10 +16,11 @@ from app.services import ebay_uk, fast_price, worker
 from app.services.alert_tier import HIGH, WATCH, alert_tier
 from app.services.card_box import is_release_box, kind_of_box
 from app.services.fast_price import FastPrice
+from app.services.normalizer import flatten_payload
 from app.services.postage import with_postage
 from app.services.prefilter import is_hype
 from app.services.product_key import plain_title, product_key
-from app.services.raffles import RAFFLE_RE, RaffleScanner, raffle_alert_text
+from app.services.raffles import RAFFLE_RE, RaffleScanner, preorder_note, raffle_alert_text
 from app.services.release_radar import ReleaseRadar
 from app.services.same_item import agreeing, is_multi, is_same_item, search_words
 from app.services.sales_speed import speed_of
@@ -27,7 +28,7 @@ from app.services.search_guard import RESERVED, SearchGuard
 from app.services.shop_filter import score, why_skip
 from app.services.shop_list import SHOPS, TCG
 from app.services.shop_watch import parse_shopify_products
-from app.services.topps_launches import CHANNEL, ToppsLaunches, open_launches, to_payload
+from app.services.topps_launches import CHANNEL, ToppsLaunches, coming_boxes, open_launches, to_payload
 from app.services.worker import get_or_create_runtime_settings, snapshot_settings
 from conftest import login
 
@@ -388,7 +389,7 @@ def test_coming_hobby_boxes_are_watched_at_their_retail_price(app):
     asyncio.run(radar.import_items({"releases": items[:1]}))  # every day's list has it again
     with app.state.session_factory() as db:
         row, = db.execute(select(WatchItem).where(WatchItem.source == "release")).scalars().all()
-        assert row.target_price_gbp == 153.0 and row.term == F1.replace("® ", " ")
+        assert row.target_price_gbp == 157.5 and row.term == F1.replace("® ", " ")
         assert (row.expires_at.date() - date.today()).days in range(38, 43)
     watch, check = app.state.watchlist, lambda title, price, n: app.state.watchlist.check(  # noqa: E731
         f"[Embed 1]\nTitle: {title}\nURL: https://new.example/{n}\nPrice: £{price:.2f}", [f"https://new.example/{n}"], "deals")
@@ -408,6 +409,143 @@ def test_a_loss_at_the_cautious_guess_alone_does_not_keep_a_box_off_the_watchlis
     with app.state.session_factory() as db:
         row, = db.execute(select(WatchItem).where(WatchItem.source == "release")).scalars().all()
         assert "Bundesliga" in row.term
+
+
+FOR_RELEASE = "<p><b>PRE-ORDER DETAILS:</b></p><p>Orders taken during pre-order window will begin shipping ahead of release date, {}.</p>"
+
+
+def test_a_pre_order_on_topps_own_list_puts_the_box_on_the_watchlist_until_it_is_out(app):
+    """The six ways its pages wrote it in 2026, and the box names as they stand there."""
+    app.state.settings.auto_watch_enabled = True
+    now = datetime(2026, 12, 23, 12, tzinfo=timezone.utc)
+    rows = [listed(product=name, price=price, start="2026-12-02T16:00:00Z", end="2026-12-02T17:00:00Z", extraDescription=text) for name, price, text in (
+        ("2026 Topps Star Wars Masterwork - Hobby Box- Pre-Order", 450, "PRE-ORDER DETAILS: Orders placed during the pre-order period are due to start being "
+         "dispatched ahead of the product release date, 30 December 2026, with the aim of delivering them by that date."),
+        ("2026 Bowman Draft Baseball - Jumbo Box - Pre Order", 495, FOR_RELEASE.format("13 January, 2027")),
+        ("2026 Topps Chrome® Update Series Baseball - Hobby Box", 220, FOR_RELEASE.format("January 9, 2027")),
+        ("2026 Topps Composite Formula 1® - Hobby Box", 150, FOR_RELEASE.format("17 December 2026")),  # that day has passed: the radar knows the new one
+        ("2026 Topps Midnight Football - Value Box", 45, FOR_RELEASE.format("13 January 2027")),
+        ("2026 Topps Royalty WWE - Hobby Box", 805, "A new release date for a box that is not a pre-order: 30 December 2026"))]
+    boxes = coming_boxes(launch_list(*rows), now)
+    assert [(b["title"], str(b["out"])) for b in boxes] == [
+        ("2026 Topps Star Wars Masterwork - Hobby Box", "2026-12-30"), ("2026 Bowman Draft Baseball - Jumbo Box", "2027-01-13"),
+        ("2026 Topps Chrome® Update Series Baseball - Hobby Box", "2027-01-09")]
+    assert open_launches(launch_list(*rows), now) == []  # their draws are long closed: nobody is told to enter
+
+    auto = app.state.auto_watch
+    asyncio.run(app.state.release_radar.import_items({"sources": [{"title": "s", "url": "https://example.com"}], "releases": [
+        release("2026 Topps Star Wars Masterwork - Hobby Box", days=20, rrp=440, est_resale_low_gbp=620, est_resale_high_gbp=775),
+        release("2026 Bowman Draft Baseball - Jumbo Box", rrp=495)]}))
+    auto.add_preordered(boxes), auto.add_preordered(boxes)
+    with app.state.session_factory() as db:
+        kept = {w.term: (w.target_price_gbp, w.last_win_at.date()) for w in db.execute(select(WatchItem)).scalars()}
+    assert kept == {"2026 Topps Star Wars Masterwork - Hobby Box": (462.0, date.today() + timedelta(days=20)),  # the radar's word stands
+                    "2026 Topps Chrome Update Series Baseball - Hobby Box": (231.0, date(2027, 1, 9))}  # Bowman loses money at any estimate
+
+
+def test_the_reader_hands_pre_orders_to_the_watchlist(app, test_settings):
+    given, out = [], date.today() + timedelta(days=25)
+    body = launch_list(listed(end="2026-12-02T17:00:00Z", extraDescription=FOR_RELEASE.format(f"{out:%-d %B %Y}")))
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=body))) as client:
+            reader = ToppsLaunches(test_settings, None, client)
+            reader.auto_watch = SimpleNamespace(add_preordered=lambda boxes: given.extend(boxes) or len(boxes))
+            return await reader.poll(), reader.status()
+
+    passed, status = asyncio.run(go())
+    assert passed == 0 and [b["out"] for b in given] == [out] and status["put_on_the_watchlist"] == 1
+    assert app.state.topps_launches.auto_watch is app.state.auto_watch
+
+
+def test_a_new_pre_order_goes_in_before_its_watch_entry_and_an_unchanged_list_tries_again(test_settings):
+    order, out, now = [], date.today() + timedelta(days=25), datetime.now(timezone.utc)
+    body = launch_list(listed(start=(now - timedelta(minutes=5)).isoformat(), end=(now + timedelta(minutes=50)).isoformat(),
+                              extraDescription=FOR_RELEASE.format(f"{out:%-d %B %Y}")))
+
+    async def handle(payload):
+        order.append("draw")
+        return {"status": "queued"}
+
+    def answer(request):
+        return httpx.Response(304) if request.headers.get("if-none-match") else httpx.Response(200, json=body, headers={"etag": "x"})
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+            reader = ToppsLaunches(test_settings, handle, client)
+            reader.auto_watch = SimpleNamespace(add_preordered=lambda boxes: order.append("watch") or 0)
+            await reader.poll()
+            await reader.poll()
+
+    asyncio.run(go())
+    assert order == ["draw", "watch", "watch"]
+
+
+def test_a_box_the_radar_prices_at_a_loss_leaves_the_watchlist(app):
+    app.state.settings.auto_watch_enabled = True
+    auto, title = app.state.auto_watch, "2026 Bowman Draft Baseball - Jumbo Box"
+    topps = [{"title": title, "price": 495.0, "out": date.today() + timedelta(days=20)}]
+
+    def watched():
+        with app.state.session_factory() as db:
+            return [w.note for w in db.execute(select(WatchItem).where(WatchItem.source == "release", WatchItem.dismissed.is_(False))).scalars()]
+
+    assert auto.add_preordered(topps) >= 1 and watched()
+    loss = release(title, days=20, rrp=495, est_resale_low_gbp=200, est_resale_high_gbp=260)
+    asyncio.run(app.state.release_radar.import_items({"releases": [loss], "sources": []}))
+    assert not watched()
+    with app.state.session_factory() as db:  # the radar stops listing it: what it said still counts until the box is out
+        db.execute(select(Raffle)).scalar_one().status = "closed"
+        db.commit()
+    assert auto.add_preordered(topps) == 0 and not watched()
+
+
+def test_a_kept_entry_that_is_then_removed_stays_away(app, client):
+    app.state.settings.auto_watch_enabled = True
+    login(client)
+    topps = [{"title": "2026 Topps Star Wars Masterwork - Hobby Box", "price": 450.0, "out": date.today() + timedelta(days=20)}]
+    app.state.auto_watch.add_preordered(topps)
+    with app.state.session_factory() as db:
+        item = db.execute(select(WatchItem.id)).scalars().first()
+    client.post(f"/watchlist/{item}/keep")
+    client.post(f"/watchlist/{item}/delete")
+    assert app.state.auto_watch.add_preordered(topps) == 0
+    with app.state.session_factory() as db:
+        row = db.get(WatchItem, item)
+        assert row.dismissed and row.expires_at.date() > date.today() + timedelta(days=40)
+    assert "Masterwork" not in client.get("/watchlist").text
+
+
+def test_the_user_can_ask_for_a_box_that_has_been_out_for_months(app):
+    """2026 Topps Star Wars Chrome Galaxy: on the radar's list at the user's word, and told apart from its neighbours."""
+    app.state.settings.auto_watch_enabled = True
+    asyncio.run(app.state.release_radar.import_items({"releases": [release("2026 Topps Star Wars Chrome Galaxy - Hobby Box", days=1, rrp=235,
+                                                                           est_resale_low_gbp=280, est_resale_high_gbp=340)], "sources": []}))
+    watch = app.state.watchlist
+
+    def hits(title, price):
+        return watch.check(f"{title}\nPrice: £{price}\nhttps://www.cards.example/products/{title.lower().replace(' ', '-')}",
+                           [f"https://www.cards.example/products/{title.lower().replace(' ', '-')}"], "restocks")
+
+    assert not hits("2026 Topps Chrome Star Wars Hobby Box", 200) and not hits("2026 Topps Star Wars Chrome Galaxy Value Box", 30)
+    assert not hits("2026 Topps Star Wars Chrome Galaxy Hobby Box", 299.99)
+    assert hits("2026 Topps Star Wars Chrome Galaxy Hobby Box", 235)
+
+
+def test_a_pre_order_draw_says_when_the_box_is_sent(app, launch):
+    payload = launch_post()
+    out = date.today() + timedelta(days=25)
+    closes = datetime.now(timezone.utc) + timedelta(minutes=50)
+    payload = to_payload({"slug": "a-b-c", "title": HOBBY, "price": 315.0, "start": closes - timedelta(hours=1), "end": closes, "out": out, "limit": 4, "image": ""})
+    alerts, _, _ = launch([sale(400, n=1), sale(410, n=2), sale(415, n=3)], payload)
+    deal, = alerts
+    assert "Launch draw" in deal.price_signal and deal.price_signal.endswith(f"sent out for its release on {out:%-d %b %Y}")
+    unknown = to_payload({"slug": "a-b-c-pre-order", "title": HOBBY, "price": 315.0, "start": closes, "end": closes, "out": None, "preorder": True,
+                          "limit": 4, "image": ""})
+    assert "a date the page does not give" in preorder_note(flatten_payload(unknown)[0]) and not preorder_note(flatten_payload(launch_post())[0])
+    with app.state.session_factory() as db:
+        raffle = db.execute(select(Raffle)).scalar_one()
+        assert raffle.release_date == f"{out:%-d %b %Y}" and abs((raffle.closes_at.replace(tzinfo=timezone.utc) - closes).total_seconds()) < 61
 
 
 def test_the_page_says_when_it_comes_out(app, client):
@@ -442,6 +580,7 @@ def test_a_shops_hobby_boxes_compete_with_sealed_pokemon():
 
 
 def test_a_shop_whose_robots_txt_rules_out_collections_is_only_asked_for_its_newest_products():
-    """Gathering Games: "Disallow: /collections/*/*". Its collection lists were read for a morning before that was noticed."""
-    shop = next(s for s in SHOPS if s.name == "Gathering Games")
-    assert shop.lists == (("", 1),)
+    """Gathering Games: "Disallow: /collections/*/*". Its collection lists were read for a morning before that was noticed.
+    The others refused every collection from the first request on: one small read of the newest products, or nothing."""
+    newest_only = {s.name for s in SHOPS if s.lists == (("", 1),)}
+    assert newest_only >= {"Gathering Games", "Pcommando Cards", "Mania Cards", "Sports Trading Cards UK", "Ultimate TCG", "Sports Cards Direct"}

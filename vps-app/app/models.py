@@ -580,7 +580,7 @@ class Raffle(Base):
     recommendation: Mapped[str] = mapped_column(String(8), default="", nullable=False)  # enter / maybe / skip
     status: Mapped[str] = mapped_column(String(16), default="open", nullable=False, index=True)  # open / closed
     notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    preorder_state: Mapped[str] = mapped_column(String(16), default="", nullable=False)  # "open" / YYYY-MM-DD / ""
+    preorder_state: Mapped[str] = mapped_column(String(16), default="", nullable=False)  # "open" / YYYY-MM-DD / YYYY-MM-DDTHH:MM (UK) / ""
     preorder_alert_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     closing_alert_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # "closes soon"
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)

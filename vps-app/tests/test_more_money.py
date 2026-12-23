@@ -182,7 +182,7 @@ async def test_preorder_list_and_one_alert(client, app):
     page = client.get("/raffles").text
     section = page.split('id="preorders"')[1].split("</section>")[0]
     assert "Pokemon Mega Charizard Ultra Premium Collection" in section and "Pre-order ↗" in section
-    assert f"{soon} LEGO Icons Future Set 10999" in section
+    assert f"{datetime.fromisoformat(soon):%-d %b} LEGO Icons Future Set 10999 (£200)" in section
 
 
 # ---------------------------------------------------------------- cashback counts in the profit

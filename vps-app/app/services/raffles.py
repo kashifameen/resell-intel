@@ -136,6 +136,23 @@ def parse_closes_at(text: str, now: datetime | None = None) -> datetime | None:
 
 
 # ---------------------------------------------------------------------------------------------- ingest side
+_OUT_RE = re.compile(r"\bPre-order: (?:sent out for its release on (\d{1,2} [A-Z][a-z]{2} \d{4})|its release date is not given)")
+
+
+def preorder_out(text: str) -> str:
+    """"30 Dec 2026" when the draw is a pre-order whose release date is known (services/topps_launches.py says so), else ""."""
+    found = _OUT_RE.search(text or "")
+    return (found[1] or "") if found else ""
+
+
+def preorder_note(text: str) -> str:
+    """What to add to an alert for a draw that is a pre-order, else ""."""
+    if not _OUT_RE.search(text or ""):
+        return ""
+    out = preorder_out(text)
+    return ". A pre-order: " + (f"it is sent out for its release on {out}" if out else "it comes later, on a date the page does not give")
+
+
 def raffle_lead(payload: IngestPayload) -> NormalizedLead | None:
     """A NormalizedLead(kind="raffle") when the post is a shop raffle (not shoes/tickets), else None."""
     text, urls = flatten_payload(payload)
@@ -225,6 +242,7 @@ class RaffleScanner:
         self.session_factory = session_factory
         self.engine = engine  # MarketResearchEngine: budgeted _call_model / _generate_grounded
         self.notify = notify  # async (raffle) -> None
+        self._preorder_lock = asyncio.Lock()
         self.stats: dict[str, int] = {}
         self._task: asyncio.Task | None = None
 
@@ -288,7 +306,12 @@ Return ONLY a raw JSON object:
             return
         from app.services.research import extract_json_object
 
-        data = extract_json_object(text)
+        try:
+            data = extract_json_object(text)
+        except ValueError:
+            raffle.valuation_state = "failed"
+            self._bump("valuation_failed")
+            return
         low, high = _num(data.get("est_resale_low_gbp")), _num(data.get("est_resale_high_gbp"))
         if low and high and high < low:
             low, high = high, low
@@ -331,6 +354,7 @@ Return ONLY a raw JSON object:
             dedup_hash=lead.dedup_hash, title=deal.title[:300], retailer=(deal.retailer or "")[:160], entry_url=(deal.buy_url or "")[:2000],
             image_url=(lead.image_urls[0] if lead.image_urls else "")[:2000], channel_name=lead.channel_name[:160],
             raw_text=lead.unified_text[:4000], closes_at=parse_closes_at(lead.unified_text), retail_price_gbp=deal.buy_price_gbp,
+            release_date=preorder_out(lead.unified_text),
             est_resale_low_gbp=deal.avg_sold_price_gbp, est_resale_high_gbp=deal.avg_sold_price_gbp, est_profit_gbp=deal.net_profit_gbp,
             est_profit_high_gbp=deal.net_profit_gbp, valuation_state="valued", hype="high" if deal.qualified else "",
             sources_json=json.dumps([{"title": "eBay sold", "url": c.url} for c in deal.comps[:3]]),
@@ -349,7 +373,8 @@ Return ONLY a raw JSON object:
     async def process(self, lead: NormalizedLead) -> Raffle | None:
         post = read_monitor_post(lead.twin.unified_text, lead.twin.urls) if lead.twin is not None else None
         if post is not None and post.title and post.price:  # the post says it all: no AI needed to read it
-            data = {"title": plain_title(post.title), "retailer": post.retailer, "retail_price_gbp": post.price, "entry_url": post.product_url}
+            data = {"title": plain_title(post.title), "retailer": post.retailer, "retail_price_gbp": post.price, "entry_url": post.product_url,
+                    "release_date": preorder_out(lead.unified_text)}
         else:
             data = await self.extract(lead)
         if not data.get("is_raffle", True) or not str(data.get("title") or "").strip():
@@ -415,7 +440,7 @@ Return ONLY a raw JSON object:
         n = 0
         with self.session_factory() as db:
             for raffle in db.execute(select(Raffle).where(Raffle.status == "open")).scalars():
-                if (raffle.closes_at and _aware(raffle.closes_at) < now) or _aware(raffle.created_at) < stale:
+                if (raffle.closes_at and _aware(raffle.closes_at) < now) or (_aware(raffle.created_at) < stale and not preorder_ahead(raffle, now)):
                     raffle.status = "closed"
                     n += 1
             db.commit()
@@ -468,15 +493,19 @@ Return ONLY a raw JSON object:
         return sent_n
 
     async def remind_preorders(self) -> int:
-        """One push when UK pre-orders are open for a radar product worth buying (they sell out before release)."""
+        """One push when UK pre-orders are open, or open today, for a radar product worth buying (they sell out before release)."""
         if self.notify is None:
             return 0
-        bar = self.profit_bar()
+        async with self._preorder_lock:  # an import and the 15-minute round may both get here
+            return await self._remind_preorders()
+
+    async def _remind_preorders(self) -> int:
+        bar, now = self.profit_bar(), datetime.now(timezone.utc)
         with self.session_factory() as db:
             rows = [r for r in db.execute(
-                select(Raffle).where(Raffle.status == "open", Raffle.source == "radar", Raffle.preorder_state == "open",
-                                     Raffle.preorder_alert_at.is_(None), Raffle.recommendation != "skip")
-            ).scalars() if (r.est_profit_gbp or 0) >= bar]
+                select(Raffle).where(Raffle.status == "open", Raffle.source == "radar", Raffle.preorder_state != "",
+                                     Raffle.recommendation != "skip")
+            ).scalars() if (r.est_profit_gbp or 0) >= bar and preorder_due(r.preorder_state, now, r.preorder_alert_at)]
             for raffle in rows:
                 db.expunge(raffle)
         sent_n = 0
@@ -498,13 +527,16 @@ Return ONLY a raw JSON object:
 
     async def _loop(self) -> None:
         while True:
-            try:
-                self.close_finished()
-                await self.revalue_pending()
-                await self.remind_closing()
-            except Exception as exc:
-                logger.warning("Raffle maintenance failed: %s", exc)
+            await self.maintain()
             await asyncio.sleep(900)
+
+    async def maintain(self) -> None:
+        for step in (self.close_finished, self.revalue_pending, self.remind_closing, self.remind_preorders):
+            try:  # one that fails must not keep the others from running
+                if asyncio.iscoroutine(done := step()):
+                    await done
+            except Exception as exc:
+                logger.warning("Raffle maintenance failed in %s: %s", step.__name__, exc)
 
     async def start(self) -> None:
         if self._task is None:
@@ -545,9 +577,40 @@ def _aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
+def preorder_label(state: str) -> str:
+    """"20 Jan" or "20 Jan 16:00" for a pre-order date the radar gave, "" for anything else."""
+    try:
+        when = datetime.fromisoformat(state)
+    except ValueError:
+        return ""
+    return f"{when:%-d %b %H:%M}" if "T" in state else f"{when:%-d %b}"
+
+
+def preorder_due(state: str, now: datetime, told: datetime | None = None) -> bool:
+    """Time to say so: pre-orders are open, or open within the hour, or at an unknown time today (from 08:00). ``told`` is when
+    the user was last told: once is enough, unless the day has moved to a later one since."""
+    if state == "open":
+        return told is None
+    try:
+        opens = datetime.fromisoformat(state).replace(tzinfo=LONDON)
+    except ValueError:
+        return False
+    say_from = opens - timedelta(hours=1) if "T" in state else opens.replace(hour=8)
+    if not say_from <= now or now.astimezone(LONDON).date() > opens.date():
+        return False
+    return told is None or (_aware(told) < say_from and _aware(told).astimezone(LONDON).date() < opens.date())
+
+
+def preorder_ahead(raffle: Raffle, now: datetime) -> bool:
+    """A radar product whose pre-orders have yet to open, or open today."""
+    state = raffle.preorder_state or ""
+    return raffle.source == "radar" and state[:2] == "20" and state[:10] >= now.astimezone(LONDON).date().isoformat()
+
+
 def raffle_alert_text(raffle: Raffle, kind: str = "") -> tuple[str, str]:
     if kind == "preorder":
-        return (f"🛒 Pre-order open{_rec_label(raffle, buy=True)}: {raffle.title[:70]}, ~£{raffle.est_profit_gbp or 0:.0f} profit",
+        when = "open" if raffle.preorder_state == "open" else f"today{raffle.preorder_state[10:].replace('T', ' at ')}"
+        return (f"🛒 Pre-order {when}{_rec_label(raffle, buy=True)}: {raffle.title[:70]}, ~£{raffle.est_profit_gbp or 0:.0f} profit",
                 f"{raffle.retailer or 'UK retailers'} at about £{raffle.retail_price_gbp or 0:.2f}, out {raffle.release_date}. "
                 f"Est. resale £{raffle.est_resale_low_gbp or 0:.0f}–£{raffle.est_resale_high_gbp or 0:.0f} "
                 f"({raffle.hype or 'unknown'} hype).{_why(raffle)} Estimate only: not released yet.")

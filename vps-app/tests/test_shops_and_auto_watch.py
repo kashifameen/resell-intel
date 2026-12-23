@@ -1078,9 +1078,10 @@ def test_the_hourly_checks_winners_are_watched_too(app, monkeypatch):
 
 
 def test_no_reader_names_the_project():
-    from app.services import alert_speed, deal_feeds, reddit_feed, shop_watch
+    from app.services import alert_speed, deal_feeds, link_checker, reddit_feed, shop_watch
 
-    assert not [a for a in (alert_speed.USER_AGENT, deal_feeds.USER_AGENT, reddit_feed.USER_AGENT, shop_watch.USER_AGENT) if "resell" in a]
+    names = [reader.USER_AGENT.lower() for reader in (alert_speed, deal_feeds, link_checker, reddit_feed, shop_watch)]
+    assert not [name for name in names if "resell" in name or "mozilla" in name or "@" in name]
 
 
 @pytest.mark.parametrize("left,counted,requests", [(87, None, 6), (84, None, 3), (83, 12, 2), (82, 12, 0)])

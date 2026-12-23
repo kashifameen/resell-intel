@@ -83,7 +83,7 @@
   {% endif %}
   {% if preorders_soon %}
   <div class="mt-3 text-xs text-slate-300" data-preorders-soon><span class="font-semibold text-slate-200">Pre-orders opening:</span>
-    {% for item in preorders_soon %}{{ item.r.preorder_state }} {{ item.r.title[:60] }}{% if not loop.last %} · {% endif %}{% endfor %}
+    {% for item in preorders_soon %}{{ item.opens }} {{ item.r.title[:60] }}{% if item.r.retail_price_gbp %} (£{{ "%.0f"|format(item.r.retail_price_gbp) }}){% endif %}{% if not loop.last %} · {% endif %}{% endfor %}
   </div>
   {% endif %}
 </section>

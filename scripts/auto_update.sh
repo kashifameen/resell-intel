@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Zero-touch auto-updater for both RackNerd VPS (docker compose + health rollback)
-# and Proxmox LXC 104 (conditional pip upgrade + systemd restart).
+# and Proxmox LXC 104 (the Discord forwarder: installed and restarted only when its own files changed).
 set -euo pipefail
 
 ROLE="${1:-vps}"
@@ -9,6 +9,38 @@ BRANCH="${BRANCH:-main}"
 
 log() {
   echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') [auto-update:${ROLE}] $*"
+}
+
+# The home machine. The installed files are compared with the repo's, so a push that only changes the app leaves the
+# forwarder running. The installed requirements.txt is the mark of a finished update: it is taken away first and put back
+# last, so an update that was cut short anywhere is finished five minutes later.
+sync_forwarder() {
+  local src="${REPO_DIR}/lxc-forwarder" installed="${FORWARDER_DIR:-/opt/discord-forwarder}"
+  local python="${installed}/.venv/bin/python"
+
+  if ! cmp -s "${src}/requirements.txt" "${installed}/requirements.txt"; then
+    log "requirements.txt changed, or the last update was not finished; upgrading virtualenv dependencies..."
+    rm -f "${installed}/requirements.txt"
+    if ! "${installed}/.venv/bin/pip" install --upgrade -r "${src}/requirements.txt" -q; then
+      log "ERROR: the dependencies could not be installed; the running forwarder is left alone. Trying again next time."
+      return 1
+    fi
+  elif cmp -s "${src}/forwarder.py" "${installed}/forwarder.py"; then
+    log "The forwarder has not changed; it is left running."
+    return 0
+  fi
+
+  if ! (cd "${src}" && "${python}" -B -c "import forwarder"); then
+    log "ERROR: the new forwarder.py does not load; the running one is left alone."
+    return 1
+  fi
+
+  rm -f "${installed}/requirements.txt"
+  cp "${src}/forwarder.py" "${installed}/"
+  chown -R forwarder:forwarder "${installed}"
+  systemctl restart discord-forwarder
+  cp "${src}/requirements.txt" "${installed}/"
+  log "Discord forwarder updated to $(git -C "${REPO_DIR}" rev-parse --short=8 HEAD) and restarted cleanly."
 }
 
 cd "${REPO_DIR}"
@@ -26,6 +58,7 @@ REMOTE_SHA="$(git rev-parse "origin/${BRANCH}")"
 
 if [[ "${LOCAL_SHA}" == "${REMOTE_SHA}" ]]; then
   log "Already up to date (${LOCAL_SHA:0:8})."
+  if [[ "${ROLE}" == "lxc" ]]; then sync_forwarder; fi
   exit 0
 fi
 
@@ -73,16 +106,7 @@ if [[ "${ROLE}" == "vps" ]]; then
   exit 1
 
 elif [[ "${ROLE}" == "lxc" ]]; then
-  if git diff --name-only "${LOCAL_SHA}" "${NEW_SHA}" | grep -q "^lxc-forwarder/requirements.txt$"; then
-    log "requirements.txt changed; upgrading virtualenv dependencies..."
-    /opt/discord-forwarder/.venv/bin/pip install --upgrade -r "${REPO_DIR}/lxc-forwarder/requirements.txt" -q
-  fi
-
-  cp "${REPO_DIR}/lxc-forwarder/forwarder.py" /opt/discord-forwarder/forwarder.py
-  cp "${REPO_DIR}/lxc-forwarder/requirements.txt" /opt/discord-forwarder/requirements.txt
-  chown -R forwarder:forwarder /opt/discord-forwarder
-  systemctl restart discord-forwarder
-  log "Proxmox LXC forwarder updated to ${NEW_SHA:0:8} and restarted cleanly."
+  sync_forwarder
 else
   log "Unknown role: ${ROLE}"
   exit 1

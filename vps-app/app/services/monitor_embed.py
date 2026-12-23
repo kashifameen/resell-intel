@@ -102,7 +102,7 @@ def retailer_name(url: str) -> str:
     known = {"argos": "Argos", "amazon": "Amazon UK", "johnlewis": "John Lewis", "lego": "LEGO", "currys": "Currys",
              "smyths": "Smyths", "smythstoys": "Smyths", "boots": "Boots", "very": "Very", "asda": "Asda",
              "playstation": "PlayStation Direct", "houseoffraser": "House of Fraser", "ao": "AO", "diy": "B&Q",
-             "topps": "Topps", "zavvi": "Zavvi", "game": "GAME", "selfridges": "Selfridges", "tesco": "Tesco"}
+             "topps": "Topps", "launchesuk": "Topps UK", "zavvi": "Zavvi", "game": "GAME", "selfridges": "Selfridges", "tesco": "Tesco"}
     return shop_name(url) or known.get(name, name.capitalize())
 
 

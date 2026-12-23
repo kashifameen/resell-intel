@@ -7,7 +7,8 @@
   few an hour and only from spare searches. Those selling well above retail, steadily or fast, are added.
 
 * ``AutoWatch.add_releases``: a sealed hobby box, jumbo box or the like that the release radar expects is watched before it
-  comes out, at its UK retail price, until 30 days after release.
+  comes out, at its UK retail price, until 30 days after release. ``add_preordered`` does the same for the boxes Topps UK has
+  already sold as a pre-order: its own page gives the price and the release date.
 
 The target price of the first two is what leaves the user's own minimum profit and ROI after fees, postage and packaging. An entry with no
 fresh win for 30 days removes itself. One the user removes stays away until it would have expired anyway.
@@ -40,7 +41,8 @@ logger = logging.getLogger("resell-intel.auto-watch")
 MAX_AUTO_PER_USER = 100
 WELL_ABOVE_RETAIL = 1.25
 TRY_AGAIN_DAYS = 28
-AT_RRP = 1.02  # a shop that rounds the retail price up by pennies still counts
+AT_RRP = 1.05  # Topps UK often asks a little more on release day (2026 Topps Chrome Formula 1: £415 as a pre-order, then £435). Its
+#                own release-day draw is priced as a deal in any case; the radar corrects the retail price when it has moved more
 RELEASE_AHEAD_DAYS, RELEASE_KEPT_DAYS = 120, 30
 GROUPS = ("radar", "cards", "lego", "collectibles")
 WANTS_AN_HOUR = 3
@@ -58,6 +60,11 @@ def buy_target(value: float, runtime, title: str, price: float | None = None, ca
     sized = with_postage(runtime, title, price, category)
     payout = value * (1 - sized.platform_fee_pct / 100) - sized.default_shipping_gbp
     return round(min(payout - sized.min_net_profit_gbp, payout / (1 + sized.min_roi_pct / 100)), 2), round(payout, 2)
+
+
+def _loses_money(raffle: Raffle) -> bool:
+    """A loss even at the radar's high estimate. One that only loses at the low estimate is still worth hearing about."""
+    return raffle.recommendation == "skip" and (raffle.est_profit_high_gbp or 0) <= 0
 
 
 class AutoWatch:
@@ -103,8 +110,9 @@ class AutoWatch:
                 for r in raffles:
                     if r.source != "radar" or not is_release_box(r.title):
                         continue
-                    if r.recommendation == "skip" and (r.est_profit_high_gbp or 0) <= 0:
-                        continue  # a loss even at the high estimate; one at the low estimate only is still worth hearing about
+                    if _loses_money(r):  # Topps' own list may have put it there before the radar knew
+                        self._drop_release(db, r.title)
+                        continue
                     try:
                         out_on = date.fromisoformat((r.release_date or "")[:10])
                     except ValueError:
@@ -114,7 +122,7 @@ class AutoWatch:
                         continue
                     if not today - timedelta(days=RELEASE_KEPT_DAYS) < out_on <= today + timedelta(days=RELEASE_AHEAD_DAYS):
                         continue
-                    added += sum(self._put_release(db, user, r, out_on) for user in admins)
+                    added += sum(self._put_release(db, user, r.title, r.retail_price_gbp, out_on) for user in admins)
                 db.commit()
         except Exception as exc:
             logger.warning("Could not put the coming releases on the watchlist: %s", exc)
@@ -123,9 +131,39 @@ class AutoWatch:
         self.watchlist.invalidate()
         return added
 
-    def _put_release(self, db, user: User, r: Raffle, out_on: date) -> int:
-        title = plain_title(r.title)
-        product, target = product_key(title), round(r.retail_price_gbp * AT_RRP, 2)
+    def add_preordered(self, boxes: list[dict[str, Any]]) -> int:
+        """Watch the boxes Topps UK has sold as a pre-order. The radar knows more (a date that moved, or that a box would lose
+        money), so this only fills in what is missing. Returns how many were added. Never raises."""
+        if not self.settings.auto_watch_enabled:
+            return 0
+        added = 0
+        try:
+            with self.session_factory() as db:
+                admins = db.execute(select(User).where(User.is_admin.is_(True))).scalars().all()
+                losing = {product_key(plain_title(r.title)) for r in db.execute(
+                    select(Raffle).where(Raffle.source == "radar", Raffle.recommendation == "skip",
+                                         Raffle.release_date >= _now().date().isoformat())).scalars() if _loses_money(r)}
+                for box in boxes:
+                    if product_key(plain_title(box["title"])) not in losing:
+                        added += sum(self._put_release(db, user, box["title"], box["price"], box["out"], only_new=True) for user in admins)
+                db.commit()
+        except Exception as exc:
+            logger.warning("Could not put the pre-ordered boxes on the watchlist: %s", exc)
+            return 0
+        self.stats["preordered_added"] += added
+        if added:
+            self.watchlist.invalidate()
+        return added
+
+    def _drop_release(self, db, name: str) -> None:
+        for row in db.execute(select(WatchItem).where(WatchItem.source == "release", WatchItem.dismissed.is_(False),
+                                                      WatchItem.product_key == (product_key(plain_title(name)) or "?"))).scalars():
+            db.delete(row)
+            self.stats["release_would_lose_money"] += 1
+
+    def _put_release(self, db, user: User, name: str, rrp: float, out_on: date, *, only_new: bool = False) -> int:
+        title = plain_title(name)
+        product, target = product_key(title), round(rrp * AT_RRP, 2)
         if not product:
             self.stats["no_clear_product"] += 1
             return 0
@@ -135,6 +173,8 @@ class AutoWatch:
                 self._covers(w, product, title, "", target) for w in mine if not w.source):
             return 0  # removed by the user, already priced from real sales, or their own entry has it
         new = row is None
+        if only_new and not new:
+            return 0
         if new:
             self._make_room(db, [w for w in mine if w.source and not w.dismissed])
             row = WatchItem(user_id=user.id, kind="product", term=title[:300], product_key=product, source="release")

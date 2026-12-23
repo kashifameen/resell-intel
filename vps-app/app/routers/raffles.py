@@ -11,7 +11,7 @@ from sqlalchemy import select
 from app.auth import get_current_user, login_redirect
 from app.models import Raffle
 from app.routers.ingest import _require_api_key
-from app.services.raffles import LONDON
+from app.services.raffles import LONDON, preorder_label
 
 router = APIRouter(tags=["raffles"])
 
@@ -87,7 +87,8 @@ async def raffles_page(request: Request, radar: str = ""):
             "preorders": [i for i in items if i["r"].source == "radar" and i["r"].preorder_state == "open"
                           and i["r"].recommendation != "skip" and (i["r"].est_profit_gbp or 0) > 0],
             "preorders_soon": sorted(
-                [i for i in items if i["r"].source == "radar" and len(i["r"].preorder_state or "") == 10
+                [{**i, "opens": preorder_label(i["r"].preorder_state)} for i in items if i["r"].source == "radar"
+                 and i["r"].preorder_state[:10] >= now.astimezone(LONDON).date().isoformat() and i["r"].preorder_state != "open"
                  and i["r"].recommendation != "skip"], key=lambda i: i["r"].preorder_state),
             "radar_status": radar_engine.status() if radar_engine is not None else None,
             "radar_message": RADAR_MESSAGES.get(radar, ""),

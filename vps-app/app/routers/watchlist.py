@@ -4,7 +4,7 @@ are listed apart, with the target it worked out; "Keep" turns one into an entry 
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -90,6 +90,10 @@ async def watchlist_delete(item_id: int, request: Request):
         item = _own_item(db, user, item_id)
         if item.source:
             item.dismissed = True  # remembered until it would have expired, so the next win does not bring it straight back
+        elif item.product_key:  # the app added it and the user kept it: the app must not add it again by itself either
+            out = item.last_win_at.replace(tzinfo=timezone.utc) if item.last_win_at else datetime.now(timezone.utc)
+            item.source, item.dismissed = "auto", True
+            item.expires_at = max(out, datetime.now(timezone.utc)) + timedelta(days=30)
         else:
             db.delete(item)
         db.commit()

@@ -217,6 +217,7 @@ def create_app(
     worker_pool.new_release = NewReleaseAlert(app_settings, session_factory, price_history, _watch_alert)
     shop_watch = ShopWatch(app_settings, _feed_handle, watchlist=watchlist, known_which=worker_pool.product_memory.knows_which,
                            guard=search_guard, history=price_history, forget=lambda payload: forget_shop_post(session_factory, payload))
+    link_checker.resting = shop_watch.resting_hosts
     worker_pool.shop_watch = shop_watch  # gets back a listing whose search was refused or failed
     from app.services.auto_watch import AutoWatch, WeeklySweep
 
@@ -224,7 +225,7 @@ def create_app(
     watchlist.auto_on = lambda: app_settings.auto_watch_enabled
     worker_pool.watchlist, worker_pool.auto_watch = watchlist, auto_watch
     claude_backlog.watchlist, claude_backlog.auto_watch = watchlist, auto_watch
-    release_radar.auto_watch = auto_watch
+    release_radar.auto_watch = topps_launches.auto_watch = auto_watch
     weekly_sweep = WeeklySweep(app_settings, session_factory, auto_watch, search_guard, worker_pool, lambda: shop_watch.weekly_targets(),
                                known_which=worker_pool.product_memory.knows_which)
 

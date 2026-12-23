@@ -8,11 +8,12 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app.models import Raffle
 from app.services.ai_budget import AIBudgetExceeded
-from app.services.raffles import RaffleScanner, raffle_alert_text, users_to_alert
-from app.services.release_radar import ReleaseRadar
+from app.services.raffles import LONDON, RaffleScanner, preorder_due, raffle_alert_text, users_to_alert
+from app.services.release_radar import ReleaseRadar, read_preorder
 from tests.conftest import login, register_user
 
 
@@ -81,7 +82,7 @@ def test_one_search_stores_upcoming_items_and_dedups(app, test_settings, no_sold
         assert etb.est_profit_gbp == pytest.approx(110 - 110 * 0.13 - 4.5 - 54.99, abs=0.01)
         assert etb.ask_count == 4 and etb.ask_median_gbp == 125.0
         assert etb.entry_url.startswith("https://") and rows[0].entry_url == ""  # javascript: dropped
-        assert etb.raw_text == "ETB · pre-orders open 2027-01-08" and "pre-orders open now" in rows[0].raw_text
+        assert etb.raw_text == "ETB · pre-orders open 8 Jan" and "pre-orders open now" in rows[0].raw_text
         assert etb.recommendation == "enter" and etb.verdict_note.split("\n")[1].startswith("Demand:")
         assert rows[0].recommendation == "skip" and "Collector boosters." in rows[0].verdict_note
     asyncio.run(radar.run())  # a second sweep updates, never duplicates
@@ -255,3 +256,138 @@ def test_github_issue_feed_imports_on_change_only(app, test_settings, no_sold_pr
     with app.state.session_factory() as db:
         assert db.query(Raffle).count() == 2
     assert feed_payload("no fence") is None and feed_payload("```json\n{bad\n```") is None
+
+
+# ------------------------------------------------------------------------------------------- when pre-orders open
+@pytest.mark.parametrize("said,state,shown", [
+    ("open now", "open", "pre-orders open now"), ("Open", "open", "pre-orders open now"), ("open now until 2099-01-05", "open", "pre-orders open now"),
+    ("2099-01-20", "2099-01-20", "pre-orders open 20 Jan"), ("opens 2099-01-20", "2099-01-20", "pre-orders open 20 Jan"),
+    ("2099-01-20T16:00", "2099-01-20T16:00", "pre-orders open 20 Jan 16:00"), ("2099-07-20T15:00:00+00:00", "2099-07-20T16:00", "pre-orders open 20 Jul 16:00"),
+    ("2026-12-02", "2026-12-02", "pre-orders opened 2 Dec"), ("late January", "", "pre-orders open late January"),
+    ("not open yet", "", "pre-orders open not open yet"), ("unknown", "", ""), (None, "", ""), ("2099-13-45", "", "pre-orders open 2099-13-45"),
+    ("TBC", "", ""), ("UK pre-orders open now", "open", "pre-orders open now"), ("yes, open now", "open", "pre-orders open now"),
+    ("currently open", "open", "pre-orders open now"), ("open until 2099-01-05", "open", "pre-orders open now"),
+    ("open from 2026-01-05 until 2099-01-05", "open", "pre-orders open now"), ("open from late January", "", "pre-orders open from late January"),
+    ("open 2099-01-20T16:00 until 17:00", "2099-01-20T16:00", "pre-orders open 20 Jan 16:00"),
+    ("pre-orders open from 2099-01-20 until 2099-01-27", "2099-01-20", "pre-orders open 20 Jan"),
+    ("not open now, opens 2099-01-20", "2099-01-20", "pre-orders open 20 Jan"), ("2099-01-20T00:00", "2099-01-20", "pre-orders open 20 Jan")])
+def test_every_way_of_saying_when_pre_orders_open(said, state, shown):
+    assert read_preorder(said) == (state, shown)
+
+
+def test_it_is_time_to_say_so_on_the_day_and_not_before():
+    def at(hour, minute=0, day=20):
+        return datetime(2027, 1, day, hour, minute, tzinfo=timezone.utc)
+
+    assert not preorder_due("2027-01-20", at(7)) and preorder_due("2027-01-20", at(8)) and not preorder_due("2027-01-20", at(8, day=19))
+    assert not preorder_due("2027-01-20T16:00", at(14, 45)) and preorder_due("2027-01-20T16:00", at(15)) and preorder_due("2027-01-20T16:00", at(18))
+    assert not preorder_due("2027-01-20T16:00", at(9, day=21)) and preorder_due("open", at(3)) and not preorder_due("", at(12))
+    # just after midnight: said the evening before, once
+    assert preorder_due("2027-01-20T00:30", at(23, 45, day=19)) and not preorder_due("2027-01-20T00:30", at(0, 5), told=at(23, 45, day=19))
+    # told already: not again on that day, only on a later one
+    assert not preorder_due("open", at(12), told=at(9, day=2)) and not preorder_due("2027-01-20T16:00", at(15, 30), told=at(8))
+    assert preorder_due("2027-01-20", at(9), told=at(9, day=6)) and not preorder_due("2027-01-20", at(9, 30), told=at(9))
+
+
+def box(preorder, days=25, **kw):
+    out = (datetime.now(LONDON) + timedelta(days=days)).date().isoformat()
+    return {"title": "2027 Topps Chrome Star Wars - Hobby Box", "product_type": "Hobby box", "game": "Topps", "release_date": out, "retailer": "Topps UK",
+            "buy_url": "https://launchesuk.topps.com/en-GB/launch", "preorders_open": preorder, "rrp_gbp": 200, "est_resale_low_gbp": 300,
+            "est_resale_high_gbp": 340, "hype": "high", **kw}
+
+
+def test_one_push_on_the_day_pre_orders_open_and_again_only_if_the_day_moves(app, client, monkeypatch):
+    scanner, radar, pushes = app.state.worker_pool.raffle_scanner, app.state.release_radar, []
+    clock = datetime.now(LONDON).replace(hour=12, minute=0, second=0, microsecond=0)
+    today, later = clock.date().isoformat(), (clock + timedelta(days=3)).date().isoformat()
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock.astimezone(tz)
+
+    async def notify(raffle, kind=""):
+        if kind == "preorder":
+            pushes.append(raffle_alert_text(raffle, kind=kind)[0])
+        return True
+
+    monkeypatch.setattr("app.services.raffles.datetime", Clock)
+    scanner.notify = notify
+
+    def imported(**kw):
+        asyncio.run(radar.import_items({"releases": [box(**kw)], "sources": []}))
+
+    imported(preorder=f"{today}T16:00")
+    assert pushes == []  # four hours to go
+    page = client.get("/raffles").text
+    assert f"{clock:%-d %b} 16:00 2027 Topps Chrome Star Wars - Hobby Box (£200)" in page
+    clock = clock.replace(hour=15, minute=15)
+    asyncio.run(scanner.remind_preorders())
+    asyncio.run(scanner.remind_preorders())
+    imported(preorder="open now")
+    assert len(pushes) == 1 and pushes[0].startswith("🛒 Pre-order today at 16:00") and "Topps Chrome Star Wars" in pushes[0]
+    for said in (later, "open now", later, "open now"):  # the radar cannot make up its mind: still told once
+        imported(preorder=said)
+    assert len(pushes) == 1
+    imported(preorder=later, days=40)  # both dates moved: still one card, and a new day to be told on
+    clock += timedelta(days=3)
+    asyncio.run(scanner.remind_preorders())
+    assert len(pushes) == 2 and pushes[1].startswith("🛒 Pre-order today")
+    with app.state.session_factory() as db:
+        row, = db.execute(select(Raffle).where(Raffle.source == "radar")).scalars().all()
+        assert row.release_date == (datetime.now(LONDON) + timedelta(days=40)).date().isoformat()
+
+
+def test_a_known_pre_order_date_outlives_a_run_that_did_not_find_it(app):
+    radar, scanner = app.state.release_radar, app.state.worker_pool.raffle_scanner
+    when = (datetime.now(LONDON) + timedelta(days=9)).date().isoformat() + "T16:00"
+
+    def imported(**kw):
+        asyncio.run(radar.import_items({"releases": [box(**kw)], "sources": []}))
+        with app.state.session_factory() as db:
+            row, = db.execute(select(Raffle).where(Raffle.source == "radar")).scalars().all()
+            return row.preorder_state, row.raw_text
+
+    assert imported(preorder=when) == imported(preorder="unknown") == imported(preorder=None)
+    assert imported(preorder="unknown")[0] == when
+    with app.state.session_factory() as db:  # the radar stops listing it: it stays until its pre-order day has gone by
+        row, = db.execute(select(Raffle).where(Raffle.source == "radar")).scalars().all()
+        row.created_at = datetime.now(timezone.utc) - timedelta(days=8)
+        db.commit()
+        assert scanner.close_finished() == 0
+        row.preorder_state = (datetime.now(LONDON) - timedelta(days=1)).date().isoformat()
+        db.commit()
+    assert scanner.close_finished() == 1
+
+
+def test_two_editions_with_one_name_keep_a_card_each(app):
+    entries = [box("open now", days=20), box("unknown", days=50)]
+    for _ in range(2):
+        asyncio.run(app.state.release_radar.import_items({"releases": entries, "sources": []}))
+    with app.state.session_factory() as db:
+        rows = db.execute(select(Raffle).where(Raffle.source == "radar").order_by(Raffle.release_date)).scalars().all()
+        assert [(r.release_date, r.preorder_state) for r in rows] == [(entries[0]["release_date"], "open"), (entries[1]["release_date"], "")]
+
+
+def test_two_rounds_at_once_push_once_and_one_bad_answer_stops_nothing_else(app):
+    scanner, pushes = app.state.worker_pool.raffle_scanner, []
+
+    async def notify(raffle, kind=""):
+        await asyncio.sleep(0.01)
+        pushes.append(kind)
+        return True
+
+    async def broken():
+        raise ValueError("no JSON in the answer")
+
+    asyncio.run(app.state.release_radar.import_items({"releases": [box("open now")], "sources": []}))
+    with app.state.session_factory() as db:
+        db.execute(select(Raffle)).scalar_one().preorder_alert_at = None
+        db.commit()
+    scanner.notify, scanner.revalue_pending = notify, broken
+
+    async def both():
+        await asyncio.gather(scanner.maintain(), scanner.remind_preorders())
+
+    asyncio.run(both())
+    assert pushes == ["preorder"]

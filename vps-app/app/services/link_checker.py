@@ -12,12 +12,13 @@ import asyncio
 import logging
 import re
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
@@ -37,13 +38,15 @@ PRICE_RISE_TOLERANCE = 1.10
 _SHOPIFY_PRODUCT_RE = re.compile(r"^(/[a-z]{2}(?:-[a-z]{2})?)?/(?:collections/[^/]+/)?products/[^/]+/?$", re.IGNORECASE)
 RECHECK_WINNER = timedelta(minutes=30)  # deals that qualify are the ones people act on
 PER_DOMAIN_GAP_SECONDS = 4.0
+RESTING = "shop asked us to slow down"
 MAX_PARALLEL_DOMAINS = 4
 
 SKIP_HOSTS = ("discord.com", "discord.gg", "discordapp.com", "discordapp.net", "t.co")
 REDIRECTOR_HOSTS = ("go.skimresources.com", "awin1.com", "rover.ebay.com", "click.linksynergy.com", "redirect.viglink.com", "prf.hn")
 REDIRECTOR_PARAMS = ("url", "u", "murl", "ued", "mpre", "destination", "dl")
 
-USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+# It says what it is, like the shop reader. A shop that refuses it leaves the link unverified (hidden after two days, as before)
+USER_AGENT = "link-checker/1.0 (personal deal tracker; checks now and then that a saved link still works)"
 
 EBAY_ENDED = DEAD_PAGE_MARKERS + (
     "bidding has ended",
@@ -274,14 +277,25 @@ def is_due(deal: Deal, now: datetime) -> bool:
     return now - checked >= (RECHECK_WINNER if deal.qualified else RECHECK_LIVE)
 
 
-def due_deal_ids(session_factory: sessionmaker[Session], settings: Settings, now: datetime) -> list[tuple[str, str, float | None]]:
-    """Deals on show first: hidden (Passed) deals are never checked, and winners go before the rest."""
+def _shop_host(url: str) -> str:
+    return _host(unwrap_affiliate(url)).removeprefix("www.")
+
+
+def due_deal_ids(session_factory: sessionmaker[Session], settings: Settings, now: datetime,
+                 resting: frozenset[str] = frozenset()) -> list[tuple[str, str, float | None]]:
+    """Deals on show first: hidden (Passed) deals are never checked, and winners go before the rest. A deal at a shop in
+    ``resting`` waits for its next turn, unless nobody has been able to ask about it for two days."""
     cutoff = now - timedelta(days=max(1, settings.link_check_max_age_days))
     batch = max(1, settings.link_check_batch)
     with session_factory() as db:
+        waits = []
+        if resting:
+            unasked = now - UNVERIFIED_MAX_AGE
+            waits = [or_(and_(*(Deal.buy_url.notlike(f"%{host}%") for host in sorted(resting))),
+                         and_(Deal.ingested_at < unasked, or_(Deal.link_checked_at.is_(None), Deal.link_checked_at < unasked)))]
         rows = db.execute(
             select(Deal)
-            .where(Deal.buy_url != "", Deal.ingested_at >= cutoff, Deal.status != "passed")
+            .where(Deal.buy_url != "", Deal.ingested_at >= cutoff, Deal.status != "passed", *waits)
             .order_by(Deal.qualified.desc(), Deal.link_checked_at.is_(None).desc(), Deal.link_checked_at.asc())
             .limit(batch * 6)
         ).scalars().all()
@@ -297,10 +311,12 @@ async def run_link_check(
     now: datetime | None = None,
     gap_seconds: float = PER_DOMAIN_GAP_SECONDS,
     by_host: dict | None = None,
+    resting: frozenset[str] = frozenset(),
 ) -> Counter:
-    """Check one batch of due deals. Same-domain requests run one at a time with a polite gap."""
+    """Check one batch of due deals. Same-domain requests run one at a time with a polite gap. Shops in ``resting`` told our
+    shop reader to slow down: they are not asked. Their deals stay as they are, and go once two days pass without an answer."""
     started = now or datetime.now(timezone.utc)
-    todo = due_deal_ids(session_factory, settings, started)
+    todo = due_deal_ids(session_factory, settings, started, resting)
     counts: Counter = Counter()
     if not todo:
         return counts
@@ -329,21 +345,26 @@ async def run_link_check(
     async def _domain_worker(items: list[tuple[str, str, float | None]]) -> None:
         async with sem:
             for i, (deal_id, url, price) in enumerate(items):
-                if i and gap_seconds:
-                    await asyncio.sleep(gap_seconds)
-                result = await classify_buy_link(url, client, price)
+                if _shop_host(url) in resting:
+                    result = LinkCheck("unknown", RESTING)
+                else:
+                    if i and gap_seconds:
+                        await asyncio.sleep(gap_seconds)
+                    result = await classify_buy_link(url, client, price)
                 slow_down = result.detail == "HTTP 429"
                 with session_factory() as db:
                     deal = db.get(Deal, deal_id)
                     if deal is None:
                         continue
                     before = deal.link_status
+                    if result.detail == RESTING:  # two days without an answer: as good as two failed checks
+                        deal.link_unknown_streak = max(deal.link_unknown_streak or 0, 1)
                     apply_check(deal, result, now or datetime.now(timezone.utc), fallback=_fallback)
                     after = deal.link_status
                     db.commit()
                 counts[result.status] += 1
                 if by_host is not None:  # what each shop answered, for /health
-                    by_host[_host(unwrap_affiliate(url)).removeprefix("www.")][f"{result.status}: {result.detail}"[:60]] += 1
+                    by_host[_shop_host(url)][f"{result.status}: {result.detail}"[:60]] += 1
                 if after in DEAD_STATUSES and before not in DEAD_STATUSES:
                     counts["hidden"] += 1
                     logger.info("Hid deal %s: %s (%s)", deal_id, after, result.detail)
@@ -370,6 +391,7 @@ class LinkCheckScheduler:
         self.session_factory = session_factory
         self.settings = settings
         self.http_client: httpx.AsyncClient | None = None  # tests inject a MockTransport client
+        self.resting: Callable[[], frozenset[str]] = frozenset  # hosts to leave alone just now (set in main.py)
         self.last_run_at: datetime | None = None
         self.last_counts: dict[str, int] = {}
         self.by_host: dict[str, dict[str, int]] = {}
@@ -390,7 +412,7 @@ class LinkCheckScheduler:
         async with self._lock:  # the admin button and the timer never overlap
             by_host: dict = defaultdict(Counter)
             counts = await run_link_check(self.session_factory, self.settings, http_client=self.http_client,
-                                          by_host=by_host, **kwargs)
+                                          by_host=by_host, resting=self.resting(), **kwargs)
             for host, seen in by_host.items():  # keep the latest answer per shop across runs
                 self.by_host[host] = dict(seen)
             self.last_run_at = datetime.now(timezone.utc)

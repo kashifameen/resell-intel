@@ -287,8 +287,10 @@ def hit_alert(hit: WatchHit) -> tuple[str, str]:
     lines = [hit.title]
     if hit.profit_gbp is not None:
         lines.append(f"About £{hit.profit_gbp:.2f} profit at its last checked eBay price")
+    if hit.channel_name == "topps-uk-launches":  # services/topps_launches.py
+        lines.append("A launch draw at Topps UK, open for an hour at most: enter on its page")
     if hit.source == "release":
-        lines.append("At its UK retail price. A new release: check what it sells for before you buy a lot of them")
+        lines.append("At about its UK retail price. A new release: check what it sells for before you buy a lot of them")
     money = price
     if hit.target_price_gbp is not None:
         money += f" (your target £{hit.target_price_gbp:.2f})"

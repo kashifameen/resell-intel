@@ -189,7 +189,7 @@ The forwarder doesn't poll: it holds a live Discord connection and forwards each
 - **Catch-up:** it remembers the last forwarded message per channel (`state.json`). After a restart or reconnect it reads back up to 50 missed messages per channel (skipping anything over 6 h old). The VPS's 24 h dedup drops repeats.
 - **Edits:** when a monitor edits a post within 15 min to add a photo, link or £ price, the edit is forwarded too.
 - **Heartbeat:** every 60 s it reports to `/api/forwarder/heartbeat`. `/health` → `discord` and Settings → App Version show connected/offline, messages received in the last hour and the latest one. If heartbeats stop for 15 min the admin gets a push (ntfy + Android), and another when it's back.
-- The forwarder runs on the Proxmox LXC and updates itself from `main` every 5 minutes. To copy a change in by hand and restart it:
+- The forwarder runs on the Proxmox LXC and checks `main` every 5 minutes. It is updated and restarted only when `lxc-forwarder/forwarder.py` or its `requirements.txt` changed, and only if the new file loads; a push that changes the app alone leaves it running. A change copied in by hand is replaced by `main`'s version at the next check, unless you pause `discord-forwarder-updater.timer`. To copy one in and restart:
   `pct push <ctid> lxc-forwarder/forwarder.py /opt/discord-forwarder/forwarder.py && pct exec <ctid> -- systemctl restart discord-forwarder`
 
 Both models use `GEMINI_API_KEY` (Google AI Studio). The old `GEMINI_MODEL` / `GEMINI_REPORT_MODEL` names still work as fallbacks; `gemini-4-neon` is refused and the default used.

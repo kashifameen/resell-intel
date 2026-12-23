@@ -738,6 +738,12 @@ class ShopWatch:
             self._task = None
             self._save(self._snapshot())
 
+    def resting_hosts(self) -> frozenset[str]:
+        """The shops being left alone just now, by host name, so that the link checker does not ask them either."""
+        shops = [(s.name, s.base_url) for s in self.shopify] + [(s.name, s.url) for s in self.sitemaps]
+        return frozenset((urlsplit(url).hostname or "").removeprefix("www.") for name, url in shops
+                         if self.refused_until.get(name, 0.0) > time.time())
+
     def paused(self) -> dict[str, float]:
         """switch -> until when that shop is left alone, because it asked for it or refused."""
         return {a.setting: self.refused_until[a.name] for a in [*self.shopify, *self.sitemaps]
