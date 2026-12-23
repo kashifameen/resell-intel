@@ -19,6 +19,7 @@ from app.models import AppSettings, Deal, DeviceToken, User
 from app.services.alert_tier import HIGH, HOT_URGENCY, IGNORE, alert_tier, rrp_of
 from app.services.code_price import code_note
 from app.services.link_checker import link_badge
+from app.services.model_check import caution
 from app.services.alert_speed import age_text, is_stale, stock_confirmed
 from app.services.links import ebay_sold_url
 from app.services.payouts import VINTED, best_exit_summary
@@ -320,10 +321,14 @@ def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High R
     net = deal.best_exit_net_gbp if deal.best_exit_net_gbp is not None else deal.net_profit_gbp
     roi = deal.best_exit_roi_pct if deal.best_exit_roi_pct is not None else deal.net_roi_pct
     stale = is_stale(deal)
-    urgent = (deal.stock_urgency or "") in HOT_URGENCY and not stale
+    check_first, model_warning = caution(deal)
+    # an unproven model opens the report, not the shop, however fast the stock moves
+    urgent = (deal.stock_urgency or "") in HOT_URGENCY and not stale and not check_first
     label = tier.label if tier.name != IGNORE else alert_reason
     if alert_reason not in ("High ROI Flip", "") and (tier.name != HIGH or deal.stock_urgency in HOT_URGENCY):
         label = alert_reason  # a category alert the user asked for, or a gem
+    if check_first:
+        label = "CHECK MODEL FIRST"
     headline = f"{label}: +£{net:.0f} ({roi:.0f}%) buy £{deal.buy_price_gbp:.2f} - {deal.title[:70]}"
     rrp = rrp_of(deal)
     price_line = f"Buy £{deal.buy_price_gbp:.2f} at {deal.retailer}"
@@ -343,6 +348,8 @@ def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High R
         lines.append(deal.live_line)
     if needs_code := code_note(deal):
         lines.insert(2, needs_code)
+    if model_warning:
+        lines.append(model_warning)  # an unproven model is in the headline too
     if getattr(deal, "price_signal", ""):
         lines.append(deal.price_signal)
     return DealAlert(tier=tier.name, headline=headline, lines=lines, buy_url=deal.buy_url or "",

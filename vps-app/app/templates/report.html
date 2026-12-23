@@ -70,6 +70,10 @@
     {% endif %}
   </div>
 
+  {% if model_note is defined and model_note(deal) %}
+  <div data-model-note class="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm font-semibold text-amber-200">{{ model_note(deal) }}</div>
+  {% endif %}
+
   <div class="mt-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-t border-slate-800/80 pt-5">
     <div class="flex flex-wrap items-baseline gap-6">
       <div>

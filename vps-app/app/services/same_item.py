@@ -12,6 +12,7 @@ from statistics import median
 from typing import Sequence
 
 from app.schemas import SoldCompItem
+from app.services.model_check import mentions, model_numbers
 
 _STOP = {"the", "a", "an", "and", "of", "for", "with", "in", "new", "sealed", "uk", "english", "pokemon", "pokémon",
          "tcg", "trading", "card", "game", "standard", "official", "brand", "pre", "order", "preorder", "restock"}
@@ -55,6 +56,12 @@ _STATE_RE = re.compile(r"\b(?:used|opened|open\s+box|damaged|dented|refurb\w*|no
 _USED_COND = re.compile(r"used|pre-?owned|opened|open\s+box|refurb|parts|not\s+working|\(other|best\s+offer", re.IGNORECASE)
 _MULTI_RE = re.compile(r"\b\d+\s*x\b|\bx\s*\d+\b|\b(?:pack|set|box|bundle|lot|case)\s+of\s+\d+|\b\d+\s*-?\s*(?:pack|pk|boxes|bundles|sets|units)\b(?!s)"
                        r"|\b(?:[2-9]|\d\d)\s*-?\s*box\b|\b(?:two|three|four|twin\s+pack|double\s+pack|triple\s+pack|pair\s+of)\b", re.IGNORECASE)
+# With the same model number these only describe it; without one they are different products
+_TIERS = {"pro", "max", "plus", "ultra", "lite", "digital", "mini"}
+# Sold for a product under its model number: a part, not the product
+_PART_RE = re.compile(r"\b(?:hoses?|batter(?:y|ies)|filters?|brush(?:es)?|rollers?|(?:shaver|shaving|toothbrush|brush)?\s*heads?|blades?|foils?|"
+                      r"cutters?|(?:ear\s*)?pads?|remotes?|lids?|jugs?|belts?|motors?|wands?|nozzles?|parts?|attachments?|tools?|bags?|hinges?|"
+                      r"screens?|keycaps?|feet|receivers?|dongles?|bod(?:y|ies)|bare\s+unit)\b")
 _COUNTED = {"pack", "booster", "card", "pc", "pcs", "piece", "box", "x", "day", "year", "month", "hour"}
 
 
@@ -102,10 +109,38 @@ def core(title: str) -> str:
     return t if name_length(t) >= 3 else title or ""
 
 
-def search_words(title: str, limit: int = 6) -> str:
+def _models(title: str) -> list[str]:
+    return [] if "lego" in (title or "").lower() else model_numbers(title)
+
+
+def _same_model(title: str, comp_title: str) -> bool:
+    """Both give the same model number and the sale is the product itself, not a part for it or a bundle with it."""
+    model, a, b = _models(title)[0], norm(title), norm(comp_title)
+    if not mentions(model, comp_title) or len([m for m in model_numbers(comp_title) if m != model and m not in a]) >= 2:
+        return False  # a list of models is what parts and accessories have
+    if _kinds(b) - _kinds(a) - _TIERS or is_multi(a) != is_multi(b):
+        return False
+    for extra in (_EXTRA_KIND_RE, _PART_RE):
+        if set(extra.findall(b)) - set(extra.findall(a)):
+            return False
+    if re.search(r"\b(?:for|fits?|suits?)\s+(?:the\s+|use\s+with\s+)?\w+", b) and not re.search(r"\bfor\b", a):
+        return False
+    size = re.compile(r"\b\d+(?:gb|tb)\b")
+    if size.findall(a) and size.findall(b) and not set(size.findall(a)) & set(size.findall(b)):
+        return False
+    want = _tokens(a) - _FILLER - _DESCRIBES
+    words = {w for w in want if w.isalpha()}
+    return not words or len(words & _tokens(b)) >= max(1, len(words) / 3)
+
+
+def search_words(title: str, limit: int = 6, by_name: bool = False) -> str:
     """The words that name the product, for a search where every word must be in the listing's title."""
+    if not by_name and (models := _models(title)):  # "philips xp9407": the model number names it better than the shop's description
+        before = _plain(title).split(models[0])[0]
+        words = [w for w in re.findall(r"\b[a-z]{2,}\b", before) if w not in _STOP | _DESCRIBES | _FILLER | _TIERS]
+        return " ".join([*words[:1], *models[0].split("-")])
     text = re.sub(r"\([^)]*\)", " ", _plain(core(title)))
-    text = re.sub(r"\bplay\s?station\s?(\d)", r"ps\1", text)
+    text = re.sub(r"\bplay\s?station\s?(\d)\b", r"ps\1", text)
     drop = _STOP | _DESCRIBES | _FILLER | {"limited", "edition"}
     words = [w for w in re.findall(r"[a-z0-9]+(?:'[a-z]+)?", text) if w not in drop and _stem(w) not in drop]
     if "lego" in words:
@@ -160,15 +195,17 @@ def name_length(title: str) -> int:
 
 def is_same_item(title: str, comp: SoldCompItem) -> bool:
     """A brand-new sale of exactly the post's product, judged on the titles."""
-    title = core(title)
+    full, title = title, core(title)
     a, b = norm(title), norm(comp.title)
     if _USED_COND.search(comp.condition or "") or (_STATE_RE.search(b) and not _STATE_RE.search(a)):
-        return False
-    if len(_tokens(a)) < 3 or kind_conflict(title, comp.title):
         return False
     got = _tokens(b)
     if {"black", "white"} & _tokens(a) and {"black", "white"} & got and not {"black", "white"} & _tokens(a) & got:
         return False  # the white one is not the black one
+    if _models(full) and _same_model(full, comp.title):
+        return True
+    if len(_tokens(a)) < 3 or kind_conflict(title, comp.title):
+        return False
     want = _tokens(a) - _FILLER - _DESCRIBES
     if "lego" in want:
         sets = {t for t in want if re.fullmatch(r"\d{4,6}", t)}

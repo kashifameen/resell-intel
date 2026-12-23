@@ -119,7 +119,9 @@ class FastPrice:
             lead.sold_query = query  # the AI route reuses these results
         usable = [c for c in comps if c.price_gbp > 0 and is_verified_url(c.url)]
         matches = agreeing(post.title, usable)[:30]  # newest first
-        shorter = " ".join(query.split()[:4])
+        # a model number that finds too little falls back to the product's name: nothing priced before is lost
+        named = "" if number else search_words(post.title, by_name=True)
+        shorter = named if named and named != query else " ".join(query.split()[:4])
         if len(matches) < 2 and paid and shorter != query and ebay_uk.COMPSAPI.has_spare():
             # every searched word must be in a listing's title: ask again with fewer, and judge the titles just as strictly
             self.stats["second_search"] += 1

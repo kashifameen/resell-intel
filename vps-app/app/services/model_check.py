@@ -1,0 +1,90 @@
+"""Model numbers for everything that isn't LEGO: used for the eBay search, and a caution when the model isn't certain.
+
+LEGO without its set number is never priced (services/lego.py). Other products are still shown and alerted (user,
+23 Dec: "I don't want them hidden, just take precaution"), with a plain warning to check the model first.
+"""
+
+from __future__ import annotations
+
+import re
+
+_TOKEN_RE = re.compile(r"(?<![\w£$€/.,-])([a-z0-9]+(?:-[a-z0-9]+)*)(/\d{2}\b)?(?![\w-])", re.IGNORECASE)
+_MEASURE_RE = re.compile(
+    r"\d+(?:\.\d+)?(?:gb|tb|mb|mm|cm|m|km|ft\d*|in|inch|ml|cl|l|ltr|litres?|w|kw|v|a|mah|wh|kg|g|gsm|mg|lb|oz|hz|khz|mhz|ghz|"
+    r"p|k|fps|mp|db|rpm|bar|psi|btu|tc|qt|x|pcs?|pk|pack|piece|ct|th|st|nd|rd|yr|yrs|s|bit|lm|dpi|mbps)|\d+x\d+\w*(?:x\d+\w*)?", re.IGNORECASE)
+_ASIN_RE = re.compile(r"b0[a-z0-9]{8}", re.IGNORECASE)
+_GAME_RE = re.compile(r"\b(?:ps\s?[345]|playstation|xbox|nintendo|switch|steam|dualsense|joy-?con)\b", re.IGNORECASE)
+_NO_MODELS = {"trading_cards", "clothes"}  # named by set or style, not by a model number
+BIG_GAP = 2.5  # sold value this many times the price: more often another version than a miracle (the wrong Daily Bugle was 4x)
+
+
+def model_numbers(text: str) -> list[str]:
+    """Model numbers such as LU250UKT, WH-1000XM5 or XP9407 (from "XP9407/37"), best first. Not sizes or Amazon ids."""
+    found: list[tuple[bool, str]] = []
+    for m in _TOKEN_RE.finditer(text or ""):
+        word = m.group(1)
+        digits = sum(c.isdigit() for c in word)
+        if not (3 <= digits <= 7 and any(c.isalpha() for c in word) and 4 <= len(word) <= 20):
+            continue
+        # "9610S" is a shaver, "100s" a count: a lone trailing unit only rules out short or round numbers
+        if _MEASURE_RE.fullmatch(word) and not re.fullmatch(r"(?!19|20)\d{4}(?<!00)s", word, re.IGNORECASE) or _ASIN_RE.fullmatch(word):
+            continue
+        if any(_MEASURE_RE.fullmatch(part) for part in word.split("-")[1:]) or re.search(r"-in-\d", word, re.IGNORECASE):
+            continue
+        if word.lower() not in [w for _, w in found]:
+            found.append((bool(m.group(2)), word.lower()))
+    return [w for _, w in sorted(found, key=lambda f: not f[0])]  # "I9000 shaver XP9200/30": the full code wins
+
+
+def mentions(model: str, text: str) -> bool:
+    """The text gives exactly this model, however it is spaced ("WH-1000XM5", "WH1000XM5")."""
+    pattern = r"[-\s]?".join(re.escape(p) for p in model.split("-"))
+    return bool(re.search(rf"(?<![a-z0-9]){pattern}(?![a-z0-9])", (text or "").lower()))
+
+
+def _titles(deal) -> list[str] | None:
+    try:
+        return [c.title or "" for c in deal.comps]
+    except Exception:  # sold prices never loaded
+        return None
+
+
+def caution(deal) -> tuple[bool, str]:
+    """(check before anything else, message) for a profitable-looking deal whose exact model isn't proven."""
+    from app.services.lego import is_lego_set
+    from app.services.normalizer import _CARD_PRODUCT_RE
+
+    title, category = getattr(deal, "title", "") or "", getattr(deal, "category", "") or ""
+    if (getattr(deal, "net_profit_gbp", 0) or 0) <= 0 or getattr(deal, "bundle_items", None):
+        return False, ""
+    scanned = getattr(deal, "owner_user_id", None) is not None or bool(getattr(deal, "identified_from_image", False))
+    sku = (getattr(deal, "sku", "") or "").strip()
+    if is_lego_set(title, getattr(deal, "brand", "") or ""):
+        return False, f"⚠️ Set number read from a photo: check the box says {sku}" if scanned and sku not in ("", "N/A") else ""
+
+    strong, message = False, ""
+    if category not in _NO_MODELS and not _GAME_RE.search(title) and not _CARD_PRODUCT_RE.search(title):
+        post = f"{getattr(deal, 'raw_text', '') or ''} {getattr(deal, 'buy_url', '') or ''}"
+        claimed = model_numbers(title) or model_numbers(sku)
+        sales = _titles(deal)
+        if claimed:
+            model = claimed[0].upper()
+            proven = sum(mentions(claimed[0], t) for t in sales or [])
+            if (getattr(deal, "raw_text", "") or "").strip() and not mentions(claimed[0], post) and not scanned:
+                strong, message = True, f"⚠️ Check the model: the shop's post never says {model}. Make sure the product page does before buying"
+            elif sales is not None and proven * 2 < max(len(sales), 1):
+                strong, message = True, f"⚠️ Check the model: only {proven} of {len(sales)} sold listings say {model}" if sales else \
+                    f"⚠️ Check the model: no sold listing found for {model}"
+            elif scanned:
+                message = f"⚠️ Model read from a photo: check the box says {model}"
+        elif getattr(deal, "qualified", False):
+            message = "⚠️ No model number given: check the shop's product matches the sold listings before buying"
+    buy, sold = getattr(deal, "buy_price_gbp", 0) or 0, getattr(deal, "avg_sold_price_gbp", 0) or 0
+    if buy > 0 and sold >= buy * BIG_GAP:
+        gap = f"valued at {sold / buy:.1f}x the price, so open the sold listings first"
+        message = f"{message}. It's {gap}" if message else f"⚠️ Check it's the same version: {gap}"
+    return strong, message
+
+
+def model_note(deal) -> str:
+    return caution(deal)[1]
