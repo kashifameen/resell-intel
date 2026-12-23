@@ -42,12 +42,15 @@ from app.services.monitor_embed import first_shop_url, is_shop_url, read_monitor
 from app.services.product_memory import post_title
 from app.services.lego import names_lego_set, number_in_post
 from app.services.raffles import LONDON, parse_closes_at, preorder_note, profit_range
+from app.services.valuation import judge_deal
 from app.services.payouts import FeeConfig as _FeeConfig, compute_payout_matrix as _compute_payout_matrix
 from app.services.research import MarketResearchEngine, calculate_uk_roi
 
 from app.services.prefilter import is_bulky
 
 logger = logging.getLogger("resell-intel.worker")
+
+TOO_FEW_SALES = {"not_priced_few_matches", DEAD_END}  # eBay was asked (now or lately) and has fewer than three clean sales
 
 
 def _new_settings_row(env_settings: Settings, user_id: int | None) -> AppSettings:
@@ -313,6 +316,12 @@ def build_deal_from_analysis(analysis, *, lead_meta: dict, owner_user_id: int | 
                 image_url=comp.image_url,
             )
         )
+    if research.price_confidence:  # worked out from all its sales, of which only some are kept with the deal
+        for name in ("value_low_gbp", "value_market_gbp", "value_high_gbp", "comps_used", "price_confidence", "confidence_score",
+                     "confidence_note"):
+            setattr(deal, name, getattr(research, name))
+    else:
+        judge_deal(deal)
     deal.is_gem = is_gem(deal)
     return deal
 
@@ -578,6 +587,7 @@ class DealWorkerPool:
         from app.services.fast_price import FastPrice
 
         self.fast_price = FastPrice(settings)
+        self.ask_estimator = None  # AskEstimator, set in main.py
         self.settings = settings
         self.research_engine = research_engine
         self.concurrency = max(1, concurrency)
@@ -652,6 +662,9 @@ class DealWorkerPool:
             return await self._announce(known.deal)
 
         analysis = await self.fast_price.price(lead, settings_snapshot, self.speed)  # eBay sales only, no AI
+        if analysis is None and not lead.no_profit and lead.not_priced in TOO_FEW_SALES and self.ask_estimator is not None:
+            analysis = self.ask_estimator.price(lead, settings_snapshot)  # what the other shops ask, labelled as such
+            self.stats["priced_from_shops"] += int(analysis is not None)
         if analysis is None and not self.settings.deal_ai_enabled:
             if lead.lookup_failed and not lead.retried:
                 again = lead.model_copy(update={"retried": True, "lookup_failed": False})

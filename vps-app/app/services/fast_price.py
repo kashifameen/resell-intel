@@ -26,13 +26,14 @@ from app.services.monitor_embed import (MonitorPost, brand_words, first_shop_url
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
 from app.services.prefilter import is_hype
-from app.services.price_basis import VERIFIED, WIDE_SPREAD, classify_single, is_verified_url, realistic_price
+from app.services.price_basis import ASK_ESTIMATE, ASK_LABEL, VERIFIED, WIDE_SPREAD, classify_single, is_verified_url
 from app.services.product_key import plain_title
-from app.services.same_item import agreeing, is_multi, is_same_item, name_length, search_words, title_tokens  # noqa: F401
+from app.services.same_item import agreeing, is_multi, is_same_item, name_length, same_count, search_words, title_tokens  # noqa: F401
 from app.services.research import LeadAnalysis, SaturationResult, calculate_uk_roi
 from app.services.sales_speed import LABELS as SPEED_LABELS
 from app.services.sales_speed import count_text, rating, sold_in_30_days
 from app.services.search_guard import DEAD_END, OVER_CAP
+from app.services.valuation import judge, put_on, value_sales
 
 logger = logging.getLogger("resell-intel.fast-price")
 
@@ -72,6 +73,7 @@ class FastPrice:
     def __init__(self, settings) -> None:
         self.settings = settings
         self.guard = None  # SearchGuard: who may use a paid search (set in main.py)
+        self.asks = None  # AskEstimator: what the other shops ask, when there are only two sales (set in main.py)
         self.stats: Counter = Counter()
 
     @staticmethod
@@ -96,6 +98,7 @@ class FastPrice:
         if post is None or not (post.price and post.title):
             post = read_plain_post(text, urls)
         if post is not None and post.title:
+            shop_title = post.title
             post.title = plain_title(post.title)  # "Booster Box (36x Packs)" is one box, not 36 things
         shop = (post.product_url if post else "") or first_shop_url(text, urls)
         # the maker, when only its own sales can price the item: no model number or well-known product name says it
@@ -168,7 +171,8 @@ class FastPrice:
             lead.sold_query = query  # the AI route reuses these results
 
         def usable_of(found: list) -> list:
-            return [c for c in found if c.price_gbp > 0 and is_verified_url(c.url) and (not maker or sold_as(c.title, maker))]
+            return [c for c in found if c.price_gbp > 0 and is_verified_url(c.url) and (not maker or sold_as(c.title, maker))
+                    and same_count(shop_title, c.title)]  # a box of 100 packs is not a box of 50
 
         usable = usable_of(comps)
         matches = agreeing(post.title, usable)[:30]  # newest first
@@ -215,13 +219,17 @@ class FastPrice:
 
         two_agree = len(matches) == 2 and max(c.price_gbp for c in matches) <= min(c.price_gbp for c in matches) * 1.25
         if len(matches) < MIN_MATCHES and not two_agree:
+            lead.few_sales = matches
             dead_end("not_priced_few_matches")
             return None
         if len(matches) < AGREE_SHARE * min(len(same), 30):
             dead_end("not_priced_odd_prices")  # too many had to be left out for the rest to be trusted
             return None
         prices = [c.price_gbp for c in matches]
-        value, how = realistic_price(prices)
+        worth = value_sales(post.title, matches)
+        value, asked_elsewhere = worth.price, ""
+        if len(matches) < MIN_MATCHES and self.asks is not None:
+            value, asked_elsewhere = self.asks.second_opinion(post.title, post.retailer or retailer_name(shop), worth.price)
         if _too_spread(prices):
             dead_end("not_priced_odd_prices")
             return None
@@ -239,6 +247,11 @@ class FastPrice:
             min_net_profit_gbp=runtime.min_net_profit_gbp, cashback_pct=cashback)
         sold_30d = sold_in_30_days([c for c in usable if is_same_item(post.title, c)])
         basis, note = classify_single(matches, query=query, model="eBay")
+        note += asked_elsewhere
+        if value < worth.price:  # the shops' prices decided it, so it must say so
+            basis, note = ASK_ESTIMATE, f"{ASK_LABEL}: {note}"
+            worth = judge(post.title, value, basis, matches)
+            worth.low, worth.market, worth.high, worth.count = value, value, max(prices), len(matches)
         research = MarketResearchResult(
             avg_sold_price_gbp=value, comps=matches[:12], price_basis=basis or VERIFIED, price_basis_note=note,
             value_driver=f"{len(matches)} recent eBay UK sales match this title (£{min(prices):.2f}–£{max(prices):.2f}).",
@@ -248,6 +261,7 @@ class FastPrice:
             risk_liquidity_notes="Quick check: matched on the title only. Compare the sold listings before buying.",
             retail_availability="", model_used="eBay UK sold listings (fast check, no AI)",
             comps_rejected=len(comps) - len(matches))
+        put_on(research, worth)
         extracted = ExtractedLead(
             is_product_lead=True, title=post.title[:300], sku=post.asin or "N/A", buy_price_gbp=post.price,
             retailer=post.retailer or retailer_name(shop), buy_url=shop, search_query=query,

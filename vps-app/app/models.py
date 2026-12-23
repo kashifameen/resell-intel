@@ -211,6 +211,16 @@ class Deal(Base):
     live_market_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
     sold_30d_count: Mapped[int | None] = mapped_column(Integer, nullable=True)  # eBay UK sales in the last 30 days
 
+    # services/valuation.py: the range one unit will sell for, and how sure we are. avg_sold_price_gbp stays the price the profit
+    # is worked out at: the market price, or the conservative one when the sales disagree too much
+    value_low_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # conservative, 25th percentile
+    value_market_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # recency-weighted median
+    value_high_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # optimistic, 75th percentile
+    comps_used: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    price_confidence: Mapped[str] = mapped_column(String(8), default="", nullable=False, index=True)  # high | medium | low
+    confidence_score: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    confidence_note: Mapped[str] = mapped_column(String(300), default="", nullable=False)  # why it is not higher
+
     @property
     def live_market(self) -> dict:
         try:

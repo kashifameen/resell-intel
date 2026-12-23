@@ -43,7 +43,8 @@ def model_numbers(text: str) -> list[str]:
 
 def mentions(model: str, text: str) -> bool:
     """The text gives exactly this model, however it is spaced ("WH-1000XM5", "WH1000XM5")."""
-    pattern = r"[-\s]?".join(re.escape(p) for p in model.split("-"))
+    parts = [p for word in model.split("-") for p in re.findall(r"[a-z]+|\d+", word.lower())]  # "Tune310C", "TUNE 310C"
+    pattern = r"[-\s.]?".join(parts)
     return bool(re.search(rf"(?<![a-z0-9]){pattern}(?![a-z0-9])", (text or "").lower()))
 
 

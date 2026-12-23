@@ -162,14 +162,16 @@ def boxed_deal(title=HOBBY, days=(0, 0), net=37.0, roi=11.8):
                 sold_30d_count=len(days), comps=comps, stock_urgency="", ingested_at=today)
 
 
-def test_a_box_that_only_just_came_out_is_high_priority_with_two_sales():
-    tier = alert_tier(boxed_deal())
+def test_a_box_that_only_just_came_out_is_high_priority_once_three_sales_agree():
+    two = alert_tier(boxed_deal())  # since 24 Dec: two sales are never enough to be sure, whatever it is
+    assert two.name == WATCH and "low price confidence: only 2 sold prices found" in two.why
+    tier = alert_tier(boxed_deal(days=(0, 0, 1)))
     assert tier.name == HIGH and "just released" in tier.reasons
     assert speed_of(boxed_deal())["rating"] == "new"
     assert alert_tier(boxed_deal(days=(1, 60))).name == WATCH  # it has been out for two months: that is slow
     assert alert_tier(boxed_deal(days=[0] * 12)).name == HIGH and "just released" not in str(alert_tier(boxed_deal(days=[9] * 12)).reasons)
-    assert alert_tier(boxed_deal(title=VALUE)).name == WATCH
-    assert alert_tier(boxed_deal(title="LEGO 10316 Rivendell")).name == WATCH
+    assert alert_tier(boxed_deal(title=VALUE, days=(0, 0, 1))).name == WATCH
+    assert alert_tier(boxed_deal(title="LEGO 10316 Rivendell", days=(0, 0, 1))).name == WATCH
 
 
 # ------------------------------------------------------------------------------------------- the launch draw
@@ -298,16 +300,33 @@ def test_a_release_with_no_sales_yet_is_compared_with_the_other_shops(app, launc
     launch([], post(1, 320.0))
     assert told == []  # one other shop proves nothing, and the value box is not a price for this
     listing("Sports Cards Direct", 424.99, "Topps Chrome® 2026 Marvel Studios Hobby Box")
-    launch([], post(2, 390.0))
-    assert told == []  # no profit at the cheapest of them
-    launch([], post(3))
+    assert launch([], post(2, 390.0))[0] == [] and told == []  # no profit at the cheapest of them
+
+    # eBay was asked and has no sales: a card on the feed and an alert, both labelled as what they are
+    alerts, _, _ = launch([], post(3, 316.0))
+    deal, = alerts
+    assert deal.price_basis == "ask_estimate" and deal.price_confidence == "low" and deal.avg_sold_price_gbp == 399.99
+    assert "Retail Ask Estimate (Low eBay Comps)" in deal.price_basis_note and "Pcommando Cards £400" in deal.price_basis_note
+    assert alert_tier(deal).name == WATCH and told == []
+    assert len(launch([], post(5, 316.0))[0]) == 1  # the same shop and price again: no second alert
+
+    # eBay could not be asked: told once, without a card
+    async def unanswered(lead, runtime, speed=None):
+        lead.not_priced = "not_priced_no_ebay"
+
+    with app.state.session_factory() as db:
+        for row in db.execute(select(Deal)).scalars():
+            db.delete(row)
+        db.commit()
+    monkeypatch.setattr(pool.fast_price, "price", unanswered)
+    launch([], post(6))
     hit, = told
     from app.services.watchlist import hit_alert
 
     title, body = hit_alert(hit)
     assert title.startswith("NEW RELEASE, NO EBAY SALES YET") and "£315.00" in title
     assert "2 other UK shops ask £400 to £425" in body and "about £28" in body and "not sales" in body
-    launch([], post(4, 314.0))
+    launch([], post(7, 314.0))
     assert len(told) == 1  # the same box from another channel
     launch([], launch_post())
     assert len(told) == 1  # a draw has its own alert

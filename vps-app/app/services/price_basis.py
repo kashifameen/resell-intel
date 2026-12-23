@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from statistics import median
 from typing import Any, Iterable
+
+from app.services.valuation import WIDE_SPREAD, Valuation, value_prices, value_sales  # noqa: F401  (WIDE_SPREAD is used elsewhere)
 
 VERIFIED = "verified"  # median of sold listings we could open
 MIXED = "mixed"  # some real sales, some AI
 AI_ESTIMATE = "ai_estimate"  # nothing we could open
+ASK_ESTIMATE = "ask_estimate"  # too few eBay sales: what other UK shops ask (services/ask_estimate.py)
+ASK_LABEL = "Retail Ask Estimate (Low eBay Comps)"
 
 MIN_VERIFIED_FOR_PRICE = 2
 
@@ -41,59 +44,26 @@ def _marketplaces(comps: Iterable[Any]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
-OUTLIER_HIGH = 2.0  # a sale above 2x the typical price is a rare variant/graded/bundle: left out
-OUTLIER_LOW = 0.4
-WIDE_SPREAD = 2.5  # highest/lowest still this far apart: price at the lower end
-
-
-def _quantile(ordered: list[float], q: float) -> float:
-    pos = (len(ordered) - 1) * q
-    lo = int(pos)
-    hi = min(lo + 1, len(ordered) - 1)
-    return ordered[lo] + (ordered[hi] - ordered[lo]) * (pos - lo)
-
-
-def realistic_price(prices: Iterable[float]) -> tuple[float, str]:
+def realistic_price(prices: Iterable[float], ages: Iterable[float | None] | None = None) -> tuple[float, str]:
     """What the item will realistically sell for, from a list of sold prices, and a plain-English note.
 
-    Rare high sales don't drag the price up: outliers are left out, two sales count at the lower one,
-    and a wide spread is priced at the lower quartile. (0.0, "") when there are no prices.
-    """
-    ordered = sorted(float(p) for p in prices if p and float(p) > 0)
-    if not ordered:
-        return 0.0, ""
-    notes: list[str] = []
-    if len(ordered) >= 3:
-        m = median(ordered)
-        high = [p for p in ordered if p > m * OUTLIER_HIGH]
-        low = [p for p in ordered if p < m * OUTLIER_LOW]
-        kept = [p for p in ordered if m * OUTLIER_LOW <= p <= m * OUTLIER_HIGH]
-        if high:
-            notes.append(f"{len(high)} unusually high sale{'s' if len(high) != 1 else ''} "
-                         f"({', '.join(_money(p) for p in high[:3])}) left out")
-        if low:
-            notes.append(f"{len(low)} unusually low sale{'s' if len(low) != 1 else ''} left out")
-        ordered = kept or ordered
-    if len(ordered) <= 2:
-        value = ordered[0]
-        if len(ordered) == 2 and round(ordered[0], 2) != round(ordered[1], 2):
-            notes.append("only 2 sales, so priced at the lower one")
-    elif ordered[-1] >= ordered[0] * WIDE_SPREAD:
-        value = _quantile(ordered, 0.25)
-        notes.append("prices vary a lot, so priced at the lower end")
-    else:
-        value = median(ordered)
-    note = ("Realistic price: " + "; ".join(notes) + ".") if notes else ""
-    return round(value, 2), note
+    The work is done in services/valuation.py. Pass the ages in days when they are known, so that recent sales count for more.
+    (0.0, "") when there are no prices."""
+    v = value_prices(prices, ages)
+    return v.price, v.note
+
+
+def realistic_of(comps: Iterable[Any]) -> tuple[float, str]:
+    """The same from sales with their dates."""
+    v = value_sales("", list(comps))
+    return v.price, v.note
 
 
 def verified_median(comps: Iterable[Any]) -> tuple[float | None, list[float]]:
     """Realistic price from sales whose listing we could open, when there are enough to stand on."""
-    prices = [float(_get(c, "price_gbp", 0) or 0) for c in comps if is_verified_url(_get(c, "url"))]
-    prices = [p for p in prices if p > 0]
-    if len(prices) >= MIN_VERIFIED_FOR_PRICE:
-        return realistic_price(prices)[0], prices
-    return None, prices
+    real = [c for c in comps if is_verified_url(_get(c, "url")) and float(_get(c, "price_gbp", 0) or 0) > 0]
+    prices = [float(_get(c, "price_gbp")) for c in real]
+    return (realistic_of(real)[0] if len(real) >= MIN_VERIFIED_FOR_PRICE else None), prices
 
 
 def classify_single(comps: list[Any], *, query: str, model: str) -> tuple[str, str]:
@@ -104,7 +74,7 @@ def classify_single(comps: list[Any], *, query: str, model: str) -> tuple[str, s
     un_prices = [float(_get(c, "price_gbp", 0)) for c in unverified if float(_get(c, "price_gbp", 0) or 0) > 0]
 
     if len(real_prices) >= MIN_VERIFIED_FOR_PRICE:
-        _, how = realistic_price(real_prices)
+        _, how = realistic_of([c for c in real if float(_get(c, "price_gbp", 0) or 0) > 0])
         return VERIFIED, (
             f"Based on {len(real_prices)} sold listings ({_range(real_prices)}) on {_marketplaces(real)} "
             f"found by searching “{query}”. Each one opens the exact sale below." + (f" {how}" if how else "")
@@ -156,7 +126,19 @@ LABELS = {
     VERIFIED: ("Real sales", "verified"),
     MIXED: ("Partly AI estimate", "mixed"),
     AI_ESTIMATE: ("AI estimate", "ai"),
+    ASK_ESTIMATE: (ASK_LABEL, "ask"),
 }
+
+
+def sales_behind(deal: Any) -> int:
+    """How many sold prices the value rests on (more than the twelve that are kept with the deal, sometimes)."""
+    used = getattr(deal, "comps_used", None)
+    if used:
+        return int(used)
+    try:
+        return len(deal.comps or [])
+    except Exception:  # detached row whose sold prices were never loaded
+        return 0
 
 
 def price_basis(deal: Any) -> dict[str, str]:
@@ -177,4 +159,6 @@ def price_basis(deal: Any) -> dict[str, str]:
             else:
                 basis, note = classify_single(comps, query="", model="the AI")
     label, tone = LABELS.get(basis, LABELS[AI_ESTIMATE])
+    if basis == VERIFIED and 0 < (sales := sales_behind(deal)) < 3:
+        label = f"Real sales (only {sales})"
     return {"basis": basis, "label": label, "tone": tone, "note": note}

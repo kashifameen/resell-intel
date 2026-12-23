@@ -41,7 +41,7 @@ from app.services.ebay_uk import fetch_ebay_uk_listing_counts, fetch_ebay_uk_sol
 from app.services.links import marketplace_from_url
 from app.services.listing_images import ListingImage, fetch_listing_images
 from app.services.payouts import FeeConfig, PayoutMatrix, compute_payout_matrix
-from app.services.price_basis import classify_bundle, classify_single, realistic_price, verified_median
+from app.services.price_basis import classify_bundle, classify_single, realistic_of, verified_median
 
 logger = logging.getLogger("resell-intel.research")
 
@@ -587,7 +587,7 @@ Return ONLY a single raw JSON object with this exact schema:
     ) -> MarketResearchResult:
         """Price straight from matching eBay UK sold listings: no AI call, no search fee."""
         prices = [c.price_gbp for c in comps if c.price_gbp > 0]
-        value, how = realistic_price(prices)
+        value, how = realistic_of(comps)
         n = len(prices)
         matched = "the listing photo" if from_photo else "the listing description"
         low, high = (min(prices), max(prices)) if prices else (0.0, 0.0)
@@ -923,7 +923,7 @@ Return ONLY a single raw JSON object:
             item.comps = _merge_comps(comps, ai.get("comps") or [])[:5]
             scraped_prices = [c.price_gbp for c in comps if c.price_gbp > 0]
             if len(scraped_prices) >= 2:
-                item.est_price_gbp = realistic_price(scraped_prices)[0]
+                item.est_price_gbp = realistic_of(comps)[0]
                 item.price_source = "ebay_sold"
             else:
                 try:
@@ -1110,7 +1110,7 @@ def _resolve_avg_sold_price(reported_avg: Any, comps: list[SoldCompItem]) -> flo
     except (TypeError, ValueError):
         parsed = 0.0
     prices = [c.price_gbp for c in comps if c.price_gbp > 0]
-    from_comps = realistic_price(prices)[0] if prices else 0.0
+    from_comps = realistic_of(comps)[0] if prices else 0.0
     if parsed > 0 and prices:
         return round(min(parsed, from_comps), 2)  # one real sale still caps the AI's figure
     if parsed > 0:

@@ -20,7 +20,7 @@ from app.schemas import SoldCompItem
 from app.services import ebay_uk
 from app.services.compsapi import ACTIVE_URL, SOLD_URL, CompsApi
 from app.services.payouts import FeeConfig, compute_payout_matrix, net_profit_for_platform, EBAY_PRIVATE
-from app.services.price_basis import realistic_price
+from app.services.price_basis import realistic_of
 from app.services.sales_speed import sold_in_30_days
 from app.services.same_item import agreeing, is_same_item, search_words
 
@@ -69,7 +69,7 @@ def sold_on_vinted(title: str, items: list[Any]) -> tuple[int, float | None]:
         if price and price > 0:
             sales.append(_comp(item, price, "Vinted UK"))
     same = agreeing(title, sales)
-    return len(same), (realistic_price([c.price_gbp for c in same])[0] if len(same) >= MIN_VINTED else None)
+    return len(same), (realistic_of(same)[0] if len(same) >= MIN_VINTED else None)
 
 
 class MarketCheck:

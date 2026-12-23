@@ -1,0 +1,47 @@
+name: Tests
+
+# Runs on every push and every pull request: the whole test suite and the 600-title price benchmark.
+# It needs no secrets, reaches no shop and spends no search: the tests refuse every real network call.
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: vps-app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"  # the same as the app's Dockerfile
+          cache: pip
+          cache-dependency-path: vps-app/requirements.txt
+
+      - name: Install
+        run: pip install -r requirements.txt pytest-xdist
+
+      - name: Price benchmark (over 600 real-world titles and 70 price lists)
+        run: |
+          python tests/title_benchmark.py | tee benchmark.txt
+          { echo '### Price benchmark'; echo '```'; cat benchmark.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          python -m pytest tests/test_title_benchmark.py -q -p no:cacheprovider
+
+      - name: Whole test suite
+        run: python -m pytest tests -n 4 -q -p no:cacheprovider

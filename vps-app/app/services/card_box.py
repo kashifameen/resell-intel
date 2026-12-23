@@ -14,12 +14,16 @@ import re
 from datetime import date, timedelta
 from typing import Any, Iterable
 
-_BRAND_RE = re.compile(r"\b(?:topps|panini|upper\s+deck|bowman|prizm|donruss|o-pee-chee|fleer)\b", re.IGNORECASE)
+from app.services.seller_words import one_spelling as seller_spelling
+
+_BRAND_RE = re.compile(r"\b(?:topps|panini|upper\s+deck|bowman|prizm|donruss|o-pee-chee|fleer|match\s+attax|adrenalyn)\b", re.IGNORECASE)
 # The first that fits names the kind of box: "Hobby Box Case" is a case, "Hobby Jumbo Box" a jumbo
 _KINDS: tuple[tuple[str, re.Pattern], ...] = tuple((name, re.compile(rf"\b(?:{words})\b", re.IGNORECASE)) for name, words in (
     ("case", r"cases?"),
     ("delight", r"delight"),
     ("fotl", r"fotl|(?:first|1st)\s+off\s+the\s+line"),
+    ("super jumbo", r"super\s+jumbo"),
+    ("first day", r"(?:first|1st)\s+day(?:\s+issue)?|fdi"),
     ("jumbo", r"jumbo|hta"),
     ("value", r"value|blasters?"),  # Topps UK's Value Box is what sellers call the blaster
     ("mega", r"mega\s+(?:hobby\s+)?box(?:es)?"),
@@ -44,7 +48,7 @@ _LINES_RE = re.compile(
     r"donruss|obsidian|spectra|immaculate|flawless|national\s+treasures|contenders|black\s+diamond|allure|artifacts|ice|series\s+(?:1|2|one|two))\b",
     re.IGNORECASE)
 _SUBJECTS_RE = re.compile(
-    r"\b(?:ufc|wwe|nba|nfl|mlb|nhl|mls|f1|f2|marvel|studios?|star\s+wars|disney|pixar|baseball|basketball|hockey|football|soccer|tennis|cricket|"
+    r"\b(?:ufc|wwe|nba|nfl|mlb|nhl|mls|ote|overtime|nbl|university|college|g\s+league|euroleague|f1|f2|marvel|studios?|star\s+wars|disney|pixar|baseball|basketball|hockey|football|soccer|tennis|cricket|"
     r"bundesliga|premier\s+league|la\s+liga|ucc|uefa|champions\s+league|world\s+cup|euro|women'?s|stranger\s+things|dc|x-?men|spider-?man|"
     r"deadpool|villains?|mandalorian|andor|galaxy)\b", re.IGNORECASE)
 # Names of card lines that mean something else in other titles: Topps Chrome Black, Panini Select, SP Game Used...
@@ -52,10 +56,13 @@ _OUR_WORDS = tuple((re.compile(rf"\b{words}\b", re.IGNORECASE), ours) for words,
     (r"black(?!\s+(?:friday|diamond))", "blackline"), (r"select(?!\s+(?:your|one|a|from))", "selectline"), ("international", "intl"),
     (r"par\s+three", "parthree"), (r"game\s+used", "gameused")))
 _SAME_SPORT = {"football", "soccer", "uefa"}  # said for good measure next to "Premier League" or "UCC"
+_IMPLIED = tuple((subject, re.compile(rf"\b(?:{words})\b", re.IGNORECASE)) for subject, words in (  # said or not, it is the same box
+    ("f1", r"mclaren|ferrari|red\s+bull|mercedes|aston\s+martin|williams|verstappen|hamilton"),
+    ("marvel", r"avengers|x-?men|spider-?man|deadpool|wolverine|fantastic\s+four"), ("soccer", r"mls"), ("football", r"nfl")))
 _SEASON_RE = re.compile(r"\b(?:20)?([1-4]\d)\s?[/-]\s?(?:20)?([1-4]\d)\b(?![\d/])")
 _YEAR_RE = re.compile(r"\b(?:20[1-4]\d|s\d{4})\b")
 _COUNT_RE = re.compile(r"[(\[]?\s*\b(\d{1,2})\s*x?\s*-?\s*(?:hobby\s+|jumbo\s+|sealed\s+|value\s+)?box(?:es)?\b\s*[)\]]?", re.IGNORECASE)
-_RELEASE_KINDS = {"hobby", "delight", "jumbo", "case", "fotl"}  # (a "Hobby Mega Box" is a mega box at a sixth of the price)
+_RELEASE_KINDS = {"hobby", "delight", "jumbo", "super jumbo", "first day", "case", "fotl"}  # (a "Hobby Mega Box" is a mega box at a sixth of the price)
 NEW_FOR_DAYS, KEPT_SALES = 21, 12  # a deal keeps its newest twelve sales
 
 
@@ -78,8 +85,12 @@ def _not_a_box(title: str) -> bool:
     return bool(_NOT_A_BOX_RE.search(one_spelling(title)))  # first the season: "25/26" is not a card numbered 25 of 26
 
 
+_UD_RE = re.compile(r"\bud\b(?=.*\b(?:hockey|nhl|young\s+guns|series\s+[123]|spx?)\b)", re.IGNORECASE)
+
+
 def one_spelling(text: str) -> str:
     """A season as one word ("s2526"), and the short names sellers use for Formula 1 and the UEFA competitions."""
+    text = _UD_RE.sub("upper deck", text)
     if not is_card_product(text):
         return text
     text = _SEASON_RE.sub(lambda m: f"s{m[1]}{m[2]}" if int(m[2]) == int(m[1]) + 1 else m[0], text)
@@ -127,9 +138,9 @@ def other_box(title: str, other: str) -> bool:
     """One of the two is a card box and they are not the same one: another kind of box, year, line or subject, or not a box."""
     if not (is_card_product(title) or is_card_product(other)):
         return False
-    a, b = one_spelling((title or "").replace("’", "'")), one_spelling((other or "").replace("’", "'"))
-    if not (kind_of_box(a) or kind_of_box(b)):
-        return False
+    a, b = (seller_spelling(one_spelling((t or "").replace("’", "'")).lower()) for t in (title, other))
+    if not (kind_of_box(a) or kind_of_box(b)):  # neither says which box: one may still be a card out of it
+        return not re.search(r"\bpacks?\b", f"{a} {b}") and _not_a_box(a) != _not_a_box(b)
     if kind_of_box(a) != kind_of_box(b) or _not_a_box(a) != _not_a_box(b):
         return True
     if (years(a) and years(b) and years(a) != years(b)) or _named(_LINES_RE, a) != _named(_LINES_RE, b):
@@ -141,6 +152,9 @@ def other_box(title: str, other: str) -> bool:
     if kind_of_box(a) == "case" and counts and other_counts and counts != other_counts:
         return True  # a case of six is not a case of twelve
     mine, theirs = _named(_SUBJECTS_RE, a), _named(_SUBJECTS_RE, b)
+    for subject, words in _IMPLIED:
+        if words.search(a) and words.search(b):
+            mine, theirs = mine - {subject}, theirs - {subject}
     return bool((mine ^ theirs) - (_SAME_SPORT if mine - _SAME_SPORT and theirs - _SAME_SPORT else set()))
 
 

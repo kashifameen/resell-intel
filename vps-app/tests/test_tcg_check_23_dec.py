@@ -189,8 +189,8 @@ def test_the_watchlist_and_price_history_move_to_the_new_names(app, client, test
 
 
 def test_card_dead_ends_are_tried_again_with_the_better_search():
-    old = lambda product: hashlib.sha1(f"1|{product}".encode()).hexdigest()  # noqa: E731
-    for title, again in (("One Piece OP-18 Booster Box", True), ("Yu-Gi-Oh! 2025 Mega Tin", True), ("Topps Match Attax 2025/26 Mega Tin", True),
-                         ("Ninja Air Fryer AF100UK", False), ("Steam Deck OLED 512GB", False)):
+    before = lambda rules, product: hashlib.sha1(f"{rules}|{product}".encode()).hexdigest()  # noqa: E731
+    for title, was in (("One Piece OP-18 Booster Box", 2), ("Yu-Gi-Oh! 2025 Mega Tin", 2), ("Topps Match Attax 2025/26 Mega Tin", 2),
+                       ("Ninja Air Fryer AF100UK", 1), ("Steam Deck OLED 512GB", 1)):  # 24 Dec: matching improved for everything
         product = " ".join(sorted(title_tokens(title)))
-        assert (SearchGuard._key(product) != old(product)) is again, title
+        assert SearchGuard._key(product) not in (before(1, product), before(was, product)), title

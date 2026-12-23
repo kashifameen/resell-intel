@@ -195,6 +195,7 @@ def create_app(
     brand_recheck: dict = {}
     renamed_products: dict = {}
     speed_counted: dict = {}
+    confidence_filled: dict = {}
     freeze_watch = FreezeWatch()
     postage_repriced: dict = {}
 
@@ -218,6 +219,9 @@ def create_app(
     from app.services.new_release import NewReleaseAlert
 
     worker_pool.new_release = NewReleaseAlert(app_settings, session_factory, price_history, _watch_alert)
+    from app.services.ask_estimate import AskEstimator
+
+    worker_pool.ask_estimator = worker_pool.fast_price.asks = AskEstimator(app_settings, price_history)
     shop_watch = ShopWatch(app_settings, _feed_handle, watchlist=watchlist, known_which=worker_pool.product_memory.knows_which,
                            guard=search_guard, history=price_history, forget=lambda payload: forget_shop_post(session_factory, payload))
     link_checker.resting = shop_watch.resting_hosts
@@ -250,6 +254,18 @@ def create_app(
                 await asyncio.sleep(1)
         except Exception as exc:
             logging.getLogger("resell-intel").warning("Working out product keys failed: %s", exc)
+
+    async def _fill_in_confidence() -> None:
+        """Deals stored before 24 Dec get their price range and confidence, a few at a time."""
+        from app.services.valuation import backfill as fill_in_confidence
+
+        await asyncio.sleep(10)
+        try:
+            while done := await asyncio.to_thread(fill_in_confidence, session_factory):
+                confidence_filled["deals"] = confidence_filled.get("deals", 0) + done
+                await asyncio.sleep(1)
+        except Exception as exc:
+            logging.getLogger("resell-intel").warning("Working out price confidence failed: %s", exc)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -305,10 +321,12 @@ def create_app(
         comps_api.start_trial()
         stockx_check.start()
         keys_filled = asyncio.create_task(_fill_in_price_keys())
+        confidence_task = asyncio.create_task(_fill_in_confidence())
         try:
             yield
         finally:
             keys_filled.cancel()
+            confidence_task.cancel()
             await freeze_watch.stop()
             await deal_feeds.stop()
             await topps_launches.stop()
@@ -383,8 +401,11 @@ def create_app(
     _alert_tier.configure(app_settings, lambda name: channel_picker.is_proven(name) or _is_priority(name))
     application.state.templates.env.globals["alert_tier"] = _alert_tier.alert_tier
     from app.services.sales_speed import speed_of as _speed_of
+    from app.services.valuation import confidence_of as _confidence_of, floor_net as _floor_net
 
     application.state.templates.env.globals["speed_of"] = _speed_of
+    application.state.templates.env.globals["confidence_of"] = _confidence_of
+    application.state.templates.env.globals["floor_net"] = _floor_net
     application.state.templates.env.globals["price_points"] = price_history.count
     from app.services.postage import deal_parcel
 
@@ -442,6 +463,8 @@ def create_app(
             "search_guard": search_guard.status(),
             "sales_speed_counted": speed_counted or None,
             "market_check": dict(market_check.stats),
+            "priced_from_shops": dict(worker_pool.ask_estimator.stats),
+            "deals_given_confidence": confidence_filled or None,
             "admin_accounts": _admin_count(),
             "repriced": repriced or None,
             "hidden_second_hand": hidden_second_hand or None,

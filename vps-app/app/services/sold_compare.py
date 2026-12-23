@@ -20,7 +20,7 @@ import httpx
 
 from app.schemas import SoldCompItem
 from app.services.fast_price import is_same_item
-from app.services.price_basis import realistic_price
+from app.services.price_basis import realistic_of
 
 logger = logging.getLogger("resell-intel.sold-compare")
 
@@ -136,7 +136,7 @@ class SoldCompare:
         matches = [c for c, cur in sales if cur.upper() in ("GBP", "£", "") and is_same_item(product, c)]
         row.update(
             returned=len(body), cost_usd=round(per_run + per_result * len(body), 5), matched=len(matches),
-            price=realistic_price([c.price_gbp for c in matches])[0] or None,
+            price=realistic_of(matches)[0] or None,
             currencies=sorted({cur for _, cur in sales}), fields=sorted(body[0])[:40] if body and isinstance(body[0], dict) else [],
             sales=[{"title": c.title[:110], "price": c.price_gbp, "sold": c.sold_date, "condition": c.condition,
                     "url": c.url, "match": c in matches} for c, _ in sales])

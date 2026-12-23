@@ -236,6 +236,20 @@ class PriceHistory:
                         out.setdefault(shop_id(s.shop), s.price)
         return out
 
+    def asks(self, title: str, shop: str, days: int = 30, now: datetime | None = None) -> list[dict]:
+        """The other shops' newest price for this very product in the last ``days``: [{"shop", "price", "was", "days"}], one each."""
+        now, out = now or datetime.now(timezone.utc), {}
+        product, here = product_key(title), shop_id(shop)
+        if not product:
+            return []
+        with self.session_factory() as db:
+            rows = self._seen(db, [product], now)[product]  # newest first
+        for s in rows:
+            name = shop_id(s.shop)
+            if name and name != here and name not in out and now - s.when <= timedelta(days=days) and comparable(title, s.title):
+                out[name] = {"shop": s.shop or name, "price": s.price, "was": s.was, "days": (now - s.when).days}
+        return list(out.values())
+
     # ---- a shop's whole list ---------------------------------------------------------------------------------
     def observe_shop(self, shop: str, products: list[dict], now: datetime | None = None
                      ) -> tuple[dict[str, PriceSignal], dict[str, float]]:

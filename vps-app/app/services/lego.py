@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 
-from app.services.price_basis import realistic_price
+from app.services.price_basis import realistic_of
 
 MIN_SALES = 2
 ACCESSORY = "This is an accessory for a LEGO set, not the set itself, so the set's sold prices say nothing about it."
@@ -232,7 +232,8 @@ def enforce(analysis, runtime, post_text: str | None = None, urls: list[str] | N
         return analysis
     res.comps = kept
     res.comps_rejected += dropped
-    res.avg_sold_price_gbp = realistic_price([c.price_gbp for c in kept])[0] if kept else 0.0
+    res.price_confidence = ""  # judged again from the sales that are left (worker.build_deal_from_analysis)
+    res.avg_sold_price_gbp = realistic_of(kept)[0] if kept else 0.0
     if number:
         ext.search_query, ext.sku = f"lego {number}", number
         guessed = number_in(ext.title)
@@ -260,7 +261,7 @@ def check_bundle_item(item) -> None:
         return
     number = "" if is_accessory(item.name) else number_in(f"LEGO {item.identifier}", item.name)
     item.comps = [c for c in item.comps if number and sale_is_of(number, c.title)]
-    item.est_price_gbp = realistic_price([c.price_gbp for c in item.comps])[0] if item.comps else 0.0
+    item.est_price_gbp = realistic_of(item.comps)[0] if item.comps else 0.0
     item.price_source = "ebay_sold" if len(item.comps) >= MIN_SALES else "ai_estimate" if item.comps else ""
 
 

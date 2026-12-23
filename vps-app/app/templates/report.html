@@ -122,7 +122,22 @@
 
   <div id="price-basis" class="mt-4 rounded-xl border px-4 py-3 text-sm {% if pb.tone == 'verified' %}border-emerald-500/30 bg-emerald-500/5 text-slate-200{% else %}border-amber-500/40 bg-amber-500/10 text-amber-50{% endif %}">
     <div class="text-[11px] font-bold uppercase tracking-wider {% if pb.tone == 'verified' %}text-emerald-300{% else %}text-amber-300{% endif %}">How the sold price was worked out</div>
-    <p class="mt-1 leading-relaxed">{{ pb.note }}</p>
+    {% set _sure = confidence_of(deal) %}
+    {% if deal.value_low_gbp and deal.value_market_gbp and deal.value_high_gbp %}
+    <div id="price-range" class="mt-2 grid grid-cols-3 gap-2 font-mono">
+      {% for name, hint, value in [('Conservative', '25th percentile', deal.value_low_gbp), ('Market', 'recent sales count most', deal.value_market_gbp), ('Optimistic', '75th percentile', deal.value_high_gbp)] %}
+      <div class="rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2">
+        <div class="font-sans text-[10px] uppercase text-slate-400">{{ name }}</div>
+        <div class="text-lg font-bold text-white">£{{ "%.2f"|format(value) }}</div>
+        <div class="font-sans text-[10px] text-slate-500">{{ hint }}</div>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if _sure.level %}
+    <p id="price-confidence" data-confidence="{{ _sure.level }}" class="mt-2 text-xs"><strong class="{% if _sure.level == 'high' %}text-emerald-300{% elif _sure.level == 'medium' %}text-sky-200{% else %}text-orange-300{% endif %}">{{ _sure.label }}</strong> ({{ _sure.score }}/100){% if _sure.why %}: {{ _sure.why }}{% endif %}.{% if _sure.level == 'low' %} A low-confidence price is never marked High Priority.{% endif %}{% if deal.value_low_gbp %} At the conservative price the profit would be £{{ "%.2f"|format(floor_net(deal)) }}.{% endif %}</p>
+    {% endif %}
+    <p class="mt-2 leading-relaxed">{{ pb.note }}</p>
     {% if pb.tone != 'verified' %}
     <p class="mt-1.5 text-xs text-amber-200/80">Profit and ROI on this page use this estimate. <a href="{{ deep_links.ebay_sold_all }}" target="_blank" rel="noopener noreferrer" class="font-semibold underline hover:text-white">Check eBay UK sold listings ↗</a></p>
     {% endif %}
@@ -135,7 +150,7 @@
   <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
     <div>
       <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-300">UK Net Payout Matrix (4 Exit Platforms)</h2>
-      <p class="mt-1 text-xs text-slate-400">Deterministic net £ and ROI % after each platform's fees &amp; postage, sold at {% if pb.tone == 'verified' %}the verified sold price{% else %}the AI-estimated sold price{% endif %} of £{{ "%.2f"|format(deal.avg_sold_price_gbp) }}.</p>
+      <p class="mt-1 text-xs text-slate-400">Deterministic net £ and ROI % after each platform's fees &amp; postage, sold at {% if pb.tone == 'verified' %}the verified sold price{% elif pb.tone == 'ask' %}the price estimated from other shops{% else %}the AI-estimated sold price{% endif %} of £{{ "%.2f"|format(deal.avg_sold_price_gbp) }}.</p>
     </div>
     <label class="flex items-center gap-2 text-xs font-semibold text-slate-300">
       Cashback / Voucher %

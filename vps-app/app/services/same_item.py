@@ -12,10 +12,12 @@ from statistics import median
 from typing import Sequence
 
 from app.schemas import SoldCompItem
-from app.services.card_box import KIND_WORDS, box_search, kind_of_box, one_spelling, other_box, without_box_count, years
+from app.services.card_box import KIND_WORDS, box_search, is_card_product, kind_of_box, one_spelling, other_box, without_box_count, years
 from app.services import card_games
+from app.services.lego import is_accessory
 from app.services.model_check import mentions, model_numbers
 from app.services.monitor_embed import fold
+from app.services.seller_words import NOISE, SUFFIXES, misspelt, one_spelling as seller_spelling
 
 _STOP = {"the", "a", "an", "and", "of", "for", "with", "in", "new", "sealed", "uk", "english", "pokemon", "pokémon",
          "tcg", "trading", "card", "game", "standard", "official", "brand", "pre", "order", "preorder", "restock"}
@@ -34,7 +36,8 @@ _FILLER = {"scarlet", "violet", "sv", "series", "building", "set", "toy", "kit",
            "model", "white", "black", "genuine", "original", "to", "by", "from", "or", "on", "your"}
 # Shop descriptions that name no product: sellers leave them out, so they are neither searched for nor required
 _DESCRIBES = {"wireless", "bluetooth", "wired", "gaming", "cordless", "electric", "festive", "decor", "decoration",
-              "noise", "cancelling", "canceling", "cancellation", "rechargeable", "portable", "playset", "collectible", "home"}
+              "noise", "cancelling", "canceling", "cancellation", "rechargeable", "portable", "playset", "collectible", "home",
+              "sim", "unlocked", "videogame", "smart", "memory", "ram", "gram", "180g", "gatefold", "unplayed"}
 # Words an eBay title may add without it being another product
 _BENIGN = _FILLER | {"bnib", "bnisb", "bnsisb", "bnwt", "boxed", "factory", "free", "fast", "postage", "delivery", "shipping",
                      "post", "p", "stock", "seller", "genuinely", "unopened", "never", "retired", "rare", "complete", "gen",
@@ -52,10 +55,16 @@ _EXTRA_KIND_RE = re.compile(
     r"personalised|acrylic|protectors?|sleeves?|only|left|right|earpieces?|earbud|moc|extension|compatible|replacement|"
     r"fits|covers?|shell|skins?|straps?|cables?|chargers?|adapt[eo]rs?|stands?|holder|mount|stickers?|sheet|posters?|"
     r"keychains?|keyrings?|light\s*(?:ing)?\s*kit|led|gift\s+with\s+purchase|gwp|weapons?|figures?|statues?|sampling|"
-    r"console|controller|dualsense|headset|steelbook|arabic|completed|1tb|"
+    r"console|controller|dualsense|headset|steelbook|arabic|completed|1tb|oled|combo|cellular|lte|bareunit|instrument|hori|powera|pdp|8bitdo|nacon|numskull|stuck|filled|complete\s+all|full\s+set|all\s+designs|set\s+of\s+all|"
     r"promos?|singles?|pick\s+from|choose|select|cleaning)\b")
 _LETTER_RE = re.compile(r"\b((?:[a-z]+\d+|\d+[a-z]+))\s+([xsez])\b")
-_STATE_RE = re.compile(r"\b(?:used|opened|open\s+box|damaged|dented|refurb\w*|not\s+working|faulty|built|displayed|ding|dinged)\b")
+_STATE_RE = re.compile(
+    r"\b(?:used|opened|open\s+box|damaged?|dented|dents?|refurb\w*|renewed|not\s+working|faulty|built|displayed|ding|dinged|crushed|torn|ripped|creased|tatty|"
+    r"badly|hardly|barely|(?:good|great|excellent|very\s+good|fair|used)\s+condition|like\s+new|pre-?owned|second\s+hand|ex-?\s?display)\b")
+_NOT_USED_RE = re.compile(r"\b(?:never|not|un)\s*-?(?:been\s+)?(?:used|opened|built|displayed)\b")
+_COLOURS_RE = re.compile(r"\b(?:black|white|cream|blue|red|green|pink|purple|grey|silver|gold|orange|yellow|beige|navy|brown|graphite|teal|coral)\b")
+_SHADES_RE = re.compile(r"\b(?:charcoal|violet|lilac|lavender|indigo|burgundy|maroon|turquoise|rosegold|orchid|plum|khaki|bronze|copper|champagne|peach|midnight|starlight|crimson|emerald)\b")
+_ANC_RE = re.compile(r"\b(no|non|without)[\s-]+(?:anc|active\s+noise)\b|\b(?:anc|active\s+noise\s+cancell?(?:ing|ation))\b")
 _USED_COND = re.compile(r"used|pre-?owned|opened|open\s+box|refurb|parts|not\s+working|\(other|best\s+offer", re.IGNORECASE)
 # ("LEGO 76294 X-Men" and "Shaver X9001" are no multipacks)
 _MULTI_RE = re.compile(r"\b\d{1,3}\s*x\b|\b\d{1,3}\s*×|×\s*\d{1,3}\b|\bx\s*\d{1,3}\b|\b(?:pack|set|box|bundle|lot|case)\s+of\s+\d+|\b\d+\s*-?\s*(?:pack|pk|boxes|bundles|sets|units)\b(?!s)"
@@ -67,7 +76,7 @@ _PART_RE = re.compile(r"\b(?:hoses?|batter(?:y|ies)|filters?|brush(?:es)?|roller
                       r"cutters?|(?:ear\s*)?pads?|remotes?|lids?|jugs?|belts?|motors?|wands?|nozzles?|parts?|attachments?|tools?|bags?|hinges?|"
                       r"screens?|keycaps?|feet|receivers?|dongles?|bod(?:y|ies)|bare\s+unit)\b")
 _JUST_ONE_RE = re.compile(r"^\W*1\s*[x×]\s+(?=\w)", re.IGNORECASE)  # "1 × 2026 Topps Chrome ...": one of it
-_COUNTED = {"pack", "booster", "card", "pc", "pcs", "piece", "box", "x", "day", "year", "month", "hour"}
+_COUNTED = {"pack", "booster", "card", "pc", "pcs", "piece", "box", "x", "day", "year", "month", "hour", "quart", "litre", "figure", "drawer", "player", "mode"}
 
 
 def just_one(title: str) -> str:
@@ -80,11 +89,12 @@ def _plain(text: str) -> str:
     t = without_box_count(just_one(re.sub(r"[®™©]", " ", fold(text).lower()))).replace("’", "'")
     t = one_spelling(t)
     t = re.sub(r"\b(\d+)\s+(tb|gb)\b", r"\1\2", t)
+    t = re.sub(r"\b([a-z]{2,4}\d{3,4})\.([a-z]{1,3})\b", r"\1\2", t)  # "EC685.M"
     return re.sub(r"\b(?:grand\s+theft\s+auto|gta)\s*(?:6|vi)\b", "gta vi", t)
 
 
 def norm(text: str) -> str:
-    t = _plain(text)
+    t = seller_spelling(_plain(text))
     t = re.sub(r"(?<!replacement )\b(?:magsafe |wireless |lightning |usb.?c )*charging case\b(?!\s+(?:only|cover|for))", " ", t)
     t = re.sub(r"\bplay\s?station\b", "ps", t)
     t = re.sub(r"\b(\d+)(?:st|nd|rd|th)\b(?=\s*gen)", r"\1", t)
@@ -94,11 +104,13 @@ def norm(text: str) -> str:
 
 
 def _stem(word: str) -> str:
+    if word.endswith("oes") and len(word) > 5:
+        return word[:-2]
     return word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
 
 
 def _tokens(text: str) -> frozenset[str]:
-    return frozenset(_stem(w) for w in title_tokens(text))
+    return frozenset(_stem(w) for w in title_tokens(text)) - {"game"}
 
 
 _PLATFORM = r"(?:ps\s?[345]|ps|play\s?station(?:\s?[345])?|xbox(?:\s+(?:one|series\s+[xs]))?|(?:nintendo\s+)?switch(?:\s+2)?|pc|mac|mobile)"
@@ -108,11 +120,21 @@ _PLATFORMS_RE = re.compile(rf"\b{_PLATFORM}(?:\s*(?:,|&|/|and)\s*{_PLATFORM})+\b
 # How deal sites and shops end a title: where to collect it, who may buy it, how many are left, the price again
 _SHOP_TALK_RE = re.compile(
     r"\(\s*\+[^()]*\)|\([^()]*\b(?:members?|rewards?|customers?|accounts?)\b[^()]*\)|\bee\s+one\s+(?:rewards?|members?|customers?|up)\b.*$"
-    r"|\bsold\s+by\b.*$|(?:\bw/|\busing\s+|\buse\s+)code\b.*$|\+\s*£\s*\d[\d.]*\s+(?:voucher|gift\s*card|cashback|credit)\b.*$"
+    r"|[-–|(]?\s*\bstock\s+(?:near|at|in)\b.*$|[-–|+(]\s*(?:with|includes?)\s+(?:a\s+)?(?:£\d+\s+)?(?:vouchers?|codes?|coupons?|free\b).*$|\bdiscount\s+at\s+checkout\b.*$"
+    r"|\((?:\s*(?:single|sealed|new|english|standard|uk|factory|brand)\b[\s,&]*)+\)|\([^()]*\w\s+or\s+\w[^()]*\)"
+    r"|\|\s*video\s?game\b.*$|\b\d+\s*[-–]\s*\d+\s+players?\b|\bsold\s+by\b.*$|(?:\bw/|\busing\s+|\buse\s+)code\b.*$|\+\s*£\s*\d[\d.]*\s+(?:voucher|gift\s*card|cashback|credit)\b.*$"
     r"|\b(?:in-?\s?store|(?:free\s+)?(?:c\s?&\s?c|click\s*(?:&|and|\+)\s*collect))\b(?:\s+only\b)?"
     r"|\b(?:very\s+)?limited\s+stock\b(?:\s+available\b)?|\bpegi\s+\d+\b"
     r"|\b(?:one|two|max(?:imum)?\s+\d|limit(?:ed\s+to)?\s+\d|\d)\s+per\s+(?:person|customer|household)\b"
     r"|\bnow\s+(?:£\s*\d[\d.,]*|\d+\.\d\d)!*|£\s*\d[\d.,]*", re.IGNORECASE)
+_FIGURE_RE = re.compile(r"\b(?:amiibo|funko|pop!)", re.IGNORECASE)  # always a figure, whether the title says so or not
+_MAKER_OF = {"ps": "sony", "xbox": "microsoft", "switch": "nintendo"}  # who makes the console a game is for: sellers leave it out
+_PUBLISHERS = {"sega", "capcom", "atlus", "ubisoft", "hasbro", "mattel", "activision", "warner", "microsoft", "sony"}
+_CATEGORIES = {"earbud", "headphone", "earphone", "speaker", "tablet", "smartwatch"}
+_FAMILY = {"mega", "evolution", "me", "scarlet", "violet", "sv", "sword", "shield", "sun", "moon"}  # Pokémon's eras: the set's own name says more
+_FORM_WORDS = {"booster", "bundle", "box", "elite", "trainer", "collection", "premium", "ultra", "tin", "pack", "blister", "deck", "case", "set", "japanese", "gift",
+               "display", "starter", "special", "tcg", "base"}
+_ON_THE_FIRST_BOXES = {"lucario", "gardevoir", "koraidon", "miraidon", "zacian", "zamazenta", "solgaleo", "lunala", "ex", "english", "art", "cover"}
 _CODE = r"(?:fb|op|st|eb|prb|bt)"  # "FB14": a card set's code
 _SET_NUMBER_RE = re.compile(r"\b\d{4,6}\b")
 # In a LEGO title these describe the set ("Nintendo Display Model Kit"); its number says which one it is
@@ -136,9 +158,13 @@ def core(title: str) -> str:
     t = re.sub(rf"\bfor\s+(?={_PLATFORM}\s*,)", " ", t, flags=re.IGNORECASE)
     t = _PLATFORMS_RE.sub(" ", t)
     t = re.sub(r"(?<=\w)\s+with\s+.*$", " ", t, flags=re.IGNORECASE)
-    t = re.sub(r"\b\d-in-\d\b", " ", t, flags=re.IGNORECASE)
+    t = re.sub(r"\b\d\s*-?in-?\s*\d\b", " ", t, flags=re.IGNORECASE)
+    if not re.search(r"\bconsole\b", t, re.IGNORECASE) and re.search(rf"\b{_PLATFORM}\b", t, re.IGNORECASE):
+        t = re.sub(r"[-–,|]?\s*\b(?:(?:standard|disc|physical)\s+(?:edition|version|copy)|physical)\b", " ", t, flags=re.IGNORECASE)  # a game's plain version
     if "lego" not in t.lower():
         t = re.sub(r"\b(?=\w*\d{5})\w{6,}\b", " ", t)
+    elif (number := _set_number(title)) and number not in t:
+        t = f"{t} {number}"  # "Orchid Plant Building Set with Flowers 10311": the number stood in the part left out
     if re.search(r"\bpok[eé]mon\b", t, re.IGNORECASE):  # "Scarlet & Violet 8.5: Prismatic Evolutions": sellers leave the 8.5 out
         t = re.sub(r"\b\d{1,2}\.5\b(?!\s*-?\s*(?:inch|in|cm|mm|[\"”]))", " ", t, flags=re.IGNORECASE)
     t = re.sub(r"\b(\d{1,2})\b(?=.*\bfb-?0?\1\b)", " ", t, flags=re.IGNORECASE)  # "Fusion World 14 ... FB14" says it twice
@@ -147,7 +173,7 @@ def core(title: str) -> str:
 
 
 def _models(title: str) -> list[str]:
-    return [] if "lego" in (title or "").lower() else model_numbers(title)
+    return [] if "lego" in (title or "").lower() else model_numbers(re.sub(r"\b([A-Za-z]{2,4}\d{3,4})\.([A-Za-z]{1,3})\b", r"\1\2", title or ""))
 
 
 def _same_model(title: str, comp_title: str) -> bool:
@@ -155,11 +181,10 @@ def _same_model(title: str, comp_title: str) -> bool:
     model, a, b = _models(title)[0], norm(title), norm(comp_title)
     if not mentions(model, comp_title) or len([m for m in model_numbers(comp_title) if m != model and m not in a]) >= 2:
         return False  # a list of models is what parts and accessories have
-    if _kinds(b) - _kinds(a) - _TIERS or is_multi(a) != is_multi(b):
+    if _kinds(b) - _kinds(a) - _TIERS or is_multi(a) != is_multi(b) or not same_count(title, comp_title):
         return False
-    for extra in (_EXTRA_KIND_RE, _PART_RE):
-        if set(extra.findall(b)) - set(extra.findall(a)):
-            return False
+    if _extras(b) - _extras(a) or {_stem(w) for w in _PART_RE.findall(b)} - {_stem(w) for w in _PART_RE.findall(a)}:
+        return False
     if re.search(r"\b(?:for|fits?|suits?)\s+(?:the\s+|use\s+with\s+)?\w+", b) and not re.search(r"\bfor\b", a):
         return False
     size = re.compile(r"\b\d+(?:gb|tb)\b")
@@ -197,8 +222,63 @@ def search_words(title: str, limit: int = 6, by_name: bool = False) -> str:
     return " ".join(re.sub(r"^s(\d\d)(\d\d)$", r"20\1 \2", w) for w in [*words[:limit - len(code)], *code])
 
 
+_PACK_COUNT_RE = re.compile(r"\b(?:contains\s+)?\d+\s*(?:x\s*)?(?:(?:booster|sealed)\s+){0,2}(?:packs?|boosters|booster(?!\s+(?:box|bundle|display|case|pack))|cards?)\b(?:\s+per\s+(?:pack|box))?"
+                            r"|\b(?:contains\s+)?\d+\s*x\s+(?:[\w&'’-]+\s+){1,5}booster\s+packs?\b", re.IGNORECASE)
+# (not "Pokemon 151 Booster Bundle" or "Fusion World 14 Booster Box": there the number is the name of the set)
+_BOXED_RE = re.compile(r"\b(?:box|bundle|display)\b", re.IGNORECASE)
+_BOX_OF_PACKS_RE = re.compile(r"\b(?:of\s+|x\s?)?\d{2,3}\s*x?\s*(?:sticker\s+|booster\s+|sealed\s+)?(?:packs|packets)\b", re.IGNORECASE)
+
+
+def without_pack_count(title: str) -> str:
+    """"Booster Box (36x Packs)" is one box, not 36 things."""
+    title = title or ""
+    if _BOXED_RE.search(title) and not re.search(r"\bblister\b", title, re.IGNORECASE):
+        title = _BOX_OF_PACKS_RE.sub(" ", title) if re.search(r"\bbox\b", title, re.IGNORECASE) else title
+        # (but "1x Pack From Value Box" is a pack)
+        title = re.sub(r"[(\[]\s*[)\]]", " ", _PACK_COUNT_RE.sub(lambda m: m[0] if re.match(r"1\D", m[0]) else " ", title))
+    return " ".join(title.split())
+
+
+def _wired(text: str) -> bool | None:
+    """True with a cable, False without, None when the title does not say (or says both)."""
+    cable, none = bool(re.search(r"\b(?:wired|corded)\b", text)), bool(re.search(r"\b(?:wireless|cordless|lightspeed)\b", text))
+    return cable if cable != none else None
+
+
 def is_multi(title: str) -> bool:
     return bool(_MULTI_RE.search(title or ""))
+
+
+_COUNTS_RE = re.compile(r"\b(\d{1,3})\s*x?\s*-?\s*(?:(?:booster|sealed|sticker|card)\s+)*(?:packs?|packets?|pks?|boosters)\b|\b(?:packs?|set|box|bundle|lot|case)\s+of\s+(\d{1,3})\b"
+                        r"|(?<![\w.])([2-9]|\d\d)\s*x\b(?!\s*\d)|(?<!\w)x\s*([2-9]|\d\d)\b", re.IGNORECASE)
+
+
+def same_count(title: str, other: str) -> bool:
+    """False when both say how many and the numbers differ: a box of 100 packs is not a box of 50, a pair is not three."""
+    mine, theirs = ({int(next(filter(None, m))) for m in _COUNTS_RE.findall(t or "")} for t in (title, other))
+    return not mine or not theirs or bool(mine & theirs)
+
+
+_WITH_FIGURES_RE = re.compile(r"(?<!box )(?<!only )\bwith\s+(?:\w+\s+){0,4}?(?:mini\s?)?fig(?:ure)?s?\b(?!\s+only)")
+_FUNKO_NUMBER_RE = re.compile(r"(?:#|\b)(\d{2,4})\b(?!\s*(?:cm|mm|inch|\"))")
+# A Funko's number says which one it is, unless it is one of these
+_FUNKO_SPECIAL_RE = re.compile(r"\b(?:chase|glow\w*|gitd|exclusive|flocked|metallic|diamond|chrome|gold|jumbo|super|convention|sdcc|nycc|signed|limited|black\s*light|art\s+series|deluxe|keychain|protector|case)\b")
+_FUNKO_LINES = {"marvel", "animation", "movie", "television", "tv", "rock", "disney", "heroe", "hero", "star", "war", "icon", "ad", "book", "football", "basketball", "vinyl", "figure", "pop"}
+
+
+def _same_funko(a: str, b: str) -> bool:
+    if "funko" not in a or "funko" not in b:
+        return False
+    mine, theirs = set(_FUNKO_NUMBER_RE.findall(a)), set(_FUNKO_NUMBER_RE.findall(b))
+    if len(mine) != 1 or mine != theirs or set(_FUNKO_SPECIAL_RE.findall(a)) != set(_FUNKO_SPECIAL_RE.findall(b)) or is_multi(a) != is_multi(b) \
+            or _extras(b) - _extras(a) - {"figure"} or re.search(r"\bloose\b|\bout\s+of\s+box\b", b):
+        return False
+    names = {w for w in _tokens(a) - _FUNKO_LINES - _BENIGN - {"funko"} if w.isalpha()}
+    return len(names & _tokens(b)) >= max(1, len(names) * 0.6)
+
+
+def _extras(text: str) -> set[str]:
+    return {_stem(re.sub(r"\s+", " ", w)) for w in _EXTRA_KIND_RE.findall(text)}
 
 
 def _kinds(text: str) -> set[str]:
@@ -210,25 +290,56 @@ def kind_conflict(title: str, other: str) -> bool:
     return bool(_kinds(norm(title)) - _kinds(norm(other))) or adds_something(title, other)
 
 
-def adds_something(title: str, other: str) -> bool:
-    """``other`` says it is something the title does not: a multipack, accessory, variant or other model."""
+def _not_extra(a: str, b: str) -> set[str]:
+    """Words of _EXTRA_KIND_RE that say nothing new here: every amiibo is a figure, every Switch Lite a console."""
+    fine = set()
+    if _FIGURE_RE.search(a) and _FIGURE_RE.search(b):
+        fine.add("figure")
+    if re.search(r"\bswitch\b", a) and re.search(r"\b(?:oled|lite)\b", a):
+        fine.add("console")
+    if re.search(r"\bquest\b|\bvr\s?2?\b", a):
+        fine.add("headset")
+    if re.search(r"\bsteam\s+deck\b|\brog\s+ally\b|\blegion\s+go\b", a):
+        fine.add("console")
+    if "bulb" in a:
+        fine.add("led")
+    if re.fullmatch(r"\W*(?:nintendo\s+)?switch(?:\s+2)?(?:\s+(?:oled|lite))?\W*", a):  # that is the console's whole name
+        fine.add("console")
+    said = _tokens(a) | {"standard", "disc", "disk", "physical", "uk", "english"}
+    if (editions := re.findall(r"(\w+)\s+edition\b", b)) and all(_stem(w) in said for w in editions):  # "Ticket to Ride Europe Edition"
+        fine.add("edition")
+    if "sylvanian" in a and re.search(r"\bfamily\b", a):
+        fine.add("figure")
+    if card_games.form(a) == card_games.form(b) == "pack":
+        fine.add("single")
+    if "lego" in a and (number := _set_number(a)) and number in b:  # the set number says which one it is
+        fine |= {"anniversary", "edition"} | ({"gwp"} if not re.search(r"(?:[+&]|\b(?:and|with|plus|free))\s+(?:\w+\s+){0,2}gwp\b", b) else set())
+    return fine
+
+
+def adds_something(title: str, other: str, said: str = "") -> bool:
+    """``other`` says it is something the title does not: a multipack, accessory, variant or other model.
+
+    ``said``: the shop's whole title, when ``title`` is only the part of it that names the product."""
     a, b = norm(title), norm(other)
-    if other_box(title, other) or card_games.other_form(title, other) or _kinds(b) - _kinds(a) or is_multi(a) != is_multi(b):
+    whole = norm(said) if said else a
+    if other_box(title, other) or card_games.other_form(title, other) or _kinds(b) - _kinds(a) - _kinds(whole) or is_multi(a) != is_multi(b):
         return True
-    if set(_EXTRA_KIND_RE.findall(b)) - set(_EXTRA_KIND_RE.findall(a)):
+    if _extras(b) - _extras(a) - _extras(whole) - _not_extra(a, b) or not same_count(title, other):
         return True
     want, got = _tokens(a), _tokens(b)
     # "V2 X" is not "V2": a lone letter after a model number is part of the name
-    if set(_LETTER_RE.findall(a)) ^ set(_LETTER_RE.findall(b)):
+    lego = "lego" in want and _set_number(a) in got  # its number says which one it is: "Mercedes-AMG F1 W14 E Performance"
+    if not lego and set(_LETTER_RE.findall(a)) ^ set(_LETTER_RE.findall(b)):
         return True
     if " for " not in a:
         for m in re.finditer(r"\bfor\s+(?:the\s+|use\s+with\s+)?([a-z0-9]+)", b):
             if _stem(m.group(1)) in want | {"apple", "nintendo", "lego", "sony", "samsung"}:
                 return True  # "... for Nintendo Switch": an accessory or lookalike
-    if {t for t in got if re.fullmatch(r"\d{5}", t)} - want and any(re.fullmatch(r"\d{4,5}", t) for t in want):
+    if {t for t in _tokens(re.sub(r"\b\d+\s*(?:pcs?|pieces?)\b", " ", b)) if re.fullmatch(r"\d{5}", t)} - want and any(re.fullmatch(r"\d{4,5}", t) for t in want):
         return True  # another set or part number
     words = [_stem(w) for w in _TOKEN_RE.findall(b)]
-    for i, w in enumerate(words):  # "Switch 2" is not "Switch"; "6 packs" and "unit 1" are fine
+    for i, w in enumerate([] if lego else words):  # "Switch 2" is not "Switch"; "6 packs" and "unit 1" are fine
         if i and re.fullmatch(r"\d{1,2}", w) and w not in want and words[i - 1] in want - _BENIGN \
                 and (i + 1 == len(words) or words[i + 1] not in _COUNTED):
             return True
@@ -240,19 +351,144 @@ def name_length(title: str) -> int:
     return len(_tokens(norm(title)))
 
 
+_PLUS_RE = re.compile(r"\w\W*\s\+\s*(?!free|fast|tracked|p\s?&\s?p|delivery|postage|next|gift\s+receipt)[a-z0-9]")
+_SERIES_RE = re.compile(r"\bseries\s+([xs])(?:\s*[/|&,]?\s*([xs]))?\b")
+
+
+def _xbox(text: str) -> set[str]:
+    """Which Xbox: a game may say "Series X/S", a console is one of the two."""
+    return {w for m in _SERIES_RE.findall(text) for w in m if w}
+
+
+def _worn(text: str) -> bool:
+    return bool(_STATE_RE.search(_NOT_USED_RE.sub(" ", text)))
+
+
+def _anc(text: str) -> str:
+    """"yes" with active noise cancelling, "no" when it says it has none; AirPods that don't say so have none."""
+    m = _ANC_RE.search(text)
+    return ("no" if m.group(1) else "yes") if m else "no" if re.search(r"\bairpods?\s*4\b", text) else ""
+
+
+def _first_set(text: str) -> bool:
+    """A Pokémon title that names only its era: "Scarlet & Violet Booster Box"."""
+    words = _tokens(text)
+    return bool(card_games.is_card_game(text) and words & _FAMILY and card_games.form(text)
+                and not words - _FAMILY - _FORM_WORDS - _BENIGN - _DESCRIBES - _ON_THE_FIRST_BOXES)
+
+
+def _colours(text: str) -> tuple[set[str], set[str]]:
+    """(the plain colours, the makers' own names for them)"""
+    text = text.replace("rose gold", "rosegold")
+    more = set() if card_games.is_card_game(text) or "lego" in text else set(_SHADES_RE.findall(text))
+    return set(_COLOURS_RE.findall(text)), more
+
+
+def _other_colour(a: str, b: str) -> bool:
+    """Both titles say which colour, and not the same one. "Midnight Black" is not "Midnight Blue"; "Lilac Purple" is "Lilac"."""
+    (plain, shades), (plain2, shades2) = _colours(a), _colours(b)
+    mine, theirs = plain | shades, plain2 | shades2
+    return bool(mine and theirs and (not mine & theirs or plain and plain2 and not plain & plain2))
+
+
+def _volts(text: str) -> set[int]:
+    return {240 if 220 <= int(v) <= 240 else int(v) for v in re.findall(r"\b(\d{2,3})\s?v(?:olts?)?\b", text)}
+
+
+def _other_disc_count(a: str, b: str) -> bool:
+    """A double LP is not a single one, when both say so (``a`` and ``b`` in lower case, as written)."""
+    def lps(text: str) -> set[int]:
+        return {int(n or 1) for n in re.findall(r"\b(?:(\d)\s?x?\s?)?lps?\b", text)}
+    mine, theirs = lps(a), lps(b)
+    return bool(mine and theirs and not mine & theirs)
+
+
+def _run_together(words: list[str]) -> set[str]:
+    """"kitchen aid" is "kitchenaid", "gen 5 detect" is "gen5detect"."""
+    return {"".join(words[i:i + n]) for n in (2, 3) for i in range(len(words) - n + 1)}
+
+
+_SELLER_TALK = _BENIGN | _DESCRIBES | _STOP | NOISE | {_stem(w) for w in NOISE}
+
+
+def _unknown(a: str, whole: str, b: str) -> set[str]:
+    """Words in the sale's title that neither the shop's title nor a seller's usual talk explains: another version of it."""
+    said = [_stem(w) for w in _TOKEN_RE.findall(f"{a} {whole}")]
+    known, joined = set(said), _run_together(said)
+    words = [_stem(w) for w in _TOKEN_RE.findall(b)]
+    together = {w for n in (2, 3) for i in range(len(words) - n + 1) if "".join(words[i:i + n]) in known for w in words[i:i + n]}
+    vinyl = " vinyl" in f" {a}" and not _FIGURE_RE.search(a)
+    out = set()
+    for i, w in enumerate(words):
+        if w in known or w in joined or w in together or not w.isalpha() or (len(w) < 3 and w not in SUFFIXES):
+            continue
+        colour = _COLOURS_RE.fullmatch(w) or _SHADES_RE.fullmatch(w)
+        if w in _SELLER_TALK and not (vinyl and colour and w != "black") or colour and not vinyl or misspelt(w, known):
+            continue
+        if vinyl and i + 1 < len(words) and words[i + 1] == "record":  # "Domino Records": the label
+            continue
+        out.add(w)
+    return out
+
+
+def first_word(text: str) -> str:
+    return next((_stem(w) for w in _TOKEN_RE.findall(text) if w not in _STOP), "")
+
+
+def _needed(want: frozenset[str] | set[str], got: frozenset[str], a: str, b: str) -> set[str]:
+    """What a sale must name, without the words that both kinds of title may leave out."""
+    want = set(want)
+    for platform, maker in _MAKER_OF.items():
+        if platform in got and platform in want:
+            want -= {maker} | _PUBLISHERS
+    rest = want - _CATEGORIES
+    if len(rest) >= 3 and not (got & _CATEGORIES) - want:
+        want = rest  # "AirPods Pro 3 Wireless Earbuds"
+    if "quest" in want & got:
+        want -= {"vr", "headset", "virtual", "reality"}
+    if "world cup" in a and "world cup" in b:
+        want.discard("fifa")
+    if is_card_product(a) and re.search(r"premier league|champions league|bundesliga|la liga|\bucc\b|\bmls\b|world cup|\beuro\b", a):
+        want -= {"football", "soccer", "uefa"}  # which competition has been compared already
+    if card_games.is_card_game(a) and card_games.form(a):
+        rest = want - _FAMILY
+        if {w for w in rest if w.isalpha()} - _FORM_WORDS or "151" in rest:  # "Mega Evolution Perfect Order": the era says nothing more
+            want = rest
+            if card_games.form(a) == card_games.form(b):
+                want.discard("box")  # "Ultra Premium Collection Box"
+    return want
+
+
 def is_same_item(title: str, comp: SoldCompItem) -> bool:
     """A brand-new sale of exactly the post's product, judged on the titles."""
     full, title = title, core(title)
-    a, b = norm(title), norm(comp.title)
-    if _USED_COND.search(comp.condition or "") or (_STATE_RE.search(b) and not _STATE_RE.search(a)):
+    sold = without_pack_count(comp.title) if is_multi(comp.title) else comp.title  # "Sticker Box x100 Packs" is one box
+    a, b, whole = norm(title), norm(sold), norm(full)
+    if _USED_COND.search(comp.condition or "") or _worn(b) != _worn(whole):
         return False
+    if "lego" in b and is_accessory(full) != is_accessory(sold):
+        return False  # a light kit for a set and the set
+    if "lego" in b and (number := _set_number(a)) and number in b and not re.search(r"\b(?:no|without|missing)\b", b):
+        sold = _WITH_FIGURES_RE.sub(" ", sold.lower())  # "with 9 minifigures": they are in the box
+        b = norm(sold)
     got = _tokens(b)
-    if {"black", "white"} & _tokens(a) and {"black", "white"} & got and not {"black", "white"} & _tokens(a) & got:
+    if _other_colour(whole, b):
         return False  # the white one is not the black one
-    if _models(full) and _same_model(full, comp.title):
+    volts, theirs = _volts(whole), _volts(b)
+    if volts and theirs and not volts & theirs or _other_disc_count(full.lower(), sold.lower()):
+        return False  # a 110V site tool, a double LP
+    if {_wired(whole), _wired(b)} == {True, False}:
+        return False  # the "G502 X Wired" is not the "G502 X Lightspeed Wireless"
+    if _PLUS_RE.search(b) and "+" not in whole:
+        return False  # "Zelda + Pro Controller + ..."
+    if _SERIES_RE.search(a) and _SERIES_RE.search(b) and not _xbox(a) & _xbox(b):
+        return False
+    if "airpod" in b and _anc(whole) != _anc(b) or {_anc(whole), _anc(b)} == {"yes", "no"}:
+        return False  # AirPods 4 come with and without it
+    if _models(full) and _same_model(full, sold) or _same_funko(whole, b):
         return True
     number = _set_number(a) if "lego" in _tokens(a) else ""
-    if len(_tokens(a)) < 3 or adds_something(title, comp.title) or (_kinds(a) - (_LEGO_DESCRIBES if number else set())) - _kinds(b):
+    if len(_tokens(a)) < 3 or adds_something(title, sold, said=full) or (_kinds(a) - (_LEGO_DESCRIBES if number else set())) - _kinds(b):
         return False
     want = _tokens(a) - _FILLER - _DESCRIBES - {"card"}
     if number:
@@ -260,13 +496,28 @@ def is_same_item(title: str, comp: SoldCompItem) -> bool:
             main = number
             rest = {t for t in want if t.isalpha() and t != "lego"}
             return main in got and (not rest or bool(rest & got))
-    boxed = bool(kind_of_box(title))
+    boxed, cards = bool(kind_of_box(title)), is_card_product(title) or is_card_product(sold)
     if boxed:
-        want -= KIND_WORDS  # the kind of box has been compared already, whatever each seller calls it
-    if len(want) < 2 or not {t for t in want if any(c.isdigit() for c in t)} <= got:
+        want -= KIND_WORDS | {"edition"}  # the kind of box has been compared already, whatever each seller calls it
+    want = _needed(want, got, a, b)
+    if _first_set(a) and {w for w in got if w.isalpha()} - want - _FAMILY - _FORM_WORDS - _BENIGN - _DESCRIBES - _ON_THE_FIRST_BOXES | {"151"} & got:
+        return False  # "Mega Evolution Elite Trainer Box" is that era's first set; "Mega Evolution Phantasmal Flames ..." is another
+    seq, theirs = [_stem(w) for w in _TOKEN_RE.findall(a)], [_stem(w) for w in _TOKEN_RE.findall(b)]
+    want -= _run_together(theirs)
+    want -= {w for n in (2, 3) for i in range(len(seq) - n + 1) if "".join(seq[i:i + n]) in got for w in seq[i:i + n]}
+    if "5g" in want and not re.search(r"\b4g\b|\blte\b", b) and re.search(r"\b(?:ultra|pro|plus|fold|flip|iphone|pixel|s2\d)\b", b):
+        want.discard("5g")  # every one of these has it
+    if len(want - got) == 1 and re.fullmatch(r"\dlp", next(iter(want - got))) and not re.search(r"\blps?\b|\dlp\b", sold.lower()):
+        want &= got  # the sale does not say how many records
+    if not {t for t in want if any(c.isdigit() for c in t)} <= got or (want - got) & SUFFIXES:
         return False
-    if want <= got or boxed:
+    if not boxed and not cards and (not card_games.is_card_game(a) or "structure deck" in a) and _unknown(a, whole, b) - _not_extra(a, b):
+        return False
+    want -= {w for w in want - got if misspelt(w, got - want)}
+    if want <= got or boxed or cards:
         return want <= got  # "Marvel" for "Marvel Studios" is another set: nothing may be missing from a card box's name
+    if first_word(a) in want - got:
+        return False  # the maker: "HORI ... Ocarina of Time" is a toy, not the game
     # a long title may have a word that sellers leave out, but not one they swap for another ("Rebirth" for "Remake")
     swapped = {w for w in got - _tokens(a) - _BENIGN - _DESCRIBES if not w.isdigit()}
     return len(want) >= 7 and len(want & got) / len(want) >= 0.85 and not swapped

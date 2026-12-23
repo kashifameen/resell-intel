@@ -1,0 +1,129 @@
+"""The offline price benchmark: does a sold eBay title show what a shop's product sells for, and is the price then right?
+
+* ``fixtures/title_pairs.json``: over 600 pairs of a UK shop's title and an eBay UK title, each labelled twice by people who had not
+  seen the code, and kept only where both agreed. The "held-out" ones were written after the rules and are scored apart.
+* ``fixtures/valuation_cases.json``: 70 lists of sales with the band in which a careful reseller would price the item.
+
+Run it alone for the score:  python tests/title_benchmark.py
+A wrong match sets a wrong price, so one is enough to fail the tests. A genuine sale that is missed only costs a data point.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+if str(HERE.parent) not in sys.path:
+    sys.path.insert(0, str(HERE.parent))
+
+from app.schemas import SoldCompItem  # noqa: E402
+from app.services.product_key import plain_title  # noqa: E402
+from app.services.same_item import agreeing, is_same_item, same_count  # noqa: E402
+from app.services.valuation import value_sales  # noqa: E402
+
+TODAY = date(2026, 12, 23)
+
+
+def pairs() -> list[dict]:
+    return json.loads((HERE / "fixtures" / "title_pairs.json").read_text(encoding="utf-8"))
+
+
+def scenarios() -> list[dict]:
+    return json.loads((HERE / "fixtures" / "valuation_cases.json").read_text(encoding="utf-8"))
+
+
+def matches(post: str, sale: str) -> bool:
+    """What the app decides, in the same steps as the fast lane (services/fast_price.py)."""
+    return same_count(post, sale) and is_same_item(plain_title(post), SoldCompItem(title=sale, price_gbp=10, condition="Brand New"))
+
+
+def left_out_on_purpose(case: dict) -> bool:
+    """LEGO is priced by its set number only (the user's rule since the Daily Bugle): a sale without it never counts."""
+    number = re.search(r"\b\d{5}\b", case["post"])
+    return "lego" in case["post"].lower() and (number is None or number.group(0) not in case["sale"])
+
+
+@dataclass
+class Score:
+    cases: int = 0
+    genuine: int = 0
+    kept: int = 0
+    wrong: list[dict] = field(default_factory=list)
+    missed: list[dict] = field(default_factory=list)
+
+    @property
+    def kept_share(self) -> float:
+        return self.kept / self.genuine if self.genuine else 1.0
+
+    @property
+    def right_share(self) -> float:
+        return 1 - (len(self.wrong) + len(self.missed)) / self.cases if self.cases else 1.0
+
+
+def score_titles(cases: list[dict]) -> Score:
+    s = Score()
+    for case in cases:
+        if case["same"] and left_out_on_purpose(case):
+            continue
+        s.cases += 1
+        s.genuine += case["same"]
+        got = matches(case["post"], case["sale"])
+        if got and not case["same"]:
+            s.wrong.append(case)
+        elif case["same"] and not got:
+            s.missed.append(case)
+        elif got:
+            s.kept += 1
+    return s
+
+
+def value(case: dict):
+    sales = [SoldCompItem(title=s["title"], price_gbp=s["price"], condition="Brand New",
+                          sold_date=f"{TODAY - timedelta(days=s['days_ago']):%d %b %Y}" if s["days_ago"] is not None else "") for s in case["sales"]]
+    title = plain_title(case["post"])
+    kept = agreeing(title, [c for c in sales if same_count(case["post"], c.title)])
+    return value_sales(title, kept, TODAY) if kept else None
+
+
+def score_prices(cases: list[dict]) -> dict:
+    """How often the price lands in the reseller's band, and what is wrong with the others ("none" priced nothing)."""
+    out = {"cases": len(cases), "in band": 0, "too high": [], "too low": [], "none": [], "too sure": []}
+    for case in cases:
+        v = value(case)
+        if v is None:
+            out["none"].append(case["id"])
+            continue
+        where = "too high" if v.price > case["fair_high"] else "too low" if v.price < case["fair_low"] else ""
+        if where:
+            out[where].append((case["id"], round(v.price / (case["fair_high"] if where == "too high" else case["fair_low"]), 3), v.confidence))
+        else:
+            out["in band"] += 1
+        if case["confidence"] == ["low"] and v.confidence != "low":
+            out["too sure"].append(case["id"])
+    return out
+
+
+def report() -> str:
+    lines, cases = [], pairs()
+    for name, part in (("all", cases), ("tuning", [c for c in cases if c["set"] == "tuning"]), ("held-out", [c for c in cases if c["set"] == "held-out"])):
+        if part:
+            s = score_titles(part)
+            lines.append(f"titles, {name:8} {s.cases:4} cases: {len(s.wrong)} wrong matches, {s.kept} of {s.genuine} genuine sales kept "
+                         f"({s.kept_share:.0%}), {s.right_share:.1%} right")
+            if name == "all":
+                lines.append("  missed most often: " + ", ".join(f"{k} {n}" for k, n in Counter(c["kind"] for c in s.missed).most_common(5)))
+                lines += [f"  WRONG {c['id']}: {c['post']} | {c['sale']} ({c['why']})" for c in s.wrong]
+    p = score_prices(scenarios())
+    lines.append(f"prices          {p['cases']:4} cases: {p['in band']} in the band, {len(p['too high'])} too high, {len(p['too low'])} too low, {len(p['none'])} without a price")
+    lines += [f"  {k}: {p[k]}" for k in ("too high", "too low", "none", "too sure") if p[k]]
+    return "\n".join(lines)
+
+
+if __name__ == "__main__":
+    print(report())

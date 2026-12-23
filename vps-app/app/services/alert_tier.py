@@ -4,6 +4,9 @@ A pure function of the stored deal, so the feed, the report and every alert agre
 
 * IGNORE: the deal does not clear the profit bar, or its buy link is dead.
 * Never HIGH PRIORITY: a slow seller (under three sales in 30 days on eBay UK), however good the margin looks.
+* Never HIGH PRIORITY: a price we are not sure of (services/valuation.py gives it a low confidence, with the reason), and a
+  deal that only works if it fetches more than the conservative price. The margin must hold at the market price, half of it
+  must be left at the conservative one, and the optimistic price never counts.
 * A sealed Topps, Panini or Upper Deck hobby box, jumbo box or case that only just came out is not slow but new: HIGH
   PRIORITY as soon as it clears the bar, because the shops sell out the same day.
 * HIGH PRIORITY: a winner that is back in stock, a product on the release radar, or a deal
@@ -22,6 +25,7 @@ from typing import Any
 
 from app.services.monitor_embed import read_monitor_post
 from app.services.sales_speed import is_new_release, speed_of
+from app.services.valuation import LOW, confidence_of, floor_net
 
 HIGH, WATCH, IGNORE = "high", "watchlist", "ignore"
 LABELS = {HIGH: "HIGH PRIORITY", WATCH: "WATCHLIST", IGNORE: "IGNORE"}
@@ -29,6 +33,7 @@ HOT_URGENCY = {"Restock": "a winner back in stock", "Hot list": "on the release 
 
 HIGH_MIN_PROFIT_GBP = 30.0
 HIGH_MIN_ROI_PCT = 40.0
+FLOOR_SHARE = 0.5  # of both, still there when it only fetches the conservative price
 _trusted_channel = lambda name: False  # noqa: E731  (set by configure)
 
 
@@ -104,11 +109,21 @@ def alert_tier(deal: Any) -> Tier:
     if speed is not None and speed["rating"] == "slow":
         return Tier(WATCH, [f"slow seller: {speed['text']}", *reasons])
     hot = HOT_URGENCY.get(getattr(deal, "stock_urgency", "") or "")
+    sure = confidence_of(deal)
+    if sure.level == LOW:
+        return Tier(WATCH, [f"low price confidence: {sure.why or 'no real sales behind it'}", *([hot] if hot else []), *reasons])
+    floor = floor_net(deal)
+    if floor <= 0:
+        return Tier(WATCH, [f"no profit at the cautious price of £{deal.value_low_gbp:.2f}" if getattr(deal, "value_low_gbp", None)
+                            else "no profit at a cautious price", *reasons])
     if hot:
         return Tier(HIGH, [hot, *reasons])
     if is_new_release(deal):
         return Tier(HIGH, ["just released", *reasons])
     if (net or 0) >= HIGH_MIN_PROFIT_GBP and (roi or 0) >= HIGH_MIN_ROI_PCT:
+        cost = max(float(getattr(deal, "buy_price_gbp", 0) or 0) - float(getattr(deal, "cashback_gbp", 0) or 0), 0.01)
+        if floor < HIGH_MIN_PROFIT_GBP * FLOOR_SHARE or floor / cost * 100 < HIGH_MIN_ROI_PCT * FLOOR_SHARE:
+            return Tier(WATCH, [f"only £{floor:.0f} profit at the cautious price", *reasons])
         if reasons:
             return Tier(HIGH, reasons)
         return Tier(WATCH, ["strong margin, but only one source and under 3 sold prices"])

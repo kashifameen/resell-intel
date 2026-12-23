@@ -42,8 +42,8 @@ from app.services.shop_list import SHOP_KINDS, SHOPS, shop_bucket
 
 logger = logging.getLogger("resell-intel.search-guard")
 
-RULES = 1  # raise this when title matching improves: every remembered dead end is then tried again
-CARD_RULES = 2  # the same for trading cards alone (2: one spelling for each game and set, 23 Dec 2026)
+RULES = 2  # raise this when title matching improves: every remembered dead end is then tried again
+CARD_RULES = 3  # the same for trading cards alone (3: services/seller_words.py, 24 Dec 2026)
 _CARDS_RE = re.compile(r"\b(?:tcg|ccg|boosters?|trainer|yu|pokemon|lorcana|mtg|magic|yugioh|riftbound|digimon|gundam|topps|panini|s\d{4})\b")
 WEEKLY_CHECK = "weekly-release-check"  # the channel name the weekly sweep searches under
 DISCORD, HOTUKDEALS, REDDIT = "discord-*", "hotukdeals-*", "reddit-*"  # whole sources, for the counts on the Settings page

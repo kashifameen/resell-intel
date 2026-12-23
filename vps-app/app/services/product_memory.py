@@ -27,11 +27,13 @@ from app.services.monitor_embed import (branded_title, first_shop_url, names_bra
                                         without_brand)
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
+from app.services.price_basis import ASK_ESTIMATE
 from app.services.research import calculate_uk_roi
 from app.services.same_item import adds_something, kind_conflict, title_tokens
 
 WINNER_DAYS = 7  # a stored sold value is reused for this long
 LOSER_HOURS = 48
+ASK_HOURS = 24  # priced from other shops for want of sales: by tomorrow there may be some
 VERIFIED_DAYS = 14  # priced from real eBay sales: win or lose, reused for longer (instant, and no lookup)
 REPEAT_HOURS = 6  # the same shop at the same price inside this window is the same post again
 _TITLE_RE = re.compile(r"^\s*Title:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
@@ -137,7 +139,7 @@ class ProductMemory:
         for row in rows:
             if (row.bundle_items_json or "[]") not in ("[]", "null"):
                 continue
-            limit = timedelta(days=VERIFIED_DAYS) if row.price_basis == "verified" else \
+            limit = timedelta(hours=ASK_HOURS) if row.price_basis == ASK_ESTIMATE else timedelta(days=VERIFIED_DAYS) if row.price_basis == "verified" else \
                 timedelta(days=WINNER_DAYS) if row.qualified else timedelta(hours=LOSER_HOURS)
             if now - _aware(row.ingested_at) <= limit:
                 out.append((row.id, names.get((row.id, row.title), ())))
@@ -250,6 +252,9 @@ class ProductMemory:
                               f"£{raffle.est_resale_high_gbp or raffle.est_resale_low_gbp:.0f} "
                               f"({raffle.hype or 'unknown'} hype), priced here at the low end. No sold prices yet: "
                               "check before buying."),
+            value_low_gbp=float(raffle.est_resale_low_gbp), value_market_gbp=float(raffle.est_resale_low_gbp),
+            value_high_gbp=float(raffle.est_resale_high_gbp or raffle.est_resale_low_gbp),
+            price_confidence="low", confidence_score=20, confidence_note="a release-radar estimate from before any sales",
         )
         db.add(deal)
         db.commit()

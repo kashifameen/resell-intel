@@ -51,6 +51,7 @@ def one_name(text: str) -> str:
     """A card game's title (in lower case) with one spelling for the game, the set's code and the kind of box."""
     if not is_card_game(text):
         return text
+    text = re.sub(r"\b30th\s+anniversary\b(?!\s+celebration)", "30th celebration", text)  # what sellers call that set
     t = _MAGIC_RE.sub("mtg", _PUBLISHER_RE.sub(" ", text) if _CARDS_RE.search(text) else text)
     t = _YUGIOH_RE.sub("yugioh", t if _OTHER_GAME_RE.search(t) else _JUST_MAGIC_RE.sub("mtg", t))
     t = re.sub(r"\betbs?\b", "elite trainer box", re.sub(r"\bupcs?\b", "ultra premium collection", t))
@@ -69,8 +70,40 @@ def form(title: str) -> str:
     return "box" if re.search(r"\bbox(?:es)?\b", t) else "pack" if re.search(r"\bpacks?\b", t) else found  # "Booster Sealed Box 12 Packs"
 
 
+# Pokémon's eras. "Mega Evolution" is one; "Mega Charizard" is another card than Charizard
+_ERAS = tuple((name, re.compile(rx)) for name, rx in (
+    ("sv", r"\bscarlet\b|\bviolet\b|\bsv\d*\b"), ("swsh", r"\bswsh\w*|\bsword\b(?=\s*(?:&|and)?\s*shield)"), ("mega", r"\bmega\s+(?!tins?\b|box|pack|bundle)[a-z]|\bme0?\d\b"),
+    ("sun", r"\bsun\s*(?:&|and)\s*moon\b"), ("xy", r"\bxy\b")))
+_MEGA_RE = re.compile(r"\bmega\s+(?!evolution|tins?\b|box|pack|bundle|forces|charizard\s+(?:tin|collection)s?\b)([a-z]+)")
+
+
+_POKEMON_RE = re.compile(r"\b(?:etb|elite\s+trainer|booster\s+bundle|scarlet|swsh)\b")
+
+
+def fold_e(text: str) -> str:
+    return text.replace("é", "e")
+
+
+def _other_era(a: str, b: str) -> bool:
+    """The two name different eras of Pokémon, or only one says "Mega" of a Pokémon that both name."""
+    mine, theirs = ({name for name, rx in _ERAS if rx.search(t)} for t in (a, b))
+    if mine and theirs and not mine & theirs:
+        return True
+    megas, others = set(_MEGA_RE.findall(a)), set(_MEGA_RE.findall(b))
+    return any(re.search(rf"\b{name}\b", a) and re.search(rf"\b{name}\b", b) for name in megas ^ others)
+
+
+_BOOSTER_KIND_RE = re.compile(r"\b(draft|set|play|collector|jumpstart|theme|omega|jumbo)\s+(?:booster|display)")
+
+
 def other_form(title: str, other: str) -> bool:
     """The two are not the same sort of thing. "Collector Booster" alone may be a pack: it is never taken for a box."""
+    kinds = [set(_BOOSTER_KIND_RE.findall((t or "").lower())) for t in (title, other)]
+    if kinds[0] != kinds[1] and (all(kinds) or "collector" in kinds[0] | kinds[1]):
+        return True  # Magic's Set, Draft, Play and Collector boosters are sold side by side
+    names = [fold_e((t or "").lower()) for t in (title, other)]
+    if all("pokemon" in t or _POKEMON_RE.search(t) for t in names) and _other_era(*names):
+        return True
     a, b = form(title), form(other)
     if not a or not b or a == b:
         return False

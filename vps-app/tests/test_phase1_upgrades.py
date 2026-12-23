@@ -29,6 +29,7 @@ def _deal(**extra) -> Deal:
         brand="LEGO", sku="76178", retailer="Debenhams", buy_url="https://www.debenhams.com/product/lego-76178",
         buy_price_gbp=104.99, avg_sold_price_gbp=425.0, net_profit_gbp=258.26, net_roi_pct=246.0, qualified=True,
         also_at_json="[]", stock_urgency="Check Stock", link_status="unchecked",
+        price_confidence="high", confidence_score=90,  # what an unsure price does to the tier: tests/test_valuation.py
     )
     fields.update(extra)
     return Deal(**fields)

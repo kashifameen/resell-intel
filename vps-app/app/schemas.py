@@ -82,6 +82,7 @@ class NormalizedLead(BaseModel):
     searched: str = ""  # the first eBay search the fast lane asked for, whatever it found (for the blocked-post log)
     sold_query: str = ""  # eBay search the fast lane already ran (cached): the AI route reuses it
     retried: bool = False  # the eBay lookup failed once and this is the second go
+    few_sales: list["SoldCompItem"] = Field(default_factory=list)  # the one or two clean eBay sales, when that was too few to price it
     lookup_failed: bool = False  # set by the fast lane: eBay could not be reached
     no_profit: bool = False  # set when it cannot make money even at the best matching sale: nothing left to check
     not_priced: str = ""  # why the quick eBay price gave no answer (for the next-day triage)
@@ -153,9 +154,19 @@ class MarketResearchResult(BaseModel):
     price_basis_note: str = ""  # plain-English: what the sold price rests on
     comps_rejected: int = 0  # eBay results dropped because they weren't the same item as the photo
     sold_30d_count: int | None = None  # eBay UK sales in the last 30 days, when the search could count them
+    # services/valuation.py, when it was worked out from more sales than the ones kept above (else build_deal does it)
+    value_low_gbp: float | None = None
+    value_market_gbp: float | None = None
+    value_high_gbp: float | None = None
+    comps_used: int = 0
+    price_confidence: str = ""  # high | medium | low
+    confidence_score: int = 0
+    confidence_note: str = ""
 
 
 class DeviceRegisterRequest(BaseModel):
     token: str = Field(..., min_length=10, max_length=512)
     platform: str = Field(default="android", max_length=32)
 
+
+NormalizedLead.model_rebuild()

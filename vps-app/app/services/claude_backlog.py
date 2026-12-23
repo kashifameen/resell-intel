@@ -27,7 +27,7 @@ from app.services.links import marketplace_from_url
 from app.services.monitor_embed import first_shop_url, is_shop_url
 from app.services.normalizer import is_excluded_category, is_second_hand, is_single_card, is_unsealed_lego
 from app.services.payouts import FeeConfig, compute_payout_matrix
-from app.services.price_basis import classify_single, realistic_price, verified_median
+from app.services.price_basis import classify_single, realistic_of, verified_median
 from app.services.release_radar import feed_payload
 from app.services.research import LeadAnalysis, SaturationResult, calculate_uk_roi
 
@@ -299,7 +299,7 @@ class ClaudeBacklog:
         if real_median is not None:
             avg = real_median  # sales the user can open beat a stated average
         elif comps:
-            avg = min(avg, realistic_price([c.price_gbp for c in comps])[0] or avg)  # never above its own sales
+            avg = min(avg, realistic_of(comps)[0] or avg)  # never above its own sales
         sources = [{"title": str(s.get("title") or s.get("url"))[:200], "url": _url(s.get("url"))}
                    for s in (v.get("sources") or [])[:8] if isinstance(s, dict) and _url(s.get("url"))]
         extracted = ExtractedLead(

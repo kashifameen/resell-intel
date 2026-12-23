@@ -87,7 +87,7 @@ def test_card_and_report_label_ai_estimates(client: TestClient, app):
     assert "⚠ AI estimate" in ai_card and "~£55.00" in ai_card
     real_card = feed[feed.index('id="deal-real-1"'):]
     real_card = real_card[: real_card.index("</article>")]
-    assert "✓ Real sales" in real_card and "AI estimate" not in real_card
+    assert "✓ Real sales (only 2)" in real_card and "AI estimate" not in real_card
 
     report = client.get("/reports/ai-1").text
     assert "How the sold price was worked out" in report

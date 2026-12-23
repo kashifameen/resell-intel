@@ -60,6 +60,10 @@
         <span data-tier="watchlist" class="rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 font-semibold text-amber-200" title="{{ _tier.why }}">👁 WATCHLIST</span>
         {% endif %}
         {% endif %}
+        {% set _sure = confidence_of(deal) if confidence_of is defined else none %}
+        {% if _sure and _sure.level %}
+        <span data-confidence="{{ _sure.level }}" class="rounded-full border px-2.5 py-0.5 font-semibold {% if _sure.level == 'high' %}border-emerald-500/40 bg-emerald-500/10 text-emerald-300{% elif _sure.level == 'medium' %}border-sky-500/40 bg-sky-500/10 text-sky-200{% else %}border-orange-500/50 bg-orange-500/15 text-orange-200{% endif %}" title="{{ _sure.why or 'Plenty of recent sales that agree' }}">🎯 {{ _sure.label }}</span>
+        {% endif %}
         {% set _speed = speed_of(deal) if speed_of is defined else none %}
         {% if _speed %}
         <span data-speed="{{ _speed.rating }}" class="rounded-full border px-2.5 py-0.5 font-semibold {% if _speed.rating == 'fast' %}border-emerald-500/40 bg-emerald-500/10 text-emerald-300{% elif _speed.rating in ('steady', 'new') %}border-sky-500/40 bg-sky-500/10 text-sky-200{% else %}border-orange-500/40 bg-orange-500/10 text-orange-200{% endif %}" title="eBay UK sales of this product in the last 30 days">{{ {'fast': '⚡', 'steady': '➡️', 'slow': '🐢', 'new': '🆕'}[_speed.rating] }} {{ _speed.label|capitalize }} · {{ _speed.text }}</span>
@@ -113,6 +117,9 @@
       </div>
       {% endif %}
 
+      {% if _sure and _sure.level == 'low' %}
+      <div data-low-confidence class="mt-2 rounded-xl border border-orange-500/40 bg-orange-500/10 px-3 py-2 text-xs text-orange-100"><span class="font-bold text-orange-300">Low price confidence:</span> {{ _sure.why }}. Check eBay sold before you buy.</div>
+      {% endif %}
       <p class="mt-1.5 text-xs sm:text-sm text-slate-400 line-clamp-2 leading-relaxed">
         {{ deal.value_driver }}
       </p>
@@ -151,6 +158,9 @@
           {% set pb = price_basis(deal) %}
           <span class="font-bold {% if pb.tone == 'verified' %}text-slate-200{% else %}text-amber-200{% endif %}">{% if pb.tone != 'verified' %}~{% endif %}£{{ "%.2f"|format(deal.avg_sold_price_gbp) }}</span>
           <span data-price-basis="{{ pb.basis }}" title="{{ pb.note }}" class="mt-0.5 block w-fit rounded px-1.5 py-px font-sans text-[10px] font-bold {% if pb.tone == 'verified' %}bg-emerald-500/15 text-emerald-300{% elif pb.tone == 'mixed' %}bg-amber-500/10 text-amber-200{% else %}bg-amber-500/20 text-amber-200{% endif %}">{% if pb.tone == 'verified' %}✓ {{ pb.label }}{% else %}⚠ {{ pb.label }}{% endif %}</span>
+          {% if deal.value_low_gbp and deal.value_market_gbp and deal.value_high_gbp %}
+          <span data-range class="mt-1 block font-sans text-[10px] text-slate-400" title="Cautious (25th percentile), market (weighted median) and best case (75th percentile) of the sold prices"><span class="text-slate-300">£{{ "%.0f"|format(deal.value_low_gbp) }}</span> cautious · <span class="text-slate-200">£{{ "%.0f"|format(deal.value_market_gbp) }}</span> market · <span class="text-slate-300">£{{ "%.0f"|format(deal.value_high_gbp) }}</span> best</span>
+          {% endif %}
         </div>
         <span class="text-slate-700">|</span>
         <div>

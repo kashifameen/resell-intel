@@ -23,7 +23,9 @@ from app.services.model_check import caution
 from app.services.alert_speed import age_text, is_stale, stock_confirmed
 from app.services.links import ebay_sold_url
 from app.services.payouts import VINTED, best_exit_summary
+from app.services.price_basis import ASK_ESTIMATE, ASK_LABEL
 from app.services.sales_speed import sales_line
+from app.services.valuation import range_line
 
 logger = logging.getLogger("resell-intel.notifier")
 
@@ -343,6 +345,10 @@ def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High R
         + (f" on {deal.best_exit_platform}" if deal.best_exit_platform else ""),
         f"Stock: {_stock_line(deal)}" + (f" · posted {age_text(deal.posted_at)}" if deal.posted_at else "") + (f" · {tier.why}" if tier.why else ""),
     ]
+    if worth := range_line(deal):
+        lines.append(worth)
+    if deal.price_basis == ASK_ESTIMATE:
+        lines.append(f"⚠ {ASK_LABEL}: shop prices, not real sales")
     if sales := sales_line(deal):
         lines.append(sales)
     if deal.live_line:

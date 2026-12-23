@@ -319,7 +319,7 @@ def test_a_second_source_posting_the_same_product_raises_confidence(app):
                     raw_text=f"[Embed 1]\nTitle: {title}\nURL: https://www.argos.co.uk/product/1\nPrice: £119.99",
                     title=title, retailer="Argos", buy_url="https://www.argos.co.uk/product/1", buy_price_gbp=119.99,
                     avg_sold_price_gbp=230.0, fee_pct_used=13.0, fee_amount_gbp=29.9, shipping_gbp=6.5,
-                    net_profit_gbp=73.0, net_roi_pct=61.0, qualified=True))
+                    net_profit_gbp=73.0, net_roi_pct=61.0, qualified=True, price_confidence="medium", confidence_score=60))
         db.commit()
         assert tiers.alert_tier(db.get(Deal, "s1")).name == tiers.WATCH
     runtime = SimpleNamespace(platform_fee_pct=13.0, default_shipping_gbp=4.5, min_roi_pct=25.0, min_net_profit_gbp=15.0)
