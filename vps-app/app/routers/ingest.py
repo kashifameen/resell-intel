@@ -33,7 +33,7 @@ from app.services.card_box import is_release_box
 from app.services.claude_backlog import lead_priority
 from app.services.lego import post_is_accessory
 from app.services.monitor_embed import read_monitor_post
-from app.services.prefilter import is_bulky, is_hype, no_margin_at_rrp
+from app.services.prefilter import is_bulky, is_hype, is_sold_out, no_margin_at_rrp
 from app.services.product_memory import post_title
 
 router = APIRouter(prefix="/api", tags=["ingest"])
@@ -202,6 +202,8 @@ def _check_watchlist(app, payload: IngestPayload) -> None:
             text, urls = flatten_payload(payload)
         else:
             return  # second-hand, single cards, footwear, chatter
+        if is_sold_out(text):
+            return  # nothing to buy yet, and a hit now would hide the one that says it is in stock
         for hit in watch.check(text, urls, payload.channel_name):
             app.state.worker_pool.stats["watchlist_hit"] += 1
             asyncio.get_running_loop().create_task(watch.send(hit))
@@ -279,6 +281,10 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
         if lead is None:
             worker_pool.stats[f"ingest_{ignore_reason or 'filtered'}"] += 1
             return {"status": "ignored", "reason": ignore_reason or "filtered"}
+
+        if is_sold_out(lead.unified_text):  # before the claim: the post that says it is in stock must not count as a repeat
+            worker_pool.stats["ingest_sold_out"] += 1
+            return {"status": "ignored", "reason": "sold_out"}
 
         post = read_monitor_post(lead.unified_text, list(lead.urls or []))
         if shop_post:

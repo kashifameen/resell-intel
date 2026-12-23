@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import re
 
+from app.services import card_games
 from app.services.card_box import box_words, one_spelling, without_box_count
 from app.services.lego import _NOT_THE_SET_RE, is_accessory, is_lego_set, number_in_post
 from app.services.model_check import _GAME_RE, model_numbers
@@ -74,7 +75,7 @@ def _storage(title: str) -> set[str]:
 def plain_title(title: str) -> str:
     """The title without trade marks, a leading "1 ×" and, for a boxed product, its pack count: "Booster Box (36x Packs)" is one
     box, not 36 things."""
-    title = without_box_count(just_one(re.sub(r"[®™©]", " ", title or "")))
+    title = card_games.plain(without_box_count(just_one(re.sub(r"[®™©]", " ", title or ""))))
     if _BOXED_RE.search(title or "") and not re.search(r"\bblister\b", title, re.IGNORECASE):
         title = re.sub(r"[(\[]\s*[)\]]", " ", _PACK_COUNT_RE.sub(" ", title))
     return " ".join((title or "").split())

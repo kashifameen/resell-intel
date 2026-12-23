@@ -30,6 +30,16 @@ def best_case_profit(price: float, was_price: float | None, *, fee_pct: float, s
     return top - top * fee_pct / 100 - shipping - price
 
 
+# One monitor lists every option of a listing, each with its basket links or "OOS"
+_OPTION_RE = re.compile(r'^"[^"\n]*" \[\d+\]: *(.*)$', re.MULTILINE)
+
+
+def is_sold_out(text: str) -> bool:
+    """The post itself says that every option is out of stock: a page just added, or a shop's old listing."""
+    options = _OPTION_RE.findall(text or "")
+    return bool(options) and all(o.strip().upper() == "OOS" for o in options)
+
+
 _RESTOCK_CHANNEL_RE = re.compile(r"restock|in-?stock|monitor|oos", re.IGNORECASE)
 
 

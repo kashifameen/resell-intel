@@ -13,6 +13,7 @@ from typing import Sequence
 
 from app.schemas import SoldCompItem
 from app.services.card_box import KIND_WORDS, box_search, kind_of_box, one_spelling, other_box, without_box_count, years
+from app.services import card_games
 from app.services.model_check import mentions, model_numbers
 from app.services.monitor_embed import fold
 
@@ -88,7 +89,7 @@ def norm(text: str) -> str:
     t = re.sub(r"\bplay\s?station\b", "ps", t)
     t = re.sub(r"\b(\d+)(?:st|nd|rd|th)\b(?=\s*gen)", r"\1", t)
     t = re.sub(r"\b(switch|airpods?|ps|iphone|ipad)(\d)\b", r"\1 \2", t)
-    t = re.sub(r"\bpromo(?:tional)?\s+cards?\b", " ", t)
+    t = card_games.one_name(re.sub(r"\bpromo(?:tional)?\s+cards?\b", " ", t))
     return t.replace("limited edition", " ") if "lego" in t else t
 
 
@@ -175,7 +176,10 @@ def search_words(title: str, limit: int = 6, by_name: bool = False) -> str:
         before = _plain(title).split(models[0])[0]
         words = [w for w in re.findall(r"\b[a-z]{2,}\b", before) if w not in _STOP | _DESCRIBES | _FILLER | _TIERS]
         return " ".join([*words[:1], *models[0].split("-")])
-    text = re.sub(r"\([^)]*\)", " ", _plain(core(title)))
+    # "(ST-34)" is the only thing that tells one starter deck from the next
+    text = re.sub(rf"\((?!\s*{card_games.IN_BRACKETS}\s*\))[^)]*\)", " ", _plain(core(title)))
+    if card_games.is_card_game(text):  # (the code as the shop writes it: eBay reads "OP-18" as two words)
+        text = card_games.one_name(re.sub(rf"\b({card_games.CODE})-(\d\d)\b", r"\1_\2", text)).replace("_", " ")
     text = re.sub(r"\bplay\s?station\s?(\d)\b", r"ps\1", text)
     text = re.sub(r"\b\d+\.\d+[a-z]*\b", " ", text)  # "1.9L": searched as "1 9l" it finds nothing
     drop = _STOP | _DESCRIBES | _FILLER | {"limited", "edition"}
@@ -183,11 +187,14 @@ def search_words(title: str, limit: int = 6, by_name: bool = False) -> str:
     if "lego" in words:
         if number := _set_number(" ".join(words)):
             return f"lego {number}"
-    words = list(dict.fromkeys(words))
+    words = card_games.for_search(list(dict.fromkeys(words)), limit)
     if box := box_search(title, words, by_name=by_name, limit=limit):
         return box
+    if len(words) > limit and re.fullmatch(card_games.CODE, words[limit - 1]) and re.fullmatch(r"\d\d", words[limit]):
+        words = [*words[:limit - 1], *words[limit + 1:]]  # "PRB-02" is two words here: both or neither
     code = [w for w in words[limit:] if re.fullmatch(rf"{_CODE}\d\d", w)][:1]  # names the set better than the sixth word does
-    return " ".join([*words[:limit - len(code)], *code])
+    # a season is one word to us ("s2627"), but sellers write "2026-27" or "2026/27"
+    return " ".join(re.sub(r"^s(\d\d)(\d\d)$", r"20\1 \2", w) for w in [*words[:limit - len(code)], *code])
 
 
 def is_multi(title: str) -> bool:
@@ -206,7 +213,7 @@ def kind_conflict(title: str, other: str) -> bool:
 def adds_something(title: str, other: str) -> bool:
     """``other`` says it is something the title does not: a multipack, accessory, variant or other model."""
     a, b = norm(title), norm(other)
-    if other_box(title, other) or _kinds(b) - _kinds(a) or is_multi(a) != is_multi(b):
+    if other_box(title, other) or card_games.other_form(title, other) or _kinds(b) - _kinds(a) or is_multi(a) != is_multi(b):
         return True
     if set(_EXTRA_KIND_RE.findall(b)) - set(_EXTRA_KIND_RE.findall(a)):
         return True

@@ -91,6 +91,12 @@ def _is_product_url(url: str) -> bool:
     return bool(host) and host not in NON_PRODUCT_DOMAINS
 
 
+# One monitor writes "$49.95" for shops whose currency it does not know. The Card Vault and Overlord Games (.co.uk) ask £49.95:
+# their own pages say so (checked 23 Dec 2026). A ".uk" shop sells in pounds; for a ".com" there is no telling.
+_UK_SHOP_RE = re.compile(r"https?://[^/\s]+\.uk(?=[/:?]|$)", re.IGNORECASE)
+_IN_DOLLARS_RE = re.compile(r"(^|[\s~*>])\$(?=\s?\d)")
+
+
 def flatten_payload(payload: IngestPayload) -> tuple[str, list[str]]:
     """Combine message content and all embed fields into a unified text block and URL list."""
     sections: list[str] = []
@@ -102,6 +108,7 @@ def flatten_payload(payload: IngestPayload) -> tuple[str, list[str]]:
 
     for idx, embed in enumerate(payload.embeds, start=1):
         embed_lines: list[str] = []
+        pounds = _UK_SHOP_RE.match(embed.url or "")
         if embed.author_name:
             embed_lines.append(f"Author: {embed.author_name}")
         if embed.title:  # the maker belongs in the name: every later step (search, matching, memory) reads this line
@@ -115,7 +122,8 @@ def flatten_payload(payload: IngestPayload) -> tuple[str, list[str]]:
             raw_urls.extend(URL_REGEX.findall(embed.description))
         for field in embed.fields:
             if field.name or field.value:
-                embed_lines.append(f"{field.name}: {field.value}".strip(": "))
+                value = _IN_DOLLARS_RE.sub(r"\1£", field.value or "") if pounds and "price" in (field.name or "").lower() else field.value
+                embed_lines.append(f"{field.name}: {value}".strip(": "))
                 raw_urls.extend(URL_REGEX.findall(field.value))
         if embed.footer_text:
             embed_lines.append(f"Footer: {embed.footer_text}")

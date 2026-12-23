@@ -58,7 +58,7 @@ def test_a_set_named_by_a_number_keeps_it(title, still):
 def test_the_151_bundle_is_searched_as_itself():
     assert search_words(plain_title("Pokemon TCG Scarlet & Violet 151 Booster Bundle")) == "151 booster bundle"
     assert product_key("Pokemon TCG Scarlet & Violet 151 Booster Bundle") == product_key("Pokemon 151 Booster Bundle") != ""
-    assert search_words("Dragon Ball Super Fusion World 14 Booster Box FB14") == "dragon ball super fusion world fb14"
+    assert search_words("Dragon Ball Super Fusion World 14 Booster Box FB14") == "dragon ball fusion world booster fb14"
 
 
 @pytest.mark.parametrize("post, found, not_it", [

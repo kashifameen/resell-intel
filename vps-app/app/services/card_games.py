@@ -1,0 +1,89 @@
+"""Sealed trading card games (Pokémon, One Piece, Magic, Yu-Gi-Oh!, Lorcana...): what sort of thing a title sells.
+
+One set is sold as a pack, a booster box, a bundle, a tin and an Elite Trainer Box at very different prices, and eBay finds them
+all with the same words. A £5 pack was matched to £150 booster boxes until 23 Dec 2026. So the form must agree, and the names that
+sellers spell in several ways ("OP-18"/"OP18", "MTG"/"Magic The Gathering", "Yu-Gi-Oh!"/"Yugioh") are made one.
+Sports and film cards (Topps, Panini) have their own rules in card_box.py.
+"""
+
+from __future__ import annotations
+
+import re
+
+_GAME_RE = re.compile(
+    r"\b(?:pok[eé]mon|one\s+piece|dragon\s*ball|digimon|gundam|union\s+arena|weiss\s+schwarz|lorcana|riftbound|star\s+wars\s*:?\s+unlimited|"
+    r"flesh\s+and\s+blood|yu[\s-]?gi[\s-]?oh|yugioh|magic\s*:?\s*(?:the\s+)?gathering|mtg|tcg|ccg|card\s+game|"
+    r"booster\s+(?:box|pack|bundle|display|case)|boosters|(?:collector|play|draft|set|extra|premium|sleeved)\s+booster|starter\s+deck|commander\s+deck|"
+    r"elite\s+trainer|etb)\b", re.IGNORECASE)
+_NOT_A_GAME_RE = re.compile(r"\blego\b|\b(?:serum|seat|cushion|cable|jump\s+starter|vaccine|signal)\b", re.IGNORECASE)  # "Booster Serum", "Booster Seat"
+CODE = r"(?:op|eb|prb|st|fb|fs|bt|gd|sb)"  # a set's code: "OP-18", "ST-34"
+IN_BRACKETS = rf"(?:{CODE}-?\d\d|sv\d{{1,2}}[a-z]?|m\d[a-z]?|ue\d\dbt)"  # the ones shops put behind the name: "Booster Box (SV8a)"
+_CODE_RE = re.compile(rf"\b({CODE})[\s-]?(\d\d)\b")
+_MAGIC_RE = re.compile(r"\bmagic\s*:?\s*(?:the\s+)?gathering\b")
+_YUGIOH_RE = re.compile(r"\byu[\s-]?gi[\s-]?oh\b")
+# Who makes or prints the game: on the shop's page, not in a seller's title
+_PUBLISHER_RE = re.compile(r"\b(?:ravensburger|wizards\s+of\s+the\s+coast|konami|bandai(?:\s+namco)?|asmodee|the\s+pok[eé]mon\s+company)\b|\bdisney(?:'?s)?\s+(?=lorcana\b)"
+                           r"|\bccg\b|(?<=super\s)cg\b")
+_DISPLAY_RE = re.compile(r"\bbooster\s+(?:display(?:\s+box)?|box\s+display)\b")
+# The first that fits says what is sold; what it contains comes later in the list ("Booster Bundle 6 Booster Packs")
+_FORMS = tuple((name, re.compile(rf"\b(?:{words})\b")) for name, words in (
+    ("case", r"cases?"), ("trainer", r"elite\s+trainer"), ("bundle", r"bundles?"), ("tin", r"tins?"), ("blister", r"blisters?|checklanes?"),
+    ("box", r"booster\s+box(?:es)?|box(?:es)?\s+of\s+(?:\d+\s+)?boosters?"),  # before "Rarity Collection", the name of a set
+    ("deck", r"decks?"), ("collection", r"collections?|trove"), ("battle", r"build\s+(?:&|and)\s+battle"), ("booster", r"boosters?")))
+
+
+def is_card_game(title: str) -> bool:
+    return bool(_GAME_RE.search(title or "")) and not _NOT_A_GAME_RE.search(title or "")
+
+
+def one_name(text: str) -> str:
+    """A card game's title (in lower case) with one spelling for the game, the set's code and the kind of box."""
+    if not is_card_game(text):
+        return text
+    t = _YUGIOH_RE.sub("yugioh", _MAGIC_RE.sub("mtg", _PUBLISHER_RE.sub(" ", text)))
+    t = re.sub(r"\betbs?\b", "elite trainer box", re.sub(r"\bupcs?\b", "ultra premium collection", t))
+    t = re.sub(r"\bultra-?premium\b", "ultra premium", _DISPLAY_RE.sub("booster box", t))
+    return _CODE_RE.sub(r"\1\2", t)
+
+
+def form(title: str) -> str:
+    """"box", "pack", "bundle", "trainer"... "booster" when it only says that, "" when it does not say."""
+    t = one_name((title or "").lower())
+    found = next((name for name, words in _FORMS if words.search(t)), "") if is_card_game(t) else ""
+    if found != "booster":
+        return found
+    return "box" if re.search(r"\bbox(?:es)?\b", t) else "pack" if re.search(r"\bpacks?\b", t) else found  # "Booster Sealed Box 12 Packs"
+
+
+def other_form(title: str, other: str) -> bool:
+    """The two are not the same sort of thing. "Collector Booster" alone may be a pack: it is never taken for a box."""
+    a, b = form(title), form(other)
+    if not a or not b or a == b:
+        return False
+    return {a, b} != {"pack", "booster"}
+
+
+def for_search(words: list[str], limit: int) -> list[str]:
+    """A card game's search without the words that sellers spell in different ways, when the set's own name is enough."""
+    if not {"mtg", "yugioh", "ball"} & set(words):
+        return words
+    generic = {"booster", "box", "pack", "deck", "starter", "commander", "collector", "bundle", "collection", "tin", "display", "play", "draft", "edition"}
+    rest = [w for w in words if w not in ("mtg", "yugioh", "x")]  # ("MTG x Marvel")
+    if len(rest) >= 3 and [w for w in rest if w not in generic]:
+        words = rest
+    if len(words) > limit and "ball" in words:
+        words = [w for w in words if w not in ("super", "masters")]
+    return words
+
+
+_COUNT_OF_ONE_RE = re.compile(r"[(\[]\s*1\s+(?:assorted|random|sealed|single)?\s*(?:tin|box|pack|blister|deck|unit)\s*[)\]]", re.IGNORECASE)
+_PACK_OR_BOX_RE = re.compile(r"[(\[]?\s*\b(?:packs?\s*(?:or|/|&|and)\s*box(?:es)?|box(?:es)?\s*(?:or|/|&|and)\s*packs?)\b\s*[)\]]?", re.IGNORECASE)
+_CARDS_IN_PACK_RE = re.compile(r"[(\[]\s*(?:contains\s+)?\d{1,2}\s+(?:additional\s+|game\s+)?cards?(?:\s+per\s+pack)?\s*[)\]]", re.IGNORECASE)
+
+
+def plain(title: str) -> str:
+    """A shop's title without counts that do not say which product it is. "(Pack or Box)" at one price is the pack."""
+    if not is_card_game(title):
+        return title
+    t = _PACK_OR_BOX_RE.sub(" Pack ", title)
+    return " ".join(_CARDS_IN_PACK_RE.sub(" ", _COUNT_OF_ONE_RE.sub(" ", t)).split())
