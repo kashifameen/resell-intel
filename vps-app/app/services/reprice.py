@@ -306,6 +306,21 @@ def hide_reported_dead_once(session_factory: sessionmaker[Session], settings: Se
     return counts
 
 
+def hide_unbranded(session_factory: sessionmaker[Session]) -> int:
+    """Take deals priced from other makers' products off the feed (see monitor_embed.is_unbranded). Safe to repeat."""
+    from app.services.monitor_embed import is_unbranded
+
+    with session_factory() as db:
+        found = [d for d in db.execute(select(Deal).where(Deal.status == "new", Deal.raw_text.contains("In-House"))).scalars()
+                 if is_unbranded(d.raw_text)]
+        for deal in found:
+            deal.status = "passed"
+        db.commit()
+    if found:
+        logger.info("Hid %d unbranded deals", len(found))
+    return len(found)
+
+
 POSTAGE_FLAG = "postage_by_size_v2.done"  # v2: games are letters; Pokémon tins, decks and LEGO are parcels
 
 

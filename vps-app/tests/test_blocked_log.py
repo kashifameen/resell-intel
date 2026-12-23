@@ -63,3 +63,45 @@ def test_a_post_ebay_could_not_price_is_kept_too(app):
     asyncio.run(pool.process_lead(lead))
     post = pool.blocked.report(TODAY())["posts"][0]
     assert (post["reason"], post["title"], post["why"]) == ("not_priced_few_matches", "Prizm Marvel Hobby Box", "searched: prizm marvel")
+
+
+# ---- mistakes found by reading the first night's log (23 Dec) ----
+
+GATE = ("[Embed 1]\nTitle: Extra Tall Pressure Fit Pet Gate - White\nURL: https://www.argos.co.uk/product/9561430\n"
+        "Current Price: £24.00\nWas: ~~£60.00~~\nFooter: House of Resell In-House")
+
+
+def test_an_unbranded_product_is_not_priced_from_other_makers_sales(app, monkeypatch):
+    from app.models import Deal
+    from app.services import fast_price
+    from app.services.monitor_embed import is_unbranded
+    from app.services.reprice import hide_unbranded
+
+    assert is_unbranded(GATE) and not is_unbranded(GATE.replace("Title:", "Author: Shark\nTitle:"))
+    assert not is_unbranded(GATE.replace("House of Resell In-House", "Zephyr"))
+
+    async def never(*a, **k):
+        raise AssertionError("no search should be spent")
+
+    monkeypatch.setattr(fast_price, "fetch_ebay_uk_sold_comps_checked", never)
+    lead = NormalizedLead(guild_name="G", channel_name="50-70-discount", channel_id="1", unified_text=GATE,
+                          urls=["https://www.argos.co.uk/product/9561430"], item_fingerprint="g", dedup_hash="g", timestamp="")
+    app.state.settings.fast_price_enabled = True
+    assert asyncio.run(fast_price.FastPrice(app.state.settings).price(lead, None)) is None and lead.no_profit
+    with app.state.session_factory() as db:
+        for text in (GATE, GATE.replace("Title:", "Author: Shark\nTitle:")):
+            db.add(Deal(title="x", raw_text=text, buy_price_gbp=24, avg_sold_price_gbp=90, net_profit_gbp=50, net_roi_pct=200,
+                        fee_pct_used=0, fee_amount_gbp=0, shipping_gbp=4))
+        db.commit()
+    assert hide_unbranded(app.state.session_factory) == 1 and hide_unbranded(app.state.session_factory) == 0
+
+
+def test_a_shops_brick_built_blurb_is_not_a_built_set():
+    from app.services.normalizer import is_unsealed_lego
+
+    post = "[Embed 1]\nTitle: LEGO ONE PIECE Tony Tony Chopper 75643\nDescription: {}\nPrice: £38.99\nRetailer: Amazon"
+    for blurb in ("BRICK-BUILT ONE PIECE FIGURE", "BRICK BUILT GAME PAKS", "once assembled it stands 19 cm tall"):
+        assert not is_unsealed_lego(post.format(blurb))
+    assert is_unsealed_lego(post.format("used, no box"))
+    assert is_unsealed_lego(post.format("built once") + "\nURL: https://www.vinted.co.uk/items/1")
+    assert is_unsealed_lego("Title: LEGO Titanic, built\nDescription: lovely")

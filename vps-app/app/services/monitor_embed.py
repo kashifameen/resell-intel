@@ -138,6 +138,11 @@ def read_price(text: str, shop_url: str = "") -> tuple[float | None, float | Non
     return (_num(m.group(1)) if m else None), None
 
 
+def is_unbranded(text: str) -> bool:
+    """A House of Resell discount post without its brand line ("Pet Gate"): any maker's version would match its name."""
+    return "House of Resell In-House" in (text or "") and "Title:" in text and not re.search(r"^Author: *\S", text, re.MULTILINE)
+
+
 def read_monitor_post(text: str, urls: list[str] | None = None) -> MonitorPost | None:
     """The structured fields of a monitor embed, or None when the post isn't one (no Title:/URL: embed)."""
     text = text or ""

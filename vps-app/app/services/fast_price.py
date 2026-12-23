@@ -17,7 +17,7 @@ from statistics import quantiles
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
 from app.services import ebay_uk
 from app.services.ebay_uk import fetch_ebay_uk_sold_comps_checked
-from app.services.monitor_embed import MonitorPost, first_shop_url, read_monitor_post, retailer_name
+from app.services.monitor_embed import MonitorPost, first_shop_url, is_unbranded, read_monitor_post, retailer_name
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
 from app.services.price_basis import VERIFIED, WIDE_SPREAD, classify_single, is_verified_url, realistic_price
@@ -81,6 +81,10 @@ class FastPrice:
                 or name_length(post.title) < 3:
             lead.not_priced = "not_priced_unclear_post"
             self.stats["not_priced_unclear_post"] += 1
+            return None
+        if is_unbranded(text):  # its name fits other makers' products, so eBay sales of the name prove nothing
+            self.stats["not_priced_no_brand"] += 1
+            lead.not_priced, lead.no_profit = "not_priced_no_brand", True
             return None
         paid = ebay_uk.COMPSAPI is not None and ebay_uk.COMPSAPI.paid_plan
         if paid and post.price < self.settings.apify_min_buy_gbp:

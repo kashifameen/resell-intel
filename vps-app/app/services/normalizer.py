@@ -377,9 +377,17 @@ _UNSEALED_RE = re.compile(
 )
 
 
+_BRICK_BUILT_RE = re.compile(r"\bbrick[-\s]built\b", re.IGNORECASE)
+_DESCRIPTION_LINE_RE = re.compile(r"^Description:.*$", re.IGNORECASE | re.MULTILINE)
+_BUILDING_RE = re.compile(r"\b(?:built|assembled|loose)\b", re.IGNORECASE)
+
+
 def is_unsealed_lego(text: str) -> bool:
     """LEGO that isn't a sealed, boxed set (used, opened, loose, built, job lots). Only sealed LEGO is tracked."""
-    text = text or ""
+    text = _BRICK_BUILT_RE.sub(" ", text or "")
+    if not any(host in text.lower() for host in SECOND_HAND_HOSTS):
+        # a shop's blurb says "once assembled" or "built display model" about a sealed set: judge the rest of the post
+        text = _DESCRIPTION_LINE_RE.sub(lambda m: _BUILDING_RE.sub(" ", m.group(0)), text)
     return bool(_LEGO_WORD_RE.search(text) and _UNSEALED_RE.search(text))
 
 

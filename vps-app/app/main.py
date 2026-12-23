@@ -219,7 +219,9 @@ def create_app(
             from app.services.reprice import hide_reported_dead_once
 
             reported_dead.update(hide_reported_dead_once(session_factory, app_settings) or {})
-            from app.services.reprice import reprice_postage_once
+            from app.services.reprice import hide_unbranded, reprice_postage_once
+
+            hide_unbranded(session_factory)
 
             postage_repriced.update(reprice_postage_once(session_factory, app_settings) or {})
         except Exception as exc:
