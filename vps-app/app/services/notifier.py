@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import Settings
 from app.models import AppSettings, Deal, DeviceToken, User
 from app.services.alert_tier import HIGH, HOT_URGENCY, IGNORE, alert_tier, rrp_of
+from app.services.code_price import code_note
 from app.services.link_checker import link_badge
 from app.services.alert_speed import age_text, is_stale, stock_confirmed
 from app.services.links import ebay_sold_url
@@ -340,6 +341,8 @@ def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High R
         lines.append(deal.last_sold_line)
     if deal.live_line:
         lines.append(deal.live_line)
+    if needs_code := code_note(deal):
+        lines.insert(2, needs_code)
     if getattr(deal, "price_signal", ""):
         lines.append(deal.price_signal)
     return DealAlert(tier=tier.name, headline=headline, lines=lines, buy_url=deal.buy_url or "",

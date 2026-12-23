@@ -17,6 +17,7 @@ from app.routers import auth_routes, dashboard, devices, ingest, integrations as
 from app.routers import backlog as backlog_router
 from app.routers import raffles as raffles_router
 from app.services.inbound_mail import InboundSMTPServer
+from app.services.code_price import code_note
 from app.services.links import ebay_sold_query_url, ebay_sold_url, marketplace_from_url
 from app.services.integrations import apply_overrides, capture_env_defaults
 from app.services.forwarder_status import ForwarderMonitor
@@ -296,6 +297,7 @@ def create_app(
     application.state.templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
     application.state.templates.env.globals["ebay_sold_url"] = ebay_sold_url
     application.state.templates.env.globals["ebay_sold_query_url"] = ebay_sold_query_url
+    application.state.templates.env.globals["code_note"] = code_note
     application.state.templates.env.globals["price_basis"] = price_basis
     application.state.templates.env.globals["link_badge"] = link_badge
     application.state.templates.env.globals["time_ago"] = time_ago
