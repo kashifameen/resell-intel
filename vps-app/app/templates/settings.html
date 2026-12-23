@@ -24,8 +24,8 @@
   <section id="price-searches" class="glass-card rounded-2xl border border-slate-800/90 p-5 text-xs text-slate-400">
     <h2 class="font-bold uppercase tracking-wider text-slate-300">eBay price searches (CompsAPI)</h2>
     <p class="mt-2 text-sm text-slate-200">
-      <strong class="text-lg text-white">{{ '{:,}'.format([comps_searches.month_quota - comps_searches.month_used, 0]|max) }}</strong>
-      of {{ '{:,}'.format(comps_searches.month_quota) }} left this month · <strong class="text-white">{{ comps_searches.left_today }}</strong> left today
+      <strong class="text-lg text-white">{{ '{:,}'.format(comps_searches.left) }}</strong>
+      left until they renew around {{ comps_searches.renews_text }} · <strong class="text-white">{{ comps_searches.left_today }}</strong> left today
     </p>
     <p class="mt-1">Each day gets an equal share of what is left, and most of it is kept for the channels and products that win.</p>
     {% if comps_searches.last_error %}<p class="mt-1 text-rose-300">Last problem: {{ comps_searches.last_error }}</p>{% endif %}

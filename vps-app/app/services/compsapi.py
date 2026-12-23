@@ -12,7 +12,7 @@ import calendar
 import json
 import logging
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -89,12 +89,14 @@ class CompsApi:
 
     @property
     def paid_plan(self) -> bool:
-        return self.enabled and self._load()["quota"] >= PAID_FROM
+        return self.enabled and self._load()["paid"]
 
     def _count(self, key: str) -> None:
         self.stats[key] = self.stats.get(key, 0) + 1
 
-    # ---- allowance: the month's searches spread over the days left -------------------------------------------
+    # ---- allowance: the searches left spread over the days until they renew ------------------------------------
+    # A free key starts again on the 1st (UTC). A paid plan opened after 1 Dec 2026 renews on its billing date, while its
+    # quota and used figures are both counted from the 1st: only the difference between them means anything.
     def _load(self) -> dict[str, Any]:
         now = self._now()
         month, day = now.strftime("%Y-%m"), now.strftime("%Y-%m-%d")
@@ -102,8 +104,15 @@ class CompsApi:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             data = {}
+        paid = data.get("paid", data.get("quota", 0) >= PAID_FROM)
         if data.get("month") != month:
-            data = {"month": month, "quota": data.get("quota", FREE_QUOTA), "used": 0, "day": day, "today": 0}
+            quota = data.get("quota", FREE_QUOTA)
+            if paid:  # not renewed yet: what was left on the 31st still has to last until the billing date
+                quota = max(0, quota - data.get("used", 0))
+            data = {"month": month, "quota": quota, "used": 0, "day": day, "today": 0, "spread": data.get("spread")}
+        data["paid"] = paid
+        if paid and data.get("spread") != self.settings.compsapi_renewal_day:
+            data.update(spread=self.settings.compsapi_renewal_day, today=0)  # a new share starts from here
         if data["day"] != day:
             data.update(day=day, today=0)
         return data
@@ -120,15 +129,24 @@ class CompsApi:
         self._save(data)
 
     def _save(self, data: dict[str, Any]) -> None:
+        data["paid"] = data.get("paid", False) or data["quota"] >= PAID_FROM
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps(data), encoding="utf-8")
         except OSError as exc:
             logger.warning("Could not record CompsAPI usage: %s", exc)
 
+    def renews(self) -> date:
+        """The first day with a fresh quota."""
+        today, day = self._now().date(), self.settings.compsapi_renewal_day if self._load()["paid"] else 1
+        first = today.replace(day=1)
+        if today.day >= day:
+            first = (first + timedelta(days=32)).replace(day=1)
+        return first.replace(day=min(day, calendar.monthrange(first.year, first.month)[1]))
+
     def left_today(self) -> int:
-        data, now = self._load(), self._now()
-        days_left = calendar.monthrange(now.year, now.month)[1] - now.day + 1
+        data = self._load()
+        days_left = max(1, (self.renews() - self._now().date()).days)
         left = max(0, data["quota"] - data["used"])
         return min(left, max(0, int((left + data["today"]) / days_left) - data["today"]))
 
@@ -206,7 +224,9 @@ class CompsApi:
             except (ValueError, TypeError, AttributeError):
                 return
             if quota > 0:
-                self._save({**self._load(), "quota": quota, "used": used})
+                data, plan = self._load(), str(body.get("plan") or "").lower()
+                data["paid"] = plan != "free" if plan else data["paid"]
+                self._save({**data, "quota": quota, "used": used})
 
     # ---- one-off test ----------------------------------------------------------------------------------------
     def trial_report(self) -> dict[str, Any]:
@@ -251,6 +271,8 @@ class CompsApi:
         if not self.enabled:
             return {"enabled": False}
         data = self._load()
-        return {"enabled": True, "month_used": data["used"], "month_quota": data["quota"], "left_today": self.left_today(),
+        return {"enabled": True, "month_used": data["used"], "month_quota": data["quota"],
+                "left": max(0, data["quota"] - data["used"]), "renews": self.renews().isoformat(),
+                "renews_text": f"{self.renews().day} {self.renews():%B}", "left_today": self.left_today(),
                 "asked_first": self.paid_plan, "last_error": self.last_error or None,
                 "test": self.trial_report().get("state"), **self.stats}

@@ -56,10 +56,38 @@ def test_the_reserve_is_sixty_percent(test_settings, tmp_path):
     from app.services.compsapi import CompsApi
 
     api = CompsApi(test_settings.model_copy(update={"compsapi_key": "k", "version_file_path": str(tmp_path / "v.txt")}),
-                   now=lambda: datetime(2026, 12, 31, 12, tzinfo=timezone.utc))  # last day: all that is left is today's
+                   now=lambda: datetime(2027, 1, 21, 12, tzinfo=timezone.utc))  # last day: all that is left is today's
     for today, spare in ((390, True), (410, False)):
         api._save({**api._load(), "quota": 1000, "used": today, "today": today})
         assert api.left_today() == 1000 - today and api.has_spare() is spare
+
+
+def test_a_paid_quota_is_spread_until_its_billing_date(test_settings, tmp_path):
+    """It renews on the billing date, not on the 1st: 4,100 searches were about to be spent in nine days (23 Dec)."""
+    from app.services.compsapi import CompsApi
+
+    clock = SimpleNamespace(now=datetime(2026, 12, 23, 1, tzinfo=timezone.utc))
+    settings = test_settings.model_copy(update={"compsapi_key": "k", "version_file_path": str(tmp_path / "v.txt")})
+    api = CompsApi(settings, now=lambda: clock.now)
+    # as the older version left it, 340 searches into the day
+    api.path.write_text('{"month": "2026-12", "quota": 5009, "used": 909, "day": "2026-12-23", "today": 340}')
+    assert api.paid_plan and api.renews() == date(2027, 1, 22) and api.left_today() == 4100 // 30
+    api._save({**api._load(), "used": 4309})  # 700 left on 31 December
+    clock.now = datetime(2027, 1, 1, 0, 5, tzinfo=timezone.utc)
+    assert api.status()["left"] == 700 and api.left_today() == 700 // 21 and api.paid_plan  # still the paid plan
+    clock.now = datetime(2027, 1, 22, 9, tzinfo=timezone.utc)
+    assert api.renews() == date(2027, 2, 22)
+    api._save({**api._load(), "quota": 5700, "used": 700})  # their figures after it renews
+    assert api.left_today() == 5000 // 31
+
+
+def test_a_free_key_still_starts_again_on_the_first(test_settings, tmp_path):
+    from app.services.compsapi import CompsApi
+
+    settings = test_settings.model_copy(update={"compsapi_key": "k", "version_file_path": str(tmp_path / "v.txt")})
+    api = CompsApi(settings, now=lambda: datetime(2027, 1, 1, 9, tzinfo=timezone.utc))
+    api.path.write_text('{"month": "2026-12", "quota": 100, "used": 100, "day": "2026-12-31", "today": 9}')
+    assert not api.paid_plan and api.renews() == date(2027, 2, 1) and api.status()["left"] == 100
 
 
 # ------------------------------------------------------------------------------------------------ dead ends
@@ -223,12 +251,13 @@ def test_no_channel_is_a_priority_pick_any_more(app):
 
 def test_settings_show_the_searches_left(app, client, monkeypatch):
     monkeypatch.setattr(app.state.comps_api, "status", lambda: {
-        "enabled": True, "month_used": 905, "month_quota": 5009, "left_today": 154, "last_error": None})
+        "enabled": True, "month_used": 905, "month_quota": 5009, "left": 4104, "left_today": 137,
+        "renews_text": "22 January", "last_error": None})
     monkeypatch.setattr(app.state.search_guard, "status", lambda: {
         "today_by_channel": {"70-90-discount": 2}, "fixed_caps": {"70-90-discount": 2}})
     login(client)
     page = client.get("/settings").text
-    assert "4,104" in page and "of 5,009 left this month" in page and "154" in page
+    assert "4,104" in page and "renew around 22 January" in page and "137" in page
     assert "#70-90-discount (max 2 an hour)" in page
 
 

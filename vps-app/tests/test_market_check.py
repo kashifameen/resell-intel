@@ -192,6 +192,7 @@ def test_alert_names_the_last_sale():
 def test_weaker_channels_are_checked_on_arrival_while_searches_last(test_settings, tmp_path, used_today, now):
     api = CompsApi(test_settings.model_copy(update={"compsapi_key": "k", "version_file_path": str(tmp_path / "v.txt")}),
                    now=lambda: datetime(2026, 12, 22, 12, tzinfo=timezone.utc))
+    api._save({**api._load(), "quota": 5000})  # on the paid plan first, then a day's use
     api._save({**api._load(), "quota": 5000, "used": used_today, "today": used_today})
     assert api.has_spare() is now
 

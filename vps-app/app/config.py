@@ -183,6 +183,8 @@ class Settings(BaseSettings):
     # Channels always watched and first for the AI budget (comma-separated names, emoji ignored)
     # (restock-oos-monitor was one until 23 Dec: 70 checks, no wins)
     priority_channels: str = ""
+    # First day of the month with a fresh CompsAPI quota (upgraded late on 21 Dec; paid plans renew on the billing date)
+    compsapi_renewal_day: int = 22
     # Paid eBay searches (services/search_guard.py). Fixed caps are "channel:searches an hour", comma-separated.
     channel_search_caps: str = "70-90-discount:2"
     search_cap_other: int = 10  # any other channel that has not earned more, an hour
