@@ -219,11 +219,17 @@ class FreeScreener:
             # sold results unreadable: fall back to the official API's current UK asking prices (cautious end)
             resale = cautious_resale(await self.browse.asking_prices(query)) if self._browse_on() else None
             if resale is None:
+                if backlog is not None and backlog.taken(lead):
+                    self.stats["priced_elsewhere"] += 1
+                    return False
                 return self._keep_unscreened(backlog, lead, buy, query) if backlog is not None else False
             self.stats["priced_from_asks"] += 1
             prices = [resale]
         from app.services.postage import with_postage
 
+        if backlog is not None and backlog.taken(lead):
+            self.stats["priced_elsewhere"] += 1  # a proven channel posted the same offer while this check ran
+            return False
         runtime = with_postage(self.runtime_getter(), query, buy)
         profit = potential_profit(buy, prices, fee_pct=runtime.platform_fee_pct, shipping=runtime.default_shipping_gbp)
         if profit < runtime.min_net_profit_gbp:

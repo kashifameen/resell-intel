@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.models import BacklogLead, BlockedPost, Deal, SoldComp, WatchItem
+from app.models import BacklogLead, BlockedPost, Deal, SeenLead, SoldComp, WatchItem
 from app.schemas import BundleItem, EmbedFieldPayload, EmbedPayload, IngestPayload, NormalizedLead, SoldCompItem
 from app.services import ebay_uk, fast_price, lego
 from app.services.card_box import is_release_box
@@ -606,12 +606,78 @@ def test_a_post_refused_by_the_clock_does_not_block_a_proven_channel(app, client
 
 
 def test_a_post_that_only_got_the_free_check_does_not_block_a_proven_channel(app, client, inbox, monkeypatch):
-    monkeypatch.setattr(app.state, "comps_api", SimpleNamespace(paid_plan=True, has_spare=lambda: False, left_today=lambda: 90))
+    monkeypatch.setattr(app.state, "comps_api", SimpleNamespace(paid_plan=True, has_spare=lambda: False, left_today=lambda: 90, on_pace=lambda: 0))
     monkeypatch.setattr(app.state.free_screener, "submit", lambda lead: True)
     app.state.settings.backlog_min_priority = 9
     assert post_to(client, app, "weak")["reason"] == "searches_kept_for_better_posts" and post_to(client, app, "weak")["reason"] == "duplicate_24h"
     monkeypatch.setattr(app.state.channel_picker, "is_proven", lambda name: "proven" in name)
     assert post_to(client, app, "proven-deals")["status"] == "queued"
+
+
+def test_a_waiting_hyped_post_does_not_block_a_proven_channel_either(app, client, lane, inbox, monkeypatch):
+    """The last check: in a burst the weak channel's post was still in the queue when the proven one came."""
+    monkeypatch.setattr(app.state, "comps_api", SimpleNamespace(paid_plan=True, has_spare=lambda: False, left_today=lambda: 90, on_pace=lambda: 0))
+    monkeypatch.setattr(app.state.channel_picker, "is_proven", lambda name: "proven" in name)
+    ebay_uk.COMPSAPI.on_pace, ebay_uk.COMPSAPI.has_spare = lambda: 0, lambda **_: False
+    lane.pool.fast_price.guard = SearchGuard(app.state.settings, app.state.session_factory, lambda name: "proven" in name)
+    title = "LEGO Icons Ghostbusters ECTO-1 10274"
+    assert [post_to(client, app, c, title)["status"] for c in ("weak", "proven-deals")] == ["queued", "queued"]
+    assert [asyncio.run(lane.pool.process_lead(lead)) is not None for lead in inbox] == [False, True] and len(lane.asked) == 1
+    assert post_to(client, app, "third", title)["reason"] == "duplicate_24h"  # the refusal took back its own claim, not the proven one's
+
+
+def test_a_channels_repost_with_another_link_is_still_a_repeat(app, client, lane, inbox):
+    lane.pool.fast_price.guard = SearchGuard(app.state.settings, app.state.session_factory)
+    post = {**kit_payload("LEGO Icons Ghostbusters ECTO-1 10274", "£100.00"), "channel_name": OOS}
+    answers = []
+    for i in range(3):
+        post["embeds"][0]["url"] = f"https://www.argos.co.uk/product/918273{i}"
+        answers.append(client.post("/api/ingest", headers={"X-API-Key": app.state.settings.ingest_secret}, json=post).json()["status"])
+    assert answers == ["queued", "ignored", "ignored"]
+
+
+def test_an_offer_answered_from_memory_is_settled_everywhere(app, client, lane, inbox):
+    """No second alert from the hourly check, and none when another channel posts it hours later."""
+    app.state.settings.backlog_min_priority = 3
+    lane.pool.fast_price.guard = SearchGuard(app.state.settings, app.state.session_factory, lambda name: "proven" in name)
+    title = "LEGO Icons Ghostbusters ECTO-1 10274"
+    post_to(client, app, OOS, title)
+    assert asyncio.run(lane.pool.process_lead(inbox[0])) is None
+    stored(app, "known", title, f"Title: {title}", [(202, title)] * 3, brand="LEGO", price_basis="verified", buy_url="https://www.currys.co.uk/1", buy_price_gbp=120)
+    post_to(client, app, "proven-deals", title)
+    assert asyncio.run(lane.pool.process_lead(inbox[1])) is not None and lane.asked == []
+    with app.state.session_factory() as db:
+        assert [(row.status, row.note) for row in db.query(BacklogLead)] == [("skipped", "priced since")]
+    # one that restock-oos-monitor itself got an answer for from memory is a repeat for the others too
+    with app.state.session_factory() as db:
+        db.query(SeenLead).delete(), db.commit()
+    post_to(client, app, OOS, title)
+    with app.state.session_factory() as db:
+        lane.pool._settle(db, inbox[2]), db.commit()
+    assert post_to(client, app, "proven-deals", title)["reason"] == "duplicate_24h"
+
+
+def test_the_hourly_check_is_not_asked_twice_about_one_offer(app, lane):
+    backlog, lead = app.state.claude_backlog, lead_of("LEGO Icons Ghostbusters ECTO-1 10274", price=100)
+    ask = lambda price: backlog.offer(lead, buy_price=price, query="lego 10274", est_profit=50)  # noqa: E731
+    assert ask(100) and not ask(100)
+    with app.state.session_factory() as db:
+        row = db.query(BacklogLead).one()
+        row.status, row.resolved_at = "skipped", datetime.now(timezone.utc)
+        db.commit()
+    assert not ask(100) and ask(80)  # cheaper: news
+
+
+def test_a_free_check_that_ends_late_gives_way(app, client, lane, inbox, monkeypatch):
+    monkeypatch.setattr(app.state, "comps_api", SimpleNamespace(paid_plan=True, has_spare=lambda: False, left_today=lambda: 90, on_pace=lambda: 0))
+    monkeypatch.setattr(app.state.channel_picker, "is_proven", lambda name: "proven" in name)
+    screened = []
+    monkeypatch.setattr(app.state.free_screener, "submit", lambda lead: screened.append(lead) or True)
+    app.state.settings.backlog_min_priority = 9
+    post_to(client, app, "weak")
+    assert not app.state.claude_backlog.taken(screened[0])
+    post_to(client, app, "proven-deals")
+    assert app.state.claude_backlog.taken(screened[0])
 
 
 def test_restock_oos_still_uses_sold_prices_already_paid_for(app, lane, monkeypatch):

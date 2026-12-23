@@ -16,11 +16,11 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 import httpx
-from sqlalchemy import select, update
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
-from app.models import BacklogLead, Deal
+from app.models import BacklogLead, Deal, SeenLead
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
 from app.services.alert_speed import parse_posted
 from app.services.links import marketplace_from_url
@@ -131,6 +131,13 @@ class ClaudeBacklog:
                                           "error": "", "last_result": None}
 
     # ---- backlog -------------------------------------------------------------------------------------------
+    def taken(self, lead: NormalizedLead) -> bool:
+        """Another channel's post of this offer went to the paid check in the meantime."""
+        with self.session_factory() as db:
+            return db.execute(select(SeenLead.id).where(
+                SeenLead.dedup_hash.in_([lead.dedup_hash, *lead.extra_hashes]), SeenLead.channel_name != lead.channel_name,
+                SeenLead.created_at >= datetime.now(timezone.utc) - timedelta(hours=24)).limit(1)).first() is not None
+
     def offer(self, lead: NormalizedLead, *, buy_price: float, query: str, est_profit: float | None) -> bool:
         """Keep a lead for Claude. False if it is already waiting or the backlog is full.
 
@@ -147,8 +154,10 @@ class ClaudeBacklog:
             return False
         self.expire()
         with self.session_factory() as db:
-            exists = db.execute(
-                select(BacklogLead.id).where(BacklogLead.dedup_hash == lead.dedup_hash, BacklogLead.status == "pending")
+            exists = db.execute(  # waiting, or turned down today at this price or a lower one (another channel posts it again)
+                select(BacklogLead.id).where(BacklogLead.dedup_hash == lead.dedup_hash[:64], or_(BacklogLead.status == "pending", and_(
+                    BacklogLead.status == "skipped", BacklogLead.resolved_at >= datetime.now(timezone.utc) - timedelta(hours=24),
+                    BacklogLead.buy_price_gbp <= round(buy_price, 2))))
             ).first()
             if exists:
                 return False

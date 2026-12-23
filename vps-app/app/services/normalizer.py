@@ -650,7 +650,7 @@ def claim_lead_if_new(db: Session, lead: NormalizedLead) -> bool:
     two concurrent identical posts cannot both pass.
     """
     try:
-        if is_duplicate_within_24h(db, [lead.dedup_hash, *lead.extra_hashes, _own_key(lead)]):
+        if is_duplicate_within_24h(db, [lead.dedup_hash, *lead.extra_hashes, *_own_keys(lead)]):
             db.rollback()
             return False
         record_seen_lead(db, lead, commit=False)
@@ -673,16 +673,26 @@ def forget_seen_lead(db: Session, lead: NormalizedLead) -> None:
     db.commit()
 
 
-def _own_key(lead: NormalizedLead) -> str:
-    return hashlib.sha256(f"{lead.channel_name}|{lead.dedup_hash}".encode()).hexdigest()
+def _own_keys(lead: NormalizedLead) -> list[str]:
+    """This offer in this channel only, whichever of its links or wordings comes again."""
+    return [hashlib.sha256(f"{lead.channel_name}|{h}".encode()).hexdigest() for h in dict.fromkeys((lead.dedup_hash, *lead.extra_hashes))]
 
 
 def leave_for_others(db: Session, lead: NormalizedLead) -> None:
     """This channel's post may not be searched for: the same offer in another channel still may, and is no repeat of it.
     The channel's own reposts still are."""
-    forget_seen_lead(db, lead)
-    db.add(SeenLead(dedup_hash=_own_key(lead), canonical_url=lead.canonical_url, item_fingerprint=lead.item_fingerprint, channel_name=lead.channel_name))
+    db.execute(delete(SeenLead).where(SeenLead.dedup_hash.in_([lead.dedup_hash, *lead.extra_hashes]),
+                                      SeenLead.channel_name == lead.channel_name))  # another channel may have it by now
+    if not is_duplicate_within_24h(db, _own_keys(lead)):
+        for key in _own_keys(lead):
+            db.add(SeenLead(dedup_hash=key, canonical_url=lead.canonical_url, item_fingerprint=lead.item_fingerprint, channel_name=lead.channel_name))
     db.commit()
+
+
+def take_for_all(db: Session, lead: NormalizedLead) -> None:
+    """This offer has been priced: it is a repeat in every channel from now on, also when its claim had been given up."""
+    if not is_duplicate_within_24h(db, [lead.dedup_hash, *lead.extra_hashes]):
+        record_seen_lead(db, lead, commit=False)
 
 
 def record_seen_lead(db: Session, lead: NormalizedLead, *, commit: bool = True) -> SeenLead:

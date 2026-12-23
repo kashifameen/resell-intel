@@ -286,8 +286,11 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
         if not claim_lead_if_new(db, lead):
             worker_pool.stats["ingest_duplicate_24h"] += 1
             return {"status": "ignored", "reason": "duplicate_24h"}
-        if worker_pool.fast_price.never(payload.channel_name):
-            leave_for_others(db, lead)  # it gets no search here, and monitors post to several channels in the same second
+        account = getattr(app.state, "comps_api", None)
+        waits = account is not None and account.paid_plan and account.on_pace() <= 0 and not picker.is_proven(payload.channel_name) \
+            and not is_release_box(post.title if post is not None else "")
+        if not shop_post and (waits or worker_pool.fast_price.never(payload.channel_name)):
+            leave_for_others(db, lead)  # no search here just now, and monitors post to several channels in the same second
 
         if is_bulky(post_title(lead.unified_text) or lead.unified_text[:160]):
             worker_pool.stats["ingest_bulky"] += 1  # furniture, big appliances: not a small postable flip

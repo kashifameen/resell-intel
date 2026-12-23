@@ -22,6 +22,7 @@ from app.services.normalizer import (
     CATEGORY_LABELS,
     classify_deal_category,
     leave_for_others,
+    take_for_all,
     is_second_hand,
     is_single_card,
     is_unsealed_lego,
@@ -645,6 +646,9 @@ class DealWorkerPool:
             if known.deal is None:
                 lead.no_profit = True
                 return None
+            with self.session_factory() as db:
+                self._settle(db, lead)
+                db.commit()
             return await self._announce(known.deal)
 
         analysis = await self.fast_price.price(lead, settings_snapshot, self.speed)  # eBay sales only, no AI
@@ -657,7 +661,7 @@ class DealWorkerPool:
                 ours = is_strict(lead.channel_name)  # a shop watcher's listing: nobody needs to look at it by hand
                 if ours and (lead.lookup_failed or lead.not_priced in (OVER_CAP, RESERVED)):
                     self._put_back(lead)
-                elif lead.not_priced in (OVER_CAP, RESERVED) and not self.fast_price.never(lead.channel_name):
+                elif lead.not_priced in (OVER_CAP, RESERVED):
                     with self.session_factory() as db:
                         leave_for_others(db, lead)  # a proven channel may still search for the same offer
                 heads_up, told = getattr(self, "new_release", None), ""
@@ -706,9 +710,7 @@ class DealWorkerPool:
         deal.price_signal = (getattr(lead, "price_signal", "") or "")[:160]
         with self.session_factory() as db:
             db.add(deal)
-            # the same offer from a channel that could not search for it may still wait for the hourly check: one alert is enough
-            db.execute(update(BacklogLead).where(BacklogLead.status == "pending", BacklogLead.dedup_hash.in_([lead.dedup_hash, *lead.extra_hashes]))
-                       .values(status="skipped", resolved_at=datetime.now(timezone.utc), note="priced since"))
+            self._settle(db, lead)
             db.commit()
             db.refresh(deal)
             _ = deal.comps  # eager-load before detaching
@@ -730,6 +732,14 @@ class DealWorkerPool:
         )
 
         return await self._announce(deal)
+
+    @staticmethod
+    def _settle(db: Session, lead: NormalizedLead) -> None:
+        """The offer has its price. From a channel that could not search for it, it may still wait for the hourly check: one alert
+        is enough."""
+        db.execute(update(BacklogLead).where(BacklogLead.status == "pending", BacklogLead.dedup_hash.in_([lead.dedup_hash, *lead.extra_hashes]))
+                   .values(status="skipped", resolved_at=datetime.now(timezone.utc), note="priced since"))
+        take_for_all(db, lead)
 
     def _put_back(self, lead: NormalizedLead) -> None:
         """A shop's listing that never got its search goes back in the shop watchers' queue."""
