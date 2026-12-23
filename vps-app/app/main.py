@@ -173,7 +173,7 @@ def create_app(
 
     search_guard = SearchGuard(app_settings, session_factory, is_proven=lambda name: channel_picker.is_proven(name))
     worker_pool.fast_price.guard = search_guard
-    comps_api.set_aside = search_guard.set_aside
+    comps_api.set_aside, comps_api.spare_used = search_guard.set_aside, search_guard.spare_used
     market_check.guard = search_guard
     worker_pool.market_check = market_check
     worker_pool.backlog = claude_backlog
@@ -191,6 +191,7 @@ def create_app(
     feed_sweep: dict = {}
     reported_dead: dict = {}
     lego_recheck: dict = {}
+    brand_recheck: dict = {}
     speed_counted: dict = {}
     freeze_watch = FreezeWatch()
     postage_repriced: dict = {}
@@ -266,9 +267,10 @@ def create_app(
             from app.services.reprice import hide_reported_dead_once
 
             reported_dead.update(hide_reported_dead_once(session_factory, app_settings) or {})
-            from app.services.reprice import drop_stockx_exit, hide_unbranded, reprice_postage_once
+            from app.services.reprice import drop_stockx_exit, hide_unbranded, recheck_brandless, reprice_postage_once
 
             hide_unbranded(session_factory)
+            brand_recheck.update(recheck_brandless(session_factory))
             drop_stockx_exit(session_factory)
             from app.services.lego import recheck_stored
 
@@ -278,11 +280,11 @@ def create_app(
             speed_counted.update(deals=backfill(session_factory))
 
             postage_repriced.update(reprice_postage_once(session_factory, app_settings) or {})
+            worker_pool.tidy_waiting()
         except Exception as exc:
             logging.getLogger("resell-intel").warning("Re-pricing recent deals failed: %s", exc)
         freeze_watch.start()
         await worker_pool.start()
-        recheck = asyncio.create_task(worker_pool.recheck_waiting())  # posts an older version could not price
         await mail_scheduler.start()
         await smtp_server.start()
         await link_checker.start()
@@ -301,7 +303,6 @@ def create_app(
         try:
             yield
         finally:
-            recheck.cancel()
             keys_filled.cancel()
             await freeze_watch.stop()
             await deal_feeds.stop()
@@ -443,6 +444,7 @@ def create_app(
             "feed_sweep": feed_sweep or None,
             "reported_dead": reported_dead or None,
             "lego_recheck": lego_recheck or None,
+            "brand_recheck": brand_recheck or None,
             "postage_repriced": postage_repriced or None,
             "version": "2.2.0",
         }

@@ -23,17 +23,18 @@ KETTLE, ETB = "Brabantia Cordless Kettle Matt Black", "Pokemon Prismatic Evoluti
 
 @pytest.fixture()
 def guard(app, monkeypatch):
-    monkeypatch.setattr(ebay_uk, "COMPSAPI", SimpleNamespace(has_spare=lambda: guard.spare, left_today=lambda: 300, day_total=lambda: 400,
+    monkeypatch.setattr(ebay_uk, "COMPSAPI", SimpleNamespace(has_spare=lambda: guard.spare, left_today=lambda: 300, day_total=lambda: 400, on_pace=lambda: guard.pace,
                                                              paid_plan=True))
     clock = SimpleNamespace(now=datetime(2026, 12, 23, 12, tzinfo=timezone.utc).timestamp())
+    ebay_uk.COMPSAPI.spare = lambda **_: 9 if guard.spare else 0
     guard = SearchGuard(app.state.settings, app.state.session_factory, lambda name: "proven" in name, lambda: clock.now)
-    guard.spare, guard.clock = True, clock
+    guard.spare, guard.pace, guard.clock = True, 50, clock
     return guard
 
 
 # ------------------------------------------------------------------------------------------------ who may search
 def test_the_zero_win_channel_is_held_to_two_an_hour_whatever_it_posts(guard, app):
-    assert read_caps(app.state.settings.channel_search_caps) == {"70-90-discount": 2}
+    assert read_caps(app.state.settings.channel_search_caps) == {"70-90-discount": 2, "restock-oos-monitor": 0}
     assert [guard.spend(CAPPED, t) for t in (KETTLE, ETB, ETB, KETTLE)] == ["", "", OVER_CAP, OVER_CAP]
     # an update must not hand it a fresh hour
     again = SearchGuard(app.state.settings, app.state.session_factory, clock=lambda: guard.clock.now)

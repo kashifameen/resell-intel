@@ -139,7 +139,8 @@ def test_the_setting_is_on_the_page(app, client):
 
 
 def test_the_guard_treats_hobby_boxes_like_pokemon_and_keeps_the_last_searches_for_them(app, monkeypatch):
-    account = SimpleNamespace(paid_plan=True, left=60, day_total=lambda: 136, has_spare=lambda **k: False, spare=lambda **k: 0)
+    account = SimpleNamespace(paid_plan=True, left=60, day_total=lambda: 136, has_spare=lambda **k: False, spare=lambda **k: 0,
+                              on_pace=lambda: 9)
     account.left_today = lambda: account.left
     monkeypatch.setattr(ebay_uk, "COMPSAPI", account)
     guard = SearchGuard(app.state.settings, app.state.session_factory, lambda name: name == "proven")

@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.models import WatchItem
 from app.services.fast_price import read_plain_post
+from app.services.lego import is_accessory
 from app.services.monitor_embed import MonitorPost, is_shop_url, read_monitor_post, retailer_name
 from app.services.product_key import comparable, product_key
 from app.services.product_memory import post_title
@@ -209,6 +210,7 @@ class Watchlist:
         product = product_key(clear.title, clear.product_url) if clear is not None else ""
         today = datetime.now(timezone.utc)
         own: set[int] = set()  # users whose own entry already covers this post
+        accessory = is_accessory(title)
         seen = title, price, was, url, shop
         for item in sorted(items, key=lambda i: bool(i.source)):  # the user's own first
             title, price, was, url, shop = seen
@@ -217,8 +219,9 @@ class Watchlist:
                     continue
                 title, price, was = clear.title, clear.price, clear.was_price
                 url, shop = clear.product_url, clear.retailer or retailer_name(clear.product_url)
-            elif not term_matches(item.kind, item.term, title, text, urls):
-                continue
+            elif not term_matches(item.kind, item.term, title, text, urls) \
+                    or (accessory and item.kind != "url" and not is_accessory(f"lego {item.term}")):
+                continue  # a £20 light kit "for LEGO 10274" is no sighting of set 10274
             if item.source and (item.user_id in own or not self.auto_on()):
                 continue
             if item.expires_at is not None and item.expires_at <= today:

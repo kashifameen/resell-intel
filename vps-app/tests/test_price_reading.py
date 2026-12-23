@@ -65,7 +65,7 @@ def no_ai(app, monkeypatch):
     app.state.settings.backlog_min_priority = 3
     app.state.claude_backlog.settings = app.state.settings
     app.state.worker_pool.settings = app.state.worker_pool.fast_price.settings = app.state.settings
-    monkeypatch.setattr(ebay_uk, "COMPSAPI", SimpleNamespace(has_spare=lambda: True, left_today=lambda: 300, paid_plan=True))
+    monkeypatch.setattr(ebay_uk, "COMPSAPI", SimpleNamespace(has_spare=lambda: True, left_today=lambda: 300, on_pace=lambda: 50, paid_plan=True))
     return app.state.worker_pool
 
 
@@ -145,24 +145,22 @@ def test_a_failed_lookup_is_retried_soon_then_left(app, no_ai, monkeypatch):
     assert len(again) == 1 and _waiting(app) == [("h20", "pending")]
 
 
-def test_waiting_posts_are_priced_on_start(app, no_ai, monkeypatch):
-    import asyncio
-
+def test_a_start_clears_old_posts_but_spends_nothing_on_them(app, no_ai, monkeypatch):
+    """Each update of 23 Dec priced the waiting posts again, with the searches the day's new posts needed."""
     from app.models import BacklogLead, Deal
 
     with app.state.session_factory() as db:
-        for price in (20, 58):
-            lead = _lead(price)
-            db.add(BacklogLead(dedup_hash=lead.dedup_hash, guild_name="G", channel_name="ps", raw_text=lead.unified_text, buy_url=UK, buy_price_gbp=price))
+        lead = _lead(20)
+        db.add(BacklogLead(dedup_hash=lead.dedup_hash, guild_name="G", channel_name="ps", raw_text=lead.unified_text, buy_url=UK, buy_price_gbp=20))
         for name, title in (("unclear", "Sony"), ("boots", "Puma Ultra 5 Carbon FG"), ("cheap", "Cat Tree")):
             db.add(BacklogLead(dedup_hash=name, guild_name="G", channel_name="ps", raw_text=f"[Embed 1]\nTitle: {title}", buy_url=UK, buy_price_gbp=30))
         db.commit()
-    _sales(monkeypatch, [([60, 62, 64], True)])
-    assert asyncio.run(no_ai.recheck_waiting()) == 2
-    assert sorted(_waiting(app)) == [("boots", "skipped"), ("cheap", "skipped"), ("h20", "valued"), ("h58", "valued"), ("unclear", "pending")]
+    asked = _sales(monkeypatch, [([60, 62, 64], True)])
+    no_ai.tidy_waiting()
+    assert sorted(_waiting(app)) == [("boots", "skipped"), ("cheap", "skipped"), ("h20", "pending"), ("unclear", "pending")]
+    assert not asked and not hasattr(no_ai, "recheck_waiting")
     with app.state.session_factory() as db:
-        assert [d.model_used.endswith("(re-check)") for d in db.query(Deal)] == [True, True]
-        assert sorted(d.qualified for d in db.query(Deal)) == [False, True]
+        assert db.query(Deal).count() == 0
 
 
 @pytest.mark.parametrize("title,path,shoe", [

@@ -187,10 +187,14 @@ class Settings(BaseSettings):
     # First day of the month with a fresh CompsAPI quota (upgraded late on 21 Dec; paid plans renew on the billing date)
     compsapi_renewal_day: int = 22
     # Paid eBay searches (services/search_guard.py). Fixed caps are "channel:searches an hour", comma-separated.
-    channel_search_caps: str = "70-90-discount:2"
+    # 0 = no paid search at all: restock-oos-monitor used 23 of 136 on 23 Dec and none of its 89 checks ever won.
+    channel_search_caps: str = "70-90-discount:2,restock-oos-monitor:0"
     search_cap_other: int = 10  # any other channel that has not earned more, an hour
     search_cap_favoured: int = 40  # proven channels and hyped products: only there to stop a runaway burst
     search_reserve_share: float = 0.6  # of each day's searches, kept for proven channels and hyped products
+    # The rest of the day's searches are let out hour by hour (services/compsapi.py). Proven channels never wait for the clock.
+    search_head_start_hours: float = 2.0  # how far ahead of the clock the other channels may be
+    search_keep_for_proven: float = 0.1  # of each day's searches, never used by any other channel
     search_keep_for_boxes: int = 8  # of each day's searches, the last few are only for new sealed hobby boxes
     default_min_roi_box_pct: float = 8.0  # minimum ROI for those boxes: a £315 box that sells for £410 makes £37, or 12%
     topps_launches_enabled: bool = True  # Topps UK's own public list of launch draws (services/topps_launches.py)

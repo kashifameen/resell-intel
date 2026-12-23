@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 
 from app.services.card_box import box_words, one_spelling, without_box_count
-from app.services.lego import _NOT_THE_SET_RE, is_lego_set, number_in_post
+from app.services.lego import _NOT_THE_SET_RE, is_accessory, is_lego_set, number_in_post
 from app.services.model_check import _GAME_RE, model_numbers
 from app.services.normalizer import _CARD_PRODUCT_RE, is_second_hand, is_single_card, season_as_word
 from app.services.same_item import _DESCRIBES, _FILLER, _PART_RE, _tokens, adds_something, core, is_multi, just_one, kind_conflict, norm
@@ -97,7 +97,7 @@ def product_key(title: str, url: str = "") -> str:
     if len(title) < 6 or not_comparable(title) or is_multi(title) or is_second_hand(title) or is_single_card(title):
         return ""
     if is_lego_set(title):
-        number = "" if _NOT_THE_SET_RE.search(title) else number_in_post(f"Title: {title}", [url] if url else [])
+        number = "" if _NOT_THE_SET_RE.search(title) or is_accessory(title) else number_in_post(f"Title: {title}", [url] if url else [])
         return f"lego:{number}" if number else ""
     models = [m for m in model_numbers(title) if not _SHARED_RE.fullmatch(m)]
     if models and not _CARD_PRODUCT_RE.search(title) and not _GAME_RE.search(title):

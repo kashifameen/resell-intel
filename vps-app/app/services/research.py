@@ -694,7 +694,8 @@ Return ONLY a single raw JSON object with this exact schema:
         if lead.sold_query and not extracted.is_bundle:
             extracted.search_query = lead.sold_query  # already looked up: no second eBay search
         number = lego.number_in_post(lead.unified_text, lead.urls)
-        if number and not extracted.is_bundle and lego.is_lego_set(extracted.title, extracted.brand):
+        if number and not extracted.is_bundle and lego.is_lego_set(extracted.title, extracted.brand) \
+                and not lego.is_accessory(extracted.title) and not lego.post_is_accessory(lead.unified_text):
             extracted.search_query = f"lego {number}"
         analysis = await self.analyze_extracted(extracted, runtime_settings, images=images)
         # a number the post doesn't give was guessed, unless it was read from the listing's photos
@@ -713,7 +714,7 @@ Return ONLY a single raw JSON object with this exact schema:
             return None
         photo = [ListingImage(url="", data=image_bytes, mime_type=mime_type)]
         number = lego.number_in(f"LEGO {extracted.sku}", extracted.title)
-        if number and lego.is_lego_set(extracted.title, extracted.brand):
+        if number and lego.is_lego_set(extracted.title, extracted.brand) and not lego.is_accessory(extracted.title):
             extracted.search_query = f"lego {number}"
         analysis = await self.analyze_extracted(extracted, runtime_settings, force_saturation_fallback=True, images=photo)
         return lego.enforce(analysis, runtime_settings)
@@ -839,7 +840,7 @@ Return ONLY a single raw JSON object with this exact schema:
         items = [i.model_copy(deep=True) for i in extracted.items[: max(1, self.settings.bundle_max_items)]]
         for item in items:
             number = lego.number_in(f"LEGO {item.identifier}", item.name)
-            if number and lego.is_lego_set(item.name, item.brand):
+            if number and lego.is_lego_set(item.name, item.brand) and not lego.is_accessory(item.name):
                 item.search_query = f"lego {number}"
         sem = asyncio.Semaphore(3)  # polite to eBay
 

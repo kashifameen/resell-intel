@@ -321,6 +321,32 @@ def hide_unbranded(session_factory: sessionmaker[Session]) -> int:
     return len(found)
 
 
+def recheck_brandless(session_factory: sessionmaker[Session]) -> dict:
+    """Profitable House of Resell deals priced before the maker's name was part of the search (23 Dec): a Frasers "Men's Long
+    Sleeve Medium Puffer Jacket" was valued on any maker's jackets. The ones whose own sold listings do not bear the price out
+    are marked unproven. It spends no searches, and is safe to repeat."""
+    from app.services.monitor_embed import IN_HOUSE, branded_title, names_brand, post_brand
+    from app.services.price_basis import realistic_price
+
+    counts = {"checked": 0, "unproven": 0}
+    with session_factory() as db:
+        for deal in db.execute(select(Deal).where(Deal.qualified.is_(True), Deal.raw_text.contains(IN_HOUSE))).scalars():
+            brand = post_brand(deal.raw_text)
+            if deal.owner_user_id is not None or deal.bundle_items or not brand or names_brand(deal.title, brand):
+                continue
+            counts["checked"] += 1
+            sales = [c.price_gbp for c in deal.comps if names_brand(c.title, brand)]
+            if len(sales) >= 3 and realistic_price(sales)[0] >= deal.avg_sold_price_gbp * 0.9:
+                deal.title = branded_title(deal.title, brand)[:300]
+                continue
+            deal.qualified, deal.is_gem = False, False
+            deal.disqualification_reason = f"Only {len(sales)} of the {len(deal.comps)} sold listings it was priced from say " \
+                f"{brand}, so its value isn't proven."
+            counts["unproven"] += 1
+        db.commit()
+    return counts
+
+
 POSTAGE_FLAG = "postage_by_size_v2.done"  # v2: games are letters; Pokémon tins, decks and LEGO are parcels
 
 

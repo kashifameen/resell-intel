@@ -27,13 +27,13 @@
       <strong class="text-lg text-white">{{ '{:,}'.format(comps_searches.left) }}</strong>
       left until they renew around {{ comps_searches.renews_text }} · <strong class="text-white">{{ comps_searches.left_today }}</strong> left today
     </p>
-    <p class="mt-1">Each day gets an equal share of what is left{% if comps_searches.day_total %}: {{ comps_searches.day_total }} today{% endif %}, and most of it is kept for the channels and products that win. The shops and the weekly check may use {{ search_guard.shops_day_max }} a day between them, {{ search_guard.shops_hour_max }} an hour and {{ search_guard.shop_hour_max }} an hour each, never from the part that is kept.</p>
+    <p class="mt-1">Each day gets an equal share of what is left{% if comps_searches.day_total %}: {{ comps_searches.day_total }} today{% endif %}, and most of it is kept for the channels and products that win. Channels with proven wins can use it at any time. The others get theirs hour by hour, so some is left for the evening. The shops and the weekly check may use {{ search_guard.shops_day_max }} a day between them, {{ search_guard.shops_hour_max }} an hour and {{ search_guard.shop_hour_max }} an hour each, never from the part that is kept.</p>
     {% if comps_searches.last_error %}<p class="mt-1 text-rose-300">Last problem: {{ comps_searches.last_error }}</p>{% endif %}
     {% if search_guard and search_guard.today_by_channel %}
     <p class="mt-3 font-semibold text-slate-300">Used today by channel</p>
     <ul class="mt-1 space-y-0.5">
       {% for name, used in search_guard.today_by_channel.items() %}
-      <li class="flex justify-between gap-3"><span class="min-w-0 truncate">#{{ name }}{% if name in search_guard.fixed_caps %} (max {{ search_guard.fixed_caps[name] }} an hour){% endif %}</span><span class="font-mono text-slate-200">{{ used }}</span></li>
+      <li class="flex justify-between gap-3"><span class="min-w-0 truncate">#{{ name }}{% if name in search_guard.fixed_caps %} ({% if search_guard.fixed_caps[name] %}max {{ search_guard.fixed_caps[name] }} an hour{% else %}no paid searches any more{% endif %}){% endif %}</span><span class="font-mono text-slate-200">{{ used }}</span></li>
       {% endfor %}
     </ul>
     {% endif %}

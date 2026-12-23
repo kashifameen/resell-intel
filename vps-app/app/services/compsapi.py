@@ -84,6 +84,7 @@ class CompsApi:
         self._refreshed = 0.0
         self._task: asyncio.Task | None = None
         self.set_aside = lambda: 0  # searches kept for the shop watchers today (set in main.py)
+        self.spare_used = lambda: self._load()["today"] + self._in_flight  # today's searches by weaker channels and shops (set in main.py)
         self._in_flight = 0  # asked for but not answered yet: they count as used, so posts checked together share one allowance
 
     @property
@@ -165,14 +166,34 @@ class CompsApi:
         """Today's whole share: what is used plus what is left."""
         return self._share_left() + self._load()["today"]
 
+    # On 23 Dec the whole day's share was handed out from midnight and gone by 11:00, so nothing posted in the afternoon could
+    # be priced. Now it is let out by the clock to everyone but the proven channels, which may use any of it at any time.
+    def released(self) -> float:
+        """How much of today's share is let out by now, 0 to 1. It runs a little ahead of the clock, so a burst is not held up."""
+        now = self._now()
+        return min(1.0, (now.hour + now.minute / 60 + self.settings.search_head_start_hours) / 24)
+
+    def on_pace(self) -> int:
+        """How many more searches the channels that are not proven may use between them by now. Every search counts, whoever
+        made it: at any time of day, the share for the hours still to come is there for the proven ones."""
+        if not self.paid_plan:
+            return 0
+        total = self.day_total()
+        open_to_all = total * (1 - self.settings.search_keep_for_proven) - self.settings.search_keep_for_boxes
+        left = self.left_today()
+        return max(0, min(left, ceil(self.released() * max(0.0, open_to_all) - (total - left))))
+
     def spare(self, *, for_shops: bool = False) -> int:
-        """How many more searches today before only what is kept for the best posts is left. A slice of the spare is also kept
-        back for the shop watchers (``set_aside``), which only they may use."""
-        kept = self.settings.search_reserve_share * self.day_total() + (0 if for_shops else self.set_aside())
-        return max(0, ceil(self.left_today() - kept)) if self.paid_plan else 0
+        """How many more searches the weaker channels may use by now: their part of the day's share (what is not reserved for
+        proven channels and hyped products), let out by the clock. A slice of it is also kept back for the shop watchers
+        (``set_aside``), which only they may use."""
+        if not self.paid_plan:
+            return 0
+        part = (1 - self.settings.search_reserve_share) * self.day_total() - (0 if for_shops else self.set_aside())
+        return max(0, min(self.on_pace(), ceil(self.released() * max(0.0, part) - self.spare_used())))
 
     def has_spare(self, *, for_shops: bool = False) -> bool:
-        """More of today's share left than is kept for the best posts: enough to check the weaker channels at once too."""
+        """The weaker channels may be checked at once too: they have not used what is let out for them so far today."""
         return self.spare(for_shops=for_shops) > 0
 
     # ---- lookup ----------------------------------------------------------------------------------------------

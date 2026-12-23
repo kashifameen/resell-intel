@@ -448,7 +448,6 @@ def _safe_error(exc: Exception) -> str:
     return f"{exc.__class__.__name__}: {text[:160]}"
 
 
-RECHECK_KEEP = 60  # searches a re-check leaves for the rest of the day's new posts
 RETRY_SECONDS = 30.0  # a failed eBay lookup gets one more go this soon, not at the hourly check
 
 
@@ -748,49 +747,12 @@ class DealWorkerPool:
                 and backlog.offer(lead, buy_price=buy, query=query, est_profit=None):
             self.stats["left_for_claude"] += 1
 
-    async def recheck_waiting(self, limit: int = 60) -> int:
-        """Price the posts still waiting for the hourly check, straight away. Runs at each start, so posts an older
-        version could not read are priced as soon as a fix is live. Returns how many got a price."""
-        comps_api = ebay_uk.COMPSAPI
+    def tidy_waiting(self) -> None:
+        """At a start: clear waiting posts that today's rules would not have kept. It spends no searches. (Until 23 Dec every
+        start also priced up to 60 waiting posts again, so a day with several updates used its searches on old posts.)"""
         backlog = getattr(self, "backlog", None)
-        if self.settings.deal_ai_enabled or backlog is None:
-            return 0
-        self.stats["recheck_cleared"] += backlog.tidy()
-        if comps_api is None or comps_api.left_today() <= RECHECK_KEEP:
-            return 0
-        best_first = [r["id"] for r in backlog.pending(limit)]
-        with self.session_factory() as db:
-            rows = db.execute(select(BacklogLead).where(BacklogLead.id.in_(best_first), BacklogLead.guild_name != "Claude")).scalars().all()
-            rows = sorted(rows, key=lambda r: best_first.index(r.id))
-            waiting = [(r.id, NormalizedLead(
-                guild_name=r.guild_name, channel_name=r.channel_name, channel_id=r.channel_id, unified_text=r.raw_text,
-                timestamp=(r.posted_at or r.created_at).replace(tzinfo=timezone.utc).isoformat(), urls=[r.buy_url] if r.buy_url else [],
-                canonical_url=r.buy_url or None, dedup_hash=r.dedup_hash, item_fingerprint="",
-                image_urls=[r.image_url] if r.image_url else [])) for r in rows]
-        priced = 0
-        for row_id, lead in waiting:
-            if comps_api.left_today() <= RECHECK_KEEP:
-                break
-            self.stats["recheck_tried"] += 1
-            try:
-                deal = await self.process_lead(lead)
-            except Exception as exc:
-                logger.warning("Re-check of a waiting post failed: %s", exc)
-                continue
-            if deal is None and not lead.no_profit:
-                continue
-            priced += 1
-            self.stats["recheck_priced"] += 1
-            with self.session_factory() as db:
-                row, stored = db.get(BacklogLead, row_id), db.get(Deal, deal.id) if deal else None
-                if stored is not None:
-                    stored.model_used = f"{stored.model_used[:100]} (re-check)"
-                if row is not None and row.status == "pending":
-                    row.status, row.resolved_at = "valued" if deal else "skipped", datetime.now(timezone.utc)
-                    row.deal_id = deal.id if deal else ""
-                    row.note = "priced from eBay sales on a re-check" if deal else "no profit at eBay prices (re-check)"
-                db.commit()
-        return priced
+        if backlog is not None and not self.settings.deal_ai_enabled:
+            self.stats["recheck_cleared"] += backlog.tidy()
 
     async def _announce(self, deal: Deal) -> Deal:
         # Row is committed (dashboard already shows it) before any push goes out

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.models import SeenLead
 from app.schemas import IngestPayload, NormalizedLead
+from app.services.monitor_embed import IN_HOUSE, branded_title
 
 URL_REGEX = re.compile(r"https?://[^\s<>()\[\]\"']+", re.IGNORECASE)
 PRICE_REGEX = re.compile(r"(?:£\s*\d+(?:[.,]\d{1,2})?|\b\d+(?:[.,]\d{1,2})?\s*gbp\b)", re.IGNORECASE)
@@ -103,8 +104,9 @@ def flatten_payload(payload: IngestPayload) -> tuple[str, list[str]]:
         embed_lines: list[str] = []
         if embed.author_name:
             embed_lines.append(f"Author: {embed.author_name}")
-        if embed.title:
-            embed_lines.append(f"Title: {embed.title}")
+        if embed.title:  # the maker belongs in the name: every later step (search, matching, memory) reads this line
+            in_house = IN_HOUSE in f"{embed.footer_text or ''} {payload.content or ''}"
+            embed_lines.append(f"Title: {branded_title(embed.title, embed.author_name) if in_house else embed.title}")
         if embed.url:
             embed_lines.append(f"URL: {embed.url}")
             raw_urls.append(embed.url)

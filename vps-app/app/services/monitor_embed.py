@@ -8,6 +8,7 @@ eBay listing and quoted the retail price against it.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from urllib.parse import parse_qs, urlsplit
 
@@ -140,9 +141,53 @@ def read_price(text: str, shop_url: str = "") -> tuple[float | None, float | Non
     return (_num(m.group(1)) if m else None), None
 
 
+IN_HOUSE = "House of Resell In-House"  # its posts give the maker on the "Author:" line; other monitors put a shop or a bot there
+_AUTHOR_RE = re.compile(r"^Author: *(\S.*)$", re.MULTILINE)
+_NO_BRAND_RE = re.compile(r"(?:un-?branded|no\s+brand|own\s+brand|generic|unknown|none|null|n/?a|other|various|-+)", re.IGNORECASE)
+_SHOP_AUTHOR_RE = re.compile(r"\||://|\b[\w-]+\.(?:co|com|uk|net|org|shop|store|eu|io)\b", re.IGNORECASE)  # "The Card Vault | https://…"
+_SHOPS_NOT_BRANDS = {"amazon", "amazon uk", "argos", "asda", "boots", "currys", "debenhams", "ebay", "flannels", "frasers", "game", "harrods",
+                     "house of fraser", "john lewis", "selfridges", "smyths", "smyths toys", "sports direct", "tesco", "very"}
+
+
+def _words(text: str) -> list[str]:
+    plain = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower().replace("'", "")
+    return re.findall(r"[a-z0-9]+", plain)
+
+
+def brand_of(author: str) -> str:
+    """The maker named on an in-house post's "Author:" line, or "" when that is a shop, or nothing useful."""
+    name = " ".join((author or "").split())
+    if not name or len(_words(name)) not in range(1, 6) or _NO_BRAND_RE.fullmatch(name) or _SHOP_AUTHOR_RE.search(name) \
+            or " ".join(_words(name)) in _SHOPS_NOT_BRANDS:
+        return ""
+    return name[:60]
+
+
+def names_brand(title: str, brand: str) -> bool:
+    """The title says who makes it, however it is spelled ("Off-White" for "Off White", "Pokemon" for "Pokémon")."""
+    have, want = _words(title), _words(brand)
+    joined = {"".join(have[i:j]) for i in range(len(have)) for j in range(i + 1, min(i + 5, len(have)) + 1)}
+    return set(want) <= set(have) or "".join(want) in joined
+
+
+def branded_title(title: str, author: str) -> str:
+    """"Men's Polo Short Sleeve Polo Shirt" by Aquascutum -> "Aquascutum Men's Polo ...": any maker's shirt fits the first."""
+    brand = brand_of(author)
+    return f"{brand} {title}" if brand and title and not names_brand(title, brand) else title
+
+
+def post_brand(text: str) -> str:
+    """The maker on the "Author:" line of a stored House of Resell post."""
+    m = _AUTHOR_RE.search(text or "") if IN_HOUSE in (text or "") else None
+    return brand_of(m.group(1)) if m else ""
+
+
 def is_unbranded(text: str) -> bool:
     """A House of Resell discount post without its brand line ("Pet Gate"): any maker's version would match its name."""
-    return "House of Resell In-House" in (text or "") and "Title:" in text and not re.search(r"^Author: *\S", text, re.MULTILINE)
+    if IN_HOUSE not in (text or "") or "Title:" not in text:
+        return False
+    m = _AUTHOR_RE.search(text)
+    return m is None or bool(_NO_BRAND_RE.fullmatch(m.group(1).strip()))
 
 
 def read_monitor_post(text: str, urls: list[str] | None = None) -> MonitorPost | None:

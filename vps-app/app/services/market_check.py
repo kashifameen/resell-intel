@@ -90,6 +90,8 @@ class MarketCheck:
 
     def _room(self, deal: Deal) -> int:
         """Searches this look may use. An unproven shop never uses the ones kept for the others, not even for a winner."""
+        if self.guard is not None and self.guard.never(deal.channel_name or ""):
+            return 0
         left = self.api.left_today()
         held = self.guard is not None and self.guard.is_held(deal.channel_name or "")
         return min(left, self.guard.room_for_extras()) if held else left

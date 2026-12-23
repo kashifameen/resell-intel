@@ -28,7 +28,9 @@ from app.services.worker import get_or_create_runtime_settings
 
 logger = logging.getLogger("resell-intel.ingest")
 
+from app.services.card_box import is_release_box
 from app.services.claude_backlog import lead_priority
+from app.services.lego import post_is_accessory
 from app.services.monitor_embed import read_monitor_post
 from app.services.prefilter import is_bulky, is_hype, no_margin_at_rrp
 from app.services.product_memory import post_title
@@ -288,6 +290,10 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             worker_pool.stats["ingest_bulky"] += 1  # furniture, big appliances: not a small postable flip
             return {"status": "ignored", "reason": "bulky"}
 
+        if post_is_accessory(lead.unified_text):
+            worker_pool.stats["ingest_lego_accessory"] += 1  # a light kit or display case for a set, not the set
+            return {"status": "ignored", "reason": "lego_accessory"}
+
         price_drop = False
         history = getattr(app.state, "price_history", None)
         if history is not None and post is not None and post.product_url and post.price:
@@ -319,8 +325,9 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             free_only = free_only or "searches_kept_for_better_posts"  # most of the day's searches go to posts more likely to pay
     if free_only and not settings.deal_ai_enabled and comps_api is not None and (
             comps_api.has_spare()
-            or (post is not None and is_hype(post.title) and comps_api.paid_plan and comps_api.left_today() > 0)):
-        free_only = ""  # weaker channels are priced on arrival too, while the day's searches allow it (hyped products always)
+            or (post is not None and is_hype(post.title) and comps_api.paid_plan and comps_api.left_today() > 0
+                and (comps_api.on_pace() > 0 or is_release_box(post.title)))):
+        free_only = ""  # weaker channels are priced on arrival too, while the searches released so far today allow it
         worker_pool.stats["ingest_weak_channel_checked_now"] += 1
     if free_only:
         screener = app.state.free_screener

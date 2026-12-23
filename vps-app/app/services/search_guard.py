@@ -6,7 +6,10 @@ One burst of designer clothes used 200 searches in minutes, and #70-90-discount 
   products (new releases gain sales quickly) are tried again after a day.
 * Hourly caps per channel, over the last 60 minutes. A channel named in ``channel_search_caps`` is held strictly to its
   number, whatever it posts, and never gets a second search for one post.
+  0 means no paid search at all.
 * Reserve: most of each day's searches are kept for proven channels and hyped products.
+* The clock: every channel but the proven ones gets its share of the day hour by hour (services/compsapi.py), so there are
+  still searches in the evening. A proven channel never waits for the clock.
 * The day's last few searches are kept for new sealed hobby boxes: on 23 Dec the whole day's were gone by 10:30.
 * New shops (services/shop_watch.py) and the weekly release check are the strictest: a few searches an hour each, a few
   more between them all, a small share of the day in total, never from the reserve and never a second search. A slice of
@@ -80,10 +83,18 @@ class SearchGuard:
             self._data["recent"], self._data["today"], self._data["day"]
         except (OSError, ValueError, KeyError, TypeError):
             self._data = {"day": "", "today": {}, "recent": []}
+        self._data.setdefault("spare", 0)  # today's searches out of the part that is not reserved
 
     # ---- caps and reserve ------------------------------------------------------------------------------------
+    def _proven(self, channel: str) -> bool:
+        return not self._held(channel) if is_strict(channel) else self.is_proven(channel)
+
     def _favoured(self, channel: str, title: str) -> bool:
-        return not self._held(channel) if is_strict(channel) else self.is_proven(channel) or is_hype(title)
+        return self._proven(channel) or (not is_strict(channel) and is_hype(title))
+
+    def never(self, channel: str) -> bool:
+        """A channel whose posts get no paid search of any kind."""
+        return self.caps.get(bucket(channel)) == 0
 
     def cap(self, channel: str, title: str = "") -> int:
         fixed = self.caps.get(bucket(channel))
@@ -97,7 +108,7 @@ class SearchGuard:
         now = self._clock()
         day = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
         if self._data["day"] != day:
-            self._data.update(day=day, today={})
+            self._data.update(day=day, today={}, spare=0)
         self._data["recent"] = [r for r in self._data["recent"] if now - r[0] < 3600]
 
     def last_hour(self, channel: str) -> int:
@@ -137,6 +148,11 @@ class SearchGuard:
             return 0
         return max(0, int(self.settings.shop_search_set_aside * ebay_uk.COMPSAPI.day_total()) - self.held_today())
 
+    def spare_used(self) -> int:
+        """Today's searches by the weaker channels, the shops and the weekly check: none of them from the reserve."""
+        self._roll()
+        return self._data["spare"]
+
     def any_shop_on(self) -> bool:
         return any(getattr(self.settings, shop.setting, False) for shop in SHOPS)
 
@@ -167,27 +183,30 @@ class SearchGuard:
 
     def spend(self, channel: str, title: str, *, second: bool = False) -> str:
         """"" and the search is counted, or why this post may not have one."""
-        name, why = bucket(channel), ""
+        name, why, comps = bucket(channel), "", ebay_uk.COMPSAPI
         if self.last_hour(channel) >= self.cap(channel, title) or (second and (name in self.caps or self._held(channel))):
             why = OVER_CAP
         elif self._held(channel):
             if self.room(channel) <= 0:
-                why = OVER_CAP if ebay_uk.COMPSAPI.has_spare(for_shops=True) else RESERVED
-        elif not self._favoured(channel, title) and not ebay_uk.COMPSAPI.has_spare():
+                why = OVER_CAP if comps.has_spare(for_shops=True) else RESERVED
+        elif not self._favoured(channel, title) and not comps.has_spare():
             why = RESERVED
-        elif not is_release_box(title) and ebay_uk.COMPSAPI.left_today() <= self.settings.search_keep_for_boxes:
-            why = RESERVED
+        elif not is_release_box(title) and (comps.left_today() <= self.settings.search_keep_for_boxes or (
+                comps.on_pace() <= 0 and (second or not self._proven(channel)))):
+            why = RESERVED  # a proven channel's first search waits for nothing; a second look for one post can
         if why:
             self.stats[why if not second else "second_search_refused"] += 1
             return why
         self._data["recent"].append([round(self._clock()), name])
-        self.note(channel, 1)
+        self.note(channel, 1, spare=not self._favoured(channel, title))
         return ""
 
-    def note(self, channel: str, searches: int) -> None:
+    def note(self, channel: str, searches: int, *, spare: bool | None = None) -> None:
         """Count searches towards the channel's day. The last look at a winner (services/market_check.py) adds its own here."""
         self._roll()
         name = bucket(channel)
+        if self._held(channel) if spare is None else spare:
+            self._data["spare"] += searches
         self._data["today"][name] = self._data["today"].get(name, 0) + searches
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -231,4 +250,6 @@ class SearchGuard:
                 "fixed_caps": self.caps, "since_start": dict(self.stats),
                 "shops_today": self.held_today(), "shops_day_max": int(self.settings.shop_search_day_share * ebay_uk.COMPSAPI.day_total()) if paid else 0,
                 "shops_hour_max": self.settings.shop_search_cap_all, "shop_hour_max": self.settings.shop_search_cap,
-                "set_aside_for_shops": self.set_aside() if paid else 0}
+                "set_aside_for_shops": self.set_aside() if paid else 0,
+                "weaker_channels_today": self.spare_used(), "weaker_channels_may_use_now": ebay_uk.COMPSAPI.spare() if paid else 0,
+                "all_but_proven_may_use_now": ebay_uk.COMPSAPI.on_pace() if paid else 0}

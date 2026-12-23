@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.models import Deal, Raffle, SoldComp
 from app.services.alert_speed import parse_posted
 from app.services.gems import is_gem
-from app.services.monitor_embed import first_shop_url, read_monitor_post, retailer_name
+from app.services.monitor_embed import branded_title, first_shop_url, names_brand, post_brand, read_monitor_post, retailer_name
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
 from app.services.research import calculate_uk_roi
@@ -97,7 +97,10 @@ class ProductMemory:
             for start in range(0, len(new), 200):
                 part = dict(new[start:start + 200])
                 for deal_id, raw in db.execute(select(Deal.id, Deal.raw_text).where(Deal.id.in_(part))):
-                    names = (part[deal_id], post_title(raw or ""))
+                    brand = post_brand(raw or "")
+                    names = (part[deal_id], branded_title(post_title(raw or ""), brand))
+                    if brand and not names_brand(part[deal_id], brand):
+                        names = ()  # priced from sales of any maker's (before 23 Dec): its value is not one to use again
                     self._known[(deal_id, part[deal_id])] = tuple((name, title_tokens(name)) for name in names)
             return self._known
 

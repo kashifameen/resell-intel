@@ -17,7 +17,7 @@ from statistics import quantiles
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
 from app.services import ebay_uk
 from app.services.ebay_uk import fetch_ebay_uk_sold_comps_checked
-from app.services.lego import names_lego_set, number_in_post
+from app.services.lego import names_lego_set, number_in_post, post_is_accessory
 from app.services.monitor_embed import MonitorPost, first_shop_url, is_unbranded, read_monitor_post, retailer_name
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
@@ -97,6 +97,10 @@ class FastPrice:
             self.stats["not_priced_no_brand"] += 1
             lead.not_priced, lead.no_profit = "not_priced_no_brand", True
             return None
+        if post_is_accessory(text) or post_is_accessory(post.title):  # a light kit "for LEGO 10274" is not worth what set 10274 sells for
+            self.stats["lego_accessory"] += 1
+            lead.not_priced, lead.no_profit = "lego_accessory", True
+            return None
         paid = ebay_uk.COMPSAPI is not None and ebay_uk.COMPSAPI.paid_plan
         if paid and post.price < self.settings.apify_min_buy_gbp:
             lead.not_priced = "not_priced_too_cheap"
@@ -144,8 +148,8 @@ class FastPrice:
         shorter = named if named and named != query else " ".join(query.split()[:4])
         thorough = True
         if len(matches) < 2 and paid and shorter != query:
-            thorough = ebay_uk.COMPSAPI.has_spare() and (
-                guard is None or ebay_uk.is_cached(shorter) or not guard.spend(lead.channel_name, post.title, second=True))
+            thorough = ebay_uk.is_cached(shorter) or not guard.spend(lead.channel_name, post.title, second=True) \
+                if guard is not None else ebay_uk.COMPSAPI.has_spare()
         if len(matches) < 2 and paid and shorter != query and thorough:
             # every searched word must be in a listing's title: ask again with fewer, and judge the titles just as strictly
             self.stats["second_search"] += 1

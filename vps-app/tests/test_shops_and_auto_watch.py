@@ -40,6 +40,9 @@ class Comps:
     def left_today(self):
         return self.total - self.used
 
+    def on_pace(self):
+        return self.left_today()
+
     def spare(self, *, for_shops=False):
         return max(0, ceil(self.left_today() - 0.6 * self.total - (0 if for_shops else self.aside()))) if self.paid_plan else 0
 
@@ -1097,8 +1100,10 @@ def test_winners_that_arrive_together_do_not_reach_the_reserve(app, guard, monke
         await asyncio.sleep(0.01)
         return httpx.Response(200, json={"items": []})
 
-    api = CompsApi(app.state.settings, httpx.AsyncClient(transport=httpx.MockTransport(respond)), now=lambda: NOW)
+    api = CompsApi(app.state.settings, httpx.AsyncClient(transport=httpx.MockTransport(respond)), now=lambda: NOW.replace(hour=23))
     api._save({**api._load(), "paid": True, "quota": 136 * 30, "used": 136 - left, "today": 136 - left})
+    guard.today("any")  # starts the guard's day
+    guard._data["spare"], api.spare_used = 136 - left, guard.spare_used
     api._share_left = lambda: left - len([r for r in asked if getattr(r, "done", False)])
     api.day_total = lambda: 136
     monkeypatch.setattr(ebay_uk, "COMPSAPI", api)
