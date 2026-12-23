@@ -166,6 +166,10 @@ def create_app(
     from app.services.market_check import MarketCheck
 
     market_check = MarketCheck(comps_api, app_settings, session_factory)
+    from app.services.search_guard import SearchGuard
+
+    search_guard = SearchGuard(app_settings, session_factory, is_proven=lambda name: channel_picker.is_proven(name))
+    worker_pool.fast_price.guard = search_guard
     worker_pool.market_check = market_check
     worker_pool.backlog = claude_backlog
     claude_backlog.market_check = market_check
@@ -182,6 +186,7 @@ def create_app(
     feed_sweep: dict = {}
     reported_dead: dict = {}
     lego_recheck: dict = {}
+    speed_counted: dict = {}
     freeze_watch = FreezeWatch()
     postage_repriced: dict = {}
 
@@ -229,6 +234,9 @@ def create_app(
             from app.services.lego import recheck_stored
 
             lego_recheck.update(recheck_stored(session_factory))
+            from app.services.sales_speed import backfill
+
+            speed_counted.update(deals=backfill(session_factory))
 
             postage_repriced.update(reprice_postage_once(session_factory, app_settings) or {})
         except Exception as exc:
@@ -297,6 +305,7 @@ def create_app(
     application.state.reddit_feed = reddit_feed
     application.state.sold_compare = sold_compare
     application.state.comps_api = comps_api
+    application.state.search_guard = search_guard
     application.state.deal_feeds = deal_feeds
     application.state.free_screener = free_screener
     application.state.raffle_scanner = raffle_scanner
@@ -318,6 +327,9 @@ def create_app(
 
     _alert_tier.configure(app_settings, lambda name: channel_picker.is_proven(name) or _is_priority(name))
     application.state.templates.env.globals["alert_tier"] = _alert_tier.alert_tier
+    from app.services.sales_speed import speed_of as _speed_of
+
+    application.state.templates.env.globals["speed_of"] = _speed_of
     application.state.templates.env.globals["price_points"] = price_history.count
     from app.services.postage import deal_parcel
 
@@ -370,6 +382,8 @@ def create_app(
             "backlog": claude_backlog.status(),
             "apify": apify_sold.status(),
             "compsapi": comps_api.status(),
+            "search_guard": search_guard.status(),
+            "sales_speed_counted": speed_counted or None,
             "market_check": dict(market_check.stats),
             "admin_accounts": _admin_count(),
             "repriced": repriced or None,

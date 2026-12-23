@@ -3,6 +3,7 @@
 A pure function of the stored deal, so the feed, the report and every alert agree and nothing goes stale.
 
 * IGNORE: the deal does not clear the profit bar, or its buy link is dead.
+* Never HIGH PRIORITY: a slow seller (under three sales in 30 days on eBay UK), however good the margin looks.
 * HIGH PRIORITY: a winner that is back in stock, a product on the release radar, or a deal
   with a strong margin (``HIGH_MIN_PROFIT_GBP`` and ``HIGH_MIN_ROI_PCT``) plus at least one reason to trust it:
   three or more real sold prices, the same offer seen at a second shop or posted by a second source (Discord and
@@ -18,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.services.monitor_embed import read_monitor_post
+from app.services.sales_speed import speed_of
 
 HIGH, WATCH, IGNORE = "high", "watchlist", "ignore"
 LABELS = {HIGH: "HIGH PRIORITY", WATCH: "WATCHLIST", IGNORE: "IGNORE"}
@@ -96,6 +98,9 @@ def alert_tier(deal: Any) -> Tier:
     net = deal.best_exit_net_gbp if getattr(deal, "best_exit_net_gbp", None) is not None else deal.net_profit_gbp
     roi = deal.best_exit_roi_pct if getattr(deal, "best_exit_roi_pct", None) is not None else deal.net_roi_pct
     reasons = confidence_reasons(deal)
+    speed = speed_of(deal)
+    if speed is not None and speed["rating"] == "slow":
+        return Tier(WATCH, [f"slow seller: {speed['text']}", *reasons])
     hot = HOT_URGENCY.get(getattr(deal, "stock_urgency", "") or "")
     if hot:
         return Tier(HIGH, [hot, *reasons])

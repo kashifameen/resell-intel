@@ -208,6 +208,7 @@ class Deal(Base):
     # services/market_check.py: usual new-condition price on Vinted UK, and what is for sale on eBay UK right now
     vinted_price_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
     live_market_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    sold_30d_count: Mapped[int | None] = mapped_column(Integer, nullable=True)  # eBay UK sales in the last 30 days
 
     @property
     def live_market(self) -> dict:
@@ -435,6 +436,17 @@ class BlockedPost(Base):
     text: Mapped[str] = mapped_column(Text, default="", nullable=False)
     times: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     last_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class SearchMiss(Base):
+    """A product whose eBay sales could not be used: not searched again until this date (services/search_guard.py)."""
+
+    __tablename__ = "search_misses"
+
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    title: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    until: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
+    best_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # dearest sale, when even that made no profit
 
 
 class SneakerMention(Base):

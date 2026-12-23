@@ -24,6 +24,9 @@ from app.services.postage import with_postage
 from app.services.price_basis import VERIFIED, WIDE_SPREAD, classify_single, is_verified_url, realistic_price
 from app.services.same_item import agreeing, is_multi, is_same_item, name_length, search_words, title_tokens  # noqa: F401
 from app.services.research import LeadAnalysis, SaturationResult, calculate_uk_roi
+from app.services.sales_speed import LABELS as SPEED_LABELS
+from app.services.sales_speed import count_text, rating, sold_in_30_days
+from app.services.search_guard import DEAD_END
 
 logger = logging.getLogger("resell-intel.fast-price")
 
@@ -58,6 +61,7 @@ def read_plain_post(text: str, urls: list[str]) -> MonitorPost | None:
 class FastPrice:
     def __init__(self, settings) -> None:
         self.settings = settings
+        self.guard = None  # SearchGuard: who may use a paid search (set in main.py)
         self.stats: Counter = Counter()
 
     @staticmethod
@@ -102,6 +106,15 @@ class FastPrice:
             query = f"lego {number}"
             if number not in post.title:  # the number was only in the link: judge the sales with it
                 post.title = f"{post.title} {number}"[:300]
+        guard = self.guard if paid else None
+        product = query if number else " ".join(sorted(title_tokens(post.title)))
+        if guard is not None:
+            refused = DEAD_END if guard.is_dead_end(product, lambda best: self._could_profit(post, best, runtime)) else \
+                "" if ebay_uk.is_cached(query) else guard.spend(lead.channel_name, post.title)
+            if refused:
+                lead.not_priced = refused
+                self.stats[refused] += 1
+                return None
         try:
             comps, ok = await fetch_ebay_uk_sold_comps_checked(
                 query, max_items=60, paid_fallback=post.price >= self.settings.apify_min_buy_gbp)
@@ -122,7 +135,11 @@ class FastPrice:
         # a model number that finds too little falls back to the product's name: nothing priced before is lost
         named = "" if number else search_words(post.title, by_name=True)
         shorter = named if named and named != query else " ".join(query.split()[:4])
-        if len(matches) < 2 and paid and shorter != query and ebay_uk.COMPSAPI.has_spare():
+        thorough = True
+        if len(matches) < 2 and paid and shorter != query:
+            thorough = ebay_uk.COMPSAPI.has_spare() and (
+                guard is None or ebay_uk.is_cached(shorter) or not guard.spend(lead.channel_name, post.title, second=True))
+        if len(matches) < 2 and paid and shorter != query and thorough:
             # every searched word must be in a listing's title: ask again with fewer, and judge the titles just as strictly
             self.stats["second_search"] += 1
             try:
@@ -145,16 +162,25 @@ class FastPrice:
             lead.not_priced = reason
             self.stats[reason] += 1
 
+        def dead_end(reason: str) -> None:
+            unsettled(reason)
+            if guard is not None:
+                guard.remember_dead_end(product, lead.channel_name, post.title, thorough=thorough,
+                                        best=max(same) if lead.no_profit else None)
+
         two_agree = len(matches) == 2 and max(c.price_gbp for c in matches) <= min(c.price_gbp for c in matches) * 1.25
         if len(matches) < MIN_MATCHES and not two_agree:
-            unsettled("not_priced_few_matches")
+            dead_end("not_priced_few_matches")
             return None
         if len(matches) < AGREE_SHARE * min(len(same), 30):
-            unsettled("not_priced_odd_prices")  # too many had to be left out for the rest to be trusted
+            dead_end("not_priced_odd_prices")  # too many had to be left out for the rest to be trusted
             return None
         prices = [c.price_gbp for c in matches]
         value, how = realistic_price(prices)
-        if _too_spread(prices) or value > post.price * MAX_MARKUP:
+        if _too_spread(prices):
+            dead_end("not_priced_odd_prices")
+            return None
+        if value > post.price * MAX_MARKUP:  # depends on this post's price, so the product itself is not a dead end
             unsettled("not_priced_odd_prices")
             return None
         runtime = with_postage(runtime, post.title, post.price)
@@ -163,11 +189,14 @@ class FastPrice:
             buy_price_gbp=post.price, avg_sold_price_gbp=value, fee_pct=runtime.platform_fee_pct,
             shipping_gbp=runtime.default_shipping_gbp, min_roi_pct=runtime.min_roi_pct,
             min_net_profit_gbp=runtime.min_net_profit_gbp, cashback_pct=cashback)
+        sold_30d = sold_in_30_days([c for c in usable if is_same_item(post.title, c)])
         basis, note = classify_single(matches, query=query, model="eBay")
         research = MarketResearchResult(
             avg_sold_price_gbp=value, comps=matches[:12], price_basis=basis or VERIFIED, price_basis_note=note,
             value_driver=f"{len(matches)} recent eBay UK sales match this title (£{min(prices):.2f}–£{max(prices):.2f}).",
-            sell_through_velocity=f"{len(matches)} matching sales in eBay UK's recent sold results.",
+            sell_through_velocity=f"{len(matches)} matching sales in eBay UK's recent sold results."
+            + (f" {count_text(sold_30d)}: {SPEED_LABELS[rating(sold_30d)]}." if sold_30d is not None else ""),
+            sold_30d_count=sold_30d,
             risk_liquidity_notes="Quick check: matched on the title only. Compare the sold listings before buying.",
             retail_availability="", model_used="eBay UK sold listings (fast check, no AI)",
             comps_rejected=len(comps) - len(matches))

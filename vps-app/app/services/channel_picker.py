@@ -88,7 +88,7 @@ NEVER_PRUNE_TOKENS = {"raffle", "raffles", "ballot", "ballots", "draw", "draws",
 
 # Channels the user picked as priority: always watched and first for the AI budget, like the online-flips hub.
 # Matched on the channel name with emoji and separators removed (e.g. "⚡┇restock-oos-monitor" -> "restock-oos-monitor").
-PRIORITY_CHANNELS: set[str] = {"restock-oos-monitor"}
+PRIORITY_CHANNELS: set[str] = set()
 
 
 def plain_channel_name(name: str) -> str:

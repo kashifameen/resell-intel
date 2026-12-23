@@ -60,6 +60,10 @@
         <span data-tier="watchlist" class="rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 font-semibold text-amber-200" title="{{ _tier.why }}">👁 WATCHLIST</span>
         {% endif %}
         {% endif %}
+        {% set _speed = speed_of(deal) if speed_of is defined else none %}
+        {% if _speed %}
+        <span data-speed="{{ _speed.rating }}" class="rounded-full border px-2.5 py-0.5 font-semibold {% if _speed.rating == 'fast' %}border-emerald-500/40 bg-emerald-500/10 text-emerald-300{% elif _speed.rating == 'steady' %}border-sky-500/40 bg-sky-500/10 text-sky-200{% else %}border-orange-500/40 bg-orange-500/10 text-orange-200{% endif %}" title="eBay UK sales of this product in the last 30 days">{{ {'fast': '⚡', 'steady': '➡️', 'slow': '🐢'}[_speed.rating] }} {{ _speed.label|capitalize }} · {{ _speed.text }}</span>
+        {% endif %}
         {% if time_ago is defined and deal.ingested_at %}
         {% set _age = time_ago(deal.posted_at or deal.ingested_at) %}
         <span data-age class="rounded-full border px-2.5 py-0.5 {% if _age.endswith('m ago') or (_age.endswith('h ago') and _age[:-5]|int < 6) %}border-emerald-500/30 bg-emerald-500/10 text-emerald-300{% elif _age.endswith('d ago') %}border-slate-800 bg-slate-900/90 text-slate-500{% else %}border-slate-700/60 bg-slate-800/90 text-slate-300{% endif %}" title="{{ 'When the deal was posted' if deal.posted_at else 'When the app found it' }}">🕒 {{ _age }}</span>

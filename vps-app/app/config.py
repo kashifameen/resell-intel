@@ -181,7 +181,13 @@ class Settings(BaseSettings):
     free_screen_min_buy_gbp: float = 10.0  # cheaper posts rarely clear the profit bar: don't spend a lookup on them
     # Free public deal feeds (HotUKDeals RSS), read hourly on the VPS with no AI: posts go through the same filters
     # Channels always watched and first for the AI budget (comma-separated names, emoji ignored)
-    priority_channels: str = "restock-oos-monitor"
+    # (restock-oos-monitor was one until 23 Dec: 70 checks, no wins)
+    priority_channels: str = ""
+    # Paid eBay searches (services/search_guard.py). Fixed caps are "channel:searches an hour", comma-separated.
+    channel_search_caps: str = "70-90-discount:2"
+    search_cap_other: int = 10  # any other channel that has not earned more, an hour
+    search_cap_favoured: int = 40  # proven channels and hyped products: only there to stop a runaway burst
+    search_reserve_share: float = 0.6  # of each day's searches, kept for proven channels and hyped products
     deal_feeds_enabled: bool = True
     deal_feed_trending: bool = True  # also read the site-wide "trending" feed (community-voted deals)
     deal_feed_tags: str = (

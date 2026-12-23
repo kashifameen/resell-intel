@@ -49,6 +49,10 @@ def read_sale(item: Any) -> SoldCompItem | None:
         price = float(item.get("native_price") or 0)
     except (TypeError, ValueError):
         return None
+    try:
+        units = max(1, int(item.get("units_sold") or 1))
+    except (TypeError, ValueError):
+        units = 1
     item_id = "".join(c for c in str(item.get("item_id") or "") if c.isdigit())
     if price <= 0 or not item_id:
         return None
@@ -56,7 +60,7 @@ def read_sale(item: Any) -> SoldCompItem | None:
         marketplace="eBay UK", sold_date=str(item.get("last_sold") or "Recent")[:10],
         condition=str(item.get("condition") or "New")[:60],  # accepted offers come at the price really paid
         price_gbp=round(price, 2), title=str(item.get("title") or "")[:280],
-        url=f"https://www.ebay.co.uk/itm/{item_id}", image_url=str(item.get("image_url") or item.get("image") or "")[:500])
+        url=f"https://www.ebay.co.uk/itm/{item_id}", image_url=str(item.get("image_url") or item.get("image") or "")[:500], units=units)
 
 
 def is_accessory(item: Any) -> bool:
@@ -129,9 +133,9 @@ class CompsApi:
         return min(left, max(0, int((left + data["today"]) / days_left) - data["today"]))
 
     def has_spare(self) -> bool:
-        """Over 40% of today's share left: enough to check the weaker channels at once too."""
+        """More of today's share left than is kept for the best posts: enough to check the weaker channels at once too."""
         left = self.left_today()
-        return self.paid_plan and left > 0.4 * (left + self._load()["today"])
+        return self.paid_plan and left > self.settings.search_reserve_share * (left + self._load()["today"])
 
     # ---- lookup ----------------------------------------------------------------------------------------------
     async def fetch(self, url: str, params: dict[str, str]) -> dict[str, Any] | None:

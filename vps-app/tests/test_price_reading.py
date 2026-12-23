@@ -113,8 +113,13 @@ def test_few_sales_get_a_second_shorter_search(app, no_ai, monkeypatch):
 def test_no_profit_at_the_best_sale_never_waits_for_the_hourly_check(app, no_ai, monkeypatch):
     import asyncio
 
+    from app.models import SearchMiss
+
     _sales(monkeypatch, [([21], True)])
     assert asyncio.run(no_ai.process_lead(_lead())) is None and _waiting(app) == []
+    with app.state.session_factory() as db:
+        db.query(SearchMiss).delete()  # a week later
+        db.commit()
     _sales(monkeypatch, [([90], True)])  # one good sale is not proof: this one is still worth a look
     assert asyncio.run(no_ai.process_lead(_lead(21))) is None and _waiting(app) == [("h21", "pending")]
 

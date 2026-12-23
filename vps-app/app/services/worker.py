@@ -32,6 +32,7 @@ from app.services.blocked_log import BlockedLog
 from app.services.alert_speed import AlertSpeed, parse_posted, seconds_left, still_buyable
 from app.services.alert_tier import HIGH, alert_tier
 from app.services.fast_price import read_plain_post
+from app.services.search_guard import DEAD_END
 from app.services.gems import is_gem
 from app.services.monitor_embed import first_shop_url, is_shop_url, read_monitor_post, retailer_name
 from app.services.product_memory import post_title
@@ -275,6 +276,7 @@ def build_deal_from_analysis(analysis, *, lead_meta: dict, owner_user_id: int | 
         active_listings_count=analysis.saturation.active_count,
         sold_90d_count=analysis.saturation.sold_90d_count,
         saturation_label=analysis.saturation.label,
+        sold_30d_count=research.sold_30d_count,
         saturation_source=analysis.saturation.source,
         image_url=(extracted.image_url or "")[:2000],
         identified_from_image=bool(extracted.used_image),
@@ -416,6 +418,8 @@ async def dispatch_user_notifications(
             return False  # the shop has already sold out: no buzz for something that cannot be bought
         if look is not None:
             deal = market.apply(deal, await look)
+            if alert_tier(deal).name != HIGH:  # the last look found it sells slowly
+                targets = [t for t in targets if (getattr(t[1], "notify_min_tier", "") or "") != HIGH]
 
     results = await asyncio.gather(*(send_deal_notifications(
         deal, env_settings, session_factory=session_factory, alert_reason=reason, user=user, user_settings=user_settings,
@@ -646,7 +650,8 @@ class DealWorkerPool:
                 if lead.not_priced and lead.not_priced != "not_priced_too_cheap":
                     self.blocked.add(lead.channel_name, lead.not_priced, post_title(lead.unified_text), lead.unified_text,
                                      f"searched: {lead.sold_query}" if lead.sold_query else "")
-                self._leave_for_claude(lead)  # no AI: Claude's hourly check gets the few eBay can't settle
+                if lead.not_priced != DEAD_END:  # the hourly check had it the first time
+                    self._leave_for_claude(lead)  # no AI: Claude's hourly check gets the few eBay can't settle
             return None
         if analysis is None:
             started = time.monotonic()

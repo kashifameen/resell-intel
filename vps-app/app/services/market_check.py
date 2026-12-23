@@ -1,5 +1,6 @@
 """A last look at the market for winners, just before the alert: what they cost on eBay UK right now, and what they
 really sell for on Vinted UK. Two CompsAPI requests at the same time, paid plan only, never holding an alert for long.
+A winner priced without a sales count (by the hourly check, say) gets a third, so a slow seller is never HIGH PRIORITY.
 
 Before this the Vinted route assumed eBay's price, which often overstated it (Vinted has no seller fee, so it usually
 came out as "best"). StockX and the other marketplaces were tried on 21 Dec and left out: US prices.
@@ -16,10 +17,12 @@ from typing import Any
 
 from app.models import Deal
 from app.schemas import SoldCompItem
+from app.services import ebay_uk
 from app.services.compsapi import ACTIVE_URL, SOLD_URL, CompsApi
 from app.services.payouts import FeeConfig, compute_payout_matrix, net_profit_for_platform, EBAY_PRIVATE
 from app.services.price_basis import realistic_price
-from app.services.same_item import agreeing, search_words
+from app.services.sales_speed import sold_in_30_days
+from app.services.same_item import agreeing, is_same_item, search_words
 
 logger = logging.getLogger("resell-intel.market-check")
 
@@ -102,13 +105,16 @@ class MarketCheck:
         query = search_words(deal.title)
         if len(query) < 4:
             return None
-        live, vinted = await asyncio.gather(
+        live, vinted, sold_30d = await asyncio.gather(
             self.api.fetch(ACTIVE_URL, {  # the price floor keeps accessories from filling the page
                 "q": query, "site": "UK", "condition": "new", "format": "bin", "sort": "price_asc", "match": "strict",
                 "per_page": str(PAGE), "min_price": f"{deal.avg_sold_price_gbp * 0.5:.2f}"}),
             self.api.fetch(SOLD_URL, {
-                "source": "vinted", "market": "uk", "q": query, "native_price": "1", "days": "60", "size": str(PAGE)}))
+                "source": "vinted", "market": "uk", "q": query, "native_price": "1", "days": "60", "size": str(PAGE)}),
+            self._sold_30d(deal, query))
         found: dict[str, Any] = {"checked_at": datetime.now(timezone.utc).isoformat()}
+        if sold_30d is not None:
+            found["sold_30d"] = sold_30d
         if live is not None:
             found["ebay_live"], found["ebay_lowest"] = live_on_ebay(deal.title, live["items"])
         if vinted is not None:
@@ -117,6 +123,14 @@ class MarketCheck:
             self.stats["no_answer"] += 1
             return None
         return found
+
+    async def _sold_30d(self, deal: Deal, query: str) -> int | None:
+        """Recent sales of a winner nobody counted yet. A new release has none to count, and no match at all says more
+        about the title than about the product, so both stay unknown rather than slow."""
+        if deal.sold_30d_count is not None or deal.stock_urgency == "Hot list":
+            return None
+        sales, ok = await ebay_uk.fetch_ebay_uk_sold_comps_checked(query, max_items=PAGE, paid_fallback=True)
+        return sold_in_30_days([c for c in sales if is_same_item(deal.title, c)]) if ok else None
 
     def apply(self, deal: Deal, found: dict[str, Any] | None) -> Deal:
         """The deal with today's market saved on it, or the same deal when there is nothing to add."""
@@ -145,6 +159,8 @@ class MarketCheck:
                     EBAY_PRIVATE, buy_gbp=deal.buy_price_gbp, sell_gbp=found["ebay_lowest"], cfg=cfg,
                     cashback_gbp=deal.cashback_gbp or 0.0)
             deal.live_market_json = json.dumps(found)
+            if found.get("sold_30d") is not None:
+                deal.sold_30d_count = found["sold_30d"]
             if "vinted_sales" in found:
                 deal.vinted_price_gbp = vinted_price
             payout = compute_payout_matrix(

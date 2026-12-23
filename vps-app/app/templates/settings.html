@@ -20,6 +20,26 @@
   </a>
   {% endif %}
 
+  {% if current_user.is_admin and comps_searches and comps_searches.enabled %}
+  <section id="price-searches" class="glass-card rounded-2xl border border-slate-800/90 p-5 text-xs text-slate-400">
+    <h2 class="font-bold uppercase tracking-wider text-slate-300">eBay price searches (CompsAPI)</h2>
+    <p class="mt-2 text-sm text-slate-200">
+      <strong class="text-lg text-white">{{ '{:,}'.format([comps_searches.month_quota - comps_searches.month_used, 0]|max) }}</strong>
+      of {{ '{:,}'.format(comps_searches.month_quota) }} left this month · <strong class="text-white">{{ comps_searches.left_today }}</strong> left today
+    </p>
+    <p class="mt-1">Each day gets an equal share of what is left, and most of it is kept for the channels and products that win.</p>
+    {% if comps_searches.last_error %}<p class="mt-1 text-rose-300">Last problem: {{ comps_searches.last_error }}</p>{% endif %}
+    {% if search_guard and search_guard.today_by_channel %}
+    <p class="mt-3 font-semibold text-slate-300">Used today by channel</p>
+    <ul class="mt-1 space-y-0.5">
+      {% for name, used in search_guard.today_by_channel.items() %}
+      <li class="flex justify-between gap-3"><span class="min-w-0 truncate">#{{ name }}{% if name in search_guard.fixed_caps %} (max {{ search_guard.fixed_caps[name] }} an hour){% endif %}</span><span class="font-mono text-slate-200">{{ used }}</span></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+  {% endif %}
+
   {% if saved %}
   <div class="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">
     Settings saved and active immediately.

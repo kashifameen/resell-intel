@@ -27,7 +27,7 @@ logger = logging.getLogger("resell-intel.ingest")
 
 from app.services.claude_backlog import lead_priority
 from app.services.monitor_embed import read_monitor_post
-from app.services.prefilter import is_bulky, no_margin_at_rrp
+from app.services.prefilter import is_bulky, is_hype, no_margin_at_rrp
 from app.services.product_memory import post_title
 
 router = APIRouter(prefix="/api", tags=["ingest"])
@@ -278,9 +278,11 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             return {"status": "ignored", "reason": "clothes_in_weak_channel"}
         if comps_api is not None and comps_api.paid_plan and not comps_api.has_spare() and post is not None and lead_priority(
                 payload.channel_name, lead.unified_text[:800], post.price) < settings.backlog_min_priority:
-            free_only = free_only or "searches_kept_for_better_posts"  # the last 40% of the day goes to posts more likely to pay
-    if free_only and not settings.deal_ai_enabled and comps_api is not None and comps_api.has_spare():
-        free_only = ""  # weaker channels are priced on arrival too, while the day's searches allow it
+            free_only = free_only or "searches_kept_for_better_posts"  # most of the day's searches go to posts more likely to pay
+    if free_only and not settings.deal_ai_enabled and comps_api is not None and (
+            comps_api.has_spare()
+            or (post is not None and is_hype(post.title) and comps_api.paid_plan and comps_api.left_today() > 0)):
+        free_only = ""  # weaker channels are priced on arrival too, while the day's searches allow it (hyped products always)
         worker_pool.stats["ingest_weak_channel_checked_now"] += 1
     if free_only:
         screener = app.state.free_screener

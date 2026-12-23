@@ -96,6 +96,7 @@ class SoldCompItem(BaseModel):
     title: str = ""
     url: str = ""
     image_url: str = ""  # sold listing's thumbnail (eBay), used to check it's the same item as the photo
+    units: int = 1  # copies this listing sold in the search window
 
 
 class BundleItem(BaseModel):
@@ -149,6 +150,7 @@ class MarketResearchResult(BaseModel):
     price_basis: str = ""  # verified | mixed | ai_estimate
     price_basis_note: str = ""  # plain-English: what the sold price rests on
     comps_rejected: int = 0  # eBay results dropped because they weren't the same item as the photo
+    sold_30d_count: int | None = None  # eBay UK sales in the last 30 days, when the search could count them
 
 
 class DeviceRegisterRequest(BaseModel):

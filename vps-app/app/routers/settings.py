@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 
+import asyncio
+import contextlib
 import json
 import time
 from datetime import datetime, timedelta, timezone
@@ -100,6 +102,8 @@ def _render_settings(
             "forwarder_status": request.app.state.forwarder_monitor.status() if hasattr(request.app.state, "forwarder_monitor") else None,
             "ebay_fetch": {"online": request.app.state.remote_fetch.online, "stats": request.app.state.remote_fetch.stats()} if hasattr(request.app.state, "remote_fetch") else None,
             "bulk_reanalyze": getattr(request.app.state, "bulk_reanalyze", None),
+            "comps_searches": request.app.state.comps_api.status() if user.is_admin and hasattr(request.app.state, "comps_api") else None,
+            "search_guard": request.app.state.search_guard.status() if user.is_admin and hasattr(request.app.state, "search_guard") else None,
             "ai_budget": request.app.state.ai_budget.status() if hasattr(request.app.state, "ai_budget") else None,
             "channel_top": request.app.state.worker_pool.channels.top(20) if user.is_admin else [],
             "channel_busiest": request.app.state.worker_pool.channels.busiest(10) if user.is_admin else [],
@@ -152,6 +156,10 @@ async def settings_page(request: Request):
     user = get_current_user(request)
     if user is None:
         return login_redirect(request)
+    comps_api = getattr(request.app.state, "comps_api", None)
+    if user.is_admin and comps_api is not None and comps_api.enabled:
+        with contextlib.suppress(asyncio.TimeoutError):  # free call; without an answer the last known figure is shown
+            await asyncio.wait_for(comps_api.refresh_quota(), 3)
     return _render_settings(request)
 
 

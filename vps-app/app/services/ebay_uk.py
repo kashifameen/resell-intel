@@ -213,6 +213,12 @@ def _cache_get(query: str, max_items: int) -> list[SoldCompItem] | None:
     return [c.model_copy() for c in comps[:max_items]]
 
 
+def is_cached(query: str) -> bool:
+    """These sold prices are already in memory, so asking for them costs no search."""
+    hit = _SOLD_CACHE.get(_cache_key(query))
+    return hit is not None and time.time() - hit[0] <= (SOLD_CACHE_TTL if hit[1] else SOLD_CACHE_EMPTY_TTL)
+
+
 def _cache_put(query: str, comps: list[SoldCompItem]) -> None:
     if len(_SOLD_CACHE) >= SOLD_CACHE_MAX:
         oldest = min(_SOLD_CACHE, key=lambda k: _SOLD_CACHE[k][0])
