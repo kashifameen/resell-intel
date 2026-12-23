@@ -84,6 +84,7 @@ class CompsApi:
         self._refreshed = 0.0
         self._task: asyncio.Task | None = None
         self.set_aside = lambda: 0  # searches kept for the shop watchers today (set in main.py)
+        self.shops_now = lambda: 0  # how many of those they may use by now (set in main.py)
         self.spare_used = lambda: self._load()["today"] + self._in_flight  # today's searches by weaker channels and shops (set in main.py)
         self._in_flight = 0  # asked for but not answered yet: they count as used, so posts checked together share one allowance
 
@@ -173,15 +174,19 @@ class CompsApi:
         now = self._now()
         return min(1.0, (now.hour + now.minute / 60 + self.settings.search_head_start_hours) / 24)
 
-    def on_pace(self) -> int:
+    def on_pace(self, *, for_shops: bool = False) -> int:
         """How many more searches the channels that are not proven may use between them by now. Every search counts, whoever
-        made it: at any time of day, the share for the hours still to come is there for the proven ones."""
+        made it: at any time of day, the share for the hours still to come is there for the proven ones. What the shops may
+        still use by now is theirs. The part only proven channels may use shrinks to nothing over the day's last four hours."""
         if not self.paid_plan:
             return 0
         total = self.day_total()
-        open_to_all = total * (1 - self.settings.search_keep_for_proven) - self.settings.search_keep_for_boxes
+        now = self._now()
+        kept = self.settings.search_keep_for_proven * min(1.0, (24 - now.hour - now.minute / 60) / 4)
+        open_to_all = total * (1 - kept) - self.settings.search_keep_for_boxes
         left = self.left_today()
-        return max(0, min(left, ceil(self.released() * max(0.0, open_to_all) - (total - left))))
+        ready = ceil(self.released() * max(0.0, open_to_all) - (total - left)) - (0 if for_shops else self.shops_now())
+        return max(0, min(left - self.settings.search_keep_for_boxes, ready))
 
     def spare(self, *, for_shops: bool = False) -> int:
         """How many more searches the weaker channels may use by now: their part of the day's share (what is not reserved for
@@ -190,7 +195,14 @@ class CompsApi:
         if not self.paid_plan:
             return 0
         part = (1 - self.settings.search_reserve_share) * self.day_total() - (0 if for_shops else self.set_aside())
-        return max(0, min(self.on_pace(), ceil(self.released() * max(0.0, part) - self.spare_used())))
+        # The last one let out waits for a hyped product, or whoever posts most would get them all when there are few to go round;
+        # not while the weaker ones have had under a quarter of today's searches, or hyped posts would leave them none
+        used = self.day_total() - self.left_today()
+        waits = 1 if self.spare_used() * 4 >= used else 0
+        ready = min(self.on_pace(for_shops=for_shops) - waits, ceil(self.released() * max(0.0, part) - self.spare_used()))
+        if for_shops:  # their own slice is there whatever the others have used
+            ready = max(ready, min(self.shops_now(), self.left_today() - self.settings.search_keep_for_boxes))
+        return max(0, ready)
 
     def has_spare(self, *, for_shops: bool = False) -> bool:
         """The weaker channels may be checked at once too: they have not used what is let out for them so far today."""

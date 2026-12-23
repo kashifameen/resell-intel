@@ -645,7 +645,8 @@ class ShopWatch:
         if self.guard is None or not best:
             return
         room: dict[str, int] = {}
-        together, shops = self.guard.room_together() - self.weekly_wants(), {s.name: s for s in self.shopify}
+        together, shops = self.guard.room_together(), {s.name: s for s in self.shopify}
+        together -= self.guard.shops_first(self.weekly_wants())
         under_way = Counter(item.payload.embeds[0].fields[-1].value for _, item in self.out.values())  # no answer yet: may still search
         together -= sum(n for shop, n in under_way.items() if self.guard.is_held(shop_channel(shop, "new")))
         for url, item in best:

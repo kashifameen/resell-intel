@@ -9,7 +9,7 @@ One burst of designer clothes used 200 searches in minutes, and #70-90-discount 
   0 means no paid search at all.
 * Reserve: most of each day's searches are kept for proven channels and hyped products.
 * The clock: every channel but the proven ones gets its share of the day hour by hour (services/compsapi.py), so there are
-  still searches in the evening. A proven channel never waits for the clock.
+  still searches in the evening. A proven channel never waits for the clock, nor does a new sealed hobby box.
 * The day's last few searches are kept for new sealed hobby boxes: on 23 Dec the whole day's were gone by 10:30.
 * New shops (services/shop_watch.py) and the weekly release check are the strictest: a few searches an hour each, a few
   more between them all, a small share of the day in total, never from the reserve and never a second search. A slice of
@@ -27,6 +27,7 @@ import logging
 import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from math import ceil
 from pathlib import Path
 
 from sqlalchemy import delete
@@ -44,6 +45,7 @@ RULES = 1  # raise this when title matching improves: every remembered dead end 
 WEEKLY_CHECK = "weekly-release-check"  # the channel name the weekly sweep searches under
 DISCORD, HOTUKDEALS, REDDIT = "discord-*", "hotukdeals-*", "reddit-*"  # whole sources, for the counts on the Settings page
 LEGO_HUNT = "claude-lego-hunt"  # finds of the daily LEGO list (services/claude_backlog.py): nobody posted them
+SECOND_LOOK_FLOOR = 0.2  # a proven channel's second search for one post leaves this part of the day for first ones
 OVER_CAP, RESERVED, DEAD_END = "search_cap_reached", "searches_kept_for_winners", "no_usable_sales_before"
 
 
@@ -90,7 +92,7 @@ class SearchGuard:
         return not self._held(channel) if is_strict(channel) else self.is_proven(channel)
 
     def _favoured(self, channel: str, title: str) -> bool:
-        return self._proven(channel) or (not is_strict(channel) and is_hype(title))
+        return self._proven(channel) or (not is_strict(channel) and (is_hype(title) or is_release_box(title)))
 
     def never(self, channel: str) -> bool:
         """A channel whose posts get no paid search of any kind."""
@@ -148,6 +150,19 @@ class SearchGuard:
             return 0
         return max(0, int(self.settings.shop_search_set_aside * ebay_uk.COMPSAPI.day_total()) - self.held_today())
 
+    def shops_now(self) -> int:
+        """How much of the slice set aside for the shops is let out by now and still theirs. No other channel gets it."""
+        if not self.any_shop_on():
+            return 0
+        comps = ebay_uk.COMPSAPI
+        return max(0, ceil(comps.released() * int(self.settings.shop_search_set_aside * comps.day_total())) - self.held_today())
+
+    def shops_first(self, wants: int) -> int:
+        """Of the searches the shops and the weekly check share, how many wait for the weekly check, which wants ``wants``. When
+        only a few are let out it gets about one in four, or the shops would never have a turn while it still has products."""
+        weekly = self.today(WEEKLY_CHECK)
+        return wants if self.room_together() > wants or weekly * 3 < self.held_today() - weekly else 0
+
     def spare_used(self) -> int:
         """Today's searches by the weaker channels, the shops and the weekly check: none of them from the reserve."""
         self._roll()
@@ -169,10 +184,11 @@ class SearchGuard:
         return max(0, min(self.settings.shop_search_cap_all - hour, day, comps.spare(for_shops=True)))
 
     def room_for_extras(self) -> int:
-        """Searches left for a last look at an unproven shop's winner: its day's share and the spare, not the hourly cap."""
+        """Searches left for a last look at an unproven shop's winner: its day's share and what is not reserved, whatever the
+        time. There are few winners, and this look is what shows a price that is too good to be true."""
         comps = ebay_uk.COMPSAPI
         day = int(self.settings.shop_search_day_share * comps.day_total()) - self.held_today()
-        return max(0, min(day, comps.spare(for_shops=True)))
+        return max(0, min(day, ceil(comps.left_today() - self.settings.search_reserve_share * comps.day_total())))
 
     def room(self, channel: str) -> int:
         """How many searches this shop (or the weekly check) may use right now."""
@@ -191,9 +207,14 @@ class SearchGuard:
                 why = OVER_CAP if comps.has_spare(for_shops=True) else RESERVED
         elif not self._favoured(channel, title) and not comps.has_spare():
             why = RESERVED
-        elif not is_release_box(title) and (comps.left_today() <= self.settings.search_keep_for_boxes or (
-                comps.on_pace() <= 0 and (second or not self._proven(channel)))):
-            why = RESERVED  # a proven channel's first search waits for nothing; a second look for one post can
+        elif is_release_box(title):
+            pass
+        elif comps.left_today() <= self.settings.search_keep_for_boxes:
+            why = RESERVED
+        elif self._proven(channel):  # never waits for the clock
+            why = RESERVED if second and comps.left_today() <= SECOND_LOOK_FLOOR * comps.day_total() else ""
+        elif comps.on_pace() <= 0:
+            why = RESERVED
         if why:
             self.stats[why if not second else "second_search_refused"] += 1
             return why
@@ -201,13 +222,23 @@ class SearchGuard:
         self.note(channel, 1, spare=not self._favoured(channel, title))
         return ""
 
+    def refund(self, channel: str, title: str) -> None:
+        """That search got no answer, so it was not charged and does not count."""
+        name = bucket(channel)
+        for i in range(len(self._data["recent"]) - 1, -1, -1):
+            if self._data["recent"][i][1] == name:
+                del self._data["recent"][i]
+                self.note(channel, -1, spare=not self._favoured(channel, title))
+                self.stats["given_back"] += 1
+                return
+
     def note(self, channel: str, searches: int, *, spare: bool | None = None) -> None:
         """Count searches towards the channel's day. The last look at a winner (services/market_check.py) adds its own here."""
         self._roll()
         name = bucket(channel)
         if self._held(channel) if spare is None else spare:
-            self._data["spare"] += searches
-        self._data["today"][name] = self._data["today"].get(name, 0) + searches
+            self._data["spare"] = max(0, self._data["spare"] + searches)
+        self._data["today"][name] = max(0, self._data["today"].get(name, 0) + searches)
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps(self._data), encoding="utf-8")

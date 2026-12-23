@@ -18,11 +18,12 @@ from app.services.card_box import is_release_box
 from app.services.compsapi import CompsApi
 from app.services.market_check import MarketCheck
 from app.services.monitor_embed import brand_of, branded_title, is_unbranded, names_brand, post_brand
-from app.services.normalizer import flatten_payload
+from app.services.normalizer import flatten_payload, is_clothing_post, is_footwear_post
 from app.services.product_key import product_key
 from app.services.product_memory import post_title
-from app.services.reprice import recheck_brandless
-from app.services.search_guard import OVER_CAP, RESERVED, SearchGuard
+from app.services.reprice import recheck_brandless, recheck_brandless_once
+from app.services.search_guard import OVER_CAP, RESERVED, WEEKLY_CHECK, SearchGuard
+from app.services.shop_list import SHOPS, shop_channel
 from test_lego_number import _analysis, _comp
 
 KIT = "Kyglaring LED Light Kit for Lego Icons Ghostbusters Ecto-1 Building Set, Creator Expert Lighting Accessories - Designed for Lego 10274"
@@ -41,6 +42,12 @@ OOS = "⚡┇restock-oos-monitor"
     "Wall Mount Bracket for LEGO 75192", "Vertical Stand compatible Lego Millennium Falcon 75192", "Dust Cover for the LEGO Titanic 10294",
     "LEGO Harry Potter & Hogwarts 76419 Display Case", "LocoLee RC LED Light for LEGO 42143 Ferrari Daytona SP3 (Lights Only, Not Include Building Set)",
     "Light My Bricks 1.0 LED Light Kit LEGO 10316 Rivendell Twisted Wire Version", "Williams Racing FW14B Livery Sticker Set for LEGO 10353",
+    # found by the review: these were still valued as the set
+    "Light My Bricks: LEGO 10274 Ghostbusters ECTO-1 Lights", "LEGO 10274 Ghostbusters ECTO-1 Stickers", "Stand for Ghostbusters ECTO-1 LEGO 10274",
+    "Game of Bricks LEGO 10294 Titanic Lights", "BriksMax Lighting LEGO Concorde 10318", "LEGO 75313 AT-AT LED Upgrade Kit", "LEGO 75313 AT-AT Lightkit",
+    "Toybricks Replacement Sticker LEGO 42143", "Power Functions Motor Upgrade Kit LEGO 42083 Bugatti Chiron RC", "LEGO 76178 Daily Bugle Replacement Parts",
+    "Eiffel Tower 10307 LEGO Compatible 10001 Pieces", "Custom Building Blocks Eiffel Tower Alternative to LEGO 10307", "LED Light Kit for Legos Titanic 10294",
+    "Motor and Remote Upgrade for Bugatti Chiron LEGO 42083", "Turntable for Eiffel Tower LEGO 10307", "LEGO 42154 Ford GT Metal Display Rack",
 ])
 def test_things_made_for_a_set(title):
     assert lego.is_accessory(title) and product_key(title) == ""
@@ -56,6 +63,11 @@ def test_things_made_for_a_set(title):
     "LEGO Speed Champions 76934 Ferrari F40 with 2 Sticker Sheets, 318 Pieces", "LEGO F1 Display Truck with Audi F1 Race Car 60493",
     "LEGO Friends Ice Cream & Balloon Stand Toy 42692", "LEGO Ninjago Ninja Character Display 15th Anniversary 71866",
     "LEGO Pokémon Iconic Trainer Moments Poké Ball 72154 Set for Adults, Display Model Kit, Pikachu & Eevee Figures, 2386 pieces",
+    "LEGO City Stunt Show Arena 60295 with 2 Monster Trucks & Display Case", "Expansion Set for LEGO Super Mario: LEGO 71409 Big Spike's Cloudtop Challenge",
+    "LEGO Minifigures Series 27 71048 Display Box of 36", "LEGO DOTS 41803 Bag Tags Mega Pack, Sticker Set", "LEGO City 60205 Tracks 20 Piece Expansion (train set not included)",
+    "LEGO Speed Champions 77251 McLaren F1 with F1 Decals", "LEGO Star Wars 75192 Millennium Falcon + FREE LED Light Kit", "LEGO Technic 8293 Power Functions Motor Set",
+    "LEGO Ideas 21335 Motorised Lighthouse Set, LED Light and Rotating Lens", "LEGO Classic Bricks and Lights 11009 Building Set",
+    "LEGO Star Wars Invisible Hand 75377 - Display Stand - Fan Gift", "LEGO Technic Mercedes-AMG F1 W14 42171 Set, Pull-Back Motor, Livery Stickers",
     "LEGO Art 31208 Hokusai The Great Wave Wall Art, 3D Wall Hanging Set", "Govee LED Strip Light Kit 10m", "Pokemon Acrylic Display Case",
 ])
 def test_real_sets_and_other_goods_are_left_alone(title):
@@ -105,7 +117,44 @@ def test_the_fast_lane_values_the_set_but_not_its_light_kit(lane):
     assert lane.asked == ["lego 10274"] and deal.avg_sold_price_gbp > 190
 
 
-def test_any_valuation_of_a_light_kit_uses_only_light_kit_sales():
+@pytest.mark.parametrize("text", [
+    "£219.99 for LEGO Technic Ferrari Daytona SP3 42143 at Amazon\nhttps://www.amazon.co.uk/dp/B09QFVGQ5R",
+    "Great price for LEGO Marvel Daily Bugle 76178, £199.99", "40% off for LEGO Art 31208 Great Wave, now £51",
+    "LEGO Star Wars Millennium Falcon 75375 £45.99 at Amazon\nDisplay stand included",
+    "Title: LEGO Star Wars Millennium Falcon 75375\n£40.00 at Smyths. Comps are sealed sets only; light kits and display cases left out.",
+])
+def test_a_typed_post_about_a_real_set_is_kept(text):
+    assert not lego.post_is_accessory(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Light kit for LEGO 10274 £55", "£20 vase for LEGO Botanical flowers 10280", "Bargain! Compatible with LEGO 10294 Titanic, 9090 pieces £60",
+    "Title: LEGO Ghostbusters ECTO-1 Deal\nDescription: LED light kit for LEGO 10274 Ghostbusters ECTO-1",
+    "Title: LEGO Ghostbusters ECTO-1 10274\nDescription: remote control lights. LEGO set is not included",
+])
+def test_an_accessory_is_seen_in_typed_posts_and_descriptions_too(text):
+    assert lego.post_is_accessory(text)
+
+
+def test_a_title_that_might_be_an_accessorys_is_not_alerted_at_the_sets_price(lane):
+    """No list of words is complete. "LEGO 10274 ... Stand" at a third of what the set sells for waits for the hourly check."""
+    stand, shop = "LEGO 10274 Ghostbusters ECTO-1 Stand", "https://www.argos.co.uk/product/1"
+    lead = lead_of(stand, price=70)
+    assert asyncio.run(lane.pool.process_lead(lead)) is None
+    assert lead.not_priced == "lego_maybe_accessory" and not lead.no_profit
+    assert asyncio.run(lane.pool.process_lead(lead_of(stand, price=120))) is not None  # at a normal price for the set it is the set
+    assert asyncio.run(lane.pool.process_lead(lead_of("LEGO 10274 Ghostbusters ECTO-1 with Stand", price=71))) is not None
+    assert not lego.may_be_accessory(stand, shop)  # Argos sells sets, not other firms' stands
+
+
+def test_a_doubtful_title_does_not_borrow_the_sets_saved_price(app):
+    title = "LEGO Icons Ghostbusters ECTO-1 10274"
+    stored(app, "set", title, f"Title: {title}", [(202, title)] * 3, brand="LEGO")
+    memory = app.state.worker_pool.product_memory
+    assert memory.knows(f"Title: {title}") and not memory.knows(f"Title: {title} Stand")
+
+
+def test_a_light_kit_is_never_valued_as_the_set_whoever_values_it():
     post = f"Title: {KIT}\nURL: {KIT_URL}"
     wrong, rt = _analysis("LEGO Ghostbusters ECTO-1 10274", "10274", CAR, 202, buy=67.85)  # the valuer dropped "light kit" from the name
     assert wrong.roi.qualified
@@ -113,7 +162,7 @@ def test_any_valuation_of_a_light_kit_uses_only_light_kit_sales():
     assert not wrong.roi.qualified and wrong.roi.disqualification_reason == lego.ACCESSORY and wrong.research.comps == []
     photo, rt = _analysis("LED Light Kit for LEGO 10274", "10274", CAR + KITS, 202, buy=20)
     photo = lego.enforce(photo, rt)
-    assert photo.roi.qualified and 55 < photo.research.avg_sold_price_gbp < 65 and "of the set itself" in photo.research.price_basis_note
+    assert not photo.roi.qualified and photo.research.avg_sold_price_gbp == 0  # nor on whatever other accessories sold for
     item = BundleItem(name="Light Kit for LEGO 10274", brand="LEGO", est_price_gbp=202, comps=list(CAR))
     lego.check_bundle_item(item)
     assert item.est_price_gbp == 0
@@ -144,11 +193,12 @@ def stored(app, deal_id, title, raw, sales=(), **kw):
 
 
 def test_a_stored_light_kit_priced_as_the_set_is_corrected(app):
+    car = "LEGO Icons Ghostbusters ECTO-1 10274"
     stored(app, "kit", KIT, f"Title: {KIT}", [(202, "LEGO ECTO-1 10274")] * 3, brand="LEGO")
-    stored(app, "own", KIT, f"Title: {KIT}", [(62, "Light kit for LEGO 10274")] * 3, brand="LEGO", avg_sold_price_gbp=62)
+    stored(app, "car", car, f"Title: {car}", [(202, "LEGO ECTO-1 10274")] * 3, brand="LEGO")
     assert lego.recheck_stored(app.state.session_factory) == {"checked": 2, "unproven": 1}
     with app.state.session_factory() as db:
-        assert not db.get(Deal, "kit").qualified and db.get(Deal, "own").qualified
+        assert not db.get(Deal, "kit").qualified and db.get(Deal, "car").qualified
         assert db.get(Deal, "kit").disqualification_reason == lego.ACCESSORY
 
 
@@ -200,13 +250,65 @@ def test_the_search_and_the_sales_must_name_the_maker(lane):
     assert deal.title == f"Aquascutum {POLO}" and deal.qualified
 
 
+@pytest.mark.parametrize("maker,title,theirs,others,start", [
+    ("On", "Performance Long Sleeve Running Top", "On Performance Long Sleeve Running Top Mens L", "Nike Performance Long Sleeve Running Top BNWT", "on performance"),
+    ("A.P.C.", "Cotton Logo Sweatshirt", "APC Cotton Logo Sweatshirt M", "Carhartt WIP Cotton Logo Sweatshirt", "apc cotton"),
+    ("Drôle de Monsieur", "Cotton Slogan Baseball Cap", "Drole de Monsieur Cotton Slogan Baseball Cap Black", "Cotton Slogan Baseball Cap", "drole de monsieur"),
+    ("NN.07", "Clive Waffle Knit Sweatshirt", "NN07 Clive Waffle Knit Sweatshirt Navy", "Clive Waffle Knit Sweatshirt Navy", "nn07 clive"),
+])
+def test_makers_with_everyday_or_odd_names_count_too(lane, maker, title, theirs, others, start):
+    text, urls = flatten_payload(frasers(title, maker))
+    lane.pool.fast_price.guard = None  # it would remember the first answer
+
+    def check(sales):
+        lane.sales, lane.asked[:] = [_comp(p, sales) for p in (60, 62, 64)], []
+        return asyncio.run(lane.pool.process_lead(NormalizedLead(
+            guild_name="HOR", channel_name="frasers-discount", channel_id="5", unified_text=text, urls=urls, item_fingerprint="f", dedup_hash=sales[:60], timestamp="")))
+
+    assert check(others) is None and all(q.startswith(start) for q in lane.asked)
+    assert check(theirs).qualified
+
+
+def test_the_makers_words_do_not_make_up_for_a_name_that_says_nothing(lane):
+    text, urls = flatten_payload(frasers("Ribbed Scarf", "Paul & Shark", price="£25.00"))
+    lead = NormalizedLead(guild_name="HOR", channel_name="frasers-discount", channel_id="5", unified_text=text, urls=urls, item_fingerprint="f", dedup_hash="f", timestamp="")
+    assert asyncio.run(lane.pool.process_lead(lead)) is None and lane.asked == [] and lead.not_priced == "not_priced_unclear_post"
+
+
+def test_the_makers_name_does_not_make_it_clothes_or_shoes():
+    def text(title, maker):
+        return flatten_payload(frasers(title, maker))[0]
+
+    assert not is_clothing_post(text("Leather Card Wallet", "Polo Ralph Lauren"), []) and is_clothing_post(text("Slim Fit Polo Shirt", "Polo Ralph Lauren"), [])
+    assert not is_footwear_post(text("Classic Backpack", "Vans"), []) and is_footwear_post(text("Old Skool Trainers", "Vans"), [])
+
+
+def test_an_in_house_post_that_names_a_known_product_needs_no_author_line():
+    post = "[Embed 1]\nTitle: {}\nURL: https://www.waitrose.com/1\nPrice: £49.99\nFooter: House of Resell In-House"
+    assert not is_unbranded(post.format("Pokemon TCG: Perfect Order Elite Trainer Box")) and is_unbranded(post.format("Pet Gate"))
+
+
+def test_memory_tells_a_makers_products_and_other_makers_apart(app):
+    def post(maker, title):
+        return flatten_payload(frasers(title, maker))[0]
+
+    keystone, puffer = "Gold-Plated Jade, Malachite and Pavé Crystal Keystone Bracelet", "Womens 2 Zip Bubble Hooded Long Sleeve Short Puffer Jacket"
+    stored(app, "k", f"Eddie Borgo {keystone}", post("Eddie Borgo", keystone), [(310, "x")] * 3, avg_sold_price_gbp=310)
+    stored(app, "m", f"Moncler {puffer}", f"Title: Moncler {puffer}", [(400, "x")] * 3, avg_sold_price_gbp=400)
+    memory = app.state.worker_pool.product_memory
+    assert memory.knows(post("Eddie Borgo", keystone)) and not memory.knows(post("Eddie Borgo", keystone.replace("Keystone", "Lenox")))
+    assert memory.knows(post("Moncler", puffer)) and not memory.knows(post("SoulCal", puffer))
+
+
 def test_deals_priced_on_any_makers_sales_are_corrected_and_never_reused(app):
     jacket, in_house = "Men's Long Sleeve Medium Puffer Jacket", "\nURL: https://www.houseoffraser.co.uk/x\nPrice: £30\nFooter: House of Resell In-House"
-    raw = f"[Embed 1]\nAuthor: Cape Heights\nTitle: {jacket}{in_house}"
-    stored(app, "any", jacket, raw, [(80, "Mens North Face puffer jacket"), (82, "Mens long sleeve puffer Cape Heights"), (84, "Puffer jacket")], avg_sold_price_gbp=82)
+    raw, quick = f"[Embed 1]\nAuthor: Cape Heights\nTitle: {jacket}{in_house}", dict(model_used="eBay UK sold listings (fast check, no AI)")
+    stored(app, "any", jacket, raw, [(80, "Mens North Face puffer jacket"), (82, "Mens long sleeve puffer Cape Heights"), (84, "Puffer jacket")], avg_sold_price_gbp=82, **quick)
     stored(app, "own", "Women's Boston Puffer Jacket", raw.replace(jacket, "Women's Boston Puffer Jacket"),
-           [(p, "Cape Heights Womens Boston Puffer Jacket") for p in (80, 82, 84)], avg_sold_price_gbp=82)
+           [(p, "Cape Heights Womens Boston Puffer Jacket") for p in (80, 82)], avg_sold_price_gbp=81, **quick)
     stored(app, "claude", f"Cape Heights {jacket} M", raw, [(80, "x")], avg_sold_price_gbp=82)
+    stored(app, "read", "Mens Medium Puffer", raw, [(80, "Puffer")], avg_sold_price_gbp=82, model_used="Claude (hourly check)")  # its own wording
+    stored(app, "bought", jacket, raw, [(80, "Puffer")], avg_sold_price_gbp=82, status="bought", **quick)
     memory, new_post = app.state.worker_pool.product_memory, raw.replace(f"Title: {jacket}", f"Title: Cape Heights {jacket}")
     with app.state.session_factory() as db:
         db.get(Deal, "claude").status = "passed"
@@ -217,6 +319,7 @@ def test_deals_priced_on_any_makers_sales_are_corrected_and_never_reused(app):
     with app.state.session_factory() as db:
         assert not db.get(Deal, "any").qualified and "Only 1 of the 3 sold listings" in db.get(Deal, "any").disqualification_reason
         assert db.get(Deal, "own").qualified and db.get(Deal, "own").title == "Cape Heights Women's Boston Puffer Jacket"
+        assert db.get(Deal, "read").qualified and db.get(Deal, "bought").qualified
         db.get(Deal, "claude").status = "new"
         db.commit()
     assert memory.knows(new_post)  # the one that did name the maker is still good
@@ -239,6 +342,21 @@ def test_the_channel_that_never_wins_gets_no_paid_search_of_any_kind(app, lane, 
     assert check._due(deal)
 
 
+def test_not_even_when_the_paid_plan_lapses(app, lane):
+    ebay_uk.COMPSAPI.paid_plan = False
+    lane.pool.fast_price.guard = SearchGuard(app.state.settings, app.state.session_factory, lambda name: True)
+    assert asyncio.run(lane.pool.process_lead(lead_of("Sony Wireless Headphones Black Limited Edition", price=150, channel=OOS))) is None and lane.asked == []
+
+
+def test_the_correction_runs_once(app):
+    assert recheck_brandless_once(app.state.session_factory, app.state.settings) == {"checked": 0, "unproven": 0}
+    raw = "[Embed 1]\nAuthor: Boss\nTitle: Puffer Jacket Medium\nFooter: House of Resell In-House"
+    stored(app, "later", "Puffer Jacket Medium", raw, [(80, "x")], model_used="eBay UK sold listings")
+    assert recheck_brandless_once(app.state.session_factory, app.state.settings)["checked"] == 0
+    with app.state.session_factory() as db:
+        assert db.get(Deal, "later").qualified
+
+
 def test_its_known_winners_still_alert(app, lane):
     app.state.worker_pool.fast_price.guard = SearchGuard(app.state.settings, app.state.session_factory)
     title = "Pokemon Prismatic Evolutions Elite Trainer Box"
@@ -258,7 +376,7 @@ def day(app, monkeypatch, tmp_path):
     api._save(api._load())
     monkeypatch.setattr(ebay_uk, "COMPSAPI", api)
     guard = SearchGuard(settings, app.state.session_factory, lambda name: "proven" in name, lambda: clock.now.timestamp())
-    api.set_aside, api.spare_used = guard.set_aside, guard.spare_used
+    api.set_aside, api.spare_used, api.shops_now = guard.set_aside, guard.spare_used, guard.shops_now
 
     def search(channel, title, **kw):
         why = guard.spend(channel, title, **kw)
@@ -286,9 +404,9 @@ def test_a_busy_day_still_has_searches_in_the_evening(day):
         if minute % 60 == 30:
             assert day.search("proven-1", PLAIN) == ""  # one an hour, all day: never kept waiting
     weak, hyped = ([done[(kind, h)] for h in range(24)] for kind in ("weak", "hype"))
-    assert 35 <= sum(weak) <= 42 and sum(hyped) > sum(weak)
+    assert sum(weak) >= 20 and sum(hyped) >= 45
     # it used to be over by 11:00
-    assert sum(weak[8:]) >= 20 and sum(hyped[12:]) >= 18 and sum(weak[16:22]) and sum(hyped[16:22]) >= 10
+    assert sum(hyped[12:]) >= 25 and sum(hyped[16:22]) >= 10 and all(sum(hyped[h:h + 3]) for h in range(0, 24, 3)) and sum(weak[12:])
     assert day.api.left_today() >= day.guard.settings.search_keep_for_boxes
 
 
@@ -297,20 +415,66 @@ def test_proven_channels_do_not_wait_for_the_clock(day):
     assert day.api.on_pace() == 0 and not day.api.has_spare()
     assert day.search("weak", PLAIN) == RESERVED and day.search("weak", HYPED) == RESERVED
     assert is_release_box(BOX) and day.search("weak", BOX) == ""  # nor does a new hobby box, whoever posts it
-    assert day.search("proven-1", PLAIN) == "" and day.search("proven-1", PLAIN, second=True) == RESERVED
+    assert day.search("weak", "2025-26 O-Pee-Chee Hockey Hobby Box") == ""  # whatever the maker
+    assert day.search("proven-1", PLAIN) == "" and day.search("proven-1", PLAIN, second=True) == ""  # a second look doesn't wait either
     day.clock.now += timedelta(hours=9)  # the clock has caught up
-    assert day.search("weak", HYPED) == "" and day.search("weak", PLAIN) == "" and day.search("proven-1", PLAIN, second=True) == ""
+    assert day.search("weak", HYPED) == "" and day.search("weak", PLAIN) == ""
+    while day.api.left_today() > 0.2 * 136:
+        assert day.search(f"proven-{day.api.left_today()}", PLAIN) == ""
+    assert day.search("proven-1", PLAIN, second=True) == RESERVED and day.search("proven-2", PLAIN) == ""  # late on, first looks come first
 
 
 def test_the_others_never_use_the_last_of_the_day(day):
-    day.clock.now = day.clock.now.replace(hour=23, minute=50)
+    day.clock.now = day.clock.now.replace(hour=20)
     channels = iter(f"hype-{i}" for i in range(1000))
     while not day.search(next(channels), HYPED):
         pass
     kept = day.api.left_today()
-    assert kept in (21, 22) and day.search("weak", PLAIN) == RESERVED
+    assert kept >= 21 and day.search("weak", PLAIN) == RESERVED
     assert [day.search(f"proven-{i}", PLAIN) for i in range(kept - 8)] == [""] * (kept - 8)
     assert day.search("proven-1", PLAIN) == RESERVED and day.search("weak", BOX) == ""
+
+
+def test_what_proven_channels_did_not_need_is_not_wasted_at_midnight(day):
+    for minute in range(20 * 60, 24 * 60, 2):
+        day.clock.now = datetime(2026, 12, 24, tzinfo=timezone.utc) + timedelta(minutes=minute)
+        day.search(f"hype-{minute % 97}", HYPED)
+    assert day.api.left_today() <= 8 + day.guard.shops_now() + 1  # only the box and shop searches are left
+
+
+def test_the_shops_keep_their_slice_on_a_busy_day(day):
+    shop, taken, weekly = shop_channel(SHOPS[0].name, "new"), 0, 0
+    for minute in range(0, 24 * 60, 4):
+        day.clock.now = datetime(2026, 12, 24, tzinfo=timezone.utc) + timedelta(minutes=minute)
+        for i in range(2):
+            day.search(f"weak-{minute % 48}-{i}", PLAIN), day.search(f"hype-{minute % 48}-{i}", HYPED)
+        if minute % 60 == 56:
+            while not day.search(WEEKLY_CHECK, PLAIN):
+                weekly += 1
+        elif day.guard.room_together() - day.guard.shops_first(3) > 0:
+            taken += not day.search(shop, PLAIN)
+    assert taken >= 8 and weekly >= 2 and taken + weekly >= 12
+
+
+def test_a_search_that_got_no_answer_is_given_back(app, lane, monkeypatch):
+    guard = lane.pool.fast_price.guard = SearchGuard(app.state.settings, app.state.session_factory)
+
+    async def down(query, **_):
+        return [], False
+
+    monkeypatch.setattr(fast_price, "fetch_ebay_uk_sold_comps_checked", down)
+    asyncio.run(lane.pool.fast_price.price(lead_of("Brabantia Cordless Kettle Matt Black", price=60, channel="weak"), None))
+    assert guard.today("weak") == 0 and guard.spare_used() == 0 and guard.last_hour("weak") == 0
+
+
+def test_a_second_look_that_had_to_wait_is_not_remembered_as_a_dead_end(app, lane):
+    guard = lane.pool.fast_price.guard = SearchGuard(app.state.settings, app.state.session_factory, lambda name: True)
+    ebay_uk.COMPSAPI.left_today, lane.sales = lambda: 20, []  # under a fifth of the day left: first looks only
+    post = "Philips OneBlade Pro 360 QP6551/15 Face and Body Trimmer"
+    assert asyncio.run(lane.pool.process_lead(lead_of(post, price=90, channel="proven"))) is None and len(lane.asked) == 1
+    ebay_uk.COMPSAPI.left_today, lane.sales = lambda: 100, [_comp(p, "Philips OneBlade Pro 360 QP6551/15 Face Body Trimmer") for p in (180, 182, 184)]
+    assert asyncio.run(lane.pool.process_lead(lead_of(post, price=89, channel="proven"))).qualified
+    assert guard.stats["dead_ends_noted"] == 0
 
 
 def test_what_the_weaker_channels_used_is_remembered_and_starts_again_each_day(day, app):
@@ -321,7 +485,8 @@ def test_what_the_weaker_channels_used_is_remembered_and_starts_again_each_day(d
     assert again.spare_used() == 0
 
 
-def test_a_hyped_post_ahead_of_the_clock_waits_for_the_free_check(app, client, monkeypatch):
+def test_a_hyped_post_ahead_of_the_clock_is_never_lost(app, client, monkeypatch):
+    """The review: it went to the free eBay check, which the server is locked out of, and vanished."""
     seen, account = [], SimpleNamespace(paid_plan=True, has_spare=lambda: False, left_today=lambda: 90)
     app.state.settings.deal_ai_enabled = False
     monkeypatch.setattr(app.state, "comps_api", account)
@@ -334,7 +499,18 @@ def test_a_hyped_post_ahead_of_the_clock_waits_for_the_free_check(app, client, m
         post = {**kit_payload(title, f"£{50 + i}.00"), "channel_name": "new-shop"}
         post["embeds"][0]["url"] = f"https://www.argos.co.uk/product/{i}"
         client.post("/api/ingest", headers={"X-API-Key": app.state.settings.ingest_secret}, json=post)
-    assert seen == ["free", "queued", "queued"]
+    assert seen == ["queued"] * 3
+
+
+@pytest.mark.parametrize("title", ["Pokemon Prismatic Evolutions Elite Trainer Box", "One Piece TCG Heroines Precious Set", "2026 Topps Chrome Formula 1 Value Box"])
+def test_a_hyped_post_refused_by_the_clock_is_written_down_and_waits_for_claude(app, lane, title):
+    ebay_uk.COMPSAPI.on_pace, ebay_uk.COMPSAPI.has_spare = lambda: 0, lambda **_: False
+    app.state.settings.backlog_min_priority = 3
+    lane.pool.fast_price.guard = SearchGuard(app.state.settings, app.state.session_factory)
+    lead = lead_of(title, "https://www.argos.co.uk/product/1", 50, "new-shop")
+    assert asyncio.run(lane.pool.process_lead(lead)) is None and lane.asked == [] and lead.not_priced == RESERVED
+    with app.state.session_factory() as db:
+        assert db.query(BlockedPost).one().reason == RESERVED and db.query(BacklogLead).one().status == "pending"
 
 
 def test_the_settings_page_says_so(app, client, monkeypatch):

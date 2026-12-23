@@ -22,7 +22,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.models import Deal, Raffle, SoldComp
 from app.services.alert_speed import parse_posted
 from app.services.gems import is_gem
-from app.services.monitor_embed import branded_title, first_shop_url, names_brand, post_brand, read_monitor_post, retailer_name
+from app.services.lego import may_be_accessory
+from app.services.monitor_embed import (branded_title, first_shop_url, names_brand, post_brand, read_monitor_post, retailer_name,
+                                        without_brand)
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
 from app.services.research import calculate_uk_roi
@@ -46,6 +48,27 @@ def same_product(a: frozenset[str], b: frozenset[str]) -> bool:
     if _numbers(a) != _numbers(b):
         return False
     return len(a & b) / len(a | b) >= 0.8
+
+
+@dataclass(frozen=True)
+class Name:
+    """What a product is called: its words, and its maker's when the post gave one."""
+    title: str
+    brand: str
+    words: frozenset[str]
+    own_words: frozenset[str]  # without the maker's
+
+    @classmethod
+    def of(cls, title: str, brand: str) -> "Name":
+        return cls(title, brand, title_tokens(title), title_tokens(without_brand(title, brand)) if brand else title_tokens(title))
+
+    def is_same(self, other: "Name") -> bool:
+        """The same product by the same maker. The maker's words are left out of the count, or two of its bracelets look alike."""
+        if any(b and not names_brand(name, b) for b, name in ((self.brand, other.title), (other.brand, self.title))):
+            return False
+        both = bool(self.brand and other.brand)
+        same = same_product(self.own_words, other.own_words) if both else same_product(self.words, other.words)
+        return same and not kind_conflict(self.title, other.title) and not (may_be_accessory(self.title) and not may_be_accessory(other.title))
 
 
 def post_title(text: str) -> str:
@@ -101,7 +124,7 @@ class ProductMemory:
                     names = (part[deal_id], branded_title(post_title(raw or ""), brand))
                     if brand and not names_brand(part[deal_id], brand):
                         names = ()  # priced from sales of any maker's (before 23 Dec): its value is not one to use again
-                    self._known[(deal_id, part[deal_id])] = tuple((name, title_tokens(name)) for name in names)
+                    self._known[(deal_id, part[deal_id])] = tuple(Name.of(name, brand) for name in names)
             return self._known
 
     def _recent(self, db: Session) -> list[tuple[str, tuple]]:
@@ -122,14 +145,12 @@ class ProductMemory:
     @staticmethod
     def _find(text: str, recent: list[tuple[str, tuple]] | dict[frozenset[str], list]) -> str:
         """The id of the newest recent deal for this post's product, or "". ``recent`` may come from ``_by_numbers``."""
-        title = post_title(text)
-        tokens = title_tokens(title)
-        if len(tokens) < 3:
+        wanted = Name.of(post_title(text), post_brand(text))
+        if len(wanted.words) < 3:
             return ""
         if isinstance(recent, dict):
-            recent = recent.get(_numbers(tokens), [])
-        return next((deal_id for deal_id, names in recent for known, known_tokens in names
-                     if same_product(tokens, known_tokens) and not kind_conflict(title, known)), "")
+            recent = recent.get(_numbers(wanted.words), [])
+        return next((deal_id for deal_id, names in recent for known in names if wanted.is_same(known)), "")
 
     @staticmethod
     def _by_numbers(recent: list[tuple[str, tuple]]) -> dict[frozenset[str], list]:
@@ -138,7 +159,7 @@ class ProductMemory:
         out: dict[frozenset[str], list] = defaultdict(list)
         for deal_id, names in recent:
             for name in names:
-                out[_numbers(name[1])].append((deal_id, (name,)))
+                out[_numbers(name.words)].append((deal_id, (name,)))
         return out
 
     def _match(self, db: Session, text: str) -> Deal | None:

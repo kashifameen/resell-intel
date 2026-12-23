@@ -8,6 +8,8 @@ So: the number must come from the shop's own post (or be read off the box in a p
 
 The same day two light kits "for Lego 10274", at £55 and £68, were valued at the £202 the Ghostbusters car itself sells for.
 So a post for something made for a set is told apart from the set first (``is_accessory``) and never gets the set's price.
+No list of words is complete, so a title that only might be one (``may_be_accessory``) is not alerted when the set's price
+looks too good for it: it waits for the hourly Claude check.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ MIN_SALES = 2
 ACCESSORY = "This is an accessory for a LEGO set, not the set itself, so the set's sold prices say nothing about it."
 NO_NUMBER = "LEGO set number not given, so it can't be priced safely: different sets share the same name. Check the number on the box."
 
-_LEGO_RE = re.compile(r"\blego\b", re.IGNORECASE)
+_LEGO_RE = re.compile(r"\blegos?\b", re.IGNORECASE)
 _GAME_RE = re.compile(r"\b(?:ps\s?[345]|playstation\s?[345]|xbox|(?:nintendo\s+)?switch(?:\s+2)?\s+(?:game|edition)|pc\s+game)\b", re.IGNORECASE)
 _NUMBER_RE = re.compile(r"(?<![\w.,£$€#/])(\d{4,6})(?:-1)?(?![\w%]|[.,]\d)(?!\s*(?:pcs?|pieces?|parts|bricks|piece)\b)", re.IGNORECASE)
 _SLUG_RE = re.compile(r"(?<![a-z0-9])(\d{5})(?![a-z0-9])", re.IGNORECASE)
@@ -38,38 +40,103 @@ _FOR_LEGO_RE = re.compile(
     re.IGNORECASE)
 _FANS_RE = re.compile(r"(?:\s+[\w'&-]+){0,3}\s+(?:fans?|lovers?|collectors?|builders?|enthusiasts?)\b", re.IGNORECASE)
 _SET_LEFT_OUT_RE = re.compile(
-    r"(?<!starter )(?<!course )\b(?:lego|set|model|bricks?|blocks?|building\s+kit)\s*(?:is\s+|are\s+)?not\s+(?:be\s+)?(?:included?|supplied)\b"
-    r"|\bnot\s+includ(?:ed?|ing)\s+(?:the\s+|any\s+)?(?:lego|set|model|bricks?|blocks?|building)\b"
-    r"|\b(?:no|without|excluding|excludes)\s+(?:the\s+|any\s+)?(?:lego|bricks?|building\s+(?:set|blocks?))\b|\blights?\s+(?:kit\s+)?only\b", re.IGNORECASE)
+    r"(?<!starter )(?<!course )(?<!train )\b(?:legos?|set|model|bricks?|blocks?|building\s+kit)\s*(?:is\s+|are\s+)?not\s+(?:be\s+)?(?:included?|supplied)\b"
+    r"|\bnot\s+includ(?:ed?|ing)\s+(?:the\s+|any\s+)?(?:legos?|set|model|bricks?|blocks?|building)\b"
+    r"|\b(?:no|without|excluding|excludes)\s+(?:the\s+|any\s+)?(?:legos?|set|bricks?|building\s+(?:set|blocks?))\b|\b(?:lights?|leds?)\s+(?:kit\s+)?only\b", re.IGNORECASE)
+# They make light kits and display cases for sets, and no sets
+_MAKERS_RE = re.compile(
+    r"\b(?:light\s*my\s*bricks|bri(?:ck|k)s?max|game\s+of\s+bricks|lightailing|kyglaring|vonado|yeabricks|geament|locolee|joy\s*mags|brick\s+loot|"
+    r"wicked\s+brick|idisplayit|toybricks|tree\s+dazzler)\b", re.IGNORECASE)
+# Another maker's bricks sold on LEGO's name
+_COPY_RE = re.compile(r"\blego[\s-]*(?:compatible|style|alternative|type|clone)\b|\b(?:alternative|similar)\s+to\s+lego\b|\b(?:not|clone|non)[\s-]+(?:a\s+|genuine\s+|official\s+)?lego\b",
+                      re.IGNORECASE)
+# "Turntable for Eiffel Tower LEGO 10307"
+_NOUN = (r"(?:lights?|lighting|leds?|lamps?|stands?|mounts?|brackets?|hangers?|turntables?|motors?|remotes?|stickers?|decals?|cases?|covers?|frames?|shel(?:f|ves)|racks?|holders?|"
+         r"vases?|upgrades?|parts|spares?|bases?|baseplates?|plaques?|mats?|posters?|manuals?|instructions?|protectors?|showcases?|cabinets?)")
+_NOUN_FOR_LEGO_RE = re.compile(rf"\b{_NOUN}\b[^,|–-]{{0,30}}?\s(?:for|fits?|to\s+fit)\s+(?:[^\s,|]+\s+){{0,5}}$", re.IGNORECASE)
 # Things sold for a set. A real set can come with one ("with Display Stand"), and says so
 _MADE_FOR_SETS_RE = re.compile(
-    r"\b(?:light(?:s|ing)?\s+(?:kit|set|strip)s?|led\s+(?:kit|set|strip|light|lighting)s?|display\s+(?:case|cabinet|shel(?:f|ves))s?|show\s?cases?|"
-    r"acrylic|perspex|plexiglass|dust\s?-?\s?(?:cover|case|proof)s?|wall\s+(?:mount|bracket|hanger)s?|3d\s+print(?:ed)?|decals?|"
-    r"sticker\s+(?:set|sheet|pack|kit)s?|stickers?\s+(?:only|for)|instructions?\s+(?:only|manual|book(?:let)?|for)|(?:manual|box|case|stand)\s+only|empty\s+box)\b",
-    re.IGNORECASE)
-_OR_PART_OF_ONE_RE = re.compile(r"\b(?:display\s+(?:stand|box|plinth|riser)|(?:vertical|angled|tilted)\s+stand)(?:e?s)?\b", re.IGNORECASE)
-_WORD = r"(?:\s+(?:[a-z][a-z'’-]*|\d\d?))"  # no set numbers: "& Hogwarts 76419 Display Case" is a case
-_COMES_WITH_RE = re.compile(rf"(?:\bwith|\bw/|\bincl(?:udes?|uding)?\.?|\bfeatur(?:es|ing)|\bplus){_WORD}{{0,3}}\s*$", re.IGNORECASE)
-_LISTED_RE = re.compile(rf"(?:\bwith|\bw/|\bincl(?:udes?|uding)?\.?|\bfeatur(?:es|ing)|\bplus|\band|[,&+]){_WORD}{{0,3}}\s*$", re.IGNORECASE)
+    r"\b(?:light(?:s|ing)?\s+(?:kit|set|strip)s?|light\s?-?\s?up\s+kits?|lightkits?|(?:lamp|illumination)\s+kits?|led\s+(?:kit|set|strip|light|lighting)s?|led\s+\w+\s+kits?|"
+    r"display\s?(?:case|cabinet|shel(?:f|ves)|rack|frame|mount)s?|display\s+base\s?plates?|show\s?cases?|"
+    r"acrylic|perspex|plexiglass|dust\s?-?\s?(?:cover|case|proof)s?|wall\s+(?:mount|bracket|hanger)s?|mounting\s+(?:kit|bracket)s?|3d\s+print(?:ed)?|"
+    r"sticker\s+(?:set|sheet|pack|kit)s?|stickers?\s+(?:only|for)|instructions?\s+(?:only|manual|book(?:let)?s?|for)|(?:manual|box|case|stand|minifig(?:ure)?s?)\s+only|empty\s+box|"
+    r"replacement|spare|motori[sz]ation|motor\s+(?:upgrade\s+)?kits?|(?:upgrade|rc)\s+kits?|moc|play\s?mat|poster|number\s+plates?|plaque\s+stickers?)\b"
+    r"|\b(?:lights?|lighting|leds?|stickers?)(?:\s+(?:remote(?:\s+control)?|sound|classic|basic|deluxe|version|usb|pirelli))*\s*$", re.IGNORECASE)
+_OR_PART_OF_ONE_RE = re.compile(r"\b(?:display\s+(?:stand|box|plinth|riser)|(?:vertical|angled|tilted|tilt)\s+stand|decal|livery\s+sticker)(?:e?s)?\b", re.IGNORECASE)
+_WORD = r"(?:\s+(?:[a-z][a-z0-9'’-]*|\d\d?))"  # no set numbers: "& Hogwarts 76419 Display Case" is a case
+_COMES_WITH_RE = re.compile(rf"(?:\bwith|\bw/|\bincl(?:udes?|uding)?\.?|\bfeatur(?:es|ing)|\bplus|\bfree){_WORD}{{0,3}}(?:\s+(?:and|&){_WORD}{{0,2}})?\s*$", re.IGNORECASE)
+_LISTED_RE = re.compile(rf"(?:\bwith|\bw/|\bincl(?:udes?|uding)?\.?|\bfeatur(?:es|ing)|\bplus|\bfree|\band|[,&+–-]){_WORD}{{0,3}}\s*$", re.IGNORECASE)
+_INCLUDED_RE = re.compile(rf"{_WORD}{{0,3}}\s+(?:is\s+|are\s+)?included\b", re.IGNORECASE)
+_MINIFIGURE_CASE_RE = re.compile(r"\bminifigures?\b.*\bseries\b|\bseries\s+\d+.*\bminifigures?\b|\bof\s+(?:20|36|60)\b", re.IGNORECASE)
+# In the description only what no real set says about itself
+_BODY_RE = re.compile(r"\b(?:light(?:ing)?|led)\s+kits?\s+(?:only\s+)?(?:for|compatible\s+with)\b[^\n]{0,60}\blego|\b(?:lego|building)\s+(?:set|model|bricks?)\s+(?:is\s+|are\s+)?not\s+includ",
+                      re.IGNORECASE)
+# Words an accessory's title always has one of. Real sets have them too ("Ice Cream Stand", "with Light Brick")
+_DOUBT_RE = re.compile(rf"\b(?:{_NOUN}|compatible|clone|custom|building\s+blocks|protective|wall\s+(?:display|stand)|storage|table|wheels|extension|rc|key\s?rings?|key\s?chains?|print|tiles|box|minifig(?:ure)?s\s+only)\b",
+                       re.IGNORECASE)
+# These sell sets, not other firms' light kits. (Amazon, Debenhams, B&Q and the like also list other sellers' goods)
+_SELLS_SETS_RE = re.compile(r"//(?:[\w-]+\.)*(?:argos|smythstoys|johnlewis|lego|currys|very|asda|sainsburys|selfridges|harrods|hamleys|zavvi|boots|costco|waterstones|next|toysrus|"
+                            r"houseoffraser|thetoyshop|jadlamracingmodels)\.", re.IGNORECASE)
 
 
-def is_accessory(title: str, brand: str = "") -> bool:
-    """Something made for a LEGO set and not a set: a light kit, display case, wall mount, sticker sheet..."""
+def _comes_with_it(text: str, m: re.Match, first: int, listed: bool) -> bool:
+    """The set comes with this thing: "with Display Stand", "+ FREE light kit", "display stand included"."""
+    before, after = text[:m.start()], text[m.end():]
+    if m.start() <= first:
+        return False
+    return bool((_LISTED_RE if listed else _COMES_WITH_RE).search(before) or _INCLUDED_RE.match(after)
+                # "LEGO 21335 Lighthouse Set, LED Light and Rotating Lens": named among a numbered set's features
+                or (first == 0 and _NUMBER_RE.search(before) and _LISTED_RE.search(before) and len(re.findall(r"[a-z]{3,}", after, re.IGNORECASE)) >= 2))
+
+
+def is_accessory(title: str, brand: str = "", *, typed: bool = False) -> bool:
+    """Something made for a LEGO set and not a set: a light kit, display case, wall mount, sticker sheet, another maker's copy...
+
+    ``typed``: a sentence somebody wrote ("£220 for LEGO Technic 42143"), where "for LEGO" alone means nothing."""
     text = " ".join(f"{brand} {re.sub(r'[®™©]', ' ', title or '')}".split())
     first = _LEGO_RE.search(text)
     if first is None:
         return False
-    if _SET_LEFT_OUT_RE.search(text) or (_FOR_LEGO_RE.search(text[:first.start()]) and not _FANS_RE.match(text, first.end())):
+    if _SET_LEFT_OUT_RE.search(text) or _MAKERS_RE.search(text) or _COPY_RE.search(text):
         return True
-    if any(not (m.start() > first.start() and _COMES_WITH_RE.search(text[:m.start()])) for m in _MADE_FOR_SETS_RE.finditer(text)):
+    before = text[:first.start()]
+    made_for = _FOR_LEGO_RE.search(before)
+    if made_for and typed and re.match(r"for\b", made_for.group(0), re.IGNORECASE):
+        made_for = None
+    if re.search(r"\bexpansion\s+sets?\b", before, re.IGNORECASE):
+        made_for = None  # "Expansion Set for LEGO Super Mario"
+    if (made_for or _NOUN_FOR_LEGO_RE.search(before)) and not _FANS_RE.match(text, first.end()):
         return True
-    return any(not (m.start() > first.start() and _LISTED_RE.search(text[:m.start()])) for m in _OR_PART_OF_ONE_RE.finditer(text))
+    for m in _MADE_FOR_SETS_RE.finditer(text):
+        if not _comes_with_it(text, m, first.start(), listed=bool(re.match(r"(?:lights?|lighting|stickers?)\b[^k]*$", m.group(0), re.IGNORECASE))) \
+                and not ("sticker" in m.group(0).lower() and re.search(r"\bdots\b", text, re.IGNORECASE)):
+            return True
+    return any(not _comes_with_it(text, m, first.start(), listed=True) for m in _OR_PART_OF_ONE_RE.finditer(text)
+               if not (m.group(0).lower().startswith("display box") and _MINIFIGURE_CASE_RE.search(text)))
+
+
+def _named_line(text: str) -> str:
+    """The line of a post without a title that names the LEGO product: not the lines around it."""
+    lines = [re.sub(r"https?://\S+", " ", line) for line in (text or "").splitlines()]
+    return next((line[:200] for line in lines if _LEGO_RE.search(line)), "")
 
 
 def post_is_accessory(text: str) -> bool:
-    """``is_accessory`` for a whole post: judged on its title, or on its first lines when it has none."""
+    """``is_accessory`` for a whole post: judged on its title, or on the line that names the product when it has none."""
     titles = _TITLE_RE.findall(text or "")
-    return is_accessory(titles[0] if titles else re.sub(r"https?://\S+", " ", text or "")[:160])
+    if not titles:
+        return is_accessory(_named_line(text), typed=True)
+    return is_accessory(titles[0]) or (bool(_LEGO_RE.search(titles[0])) and bool(_BODY_RE.search(text)))
+
+
+def may_be_accessory(title: str, url: str = "") -> bool:
+    """No rule says this is an accessory, but no list of words is complete: its title has a word they use, and the shop is
+    not one that sells only sets. Such a post must not be alerted on the set's price alone when that looks too good."""
+    text = re.sub(r"[®™©]", " ", title or "")
+    first = _LEGO_RE.search(text)
+    if first is None or _SELLS_SETS_RE.search(url or ""):
+        return False
+    return any(not (m.start() > first.start() and _COMES_WITH_RE.search(text[:m.start()])) for m in _DOUBT_RE.finditer(text))
 
 
 def is_lego_set(title: str, brand: str = "") -> bool:
@@ -142,11 +209,11 @@ def enforce(analysis, runtime, post_text: str | None = None, urls: list[str] | N
     accessory = is_accessory(ext.title) or (post_text is not None and post_is_accessory(post_text))
     if accessory:
         number = ""
-    kept = [c for c in res.comps if (is_accessory(c.title) if accessory else number and sale_is_of(number, c.title))]
+    kept = [c for c in res.comps if number and sale_is_of(number, c.title)]
     dropped = len(res.comps) - len(kept)
     reason = ""
     if accessory:
-        reason = ACCESSORY if len(kept) < MIN_SALES else ""
+        reason = ACCESSORY
     elif not number:
         reason = NO_NUMBER
     elif len(kept) < MIN_SALES:
@@ -166,7 +233,7 @@ def enforce(analysis, runtime, post_text: str | None = None, urls: list[str] | N
     res.price_basis, res.price_basis_note = classify_single(kept, query=ext.search_query, model="LEGO set number check")
     if dropped:
         res.price_basis_note += f" {dropped} sale{'s' if dropped != 1 else ''} " + \
-            ("of the set itself left out." if accessory else "without this set number left out.")
+            ("left out." if accessory else "without this set number left out.")
     cashback = getattr(runtime, "default_cashback_pct", 0.0) or 0.0
     roi = calculate_uk_roi(
         buy_price_gbp=ext.buy_price_gbp, avg_sold_price_gbp=res.avg_sold_price_gbp, fee_pct=runtime.platform_fee_pct,
@@ -183,8 +250,8 @@ def check_bundle_item(item) -> None:
     """One LEGO set inside a bundle: worth nothing to us until its number and its sales are proven."""
     if not is_lego_set(item.name, item.brand):
         return
-    number, accessory = number_in(f"LEGO {item.identifier}", item.name), is_accessory(item.name)
-    item.comps = [c for c in item.comps if (is_accessory(c.title) if accessory else number and sale_is_of(number, c.title))]
+    number = "" if is_accessory(item.name) else number_in(f"LEGO {item.identifier}", item.name)
+    item.comps = [c for c in item.comps if number and sale_is_of(number, c.title)]
     item.est_price_gbp = realistic_price([c.price_gbp for c in item.comps])[0] if item.comps else 0.0
     item.price_source = "ebay_sold" if len(item.comps) >= MIN_SALES else "ai_estimate" if item.comps else ""
 
@@ -203,9 +270,8 @@ def recheck_stored(session_factory) -> dict:
                 continue
             counts["checked"] += 1
             if is_accessory(deal.title) or post_is_accessory(deal.raw_text):
-                if sum(is_accessory(c.title) for c in deal.comps) < MIN_SALES:
-                    deal.qualified, deal.is_gem, deal.disqualification_reason = False, False, ACCESSORY
-                    counts["unproven"] += 1
+                deal.qualified, deal.is_gem, deal.disqualification_reason = False, False, ACCESSORY
+                counts["unproven"] += 1
                 continue
             said = number_in_post(deal.raw_text, [deal.buy_url] if deal.buy_url else [])
             claimed = number_in(deal.title, f"LEGO {deal.sku}")

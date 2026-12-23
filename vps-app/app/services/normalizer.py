@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.models import SeenLead
 from app.schemas import IngestPayload, NormalizedLead
-from app.services.monitor_embed import IN_HOUSE, branded_title
+from app.services.monitor_embed import IN_HOUSE, branded_title, post_brand, without_brand
 
 URL_REGEX = re.compile(r"https?://[^\s<>()\[\]\"']+", re.IGNORECASE)
 PRICE_REGEX = re.compile(r"(?:£\s*\d+(?:[.,]\d{1,2})?|\b\d+(?:[.,]\d{1,2})?\s*gbp\b)", re.IGNORECASE)
@@ -496,23 +496,32 @@ _SIZED_CLOTHES_RE = re.compile(
 _SPORTSWEAR_SHOPS = ("prodirectsport.", "prodirectsoccer.")
 
 
+_NOT_SHOES_RE = re.compile(r"\b(?:back\s?packs?|bags?|rucksacks?|holdalls?|caps?|hats?|beanies?|wallets?|purses?|belts?|socks?|scarf|scarves|gloves?)\b", re.IGNORECASE)
+
+
 def _title_line(text: str) -> str:
     m = re.search(r"^\s*Title:\s*(.+)$", text or "", re.IGNORECASE | re.MULTILINE)
     return m.group(1) if m else (text or "")[:160]
+
+
+def _own_name(text: str) -> str:
+    """The product's name without the maker flatten_payload put before it: a Polo Ralph Lauren wallet is no polo shirt."""
+    return without_brand(_title_line(text), post_brand(text))
 
 
 def is_footwear_post(text: str, urls: list[str]) -> bool:
     title = _title_line(text)
     if re.search(r"\b(?:lego|pok[eé]mon|funko|hot\s+wheels|barbie|dolls?)\b", title, re.IGNORECASE):
         return False
-    if _BOOT_CODE_RE.search(title) or _SHOE_MODEL_RE.search(title):
+    own = _own_name(text)  # "Classic Backpack" by Vans is not the shoe "Vans Classic"
+    if _BOOT_CODE_RE.search(title) or (_SHOE_MODEL_RE.search(title) and (own == title or not _NOT_SHOES_RE.search(own))):
         return True
     return any(_SHOE_LINK_RE.search(urlparse(u).path) for u in urls if u.startswith("http"))
 
 
 def is_clothing_post(text: str, urls: list[str]) -> bool:
     """Sized clothing: hard to price from sold listings, so the weaker channels' posts of it are not worth a search."""
-    return bool(_SIZED_CLOTHES_RE.search(_title_line(text))) or any(s in u.lower() for u in urls for s in _SPORTSWEAR_SHOPS)
+    return bool(_SIZED_CLOTHES_RE.search(_own_name(text))) or any(s in u.lower() for u in urls for s in _SPORTSWEAR_SHOPS)
 
 
 # Card and collectible products are never shoes, whatever quick links, "Sizes:" lines or footers the monitor adds

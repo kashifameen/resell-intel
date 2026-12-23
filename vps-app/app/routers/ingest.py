@@ -325,9 +325,10 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             free_only = free_only or "searches_kept_for_better_posts"  # most of the day's searches go to posts more likely to pay
     if free_only and not settings.deal_ai_enabled and comps_api is not None and (
             comps_api.has_spare()
-            or (post is not None and is_hype(post.title) and comps_api.paid_plan and comps_api.left_today() > 0
-                and (comps_api.on_pace() > 0 or is_release_box(post.title)))):
-        free_only = ""  # weaker channels are priced on arrival too, while the searches released so far today allow it
+            or (post is not None and (is_hype(post.title) or is_release_box(post.title)) and comps_api.paid_plan)):
+        # weaker channels are priced on arrival too, while the searches let out so far today allow it. A hyped post always goes
+        # to the worker: if it may not be searched for now, that is written down and the hourly check gets it
+        free_only = ""
         worker_pool.stats["ingest_weak_channel_checked_now"] += 1
     if free_only:
         screener = app.state.free_screener

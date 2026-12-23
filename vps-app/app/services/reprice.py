@@ -321,29 +321,51 @@ def hide_unbranded(session_factory: sessionmaker[Session]) -> int:
     return len(found)
 
 
+BRANDLESS_FLAG = "brandless_v1.done"
+
+
 def recheck_brandless(session_factory: sessionmaker[Session]) -> dict:
-    """Profitable House of Resell deals priced before the maker's name was part of the search (23 Dec): a Frasers "Men's Long
-    Sleeve Medium Puffer Jacket" was valued on any maker's jackets. The ones whose own sold listings do not bear the price out
-    are marked unproven. It spends no searches, and is safe to repeat."""
-    from app.services.monitor_embed import IN_HOUSE, branded_title, names_brand, post_brand
+    """Quick checks of House of Resell posts made before the maker's name was part of the search (23 Dec): a Frasers "Men's Long
+    Sleeve Medium Puffer Jacket" was valued on any maker's jackets. Those whose own sold listings do not bear the price out are
+    marked unproven. Deals priced by Claude or from the release radar, and ones the user has acted on, are left alone. It spends
+    no searches."""
+    from app.services.monitor_embed import IN_HOUSE, branded_title, names_brand, post_brand, sold_as
     from app.services.price_basis import realistic_price
 
     counts = {"checked": 0, "unproven": 0}
     with session_factory() as db:
-        for deal in db.execute(select(Deal).where(Deal.qualified.is_(True), Deal.raw_text.contains(IN_HOUSE))).scalars():
+        for deal in db.execute(select(Deal).where(Deal.qualified.is_(True), Deal.status == "new", Deal.raw_text.contains(IN_HOUSE),
+                                                  Deal.model_used.startswith("eBay UK sold listings"))).scalars():
             brand = post_brand(deal.raw_text)
-            if deal.owner_user_id is not None or deal.bundle_items or not brand or names_brand(deal.title, brand):
+            if deal.owner_user_id is not None or deal.bundle_items or not deal.comps or not brand or names_brand(deal.title, brand):
                 continue
             counts["checked"] += 1
-            sales = [c.price_gbp for c in deal.comps if names_brand(c.title, brand)]
-            if len(sales) >= 3 and realistic_price(sales)[0] >= deal.avg_sold_price_gbp * 0.9:
+            sales = [c.price_gbp for c in deal.comps if sold_as(c.title, brand)]
+            agree = len(sales) >= 3 or (len(sales) == 2 and max(sales) <= min(sales) * 1.25)
+            if agree and realistic_price(sales)[0] >= deal.avg_sold_price_gbp * 0.85:
                 deal.title = branded_title(deal.title, brand)[:300]
                 continue
             deal.qualified, deal.is_gem = False, False
-            deal.disqualification_reason = f"Only {len(sales)} of the {len(deal.comps)} sold listings it was priced from say " \
-                f"{brand}, so its value isn't proven."
+            deal.disqualification_reason = f"Only {len(sales)} of the {len(deal.comps)} sold listings it was priced from are " \
+                f"{brand}'s, so its value isn't proven." if not agree else f"{brand}'s own sales are lower than the price it was given."
             counts["unproven"] += 1
         db.commit()
+    return counts
+
+
+def recheck_brandless_once(session_factory: sessionmaker[Session], settings: Settings) -> dict | None:
+    flag = Path(settings.version_file_path).with_name(BRANDLESS_FLAG)
+    if flag.exists():
+        try:
+            return json.loads(flag.read_text() or "null")
+        except (OSError, ValueError):
+            return None
+    counts = recheck_brandless(session_factory)
+    try:
+        flag.parent.mkdir(parents=True, exist_ok=True)
+        flag.write_text(json.dumps({**counts, "at": datetime.now(timezone.utc).isoformat()}))
+    except OSError as exc:
+        logger.warning("Could not write %s: %s", flag, exc)
     return counts
 
 

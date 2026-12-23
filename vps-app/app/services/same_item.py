@@ -14,6 +14,7 @@ from typing import Sequence
 from app.schemas import SoldCompItem
 from app.services.card_box import KIND_WORDS, box_search, kind_of_box, one_spelling, other_box, without_box_count, years
 from app.services.model_check import mentions, model_numbers
+from app.services.monitor_embed import fold
 
 _STOP = {"the", "a", "an", "and", "of", "for", "with", "in", "new", "sealed", "uk", "english", "pokemon", "pokémon",
          "tcg", "trading", "card", "game", "standard", "official", "brand", "pre", "order", "preorder", "restock"}
@@ -21,7 +22,7 @@ _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 
 def title_tokens(title: str) -> frozenset[str]:
-    t = (title or "").lower().replace("é", "e")
+    t = fold(title).lower()
     t = re.sub(r"\betb\b", "elite trainer box", t)
     t = re.sub(r"\bupc\b", "ultra premium collection", t)
     return frozenset(w for w in _TOKEN_RE.findall(t) if w not in _STOP and (len(w) > 1 or w.isdigit()))
@@ -75,7 +76,7 @@ def just_one(title: str) -> str:
 
 def _plain(text: str) -> str:
     """Lower case, no trade marks ("PlayStation®5"), and one spelling for sizes ("1 TB") and Grand Theft Auto."""
-    t = without_box_count(just_one(re.sub(r"[®™©]", " ", (text or "").lower()))).replace("é", "e").replace("’", "'")
+    t = without_box_count(just_one(re.sub(r"[®™©]", " ", fold(text).lower()))).replace("’", "'")
     t = one_spelling(t)
     t = re.sub(r"\b(\d+)\s+(tb|gb)\b", r"\1\2", t)
     return re.sub(r"\b(?:grand\s+theft\s+auto|gta)\s*(?:6|vi)\b", "gta vi", t)

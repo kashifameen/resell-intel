@@ -74,7 +74,7 @@ _KEEP_RE = re.compile(r"\bsteelbook\b|\blimited\s+edition\b|\bcollector'?s\s+edi
                       r"\badvent\s+calendar\b|\bdyson\b|\ble\s+creuset\b", re.IGNORECASE)
 # Brands and lines that reliably resell in the UK.
 _BRAND_RE = re.compile(
-    r"\b(?:lego|pok[eé]mon|etb|elite\s+trainer|booster|nintendo|switch|playstation|ps5|xbox|apple|ipad|airpods|"
+    r"\b(?:lego|pok[eé]mon|etb|elite\s+trainer|booster|topps|panini|bowman|upper\s+deck|hobby\s+box|one\s+piece|lorcana|riftbound|yu-?gi-?oh|nintendo|switch|playstation|ps5|xbox|apple|ipad|airpods|"
     r"macbook|dyson|ninja|shark|sony|bose|jbl|beats|samsung|garmin|gopro|dji|meta\s+quest|jellycat|stanley|funko|"
     r"hot\s+wheels|warhammer|games\s+workshop|squishmallows?|sylvanian|barbie|nerf|kitchenaid|de'?longhi|"
     r"sage|smeg|le\s+creuset|ralph\s+lauren|north\s+face|arc'?teryx|patagonia|barbour|stone\s+island)\b",
@@ -438,7 +438,7 @@ class ClaudeBacklog:
                     guild_name="Claude",
                     channel_name=HUNT_CHANNEL,
                     channel_id="",
-                    raw_text=f"{title} — £{buy:.2f} at {f.get('retailer') or 'retailer'}. {f.get('notes') or ''}"[:4000],
+                    raw_text=f"Title: {title}\n£{buy:.2f} at {f.get('retailer') or 'retailer'}. {f.get('notes') or ''}"[:4000],
                     buy_url=url,
                     image_url=_url(f.get("image_url")),
                     search_query=str(f.get("search_query") or (f"LEGO {set_no}" if set_no else title))[:200],

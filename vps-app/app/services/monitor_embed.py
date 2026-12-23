@@ -149,9 +149,19 @@ _SHOPS_NOT_BRANDS = {"amazon", "amazon uk", "argos", "asda", "boots", "currys", 
                      "house of fraser", "john lewis", "selfridges", "smyths", "smyths toys", "sports direct", "tesco", "very"}
 
 
+def fold(text: str) -> str:
+    """No accents, and initials as one word, the way sellers type them: "Drôle" -> "Drole", "A.P.C." -> "APC", "NN.07" -> "NN07"."""
+    plain = "".join(c for c in unicodedata.normalize("NFD", text or "") if not unicodedata.combining(c))
+    plain = re.sub(r"\b(?:[a-z]\.)+[a-z]\b\.?|\b(?:[a-z]\.){2,}", lambda m: m.group(0).replace(".", "") + " ", plain, flags=re.IGNORECASE)
+    return re.sub(r"\b(?!no\b)([a-z]{2})\.(?=\d\d\b)", r"\1", plain, flags=re.IGNORECASE)
+
+
 def _words(text: str) -> list[str]:
-    plain = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower().replace("'", "")
-    return re.findall(r"[a-z0-9]+", plain)
+    return re.findall(r"[a-z0-9]+", fold(text).lower().replace("'", "").replace("’", ""))
+
+
+def brand_words(brand: str) -> str:
+    return " ".join(_words(brand))
 
 
 def brand_of(author: str) -> str:
@@ -176,6 +186,35 @@ def branded_title(title: str, author: str) -> str:
     return f"{brand} {title}" if brand and title and not names_brand(title, brand) else title
 
 
+def without_brand(title: str, brand: str) -> str:
+    """The product's own name: "Aquascutum Men's Polo Shirt" -> "Men's Polo Shirt". The title unchanged if it starts otherwise."""
+    want = "".join(_words(brand))
+    if want:
+        for m in re.finditer(r"\s+|$", title or ""):
+            start = "".join(_words(title[:m.start()]))
+            if start == want:
+                return title[m.end():].strip() or title
+            if len(start) > len(want):
+                break
+    return title
+
+
+_COMMON = {"on", "off", "in", "the", "a", "an", "and", "of", "for", "with", "by", "to", "or", "new", "home", "white", "black", "original", "company",
+           "co", "brand", "official", "standard", "classic", "basic", "basics", "essentials", "studio", "studios", "london", "game", "set", "series"}
+
+
+def sold_as(sale_title: str, brand: str) -> bool:
+    """A sale by this maker. A name made of everyday words ("On", "Off White", "White Company") must open the sale's title:
+    "wool scarf off white Burberry" is a colour."""
+    if not names_brand(sale_title, brand):
+        return False
+    plain = _words(brand)
+    if all(w in _COMMON or len(w) == 1 for w in plain):
+        have = [w for w in _words(sale_title) if w not in {"new", "bnwt", "bnib", "genuine", "authentic", "the", "mens", "womens"}]
+        return "".join(have).startswith("".join(w for w in plain if w not in {"the"}))
+    return True
+
+
 def post_brand(text: str) -> str:
     """The maker on the "Author:" line of a stored House of Resell post."""
     m = _AUTHOR_RE.search(text or "") if IN_HOUSE in (text or "") else None
@@ -186,6 +225,11 @@ def is_unbranded(text: str) -> bool:
     """A House of Resell discount post without its brand line ("Pet Gate"): any maker's version would match its name."""
     if IN_HOUSE not in (text or "") or "Title:" not in text:
         return False
+    from app.services.prefilter import is_hype
+
+    m = _TITLE_RE.search(text)
+    if m and is_hype(m.group(1)):
+        return False  # "Pokemon TCG: Perfect Order Elite Trainer Box" says who makes it
     m = _AUTHOR_RE.search(text)
     return m is None or bool(_NO_BRAND_RE.fullmatch(m.group(1).strip()))
 

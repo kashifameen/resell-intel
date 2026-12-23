@@ -174,6 +174,7 @@ def create_app(
     search_guard = SearchGuard(app_settings, session_factory, is_proven=lambda name: channel_picker.is_proven(name))
     worker_pool.fast_price.guard = search_guard
     comps_api.set_aside, comps_api.spare_used = search_guard.set_aside, search_guard.spare_used
+    comps_api.shops_now = search_guard.shops_now
     market_check.guard = search_guard
     worker_pool.market_check = market_check
     worker_pool.backlog = claude_backlog
@@ -267,10 +268,10 @@ def create_app(
             from app.services.reprice import hide_reported_dead_once
 
             reported_dead.update(hide_reported_dead_once(session_factory, app_settings) or {})
-            from app.services.reprice import drop_stockx_exit, hide_unbranded, recheck_brandless, reprice_postage_once
+            from app.services.reprice import drop_stockx_exit, hide_unbranded, recheck_brandless_once, reprice_postage_once
 
             hide_unbranded(session_factory)
-            brand_recheck.update(recheck_brandless(session_factory))
+            brand_recheck.update(recheck_brandless_once(session_factory, app_settings) or {})
             drop_stockx_exit(session_factory)
             from app.services.lego import recheck_stored
 
