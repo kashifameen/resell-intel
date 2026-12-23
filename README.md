@@ -36,7 +36,8 @@ resell-intel/
     ├── docker-compose.yml        # Standalone (includes Caddy on ports 80/443)
     ├── docker-compose.vps.yml    # Attaches to existing Caddy network (aio-vps_aio-net)
     ├── Caddyfile
-    ├── requirements.txt
+    ├── requirements.txt          # what the app needs; requirements.lock has the exact versions (update_libraries.sh)
+    ├── restore.sh                # puts an encrypted backup back in one command
     ├── .env.example
     ├── app/
     └── tests/
@@ -95,6 +96,9 @@ docker compose logs -f vps-app caddy
    ```caddyfile
    deals.kashjelly.vip {
        encode zstd gzip
+       request_body {
+           max_size 12MB
+       }
        reverse_proxy resell-intel-app:8000
    }
    ```
@@ -130,8 +134,8 @@ journalctl -u discord-forwarder -f
 cd vps-app
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
-pytest tests -v
+pip install -r requirements.lock -r requirements-dev.txt
+pytest tests -n 4 -q
 ```
 
 ---
@@ -143,8 +147,8 @@ Add to the VPS `vps-app/.env` (see `.env.example`):
 
 | Variable | Purpose |
 |---|---|
-| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Primary admin, created on first V2 boot. All existing deals, statuses, realized profits, settings and FCM devices are moved onto this account (one-time, idempotent `schema_migrations` marker; no columns dropped). `ADMIN_PASSWORD` is authoritative: change it and restart to recover access. If blank, the legacy `DASHBOARD_PASSWORD` is used. |
-| `OPEN_REGISTRATION` | `true` (default): anyone can sign up with no invite code. `false`: invite-only. |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Primary admin, created on first V2 boot. All existing deals, statuses, realized profits, settings and FCM devices are moved onto this account (one-time, idempotent `schema_migrations` marker; no columns dropped). To recover access, change `ADMIN_PASSWORD` and restart; a password chosen in Settings stays until then. If blank, the legacy `DASHBOARD_PASSWORD` is used. |
+| `OPEN_REGISTRATION` | `true` (the default when it is not set): anyone can sign up with no invite code. `false`: invite-only (recommended). |
 | `REGISTRATION_INVITE_CODE` | Required on `/register` when `OPEN_REGISTRATION=false` (blank = registration closed). |
 | `MS_CLIENT_ID` / `MS_CLIENT_SECRET` / `MS_REDIRECT_URI` | Azure App Registration (personal + work accounts), Web redirect `https://deals.kashjelly.vip/auth/microsoft/callback`, delegated `Mail.Read`. Powers **Sign in with Microsoft** and Outlook/Hotmail/Live order sync (15-min Graph polling + "Sync Orders Now"). |
 | `TOKEN_ENCRYPTION_KEY` | Fernet key for OAuth tokens at rest (falls back to an HKDF of `SESSION_SECRET`). |

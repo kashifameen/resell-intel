@@ -256,6 +256,14 @@ async def send_test_fcm(
     return False, "Failed to deliver FCM push to registered device(s)."
 
 
+_TOPIC = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def topic_ok(topic: str) -> bool:
+    """A plain ntfy topic. Anything else would be read as another address, or as options, of the server's own ntfy."""
+    return bool(_TOPIC.fullmatch(topic or ""))
+
+
 async def send_test_ntfy(
     settings: Settings,
     *,
@@ -263,8 +271,8 @@ async def send_test_ntfy(
     topic: str = "",
 ) -> bool:
     """Send a test notification to the given (or configured) self-hosted ntfy topic."""
-    topic = topic or settings.ntfy_topic
-    if not settings.ntfy_base_url or not topic:
+    topic = (topic or settings.ntfy_topic).strip("/")
+    if not settings.ntfy_base_url or not topic_ok(topic):
         return False
 
     url = f"{settings.ntfy_base_url.rstrip('/')}/{topic.lstrip('/')}"
@@ -404,8 +412,10 @@ async def _send_ntfy(
     topic: str = "",
     user_id: int | None = None,
 ) -> bool:
-    topic = topic or settings.ntfy_topic
-    url = f"{settings.ntfy_base_url.rstrip('/')}/{topic.lstrip('/')}"
+    topic = (topic or settings.ntfy_topic).strip("/")
+    if not topic_ok(topic):
+        return False
+    url = f"{settings.ntfy_base_url.rstrip('/')}/{topic}"
     alert = build_deal_alert(deal, report_url, alert_reason=alert_reason, user_id=user_id)
     headers = {
         "Title": _ascii(alert.headline)[:200] or "Qualifying UK Flip",
@@ -507,7 +517,7 @@ async def send_admin_alert(
     body: str,
     http_client: httpx.AsyncClient | None = None,
 ) -> bool:
-    """System alert to the admin: their Android devices (FCM) and the admin ntfy topic."""
+    """System alert to the admin: their Android devices (FCM), the admin ntfy topic, and their Telegram and Discord when set up."""
 
     sent = False
     with session_factory() as db:
@@ -535,8 +545,8 @@ async def send_admin_alert(
 
         sent = await asyncio.to_thread(_send)
 
-    if settings.ntfy_base_url and settings.ntfy_topic:
-        headers = {"Title": title[:120], "Priority": "4", "Tags": "warning", "Click": settings.normalized_base_url + "/settings"}
+    if settings.ntfy_base_url and topic_ok(settings.ntfy_topic.strip("/")):
+        headers = {"Title": _ascii(title)[:120], "Priority": "4", "Tags": "warning", "Click": settings.normalized_base_url + "/settings"}
         if settings.ntfy_token:
             headers["Authorization"] = f"Bearer {settings.ntfy_token}"
         owns = http_client is None
@@ -547,6 +557,17 @@ async def send_admin_alert(
             sent = sent or 200 <= resp.status_code < 300
         except httpx.HTTPError as exc:
             logger.warning("Admin ntfy alert failed: %s", exc)
+        finally:
+            if owns:
+                await client.aclose()
+    if settings.telegram_alerts_enabled or settings.discord_alerts_enabled:
+        owns = http_client is None
+        client = http_client or httpx.AsyncClient(timeout=10.0)
+        try:
+            if settings.telegram_alerts_enabled:
+                sent = await send_telegram_text(client, settings, f"<b>{html.escape(title)}</b>\n{html.escape(body)}", what="a system alert") or sent
+            if settings.discord_alerts_enabled:
+                sent = await send_discord_text(client, settings, title=title, body=body, links=[("Settings", settings.normalized_base_url + "/settings")], what="a system alert") or sent
         finally:
             if owns:
                 await client.aclose()
@@ -596,7 +617,7 @@ async def send_user_alert(
             return ok
 
         sent = await asyncio.to_thread(_send)
-    if settings.ntfy_base_url and topic:
+    if settings.ntfy_base_url and topic_ok(topic := topic.strip("/")):
         headers = {"Title": _ascii(title)[:120], "Priority": "5" if kind == "watchlist" else "4",
                    "Tags": "eyes" if kind == "watchlist" else "tickets", "Click": _header_url(click_url)}
         if links:

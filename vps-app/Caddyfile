@@ -1,11 +1,9 @@
 {$APP_DOMAIN:deals.yourdomain.com} {
     encode zstd gzip
 
-    header {
-        Strict-Transport-Security "max-age=31536000; includeSubDomains"
-        X-Content-Type-Options "nosniff"
-        X-Frame-Options "DENY"
-        Referrer-Policy "strict-origin-when-cross-origin"
+    # the app sets its own security headers and has a limit for each address; this is the outer one
+    request_body {
+        max_size 12MB
     }
 
     reverse_proxy vps-app:8000

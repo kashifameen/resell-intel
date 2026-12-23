@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -439,11 +440,17 @@ class HoldingsCheck:
                 by_user[e.user_id].append(e)
             texts = []
             for user_id, own in by_user.items():
-                for h in portfolio(db, user_id, self.runtime_for(db, user_id), own, now=self._now()).rows:
-                    if h.at_target:
-                        texts.append((h.entry.id, user_id, *alert_text(h)))
+                try:
+                    texts += [(h.entry.id, user_id, *alert_text(h)) for h in portfolio(db, user_id, self.runtime_for(db, user_id), own, now=self._now()).rows if h.at_target]
+                except (ValueError, OverflowError):  # an impossible amount in one ledger must not cost the others their alerts
+                    logger.exception("Holdings of user %s cannot be worked out", user_id)
         for entry_id, user_id, title, body, sure in texts:
-            if not await self.alert(user_id, title, body, sure):
+            try:
+                told = await self.alert(user_id, title, body, sure)
+            except Exception:  # one person's settings must not cost the others the alert
+                logger.exception("Holdings alert failed for user %s", user_id)
+                told = False
+            if not told:
                 self.stats["alerts_not_sent"] += 1
                 continue
             self.stats["alerts"] += 1
@@ -470,7 +477,13 @@ class HoldingsCheck:
                                   .order_by(PortfolioPoint.day.desc()).limit(1)).scalar_one_or_none()
                 if not own and (last is None or (last.units == 0 and last.day != day)):
                     continue
-                p = portfolio(db, user_id, self.runtime_for(db, user_id), own, now=self._now())
+                try:
+                    p = portfolio(db, user_id, self.runtime_for(db, user_id), own, now=self._now())
+                except (ValueError, OverflowError):
+                    p = None
+                if p is None or not all(math.isfinite(v or 0) for v in (p.cost, p.value)):
+                    logger.warning("Holdings of user %s cannot be worked out: an impossible amount", user_id)
+                    continue  # must not stop everyone else's chart
                 point = last if last is not None and last.day == day else PortfolioPoint(user_id=user_id, day=day)
                 point.units, point.unpriced_units, point.cost_gbp, point.value_gbp = p.units, p.unpriced_units, p.cost, p.value
                 db.add(point)

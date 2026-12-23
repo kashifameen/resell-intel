@@ -85,8 +85,13 @@ def _follow_ms(client: TestClient, start_url: str):
     return q, client.get(f"/auth/microsoft/callback?code=auth-code&state={q['state'][0]}", follow_redirects=False)
 
 
-def test_sign_in_with_microsoft_links_existing_and_requires_invite_for_new(mail_app):
+def test_sign_in_with_microsoft_opens_the_linked_account_and_requires_invite_for_new(mail_app):
     app, mock, _ = mail_app
+    owner = login(TestClient(app))
+    asked = owner.post("/settings/microsoft/link", follow_redirects=False)
+    state = parse_qs(urlparse(asked.headers["location"]).query)["state"][0]
+    assert owner.get(f"/auth/microsoft/callback?code=c&state={state}", follow_redirects=False).headers["location"] == "/settings#account"
+    mock.token_requests.clear()
     web = TestClient(app)
     q, cb = _follow_ms(web, "/auth/microsoft/login?next=/ledger")
     assert q["scope"] == ["openid profile email"]

@@ -124,7 +124,6 @@ def main() -> None:
         "Target Discord Guild (Server) ID",
         from_env=args.from_env,
         required=False,
-        default="1055516302611071027",
     )
     watch_channel_ids = _env_or_prompt(
         "WATCH_CHANNEL_IDS",

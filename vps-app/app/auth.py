@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 from urllib.parse import quote, urlsplit
 
 from fastapi import HTTPException, Request, Response, status
@@ -30,21 +31,17 @@ def unsign_value(session_secret: str, token: str, salt: str, max_age: int) -> di
         return None
 
 
-def create_session_token(session_secret: str, user_id: int) -> str:
-    return _get_serializer(session_secret).dumps({"uid": int(user_id)})
+def create_session_token(session_secret: str, user_id: int, epoch: int = 0) -> str:
+    return _get_serializer(session_secret).dumps({"uid": int(user_id), "e": int(epoch)})
 
 
-def get_session_user_id(request: Request) -> int | None:
-    settings = request.app.state.settings
+def _session(request: Request) -> tuple[int, int] | None:
+    """(user, the round of sign-ins it belongs to). Cookies from before rounds were counted belong to round 0."""
     token = request.cookies.get(SESSION_COOKIE_NAME)
-    if not token:
-        return None
-    data = unsign_value(settings.session_secret, token, "resell-intel-auth-v2", SESSION_MAX_AGE_SECONDS)
-    if not data or "uid" not in data:
-        return None
+    data = unsign_value(request.app.state.settings.session_secret, token, "resell-intel-auth-v2", SESSION_MAX_AGE_SECONDS) if token else None
     try:
-        return int(data["uid"])
-    except (TypeError, ValueError):
+        return (int(data["uid"]), int(data.get("e", 0))) if data else None
+    except (KeyError, TypeError, ValueError):
         return None
 
 
@@ -53,11 +50,13 @@ def get_current_user(request: Request) -> User | None:
     cached = getattr(request.state, "current_user", None)
     if cached is not None:
         return cached
-    uid = get_session_user_id(request)
-    if uid is None:
+    session = _session(request)
+    if session is None:
         return None
     with request.app.state.session_factory() as db:
-        user = db.get(User, uid)
+        user = db.get(User, session[0])
+    if user is not None and session[1] != (user.session_epoch or 0):  # the password was changed, or "sign out everywhere"
+        return None
     if user is not None:
         request.state.current_user = user
     return user
@@ -70,10 +69,24 @@ def require_api_user(request: Request) -> User:
     return user
 
 
-def set_session_cookie(response: Response, session_secret: str, user_id: int, secure: bool = True) -> None:
+def readers_only(request: Request) -> None:
+    """The read-only lists for the scheduled tasks hold posts from a private Discord server. They are open to anyone until
+    READER_KEY is set in .env; from then on they ask for it (X-Reader-Key), for the forwarder's key, or for an admin."""
+    settings = request.app.state.settings
+    if not settings.reader_key.strip():
+        return
+    given = [(request.headers.get("x-reader-key", ""), settings.reader_key.strip()), (request.headers.get("x-api-key", ""), settings.ingest_secret)]
+    if any(right and hmac.compare_digest(key.encode(), right.encode()) for key, right in given):
+        return
+    user = get_current_user(request)
+    if user is None or not user.is_admin:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="This list needs a key.")
+
+
+def set_session_cookie(response: Response, session_secret: str, user_id: int, secure: bool = True, epoch: int = 0) -> None:
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
-        value=create_session_token(session_secret, user_id),
+        value=create_session_token(session_secret, user_id, epoch),
         max_age=SESSION_MAX_AGE_SECONDS,
         httponly=True,
         samesite="lax",
@@ -87,7 +100,17 @@ def clear_session_cookie(response: Response) -> None:
 
 
 def request_is_https(request: Request) -> bool:
-    return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    """Also when the proxy in front forgot to say so: the public address is known."""
+    public = urlsplit(request.app.state.settings.normalized_base_url)
+    return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https" \
+        or (public.scheme == "https" and request.headers.get("host", "").lower() == public.netloc.lower())
+
+
+def safe_next(raw: str | None) -> str:
+    """A path of this app to go on to. Browsers read "/\\site" and "/<tab>/site" as another site's address."""
+    if not raw or not raw.startswith("/") or raw[1:2] == "/" or "\\" in raw or any(ord(c) < 32 or ord(c) == 127 for c in raw):
+        return "/"
+    return raw
 
 
 GUEST_USER_ID = 0

@@ -46,6 +46,7 @@ class User(Base):
     forwarding_verification: Mapped[str] = mapped_column(Text, default="", nullable=False)
     forwarding_verification_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_inbound_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    session_epoch: Mapped[int] = mapped_column(Integer, default=0, nullable=False)  # raised to end every session there is
 
 
 class AppSettings(Base):

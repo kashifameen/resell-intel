@@ -6,21 +6,25 @@ import hmac
 import logging
 import re
 import secrets
+from urllib.parse import quote_plus
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.auth import (
     clear_session_cookie,
     get_current_user,
     request_is_https,
+    safe_next,
     set_session_cookie,
     sign_value,
     unsign_value,
 )
+from app.database import admin_addresses
 from app.models import OAuthMailAccount, User
-from app.security import hash_password, verify_password_hash
+from app.protect import request_address
+from app.security import TooBusy, check_password, hash_password_async, outdated, weak_password
 from app.services import microsoft
 from app.services.order_importer import get_cipher
 
@@ -31,12 +35,6 @@ router = APIRouter(tags=["auth"])
 MS_STATE_COOKIE = "resell_intel_ms_oauth"
 MS_STATE_SALT = "resell-intel-ms-oauth-v1"
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-
-
-def _safe_next_url(raw_next: str | None) -> str:
-    if not raw_next or not raw_next.startswith("/") or raw_next.startswith("//"):
-        return "/"
-    return raw_next
 
 
 def _render(request: Request, name: str, status_code: int = 200, **context):
@@ -54,14 +52,19 @@ def _render(request: Request, name: str, status_code: int = 200, **context):
     )
 
 
-def _login_response(request: Request, user_id: int, target: str) -> RedirectResponse:
-    response = RedirectResponse(url=_safe_next_url(target), status_code=303)
-    set_session_cookie(response, request.app.state.settings.session_secret, user_id, secure=request_is_https(request))
+def _login_response(request: Request, user_id: int, target: str, epoch: int = 0) -> RedirectResponse:
+    response = RedirectResponse(url=safe_next(target), status_code=303)
+    set_session_cookie(response, request.app.state.settings.session_secret, user_id, secure=request_is_https(request), epoch=epoch)
     return response
 
 
-def _invite_ok(settings, code: str) -> bool:
-    if settings.open_registration:
+def _minutes(seconds: int) -> str:
+    n = max(1, round(seconds / 60))
+    return f"{n} minute{'' if n == 1 else 's'}" if n < 90 else f"{round(n / 60)} hours"
+
+
+def _invite_ok(settings, code: str, email: str = "") -> bool:
+    if settings.open_registration and email not in admin_addresses(settings):  # those become admins: never without the code
         return True
     expected = settings.registration_invite_code or ""
     return bool(expected) and hmac.compare_digest((code or "").strip().encode(), expected.encode())
@@ -70,8 +73,8 @@ def _invite_ok(settings, code: str) -> bool:
 @router.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request, next: str = "/", error: str = ""):
     if get_current_user(request) is not None:
-        return RedirectResponse(url=_safe_next_url(next), status_code=303)
-    return _render(request, "login.html", next_url=_safe_next_url(next), error=error or None, email="")
+        return RedirectResponse(url=safe_next(next), status_code=303)
+    return _render(request, "login.html", next_url=safe_next(next), error=error or None, email="")
 
 
 @router.post("/login", response_class=HTMLResponse)
@@ -81,23 +84,41 @@ async def login_submit(
     password: str = Form(...),
     next_url: str = Form(default="/"),
 ):
-    target = _safe_next_url(next_url)
-    cleaned = email.strip().lower()
+    target = safe_next(next_url)
+    cleaned = email.strip().lower()[:320]
+
+    def again(status_code: int, words: str):
+        return _render(request, "login.html", status_code=status_code, next_url=target, error=words, email=cleaned)
+
+    guard, address = request.app.state.sign_in_guard, request_address(request)
+    if seconds := guard.wrong.wait(address):
+        return again(429, f"Too many wrong passwords. Please try again in {_minutes(seconds)}.")
+    guard.wrong.add(address)  # counted before it is checked, so that many at once do not slip through
     with request.app.state.session_factory() as db:
         user = db.execute(select(User).where(func.lower(User.email) == cleaned)).scalar_one_or_none()
-    if user is None or not verify_password_hash(password, user.password_hash):
-        return _render(
-            request, "login.html", status_code=401, next_url=target, error="Incorrect email or password.", email=cleaned
-        )
-    return _login_response(request, user.id, target)
+    try:
+        right = await check_password(password, user.password_hash if user else "")
+        fresh = await hash_password_async(password) if right and outdated(user.password_hash) else ""
+    except TooBusy:
+        return again(503, "The app is busy. Please try again in a minute.")
+    if not right:
+        if user is not None:
+            await guard.guessed(user)
+        return again(401, "Incorrect email or password.")
+    guard.wrong.undo(address)
+    if fresh:
+        with request.app.state.session_factory() as db:
+            db.execute(update(User).where(User.id == user.id, User.password_hash == user.password_hash).values(password_hash=fresh))
+            db.commit()
+    return _login_response(request, user.id, target, user.session_epoch or 0)
 
 
 @router.get("/register", response_class=HTMLResponse)
 async def register_page(request: Request, invite: str = "", next: str = "/", error: str = ""):
     if get_current_user(request) is not None:
-        return RedirectResponse(url=_safe_next_url(next), status_code=303)
+        return RedirectResponse(url=safe_next(next), status_code=303)
     return _render(
-        request, "register.html", error=error or None, invite=invite, email="", display_name="", next_url=_safe_next_url(next)
+        request, "register.html", error=error or None, invite=invite, email="", display_name="", next_url=safe_next(next)
     )
 
 
@@ -113,33 +134,42 @@ async def register_submit(
 ):
     settings = request.app.state.settings
     cleaned = email.strip().lower()
-    target = _safe_next_url(next_url)
+    target = safe_next(next_url)
     form_ctx = {"invite": invite_code, "email": cleaned, "display_name": display_name, "next_url": target}
 
     if website.strip():  # honeypot: humans never see this field
-        logger.info("Rejected bot registration attempt for %s", cleaned)
+        logger.info("Rejected a bot's registration attempt")
         return _render(request, "register.html", status_code=400, error="Registration failed.", **form_ctx)
 
-    if not _invite_ok(settings, invite_code):
+    if not _invite_ok(settings, invite_code, cleaned):
         return _render(request, "register.html", status_code=403, error="Invalid or missing invite code.", **form_ctx)
-    if not EMAIL_RE.match(cleaned):
+    if not EMAIL_RE.match(cleaned) or len(cleaned) > 254:
         return _render(request, "register.html", status_code=400, error="Please enter a valid email address.", **form_ctx)
-    if len(password) < 8:
-        return _render(request, "register.html", status_code=400, error="Password must be at least 8 characters.", **form_ctx)
+    if weak := weak_password(password, cleaned):
+        return _render(request, "register.html", status_code=400, error=weak, **form_ctx)
+    guard, address = request.app.state.sign_in_guard, request_address(request)
+    if seconds := max(guard.sign_ups.wait(address), guard.all_sign_ups.wait("all")):
+        return _render(request, "register.html", status_code=429, error=f"Too many new accounts today. Please try again in {_minutes(seconds)}.", **form_ctx)
+    guard.sign_ups.add(address)  # an address that already has an account counts too: else this page could be asked who has one
+    try:
+        hashed = await hash_password_async(password)
+    except TooBusy:
+        return _render(request, "register.html", status_code=503, error="The app is busy. Please try again in a minute.", **form_ctx)
 
     with request.app.state.session_factory() as db:
         if db.execute(select(User.id).where(func.lower(User.email) == cleaned)).scalar_one_or_none() is not None:
             return _render(request, "register.html", status_code=409, error="An account with that email already exists.", **form_ctx)
         user = User(
             email=cleaned,
-            password_hash=hash_password(password),
+            password_hash=hashed,
             display_name=(display_name.strip() or cleaned.split("@")[0])[:120],
             is_admin=False,
         )
         db.add(user)
         db.commit()
         user_id = user.id
-    logger.info("Registered new user %s (id=%s)", cleaned, user_id)
+    guard.all_sign_ups.add("all")
+    logger.info("Registered new user (id=%s)", user_id)
     return _login_response(request, user_id, target)
 
 
@@ -178,7 +208,7 @@ async def microsoft_login(request: Request, next: str = "/", invite: str = ""):
     if not settings.microsoft_configured:
         return RedirectResponse(url="/login?error=Microsoft+sign-in+is+not+configured", status_code=303)
     return start_microsoft_flow(
-        request, mode="signin", scopes=microsoft.SIGNIN_SCOPES, next_url=_safe_next_url(next), invite=invite
+        request, mode="signin", scopes=microsoft.SIGNIN_SCOPES, next_url=safe_next(next), invite=invite
     )
 
 
@@ -190,13 +220,13 @@ async def microsoft_callback(request: Request, code: str = "", state: str = "", 
 
     def _fail(msg: str, target: str = "/login") -> RedirectResponse:
         sep = "&" if "?" in target else "?"
-        resp = RedirectResponse(url=f"{target}{sep}error={msg.replace(' ', '+')[:160]}", status_code=303)
+        resp = RedirectResponse(url=f"{target}{sep}error={quote_plus(msg[:160])}", status_code=303)
         resp.delete_cookie(MS_STATE_COOKIE, path="/")
         return resp
 
     if error:
         return _fail(f"Microsoft sign-in cancelled: {error_description or error}")
-    if not flow or not code or not hmac.compare_digest(str(flow.get("state", "")), state or ""):
+    if not flow or not code or not hmac.compare_digest(str(flow.get("state", "")).encode(), (state or "").encode()):
         return _fail("Microsoft sign-in expired or state mismatch. Please try again")
 
     try:
@@ -240,17 +270,29 @@ async def microsoft_callback(request: Request, code: str = "", state: str = "", 
         resp.delete_cookie(MS_STATE_COOKIE, path="/")
         return resp
 
-    # Sign in with Microsoft
-    if not ms_email and not ms_oid:
+    if mode == "link":
+        current = get_current_user(request)
+        if current is None or current.id != flow.get("uid") or not ms_oid:
+            return _fail("Please sign in before linking Microsoft")
+        with request.app.state.session_factory() as db:
+            if db.execute(select(User.id).where(User.ms_oid == ms_oid, User.id != current.id)).first():
+                return _fail("That Microsoft account is linked to another account here", "/settings")
+            db.get(User, current.id).ms_oid = ms_oid
+            db.commit()
+        resp = RedirectResponse(url="/settings#account", status_code=303)
+        resp.delete_cookie(MS_STATE_COOKIE, path="/")
+        return resp
+
+    # Sign in with Microsoft: only the account's own id counts. Its email address is whatever its owner's organisation wrote
+    # there, so an account with the same address is not opened: its owner links the two while signed in.
+    if not ms_email or not ms_oid:
         return _fail("Microsoft did not return an email address")
     with request.app.state.session_factory() as db:
-        user = None
-        if ms_oid:
-            user = db.execute(select(User).where(User.ms_oid == ms_oid)).scalar_one_or_none()
-        if user is None and ms_email:
-            user = db.execute(select(User).where(func.lower(User.email) == ms_email)).scalar_one_or_none()
+        user = db.execute(select(User).where(User.ms_oid == ms_oid)).scalar_one_or_none()
         if user is None:
-            if not _invite_ok(settings, flow.get("invite", "")):
+            if db.execute(select(User.id).where(func.lower(User.email) == ms_email)).first():
+                return _fail("That address already has an account. Sign in with its password, then link Microsoft in Settings")
+            if not _invite_ok(settings, flow.get("invite", ""), ms_email):
                 return _fail("No account for this Microsoft email. Register with an invite code first", "/register")
             user = User(
                 email=ms_email,
@@ -259,11 +301,9 @@ async def microsoft_callback(request: Request, code: str = "", state: str = "", 
                 ms_oid=ms_oid,
             )
             db.add(user)
-        elif ms_oid and not user.ms_oid:
-            user.ms_oid = ms_oid
         db.commit()
-        user_id = user.id
+        user_id, epoch = user.id, user.session_epoch or 0
 
-    resp = _login_response(request, user_id, flow.get("next") or "/")
+    resp = _login_response(request, user_id, flow.get("next") or "/", epoch)
     resp.delete_cookie(MS_STATE_COOKIE, path="/")
     return resp

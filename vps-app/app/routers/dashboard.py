@@ -413,9 +413,11 @@ async def update_deal_profit(
     if user is None:
         return login_redirect(request, signup=True)
 
-    buy_val = _opt_float(actual_buy_gbp)
-    sell_val = _opt_float(actual_sell_gbp)
+    buy_val = _money(actual_buy_gbp, "price you paid")
+    sell_val = _money(actual_sell_gbp, "price it sold for")
     profit_val = _opt_float(realized_profit_gbp)
+    if profit_val is not None and not abs(profit_val) <= 1_000_000:
+        raise HTTPException(status_code=400, detail="The profit must be an amount in pounds.")
 
     with request.app.state.session_factory() as db:
         deal = get_visible_deal(db, user, deal_id)

@@ -99,7 +99,7 @@ async def inbound_forwarded_email(
     """Receipts forwarded to <forwarding_token>@orders.kashjelly.vip (Gmail/iCloud) arrive here via email routing."""
     settings = request.app.state.settings
     expected = settings.inbound_email_secret
-    if not expected or not x_webhook_secret or not hmac.compare_digest(x_webhook_secret, expected):
+    if not expected or not x_webhook_secret or not hmac.compare_digest(x_webhook_secret.encode(), expected.encode()):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or missing X-Webhook-Secret.")
 
     with request.app.state.session_factory() as db:

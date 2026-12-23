@@ -15,6 +15,7 @@ from app.schemas import DeviceRegisterRequest
 logger = logging.getLogger("resell-intel.devices")
 
 router = APIRouter(prefix="/api", tags=["devices"])
+MAX_DEVICES = 20
 
 
 @router.post("/devices", status_code=status.HTTP_200_OK)
@@ -39,6 +40,9 @@ async def register_device(payload: DeviceRegisterRequest, request: Request) -> d
             db.commit()
             return {"status": "updated", "platform": platform}
 
+        own = db.execute(select(DeviceToken).where(DeviceToken.user_id == user.id).order_by(DeviceToken.last_seen_at.desc())).scalars().all()
+        for old in own[MAX_DEVICES - 1:]:  # the phones not seen for longest make room
+            db.delete(old)
         db.add(DeviceToken(token=token, platform=platform, user_id=user.id))
         db.commit()
 

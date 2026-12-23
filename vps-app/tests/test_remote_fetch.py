@@ -263,3 +263,36 @@ def test_no_direct_ebay_attempt_when_fallback_off(monkeypatch):
     calls: list[str] = []
     comps, ok = asyncio.run(mod.fetch_ebay_uk_sold_comps_checked("lego 10311", http_client=_direct_client(calls)))
     assert comps == [] and ok is False and calls == []  # home offline and no VPS attempt
+
+
+@pytest.mark.parametrize("to, followed", [
+    ("https://www.ebay.co.uk/sch/i.html?_nkw=b", True), ("/sch/i.html?_nkw=b", True), ("http://192.168.1.1/admin", False), ("https://evil.example/", False),
+    ("https://www.ebay.co.uk:8443/", False), ("http://www.ebay.co.uk/", False),
+])
+def test_a_redirect_never_leads_the_home_reader_into_the_home_network(tmp_path, to, followed):
+    asked = []
+
+    def ebay(request):
+        asked.append(str(request.url))
+        return httpx.Response(302, headers={"Location": to}) if len(asked) == 1 else httpx.Response(200, text="<html>router password</html>")
+
+    async def go():
+        client = httpx.AsyncClient(transport=httpx.MockTransport(ebay), follow_redirects=True)
+        fwd = _load_forwarder_module().ReadOnlyForwarderClient(
+            target_guild_id=1, watch_channel_ids=set(), vps_ingest_url="https://d.example.com/api/ingest", ingest_secret="k", ebay_http_client=client, state_path=tmp_path / "s.json")
+        return await fwd.run_ebay_job({"id": "1", "url": "https://www.ebay.co.uk/sch/i.html?_nkw=a"})
+
+    result = asyncio.run(go())
+    assert (result["status"] == 200 and len(asked) == 2) if followed else (result == {"status": 403, "final_url": "", "html": ""} and len(asked) == 1)
+
+
+def test_a_circle_of_redirects_ends(tmp_path):
+    asked = []
+
+    async def go():
+        client = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: asked.append(1) or httpx.Response(302, headers={"Location": "/again"})))
+        fwd = _load_forwarder_module().ReadOnlyForwarderClient(
+            target_guild_id=1, watch_channel_ids=set(), vps_ingest_url="https://d.example.com/api/ingest", ingest_secret="k", ebay_http_client=client, state_path=tmp_path / "s.json")
+        return await fwd.run_ebay_job({"id": "1", "url": "https://www.ebay.co.uk/a"})
+
+    assert asyncio.run(go())["status"] == 302 and len(asked) == 4

@@ -11,15 +11,16 @@ from datetime import datetime, timedelta, timezone
 
 from pathlib import Path
 
-from fastapi import APIRouter, Form, Request
-from fastapi.responses import HTMLResponse
-from sqlalchemy import func, select
+from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from sqlalchemy import func, select, update
 
-from app.auth import get_current_user, login_redirect
+from app.auth import clear_session_cookie, get_current_user, login_redirect, request_is_https, set_session_cookie
 from app.models import DeviceToken, OAuthMailAccount, RetailerDiscount, User
-from app.security import hash_password, verify_password_hash
-from app.services import mutes
-from app.services.notifier import send_test_fcm, send_test_ntfy
+from app.routers.auth_routes import start_microsoft_flow
+from app.security import TooBusy, check_password, hash_password_async, weak_password
+from app.services import microsoft, mutes
+from app.services.notifier import send_test_fcm, send_test_ntfy, topic_ok
 from app.services.sources import shops_paused, source_status
 from app.services.worker import get_or_create_runtime_settings
 
@@ -122,6 +123,7 @@ def _render_settings(
             ) if user.is_admin and hasattr(request.app.state, "channel_picker") else [],
             "channel_auto_select": settings.channel_auto_select,
             "muted": muted,
+            "backup": request.app.state.backups.status() if user.is_admin else None,
         },
         status_code=status_code,
     )
@@ -205,6 +207,10 @@ async def settings_update(
     ):
         error_msg = "Please enter valid non-negative numbers (fee % must be between 0 and 50)."
 
+    topic = (ntfy_topic or "").strip().strip("/")
+    if not error_msg and topic and not topic_ok(topic):
+        error_msg = "The ntfy topic can only have letters, numbers, - and _ (64 at most), without the address in front."
+
     if not error_msg:
         session_factory = request.app.state.session_factory
         with session_factory() as db:
@@ -227,7 +233,7 @@ async def settings_update(
                 if value is not None:
                     setattr(runtime_settings, field, round(value, 2))
             if ntfy_topic is not None:
-                runtime_settings.ntfy_topic = ntfy_topic.strip().strip("/")[:160]
+                runtime_settings.ntfy_topic = topic
             # Ignored channels filter the SHARED Discord feed, so only the admin may change them
             if ignored_channels is not None and user.is_admin:
                 runtime_settings.ignored_channels = ", ".join(
@@ -244,6 +250,21 @@ async def settings_update(
     )
 
 
+@router.post("/settings/backup")
+async def backup_now(request: Request):
+    """Make a backup now. The answer is on the Settings page: it can take a while."""
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="Only the admin can do this.")
+    backups = request.app.state.backups
+    if backups.enabled and not backups.running:
+        request.app.state.backup_task = asyncio.create_task(backups.run_once(), name="backup-now")
+        await asyncio.wait({request.app.state.backup_task}, timeout=8)
+    return RedirectResponse("/settings#backups", status_code=303)
+
+
 @router.post("/settings/password", response_class=HTMLResponse)
 async def settings_change_password(
     request: Request,
@@ -253,15 +274,59 @@ async def settings_change_password(
     user = get_current_user(request)
     if user is None:
         return login_redirect(request)
-    if len(new_password) < 8:
-        return _render_settings(request, account_message="New password must be at least 8 characters.", status_code=400)
+
+    def answer(words: str, status_code: int = 400):
+        return _render_settings(request, account_message=words, status_code=status_code)
+
+    if weak := weak_password(new_password, user.email):
+        return answer(weak)
+    wrong, key = request.app.state.sign_in_guard.wrong, ("user", user.id)
+    if wrong.wait(key):
+        return answer("Too many wrong passwords. Please try again in 15 minutes.", 429)
+    try:
+        if user.password_hash:
+            wrong.add(key)
+            if not await check_password(current_password, user.password_hash):
+                return answer("Current password is incorrect.")
+            wrong.undo(key)
+        hashed = await hash_password_async(new_password)
+    except TooBusy:
+        return answer("The app is busy. Please try again in a minute.", 503)
+    epoch = _end_sessions(request, user, password_hash=hashed)
+    response = answer("Password updated. Every other phone and browser was signed out.", 200)
+    set_session_cookie(response, request.app.state.settings.session_secret, user.id, secure=request_is_https(request), epoch=epoch)
+    return response
+
+
+def _end_sessions(request: Request, user: User, **also) -> int:
+    """Every session of this account ends, this one too unless it is given a new cookie. Returns the new round's number."""
     with request.app.state.session_factory() as db:
-        db_user = db.get(User, user.id)
-        if db_user.password_hash and not verify_password_hash(current_password, db_user.password_hash):
-            return _render_settings(request, account_message="Current password is incorrect.", status_code=400)
-        db_user.password_hash = hash_password(new_password)
+        db.execute(update(User).where(User.id == user.id).values(session_epoch=User.session_epoch + 1, **also))
         db.commit()
-    return _render_settings(request, account_message="Password updated.")
+        return db.execute(select(User.session_epoch).where(User.id == user.id)).scalar_one()
+
+
+@router.post("/settings/sign-out-everywhere")
+async def sign_out_everywhere(request: Request):
+    """For a lost phone: a copied or forgotten session is worth nothing from now on."""
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    _end_sessions(request, user)
+    response = RedirectResponse("/login", status_code=303)
+    clear_session_cookie(response)
+    return response
+
+
+@router.post("/settings/microsoft/link")
+async def link_microsoft(request: Request):
+    """Sign in with Microsoft from now on. Only from inside the account: an address alone proves nothing."""
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    if not request.app.state.settings.microsoft_configured:
+        return RedirectResponse("/settings#account", status_code=303)
+    return start_microsoft_flow(request, mode="link", scopes=microsoft.SIGNIN_SCOPES, user_id=user.id, next_url="/settings")
 
 
 @router.post("/settings/test-notify", response_class=HTMLResponse)

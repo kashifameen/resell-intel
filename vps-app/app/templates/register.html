@@ -27,13 +27,13 @@
       ("invite_code", "Invite Code", "text", invite, "off"),
       ("display_name", "Display Name", "text", display_name, "nickname"),
       ("email", "Email", "email", email, "username"),
-      ("password", "Password (8+ characters)", "password", "", "new-password")
+      ("password", "Password (10+ characters)", "password", "", "new-password")
     ] %}
     {% for name, label, type, val, ac in fields if invite_required or name != "invite_code" %}
     <div>
       <label for="{{ name }}" class="block text-xs font-medium text-slate-400 mb-1.5">{{ label }}</label>
       <input id="{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ val or '' }}" autocomplete="{{ ac }}"
-        {% if name != 'display_name' %}required{% endif %} {% if name == 'password' %}minlength="8"{% endif %}
+        {% if name != 'display_name' %}required{% endif %} {% if name == 'password' %}minlength="10" maxlength="200"{% endif %}
         class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none" />
     </div>
     {% endfor %}

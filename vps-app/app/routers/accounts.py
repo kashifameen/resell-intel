@@ -19,6 +19,7 @@ from app.services.accounts_pdf import accounts_pdf
 
 router = APIRouter(tags=["ledger"])
 MAX_EXPENSES = 5_000
+MAX_REPEATING = 50  # each is counted out payment by payment on every page load
 MAX_MILES = 2_000
 BACK = "/ledger#costs"
 
@@ -48,6 +49,8 @@ async def add_cost(request: Request, category: str = Form(...), description: str
     with request.app.state.session_factory() as db:
         if db.query(LedgerExpense).filter_by(user_id=user.id).count() >= MAX_EXPENSES:
             raise HTTPException(status_code=400, detail="The cost log is full.")
+        if repeats and db.query(LedgerExpense).filter(LedgerExpense.user_id == user.id, LedgerExpense.repeats != "").count() >= MAX_REPEATING:
+            raise HTTPException(status_code=400, detail=f"At most {MAX_REPEATING} costs can repeat.")
         db.add(LedgerExpense(user_id=user.id, category=category, description=" ".join(description.split())[:200], amount_gbp=amount, miles=driven,
                              spent_on=when, repeats=repeats))
         db.commit()

@@ -16,8 +16,11 @@ if str(VPS_APP_DIR) not in sys.path:
 
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 
+from app import security
 from app.config import Settings
 from app.main import create_app
+
+security._SCRYPT_N, security._SCRYPT_P = 2**8, 1  # nearly every test signs in; tests/test_security.py checks the real cost
 
 
 @pytest.fixture(autouse=True)

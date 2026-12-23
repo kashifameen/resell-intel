@@ -37,6 +37,7 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     stream=sys.stdout,
 )
+logging.getLogger("httpx").setLevel(logging.WARNING)  # it writes every address it calls into the log
 logger = logging.getLogger("discord-forwarder")
 
 
@@ -164,9 +165,10 @@ def is_allowed_ebay_url(url: str) -> bool:
 
     try:
         parsed = urlparse(url)
+        port = parsed.port
     except ValueError:
         return False
-    return parsed.scheme == "https" and (parsed.hostname or "").lower() in EBAY_ALLOWED_HOSTS
+    return parsed.scheme == "https" and port in (None, 443) and (parsed.hostname or "").lower() in EBAY_ALLOWED_HOSTS
 PRICE_RE = re.compile(r"£\s?\d")
 URL_RE = re.compile(r"https?://\S+")
 
@@ -453,11 +455,19 @@ class ReadOnlyForwarderClient(discord.Client):
             return {"status": 429, "final_url": "", "html": ""}  # too soon: don't queue up, the VPS copes without it
         if self._ebay is None:
             # Own client so eBay's session cookies persist between searches, like a normal browser
-            self._ebay = httpx.AsyncClient(timeout=12.0, follow_redirects=True, headers=EBAY_HEADERS)
+            self._ebay = httpx.AsyncClient(timeout=12.0, headers=EBAY_HEADERS)
         self._ebay_last = time.monotonic()
         self._ebay_times.append(self._ebay_last)
         try:
-            resp = await self._ebay.get(url)
+            resp = await self._ebay.get(url, follow_redirects=False)
+            for _ in range(3):  # a redirect is followed only to eBay: never to something on the home network
+                if resp.next_request is None:
+                    break
+                url = str(resp.next_request.url)
+                if not is_allowed_ebay_url(url):
+                    logger.warning("eBay sent the reader on to another site; not followed: %s", url[:80])
+                    return {"status": 403, "final_url": "", "html": ""}
+                resp = await self._ebay.get(url, follow_redirects=False)
         except httpx.HTTPError as exc:
             logger.info("eBay fetch failed: %s", exc)
             return {"status": 0, "final_url": "", "html": ""}

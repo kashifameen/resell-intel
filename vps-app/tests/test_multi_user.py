@@ -81,18 +81,18 @@ def test_legacy_database_migrates_onto_admin_and_is_idempotent(legacy_settings):
 
 
 def test_registration_requires_invite_code(anon_client, test_settings):
-    bad = anon_client.post("/register", data={"email": "eve@example.com", "password": "password123", "invite_code": "nope"})
+    bad = anon_client.post("/register", data={"email": "eve@example.com", "password": "garden-shed-42", "invite_code": "nope"})
     assert bad.status_code == 403
     short = anon_client.post("/register", data={"email": "eve@example.com", "password": "short", "invite_code": "INVITE-2026"})
     assert short.status_code == 400
-    ok = anon_client.post("/register", data={"email": "Eve@Example.com", "password": "password123", "invite_code": "INVITE-2026"},
+    ok = anon_client.post("/register", data={"email": "Eve@Example.com", "password": "garden-shed-42", "invite_code": "INVITE-2026"},
                           follow_redirects=False)
     assert ok.status_code == 303
-    dup = TestClient(anon_client.app).post("/register", data={"email": "eve@example.com", "password": "password123", "invite_code": "INVITE-2026"})
+    dup = TestClient(anon_client.app).post("/register", data={"email": "eve@example.com", "password": "garden-shed-42", "invite_code": "INVITE-2026"})
     assert dup.status_code == 409
 
     closed = create_app(custom_settings=test_settings.model_copy(update={"registration_invite_code": ""}))
-    r = TestClient(closed).post("/register", data={"email": "x@example.com", "password": "password123", "invite_code": ""})
+    r = TestClient(closed).post("/register", data={"email": "x@example.com", "password": "garden-shed-42", "invite_code": ""})
     assert r.status_code == 403
 
 

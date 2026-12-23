@@ -41,7 +41,7 @@ router = APIRouter(prefix="/api", tags=["ingest"])
 
 def _require_api_key(request: Request, x_api_key: str | None) -> None:
     settings = request.app.state.settings
-    if not x_api_key or not hmac.compare_digest(x_api_key, settings.ingest_secret):
+    if not x_api_key or not hmac.compare_digest(x_api_key.encode(), settings.ingest_secret.encode()):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing X-API-Key header.",

@@ -50,6 +50,17 @@ async def scan_shelf_photo(request: Request, image: UploadFile = File(...)):
     if len(data) > max_bytes:
         raise HTTPException(status_code=413, detail=f"Image exceeds {settings.scan_max_upload_mb} MB.")
 
+    pace = request.app.state.scan_pace
+    own, together = pace[bool(user.is_admin)], pace["members"]
+    if own.wait(user.id) or (not user.is_admin and together.wait("all")):  # a photo can use a paid search and AI money
+        msg = f"That was the last photo for today: {own.limit} a day can be priced."
+        if wants_json:
+            return JSONResponse({"status": "limit", "detail": msg}, status_code=429)
+        return RedirectResponse(url=f"/scan?error={msg.replace(' ', '+')}", status_code=303)
+    own.add(user.id)
+    if not user.is_admin:
+        together.add("all")
+
     with request.app.state.session_factory() as db:
         runtime = snapshot_settings(get_or_create_runtime_settings(db, settings, user.id))
 

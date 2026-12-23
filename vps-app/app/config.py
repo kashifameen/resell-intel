@@ -16,6 +16,11 @@ DEFAULT_EXTRACTION_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_RESEARCH_MODEL = "gemini-3.8-flash"
 
 
+def published(value: str) -> bool:
+    """Is this a "secret" that anyone can read in the public repository, or none at all?"""
+    return not (value or "").strip() or value.strip().startswith("replace_with") or value.strip() in ("dev-ingest-secret", "dev-session-secret-change-me")
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -31,6 +36,10 @@ class Settings(BaseSettings):
     dashboard_auth_enabled: bool = False
     dashboard_password: str = ""
     session_secret: str = "dev-session-secret-change-me"
+    session_secret_made_here: bool = False  # set by protect.use_no_published_secret, never in .env
+    reader_key: str = ""  # when set, the read-only lists for the scheduled tasks (/api/blocked, /api/channels, …) ask for it in X-Reader-Key
+    scans_per_day: int = 10  # shelf photos a member may have priced in a day; each can use a paid search and AI money
+    scans_per_day_admin: int = 100
 
     gemini_api_key: str = ""
     # Google AI Studio models (both use GEMINI_API_KEY). The old GEMINI_MODEL / GEMINI_REPORT_MODEL names still work.
@@ -195,6 +204,23 @@ class Settings(BaseSettings):
     # The rest of the day's searches are let out hour by hour (services/compsapi.py). Proven channels never wait for the clock.
     search_head_start_hours: float = 2.0  # how far ahead of the clock the other channels may be
     search_keep_for_proven: float = 0.1  # of each day's searches, never used by any other channel
+    # Nightly encrypted backups (app/backup): kept in data/backups and, once one of the two is set up, somewhere else too
+    backup_enabled: bool = True
+    backup_passphrase: str = ""  # empty: SESSION_SECRET is used. Either way a copy of .env is needed to restore elsewhere
+    backup_hour_utc: int = 3
+    backup_keep_daily: int = 7
+    backup_keep_weekly: int = 4
+    backup_keep_monthly: int = 6
+    # S3-compatible storage (Cloudflare R2, Backblaze B2, AWS, MinIO)
+    backup_s3_endpoint: str = ""  # https://<account>.r2.cloudflarestorage.com, https://s3.<region>.backblazeb2.com
+    backup_s3_bucket: str = ""
+    backup_s3_region: str = ""  # empty: read from the endpoint, else "auto"
+    backup_s3_key_id: str = ""
+    backup_s3_secret: str = ""
+    backup_s3_prefix: str = "resell-intel/"
+    # or a machine of your own over SSH: user@host:/folder
+    backup_rsync_target: str = ""
+    backup_rsync_port: int = 22
     # Held stock is priced again once a week, late in the day, out of what the live deals left over (services/holdings.py)
     holdings_refresh_enabled: bool = True
     holdings_refresh_days: int = 7

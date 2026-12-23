@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 # The forwarder contract is strict: an unknown key is a 422, never silently dropped (tests/test_contract.py)
 _STRICT = ConfigDict(extra="forbid")
+
+
+
+
+def _at_most(n: int) -> BeforeValidator:
+    """Discord allows 10 embeds and 25 fields. More than that is left out, not refused: a post is never lost over it."""
+    return BeforeValidator(lambda value: value[:n] if isinstance(value, list) else value)
 
 
 class EmbedFieldPayload(BaseModel):
@@ -27,7 +34,7 @@ class EmbedPayload(BaseModel):
     footer_text: str = ""
     image_url: str = ""
     thumbnail_url: str = ""
-    fields: list[EmbedFieldPayload] = Field(default_factory=list)
+    fields: Annotated[list[EmbedFieldPayload], _at_most(25)] = Field(default_factory=list)
 
 
 class IngestPayload(BaseModel):
@@ -38,8 +45,8 @@ class IngestPayload(BaseModel):
     category_name: str = ""
     message_id: str = ""
     content: str = ""
-    embeds: list[EmbedPayload] = Field(default_factory=list)
-    attachments: list[str] = Field(default_factory=list)
+    embeds: Annotated[list[EmbedPayload], _at_most(20)] = Field(default_factory=list)
+    attachments: Annotated[list[str], _at_most(50)] = Field(default_factory=list)
     timestamp: str = ""
 
 

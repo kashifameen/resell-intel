@@ -1,0 +1,4 @@
+# Only for running the tests; the app's own libraries are in requirements.lock
+pytest
+pytest-asyncio
+pytest-xdist

@@ -170,6 +170,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("forwarding_verification", "TEXT NOT NULL DEFAULT ''"),
             ("forwarding_verification_at", "DATETIME"),
             ("last_inbound_at", "DATETIME"),
+            ("session_epoch", "INTEGER NOT NULL DEFAULT 0"),
         ],
     }
     indexes = [
@@ -196,23 +197,43 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             conn.execute(text(ddl))
 
 
+def _sync_admin_password(db: Session, admin, settings) -> None:
+    """ADMIN_PASSWORD in .env opens the account again when it was *changed* there (a way back in for who forgot theirs).
+
+    A password that was changed on the Settings page stays: before, every restart quietly put the one from .env back."""
+    from app.security import hash_password, verify_password_hash
+
+    db.execute(text("CREATE TABLE IF NOT EXISTS schema_migrations (name VARCHAR(64) PRIMARY KEY, applied_at VARCHAR(40))"))
+    applied = db.execute(text("SELECT applied_at FROM schema_migrations WHERE name = 'admin_password'")).scalar_one_or_none()
+    wanted = settings.admin_password
+    if verify_password_hash("replace_with_strong_admin_password", admin.password_hash):  # the example in .env.example: known to everyone
+        admin.password_hash = hash_password(secrets.token_urlsafe(24))
+        admin.session_epoch = (admin.session_epoch or 0) + 1
+        db.commit()
+        logger.error("The admin's password was the public example, so it was switched off. Set ADMIN_PASSWORD in .env and restart.")
+    if not wanted or (applied and verify_password_hash(wanted, applied)):
+        return
+    if not verify_password_hash(wanted, admin.password_hash):
+        admin.password_hash = hash_password(wanted)
+        admin.session_epoch = (admin.session_epoch or 0) + 1
+        logger.info("Admin password set from ADMIN_PASSWORD.")
+    db.execute(text("INSERT OR REPLACE INTO schema_migrations (name, applied_at) VALUES ('admin_password', :hash)"), {"hash": hash_password(wanted)})
+    db.commit()
+
+
 def ensure_admin_user(session_factory: sessionmaker[Session], settings) -> int:
     """Create the primary admin account from ADMIN_EMAIL/ADMIN_PASSWORD if no admin exists. Returns admin id."""
     from sqlalchemy import select
 
     from app.models import User
-    from app.security import hash_password, verify_password_hash
+    from app.security import hash_password
 
     with session_factory() as db:
         admin = db.execute(
             select(User).where(User.is_admin.is_(True)).order_by(User.id.asc()).limit(1)
         ).scalar_one_or_none()
         if admin is not None:
-            # ADMIN_PASSWORD in .env is authoritative when set (lets you recover access by editing .env + restart)
-            if settings.admin_password and not verify_password_hash(settings.admin_password, admin.password_hash):
-                admin.password_hash = hash_password(settings.admin_password)
-                db.commit()
-                logger.info("Admin password synced from ADMIN_PASSWORD.")
+            _sync_admin_password(db, admin, settings)
             return admin.id
 
         email = (settings.admin_email or "admin@kashjelly.vip").strip().lower()
@@ -238,8 +259,15 @@ def ensure_admin_user(session_factory: sessionmaker[Session], settings) -> int:
         )
         db.add(admin)
         db.commit()
-        logger.info("Created primary admin account %s (id=%s).", email, admin.id)
+        _sync_admin_password(db, admin, settings)
+        logger.info("Created primary admin account (id=%s).", admin.id)
         return admin.id
+
+
+def admin_addresses(settings) -> set[str]:
+    """Addresses that are, or will become, an admin's."""
+    listed = [settings.admin_email or "", *(settings.admin_emails or "").split(",")]
+    return {e.strip().lower() for e in listed if "@" in e}
 
 
 def promote_extra_admins(session_factory: sessionmaker[Session], settings) -> int:
@@ -259,6 +287,9 @@ def promote_extra_admins(session_factory: sessionmaker[Session], settings) -> in
             user.is_admin = True
             logger.info("User %s made admin from ADMIN_EMAILS.", user.id)
         db.commit()
+        there = set(db.execute(select(func.lower(User.email)).where(func.lower(User.email).in_(emails))).scalars())
+        if missing := len(emails - there):
+            logger.warning("%d of the addresses in ADMIN_EMAILS have no account yet. Signing up with one takes the invite code.", missing)
         return len(users)
 
 

@@ -56,6 +56,11 @@ def create_app(
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
         stream=sys.stdout,
     )
+    for name in ("httpx", "httpcore"):  # they log whole addresses, and Telegram's and Discord's hold the secret
+        logging.getLogger(name).setLevel(logging.WARNING)
+    from app.protect import Pace, Protect, SignInGuard, use_no_published_secret
+
+    use_no_published_secret(app_settings)
 
     engine = create_app_engine(app_settings.database_url)
     session_factory = build_session_factory(engine)
@@ -81,6 +86,10 @@ def create_app(
         await send_admin_alert(app_settings, session_factory, title=title, body=body)
 
     forwarder_monitor = ForwarderMonitor(alert=_forwarder_alert)
+    from app.services.backups import Backups
+
+    backups = Backups(app_settings, alert=lambda title, body: send_admin_alert(app_settings, session_factory, title=title, body=body))
+
     def _feed_min_profit() -> float:
         with session_factory() as db:
             return float(get_or_create_runtime_settings(db, app_settings).min_net_profit_gbp or 0.0)
@@ -103,11 +112,14 @@ def create_app(
             main_admin = get_admin_user_id(db)
         for user, rt in targets:
             topic = (rt.ntfy_topic or "").strip() or (app_settings.ntfy_topic if user.id == main_admin else "")
-            sent = await send_user_alert(
-                app_settings, session_factory, user_id=user.id, topic=topic, title=title, body=body,
-                click_url=(raffle.entry_url if kind == "preorder" and raffle.entry_url
-                           else app_settings.normalized_base_url + "/raffles"),
-            ) or sent
+            try:
+                sent = await send_user_alert(
+                    app_settings, session_factory, user_id=user.id, topic=topic, title=title, body=body,
+                    click_url=(raffle.entry_url if kind == "preorder" and raffle.entry_url
+                               else app_settings.normalized_base_url + "/raffles"),
+                ) or sent
+            except Exception:  # one person's settings must not cost the others the alert
+                logging.getLogger("resell-intel.main").exception("Raffle alert failed for user %s", user.id)
         return sent
 
     from app.services.links import ebay_sold_query_url as _sold_query_url
@@ -341,6 +353,7 @@ def create_app(
         await reddit_feed.start()
         await sold_compare.start()
         await holdings_check.start()
+        await backups.start()
         comps_api.start_trial()
         stockx_check.start()
         keys_filled = asyncio.create_task(_fill_in_price_keys())
@@ -357,6 +370,7 @@ def create_app(
             await reddit_feed.stop()
             await sold_compare.stop()
             await holdings_check.stop()
+            await backups.stop()
             await stockx_check.stop()
             await comps_api.stop()
             worker_pool.channels.flush()
@@ -375,7 +389,12 @@ def create_app(
         title="UK Reselling & Retail Arbitrage Intelligence",
         version="2.2.0",
         lifespan=lifespan,
+        docs_url=None, redoc_url=None, openapi_url=None,  # a map of every route is of use to nobody here
     )
+    application.add_middleware(Protect, settings=app_settings)
+    application.state.sign_in_guard = SignInGuard(alert=_forwarder_alert)
+    application.state.scan_pace = {True: Pace(app_settings.scans_per_day_admin, 86400), False: Pace(app_settings.scans_per_day, 86400),
+                                   "members": Pace(max(1, 3 * app_settings.scans_per_day), 86400)}
 
     application.state.settings = app_settings
     application.state.engine = engine
@@ -399,6 +418,7 @@ def create_app(
     application.state.auto_watch = auto_watch
     application.state.weekly_sweep = weekly_sweep
     application.state.holdings_check = holdings_check
+    application.state.backups = backups
     application.state.reddit_feed = reddit_feed
     application.state.sold_compare = sold_compare
     application.state.comps_api = comps_api
@@ -489,6 +509,7 @@ def create_app(
             "watchlist": watchlist.status(),
             "auto_watch": {**dict(auto_watch.stats), "weekly_check": weekly_sweep.status()},
             "holdings": holdings_check.status(),
+            "backup": backups.health(),
             "price_history": price_history.status(),
             "shop_watch": shop_watch.status(),
             "reddit": reddit_feed.status(),

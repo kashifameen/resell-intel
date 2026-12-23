@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from app.models import Deal, LedgerEntry, PortfolioPoint
 from app.schemas import SoldCompItem
@@ -394,3 +394,27 @@ def test_an_older_database_gains_the_new_columns(tmp_path, test_settings):
     assert "high_priority_on_stacked" in {c["name"] for c in inspect(engine).get_columns("app_settings")}
     with engine.begin() as c:
         assert c.execute(text("SELECT title, value_gbp FROM ledger_entries")).one() == ("Kept", None)
+
+
+def test_one_members_impossible_price_or_broken_alert_stops_nobody_else(app, held):
+    register_user(app, "friend@example.com")
+    bad, good = _hold(held, user_id=2, title="LEGO 10311 Orchid", buy=float("inf")), _hold(held, user_id=1)
+    _reprice(held, bad, 500.0), _reprice(held, good, 500.0)
+    with app.state.session_factory() as db:
+        for e in db.execute(select(LedgerEntry)).scalars():
+            e.target_hit_at, e.target_told_at, e.target_roi_pct = held.check._now(), None, 10.0
+        db.commit()
+    told = []
+
+    async def alert(user_id, *_):
+        if user_id == 2:
+            raise RuntimeError("their topic is broken")
+        told.append(user_id)
+        return True
+
+    held.check.alert = alert
+    asyncio.run(held.check._tell())
+    held.check.draw()
+    assert told == [1]
+    with app.state.session_factory() as db:
+        assert set(db.execute(select(PortfolioPoint.user_id)).scalars()) == {1}

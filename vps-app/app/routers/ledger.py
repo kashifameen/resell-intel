@@ -131,7 +131,7 @@ def _spent(paid: list) -> dict[int, float]:
 
 
 @router.get("/ledger", response_class=HTMLResponse)
-async def ledger_page(request: Request, tax_year: str = ""):
+def ledger_page(request: Request, tax_year: str = ""):
     user = get_current_user(request)
     if user is None:
         return login_redirect(request)

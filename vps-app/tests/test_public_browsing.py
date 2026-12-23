@@ -77,10 +77,10 @@ def test_open_registration_without_invite_returns_to_page(test_settings):
     web = TestClient(app)
     page = web.get("/register?next=/reports/pub-1")
     assert 'name="invite_code"' not in page.text and 'value="/reports/pub-1"' in page.text
-    bot = web.post("/register", data={"email": "bot@example.com", "password": "password123", "website": "spam.example"})
+    bot = web.post("/register", data={"email": "bot@example.com", "password": "garden-shed-42", "website": "spam.example"})
     assert bot.status_code == 400
     ok = web.post(
-        "/register", data={"email": "new@example.com", "password": "password123", "next_url": "/reports/pub-1"},
+        "/register", data={"email": "new@example.com", "password": "garden-shed-42", "next_url": "/reports/pub-1"},
         follow_redirects=False,
     )
     assert ok.status_code == 303 and ok.headers["location"] == "/reports/pub-1"

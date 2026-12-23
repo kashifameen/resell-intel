@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 
-router = APIRouter()
+from app.auth import readers_only
+
+router = APIRouter(dependencies=[Depends(readers_only)])
 
 
 @router.get("/api/backlog")

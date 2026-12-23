@@ -119,3 +119,22 @@ def test_the_real_forwarder_loads_the_way_the_updater_tries_it():
     clean = {k: v for k, v in os.environ.items() if not k.startswith(("DISCORD", "INGEST"))}
     done = subprocess.run([sys.executable, "-B", "-c", "import forwarder"], cwd=source, env=clean, capture_output=True, text=True)
     assert done.returncode == 0, done.stderr[-500:]
+
+
+def test_the_updater_never_writes_through_a_link_left_in_a_folder_the_app_or_forwarder_owns(home, tmp_path):
+    treasure = tmp_path / "root-only.txt"
+    treasure.write_text("untouched")
+    (home.installed / "forwarder.py").unlink()
+    (home.installed / "forwarder.py").symlink_to(treasure)
+    home.push("lxc-forwarder/forwarder.py", "VERSION = 9\n")
+    assert home.update() == [RESTART]
+    assert treasure.read_text() == "untouched" and home.running() == "VERSION = 9\n" and not (home.installed / "forwarder.py").is_symlink()
+    data = home.repo / "vps-app" / "data"
+    data.mkdir(parents=True, exist_ok=True)
+    (data / "version.json").symlink_to(treasure)
+    home.push("vps-app/app.txt", "2")
+    for name in ("docker", "sleep"):
+        home._program(tmp_path / "bin" / name, "exit 0")
+    done = subprocess.run(["bash", str(SCRIPT), "vps", str(home.repo)], env=home.env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert treasure.read_text() == "untouched" and '"git_sha"' in (data / "version.json").read_text()
