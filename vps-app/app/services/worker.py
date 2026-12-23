@@ -28,11 +28,13 @@ from app.services.normalizer import (
 from app.services import ebay_uk
 from app.services.notifier import send_deal_notifications
 from app.services.ai_budget import AIBudgetExceeded
+from app.services.blocked_log import BlockedLog
 from app.services.alert_speed import AlertSpeed, parse_posted, seconds_left, still_buyable
 from app.services.alert_tier import HIGH, alert_tier
 from app.services.fast_price import read_plain_post
 from app.services.gems import is_gem
 from app.services.monitor_embed import first_shop_url, is_shop_url, read_monitor_post, retailer_name
+from app.services.product_memory import post_title
 from app.services.payouts import FeeConfig as _FeeConfig, compute_payout_matrix as _compute_payout_matrix
 from app.services.research import MarketResearchEngine, calculate_uk_roi
 
@@ -573,6 +575,7 @@ class DealWorkerPool:
         # Since boot: ingest outcomes + analysis results, shown on /health (no log access needed)
         self.stats: Counter = Counter()
         self.channels = ChannelActivity(session_factory)
+        self.blocked = BlockedLog(session_factory)
         self.last_error: str = ""
         self.last_error_at: str = ""
         self.last_deal_at: str = ""
@@ -633,6 +636,9 @@ class DealWorkerPool:
                 asyncio.get_running_loop().call_later(RETRY_SECONDS, self.enqueue_nowait, again)
                 self.stats["lookup_retried"] += 1
             elif not lead.no_profit:
+                if lead.not_priced and lead.not_priced != "not_priced_too_cheap":
+                    self.blocked.add(lead.channel_name, lead.not_priced, post_title(lead.unified_text), lead.unified_text,
+                                     f"searched: {lead.sold_query}" if lead.sold_query else "")
                 self._leave_for_claude(lead)  # no AI: Claude's hourly check gets the few eBay can't settle
             return None
         if analysis is None:

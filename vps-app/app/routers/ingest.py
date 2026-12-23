@@ -161,6 +161,7 @@ async def _handle_one(app, payload: IngestPayload) -> dict:
         title = next((e.title for e in payload.embeds if e.title), "") or (payload.content or "")
         why = why_excluded(*flatten_payload(payload), payload.channel_name) if result["reason"] == "excluded_category" else ""
         app.state.worker_pool.channels.note_left_out(payload.channel_id, payload.channel_name, result["reason"], title, why)
+        app.state.worker_pool.blocked.add(payload.channel_name, result["reason"], title, flatten_payload(payload)[0], why)
     return result
 
 

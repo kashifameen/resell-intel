@@ -419,6 +419,24 @@ class ChannelDay(Base):
     counts_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)  # {"received": 3, "queued": 1, ...}
 
 
+class BlockedPost(Base):
+    """A post from a watched channel that never became a deal check, kept a fortnight for the next day's triage."""
+
+    __tablename__ = "blocked_posts"
+    __table_args__ = (UniqueConstraint("day", "fingerprint", name="uq_blocked_day_fingerprint"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), index=True, nullable=False)  # YYYY-MM-DD (UTC)
+    fingerprint: Mapped[str] = mapped_column(String(40), nullable=False)  # channel + reason + title
+    channel: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    reason: Mapped[str] = mapped_column(String(40), default="", nullable=False)
+    why: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    title: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    text: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    times: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    last_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class SneakerMention(Base):
     """Look-only count of products mentioned in the sneaker channels (one-week study; nothing reaches the feed)."""
 

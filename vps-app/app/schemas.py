@@ -83,6 +83,7 @@ class NormalizedLead(BaseModel):
     retried: bool = False  # the eBay lookup failed once and this is the second go
     lookup_failed: bool = False  # set by the fast lane: eBay could not be reached
     no_profit: bool = False  # set when it cannot make money even at the best matching sale: nothing left to check
+    not_priced: str = ""  # why the quick eBay price gave no answer (for the next-day triage)
     price_signal: str = ""  # "📉 35% under its usual £x" from services/price_history.py
     kind: str = "deal"  # "deal" or "raffle" (raffle/ballot posts go to the raffle scanner)
 

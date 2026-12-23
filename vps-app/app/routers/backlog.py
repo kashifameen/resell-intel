@@ -47,6 +47,12 @@ async def channels(request: Request) -> dict:
     return {"summary": picker.summary(), "channels": rows}
 
 
+@router.get("/api/blocked")
+def blocked(request: Request, day: str = "", reason: str = "", channel: str = "", limit: int = 100, offset: int = 0) -> dict:
+    """Posts from watched channels that were blocked or could not be priced, for the next day's triage."""
+    return request.app.state.worker_pool.blocked.report(day[:10], reason[:40], channel[:80], limit, offset)
+
+
 @router.get("/api/sneaker-log")
 async def sneaker_log(request: Request) -> dict:
     """The one-week sneaker-channel study: product names and counts only, no people."""

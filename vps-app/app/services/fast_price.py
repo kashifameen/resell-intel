@@ -79,10 +79,12 @@ class FastPrice:
         shop = (post.product_url if post else "") or first_shop_url(text, urls)
         if post is None or not (post.price and post.title and shop) or is_multi(post.title) \
                 or name_length(post.title) < 3:
+            lead.not_priced = "not_priced_unclear_post"
             self.stats["not_priced_unclear_post"] += 1
             return None
         paid = ebay_uk.COMPSAPI is not None and ebay_uk.COMPSAPI.paid_plan
         if paid and post.price < self.settings.apify_min_buy_gbp:
+            lead.not_priced = "not_priced_too_cheap"
             self.stats["not_priced_too_cheap"] += 1  # not worth a search, and the home route can take 15 s
             return None
         query, started = search_words(post.title), time.monotonic()
@@ -95,6 +97,7 @@ class FastPrice:
         if speed is not None:
             speed.record_stage("ebay_lookup" if ok else "ebay_lookup_failed", time.monotonic() - started)
         if not ok:
+            lead.not_priced = "not_priced_no_ebay"
             self.stats["not_priced_no_ebay"] += 1
             lead.lookup_failed = True
             return None
@@ -123,6 +126,7 @@ class FastPrice:
             if same and not self._could_profit(post, max(same), runtime):
                 reason = "no_profit_at_best_sale"  # settled after all: no need for the hourly check
                 lead.no_profit = True
+            lead.not_priced = reason
             self.stats[reason] += 1
 
         two_agree = len(matches) == 2 and max(c.price_gbp for c in matches) <= min(c.price_gbp for c in matches) * 1.25
