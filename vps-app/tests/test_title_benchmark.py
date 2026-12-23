@@ -1,4 +1,4 @@
-"""The 600-title benchmark as a test (tests/title_benchmark.py explains it), and harder pairs written by hand."""
+"""The title benchmark as a test (tests/title_benchmark.py explains it), and harder pairs written by hand."""
 
 import re
 
@@ -13,7 +13,7 @@ from title_benchmark import matches, pairs, scenarios, score_prices, score_title
 
 def test_the_benchmark_has_over_500_cases_in_every_category():
     cases = pairs()
-    assert len(cases) >= 600 and len({c["id"] for c in cases}) == len(cases)
+    assert len(cases) >= 900 and len({c["id"] for c in cases}) == len(cases)
     assert 0.4 <= sum(c["same"] for c in cases) / len(cases) <= 0.6  # neither "always yes" nor "always no" can score well
     assert {c["id"].split("-")[0] for c in cases} >= {"lego", "tcg", "cards", "games", "tech"}
     text = " ".join(c["post"] for c in cases)
@@ -28,7 +28,7 @@ def test_no_sale_of_another_product_is_ever_counted():
 
 def test_most_genuine_sales_are_found():
     s = score_titles(pairs())
-    assert s.kept_share >= 0.75, [c["id"] for c in s.missed]
+    assert s.kept_share >= 0.79, [c["id"] for c in s.missed]
 
 
 def test_prices_land_in_the_band_a_reseller_would_use():
@@ -139,7 +139,7 @@ def test_a_shops_whole_list_still_gives_one_key_per_product():
     assert not comparable("Pokemon Destined Rivals Booster Box", "Pokemon Destined Rivals Booster Bundle")
 
 
-@pytest.mark.parametrize("post,sale", [  # found by the first unseen set, 24 Dec: each of these set a wrong price
+@pytest.mark.parametrize("post,sale", [  # found by the two unseen sets: each of these set a wrong price
     ("Samsung T7 Portable SSD 1TB USB 3.2 Gen 2 - Blue", "Samsung T7 Shield 1TB Portable SSD USB 3.2 Gen 2 Blue Sealed"),
     ("Amazon Echo Dot (5th Gen) - Charcoal", "Amazon Echo Dot 5th Gen with Clock Cloud Blue New Sealed"),
     ("Amazon Echo Dot (5th Gen) - Charcoal", "Amazon Echo Dot 5th Gen with Clock Charcoal New Sealed"),
@@ -154,7 +154,12 @@ def test_a_shops_whole_list_still_gives_one_key_per_product():
     ("Yu-Gi-Oh! TCG Structure Deck: Fire Kings", "Yu-Gi-Oh! Onslaught of the Fire Kings Structure Deck New Sealed"),
     ("Funko Pop! Games: Freddy Fazbear #106", "Funko Pop Freddy Fazbear 106 Vinyl Figure Loose No Box"),
     ("Funko Pop! Games: Freddy Fazbear #106", "Funko Pop Freddy Fazbear 106 Flocked Exclusive New"),
-    ("Nintendo Switch 2", "Nintendo Switch Console New Sealed")])
+    ("Nintendo Switch 2", "Nintendo Switch Console New Sealed"),
+    ("Star Wars: Unlimited Jump to Lightspeed Booster Box (24 Packs)", "Star Wars Unlimited Jump To Lightspeed Carbonite Booster Box Sealed"),
+    ("2024 Topps Heritage Baseball Hobby Box", "2024 Topps Heritage High Number Baseball Hobby Box Factory Sealed"),
+    ("TP-Link Deco X50 AX3000 Mesh Wi-Fi 6 System (3-Pack)", "TP-Link Deco X50 AX3000 Mesh Wi-Fi 6 Unit 1-Pack New Sealed"),
+    ("SteelSeries Arctis Nova Pro Wireless Gaming Headset for PS5 & PC", "SteelSeries Arctis Nova Pro Wireless X Gaming Headset for Xbox New"),
+    ("Garmin Forerunner 165 GPS Running Smartwatch - Black", "Garmin Forerunner 165 Music GPS Running Watch Black New")])
 def test_a_longer_name_is_another_version(post, sale):
     assert not matches(post, sale)
 

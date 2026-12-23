@@ -1,7 +1,9 @@
 """The offline price benchmark: does a sold eBay title show what a shop's product sells for, and is the price then right?
 
-* ``fixtures/title_pairs.json``: over 600 pairs of a UK shop's title and an eBay UK title, each labelled twice by people who had not
-  seen the code, and kept only where both agreed. The "held-out" ones were written after the rules and are scored apart.
+* ``fixtures/title_pairs.json``: almost 1,000 pairs of a UK shop's title and an eBay UK title, each labelled twice by readers who had not
+  seen the code, and kept only where both agreed. "unseen-1" and "unseen-2" were written after the rules. Scored before any rule was
+  changed for them, they gave 7 wrong matches in 180 (47 of 81 genuine sales kept), then 5 in 198 (53 of 90): that is what to expect
+  of titles nobody has tried yet. Every one of those is fixed now, so the score below is of titles the rules know.
 * ``fixtures/valuation_cases.json``: 70 lists of sales with the band in which a careful reseller would price the item.
 
 Run it alone for the score:  python tests/title_benchmark.py
@@ -111,7 +113,7 @@ def score_prices(cases: list[dict]) -> dict:
 
 def report() -> str:
     lines, cases = [], pairs()
-    for name, part in (("all", cases), ("tuning", [c for c in cases if c["set"] == "tuning"]), ("held-out", [c for c in cases if c["set"] == "held-out"])):
+    for name, part in (("all", cases), *((n, [c for c in cases if c["set"] == n]) for n in ("first", "unseen-1", "unseen-2"))):
         if part:
             s = score_titles(part)
             lines.append(f"titles, {name:8} {s.cases:4} cases: {len(s.wrong)} wrong matches, {s.kept} of {s.genuine} genuine sales kept "

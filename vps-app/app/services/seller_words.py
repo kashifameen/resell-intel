@@ -29,6 +29,7 @@ _RULES = tuple((re.compile(rx), ours) for rx, ours in (
     (r"\bud\b(?=.*\b(?:box|series|pack|hockey|tin|fleer|spx?)\b)", "upper deck"), (r"\bprecons?\b(?:\s+decks?\b)?", "deck"),
     (r"(?<=yugioh)(.*?)\b1st\s+ed(?:ition|n)?\b", r"\1 "), (r"(?<=yu-gi-oh)(.*?)\b1st\s+ed(?:ition|n)?\b", r"\1 "),
     # records and Panini stickers
+    (r"\bdouble\s+(?:vinyl\s+)?lps?\b|\bdouble\s+vinyl\b", "2lp"), (r"\btriple\s+(?:vinyl\s+)?lps?\b|\btriple\s+vinyl\b", "3lp"),
     (r"\b([2-9])\s?x?\s?lps?\b", r"\1lp vinyl"), (r"\b1\s?x?\s?lp\b", "lp"),
     (r"[\[(]?\b(?:vinyl\s+(?:lp|record|album)|lp\s+vinyl|vinyl|lp)\b[\])]?(?:\s+(?:lp|record|album|vinyl)\b)*", " vinyl "), (r"\bremastered\b", "remaster"),
     (r"\bsticker\s+collection\b(?=.*\bbox\b)", "sticker"), (r"\bstickers\b(?=.*\bbox\b)", "sticker"), (r"\bfull\s+(?=(?:sticker\s+)?box\b)", " "),
@@ -46,6 +47,15 @@ _RULES = tuple((re.compile(rx), ours) for rx, ours in (
     (r"\b(?:in|with|inc|including)\s+(?:a\s+|its\s+)?(?:carry(?:ing)?|storage)\s+case\b(?=.*)", " carrycase "),
     (r"\bwi-fi\b", "wifi"), (r"\b(pro|platinum|[a-z]\d{1,2})\+(?!\w)", r"\1 plus"), (r"\bgo\s?pro\s+hero\s?(\d+)", r"gopro hero \1"), (r"\bgo\s+pro\b", "gopro"),
     (r"\b(buds|fold|flip|watch|pixel|mini)(\d{1,2})\b", r"\1 \2"), (r"\bcam\b", "camera"), (r"\bvac\b|\bvacuum\s+cleaner\b", "vacuum"),
+    # makers and names that sellers leave out or run together
+    (r"\bjoy-?\s?cons?\b(?=.*\bconsole\b)|(?<=console)(.*?)\bjoy-?\s?cons?\b", r"\1"), (r"\bplay\s?sta\w{2,6}\b", "playstation"),
+    (r"(?<!apple )\b(macbook|ipad|iphone|airpods?|airtags?)(?=\b|\d)", r"apple \1"), (r"\bfuji\b(?:\s+film\b(?!\s+camera))?", "fujifilm"), (r"\binstant\s+film\s+camera\b", "instant camera"),
+    (r"\bsamsung\s+(?=(?:tab|s\d{2}|a\d{2}|z\s?(?:fold|flip)|watch|buds)\b)", "samsung galaxy "), (r"\b(s\d{1,2})(fe)\b", r"\1 \2"), (r"\bwith\s+s[\s-]?pen\b", " "),
+    (r"\bwi-?fi\s+only\b", "wifi"), (r"\bgddr\d\w?\b", " "), (r"(\d{1,3}),(\d{3})(?=\s?mah\b)", r"\1\2"), (r"\bportable\s+charger\b", "power bank"),
+    (r"\b(?:3|three)[\s-]?pin\b(?:\s+(?:uk\s+)?plug\b)?", " "), (r"\blxt\b(?=.*\b18v\b)|(?<=18v)\s+lxt\b", " "), (r"\bover[\s-]ear\b", " "),
+    (r"\bno\s+batter(?:y|ies)\b(?:\s*(?:/|or|&|and|,)\s*(?:no\s+)?chargers?\b)?", " "),
+    (r"\bmicro\s?sd(?:\s?[xh]c)?\b(?:\s+sd[xh]c\b)?", "microsd"), (r"(?<=microsd)(.*?)\s(?:\+|with|inc(?:l|luding)?\.?)\s*(?:sd\s+)?adapt[eo]r\b", r"\1"),
+    (r"(?<=microsd)(.*)$", lambda m: re.sub(r"\b(?:a[12]|v[369]0|u[13]|c10|class\s10|uhs-?i{1,2})\b", " ", m[1])),
     (r"\bgray\b", "grey"), (r"\b(?!four|your)([a-z]{2,})our(s|ed|ing|ites?)?\b", r"\1or\2"), (r"\baluminum\b", "aluminium"), (r"\b(?:body|unit|tool|bare)\s+only\b|\bbare\s+(?:unit|tool)\b|\bnaked\s+unit\b", "bareunit"),
     (r"\bde'?\s?longhi\b", "delonghi"), (r"\bskull\s+candy\b", "skullcandy"),
     (r"\bsim[\s-]*free\b|\bunlocked\b", " "), (r"\b(20\d\d)\s+release\b", r"\1"),
@@ -54,7 +64,7 @@ _RULES = tuple((re.compile(rx), ours) for rx, ours in (
     (r"(?<![\w.])1\s?x\b(?!-)|(?<!\w)x\s?1\b(?![.\d])", " "), (r"\b(\d{1,3})\s*x?\s*-?\s*(?:pack|pk)\b", r"\1 pack"), (r"\b(?:pack|set)\s+of\s+(\d{1,3})\b", r"\1 pack"),
     (r"\b\d\s*-?in-?\s*\d\b", " "), (r"\b(?:7|10|12)\s*(?:\"|”|''|inch)(?=.*\b(?:vinyl|lp)\b)|(?<=vinyl)\s+(?:7|10|12)\s*(?:\"|”|'')", " "),
     # often misspelt
-    (r"\bpeice\b", "piece"), (r"\bpok[eé]man\b", "pokemon"), (r"\bpannini\b", "panini"), (r"\bata[xc]k?s?\b(?=.*\b(?:cards?|packs?|tins?|box|20\d\d|\d\d/\d\d|s\d{4})\b)", "attax"),
+    (r"\bpeice\b", "piece"), (r"\bpok[eé]man\b", "pokemon"), (r"\bpan+i?ni?n?i\b", "panini"), (r"\bamerican\s+football\b", "football"), (r"\bevolving\s+sk(?:ys|yes|y)\b", "evolving skies"), (r"\btopps\s+update\s+series\b", "topps update"), (r"\buniverses\s+beyond\b|\bhigh\s+class\s+pack\b", " "), (r"\bata[xc]k?s?\b(?=.*\b(?:cards?|packs?|tins?|box|20\d\d|\d\d/\d\d|s\d{4})\b)", "attax"),
     (r"\badrenaline\s+xl\b", "adrenalyn xl"), (r"\bmario\s+cart\b", "mario kart"), (r"\bcamo(?:flage|uflage|flauge)\b", "camo"),
 ))
 
@@ -83,7 +93,8 @@ NOISE = frozenset("""
     alexa google assistant siri graphic video gpu ssd usb nvme external internal hard drive storage memory processor unlocked dual sim android
     doll plush soft toy vinyl collectable collectible family party fun kid children adult player strategy board card game videogame gaming
     console legend virtual pet co op couple educational puzzle jigsaw figure play building brick car vehicle model diecast
-    album record lp studio debut press pressing repress reissue gram heavyweight audiophile band music remaster
+    album record lp studio debut press pressing repress reissue gram heavyweight audiophile band remaster
+    waterproof rugged retro alarm chronograph quiet click dpi automatic jug
     sony samsung apple microsoft nintendo playstation xbox lg panasonic philips phillips bosch dyson shark ninja amazon google huawei xiaomi honor
     asus acer dell hp lenovo msi razer logitech corsair steelseries bose jbl sennheiser beats anker garmin fitbit gopro dji canon nikon fujifilm
     makita dewalt milwaukee ryobi stanley delonghi sage breville tefal kenwood kitchenaid smeg nespresso krups lavazza braun oral remington ghd

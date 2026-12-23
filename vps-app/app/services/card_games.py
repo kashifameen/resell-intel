@@ -93,13 +93,13 @@ def _other_era(a: str, b: str) -> bool:
     return any(re.search(rf"\b{name}\b", a) and re.search(rf"\b{name}\b", b) for name in megas ^ others)
 
 
-_BOOSTER_KIND_RE = re.compile(r"\b(draft|set|play|collector|jumpstart|theme|omega|jumbo)\s+(?:booster|display)")
+_BOOSTER_KIND_RE = re.compile(r"\b(draft|set|play|collector|jumpstart|theme|omega|jumbo|carbonite)\s+(?:booster|display)")
 
 
 def other_form(title: str, other: str) -> bool:
     """The two are not the same sort of thing. "Collector Booster" alone may be a pack: it is never taken for a box."""
     kinds = [set(_BOOSTER_KIND_RE.findall((t or "").lower())) for t in (title, other)]
-    if kinds[0] != kinds[1] and (all(kinds) or "collector" in kinds[0] | kinds[1]):
+    if kinds[0] != kinds[1] and (all(kinds) or {"collector", "carbonite"} & (kinds[0] | kinds[1])):
         return True  # Magic's Set, Draft, Play and Collector boosters are sold side by side
     names = [fold_e((t or "").lower()) for t in (title, other)]
     if all("pokemon" in t or _POKEMON_RE.search(t) for t in names) and _other_era(*names):

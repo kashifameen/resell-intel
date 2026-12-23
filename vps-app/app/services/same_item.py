@@ -79,6 +79,9 @@ _JUST_ONE_RE = re.compile(r"^\W*1\s*[x×]\s+(?=\w)", re.IGNORECASE)  # "1 × 202
 _COUNTED = {"pack", "booster", "card", "pc", "pcs", "piece", "box", "x", "day", "year", "month", "hour", "quart", "litre", "figure", "drawer", "player", "mode"}
 
 
+_DOTTED_RE = re.compile(r"\b[a-z]{2,5}\d{2,4}(?:\.\d{2,3})?\.[a-z]{1,3}\b", re.IGNORECASE)  # one code: "EC685.M", "ECAM22.110.B"
+
+
 def just_one(title: str) -> str:
     """A title without the "1 ×" some shops and sellers start it with."""
     return _JUST_ONE_RE.sub("", title or "")
@@ -89,7 +92,7 @@ def _plain(text: str) -> str:
     t = without_box_count(just_one(re.sub(r"[®™©]", " ", fold(text).lower()))).replace("’", "'")
     t = one_spelling(t)
     t = re.sub(r"\b(\d+)\s+(tb|gb)\b", r"\1\2", t)
-    t = re.sub(r"\b([a-z]{2,4}\d{3,4})\.([a-z]{1,3})\b", r"\1\2", t)  # "EC685.M"
+    t = _DOTTED_RE.sub(lambda m: m[0].replace(".", ""), t)
     return re.sub(r"\b(?:grand\s+theft\s+auto|gta)\s*(?:6|vi)\b", "gta vi", t)
 
 
@@ -173,7 +176,7 @@ def core(title: str) -> str:
 
 
 def _models(title: str) -> list[str]:
-    return [] if "lego" in (title or "").lower() else model_numbers(re.sub(r"\b([A-Za-z]{2,4}\d{3,4})\.([A-Za-z]{1,3})\b", r"\1\2", title or ""))
+    return [] if "lego" in (title or "").lower() else model_numbers(_DOTTED_RE.sub(lambda m: m[0].replace(".", ""), title or ""))
 
 
 def _same_model(title: str, comp_title: str) -> bool:
@@ -253,10 +256,16 @@ _COUNTS_RE = re.compile(r"\b(\d{1,3})\s*x?\s*-?\s*(?:(?:booster|sealed|sticker|c
                         r"|(?<![\w.])([2-9]|\d\d)\s*x\b(?!\s*\d)|(?<!\w)x\s*([2-9]|\d\d)\b", re.IGNORECASE)
 
 
+_PACKS_RE = re.compile(r"\b(\d{1,3})\s*-?\s*(?:packs?|pks?)\b", re.IGNORECASE)
+
+
 def same_count(title: str, other: str) -> bool:
     """False when both say how many and the numbers differ: a box of 100 packs is not a box of 50, a pair is not three."""
-    mine, theirs = ({int(next(filter(None, m))) for m in _COUNTS_RE.findall(t or "")} for t in (title, other))
-    return not mine or not theirs or bool(mine & theirs)
+    for counts in (_PACKS_RE, _COUNTS_RE):  # "3-Pack" says it best: "Deco X50 (3-Pack)" is not fifty of them
+        mine, theirs = ({int(next(filter(None, m if isinstance(m, tuple) else (m,)))) for m in counts.findall(t or "")} for t in (title, other))
+        if mine and theirs:
+            return bool(mine & theirs)
+    return True
 
 
 _WITH_FIGURES_RE = re.compile(r"(?<!box )(?<!only )\bwith\s+(?:\w+\s+){0,4}?(?:mini\s?)?fig(?:ure)?s?\b(?!\s+only)")
@@ -313,7 +322,7 @@ def _not_extra(a: str, b: str) -> set[str]:
     if card_games.form(a) == card_games.form(b) == "pack":
         fine.add("single")
     if "lego" in a and (number := _set_number(a)) and number in b:  # the set number says which one it is
-        fine |= {"anniversary", "edition"} | ({"gwp"} if not re.search(r"(?:[+&]|\b(?:and|with|plus|free))\s+(?:\w+\s+){0,2}gwp\b", b) else set())
+        fine |= {"anniversary", "edition", "console"} | ({"gwp"} if not re.search(r"(?:[+&]|\b(?:and|with|plus|free))\s+(?:\w+\s+){0,2}gwp\b", b) else set())
     return fine
 
 
@@ -360,6 +369,16 @@ def _xbox(text: str) -> set[str]:
     return {w for m in _SERIES_RE.findall(text) for w in m if w}
 
 
+def _platforms(text: str) -> set[str]:
+    return set(re.findall(r"\b(ps|xbox|switch)\b", text))
+
+
+def _other_platform(whole: str, b: str) -> bool:
+    """Both say what it is for, and nothing of it agrees: the headset for PlayStation is not the one for Xbox."""
+    mine, theirs = _platforms(whole), _platforms(b)
+    return bool(mine and theirs and not mine & theirs)
+
+
 def _worn(text: str) -> bool:
     return bool(_STATE_RE.search(_NOT_USED_RE.sub(" ", text)))
 
@@ -398,6 +417,7 @@ def _volts(text: str) -> set[int]:
 def _other_disc_count(a: str, b: str) -> bool:
     """A double LP is not a single one, when both say so (``a`` and ``b`` in lower case, as written)."""
     def lps(text: str) -> set[int]:
+        text = re.sub(r"\bdouble\s+(?:vinyl\s+)?lps?\b|\bdouble\s+vinyl\b(?:\s+lps?\b)?", "2lp", text)
         return {int(n or 1) for n in re.findall(r"\b(?:(\d)\s?x?\s?)?lps?\b", text)}
     mine, theirs = lps(a), lps(b)
     return bool(mine and theirs and not mine & theirs)
@@ -408,6 +428,9 @@ def _run_together(words: list[str]) -> set[str]:
     return {"".join(words[i:i + n]) for n in (2, 3) for i in range(len(words) - n + 1)}
 
 
+# Record labels: sellers add them to the name of an album
+_LABELS = {"domino", "parlophone", "columbia", "rca", "capitol", "interscope", "polydor", "virgin", "island", "atlantic", "epic", "geffen", "universal",
+           "warp", "4ad", "motown", "elektra", "reprise", "mercury", "decca", "fiction", "creation"}
 _SELLER_TALK = _BENIGN | _DESCRIBES | _STOP | NOISE | {_stem(w) for w in NOISE}
 
 
@@ -425,7 +448,7 @@ def _unknown(a: str, whole: str, b: str) -> set[str]:
         colour = _COLOURS_RE.fullmatch(w) or _SHADES_RE.fullmatch(w)
         if w in _SELLER_TALK and not (vinyl and colour and w != "black") or colour and not vinyl or misspelt(w, known):
             continue
-        if vinyl and i + 1 < len(words) and words[i + 1] == "record":  # "Domino Records": the label
+        if vinyl and (w in _LABELS or i + 1 < len(words) and words[i + 1] == "record"):  # "Domino Records": the label
             continue
         out.add(w)
     return out
@@ -472,7 +495,7 @@ def is_same_item(title: str, comp: SoldCompItem) -> bool:
         sold = _WITH_FIGURES_RE.sub(" ", sold.lower())  # "with 9 minifigures": they are in the box
         b = norm(sold)
     got = _tokens(b)
-    if _other_colour(whole, b):
+    if _other_colour(whole, b) or _other_platform(whole, b):
         return False  # the white one is not the black one
     volts, theirs = _volts(whole), _volts(b)
     if volts and theirs and not volts & theirs or _other_disc_count(full.lower(), sold.lower()):

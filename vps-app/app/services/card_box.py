@@ -44,7 +44,7 @@ _NOT_A_BOX_RE = re.compile(
 # Different products under one name: said by one title only, it is another product
 _LINES_RE = re.compile(
     r"\b(?:chrome|blackline|selectline|intl|finest|sterling|tribute|heritage|stadium\s+club|merlin|museum|dynasty|inception|optic|mosaic|prizm|archives|definitive|"
-    r"pristine|cosmic|sapphire|logofractor|midnight|platinum|lite|choice|asia|china|japan|update|now|deco|turbo\s+attax|match\s+attax|bowman|"
+    r"pristine|cosmic|sapphire|logofractor|midnight|platinum|lite|high\s+numbers?|holiday|choice|asia|china|japan|update|now|deco|turbo\s+attax|match\s+attax|bowman|"
     r"donruss|obsidian|spectra|immaculate|flawless|national\s+treasures|contenders|black\s+diamond|allure|artifacts|ice|series\s+(?:1|2|one|two))\b",
     re.IGNORECASE)
 _SUBJECTS_RE = re.compile(
