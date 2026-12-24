@@ -19,6 +19,7 @@ from app.services.safe_web import host_of
 
 TCG, TOYS, GAMES, VINYL = "tcg", "toys", "games", "vinyl"
 SHOP_GUILD = "Shop watchers"  # the "server" their posts come from
+MERCHANT_FEEDS = "Merchant feeds"  # the retailers' own affiliate files, counted as one more shop (services/merchant_feeds.py)
 SHOP_KINDS = ("new", "restock", "price-drop", "clearance")  # what a shop's posts can be, as in "shop-jadlam-restock"
 
 
@@ -92,7 +93,7 @@ def shop_channel(shop: str, kind: str) -> str:
     return f"shop-{re.sub(r'[^a-z0-9]+', '-', shop.lower()).strip('-')}-{kind}"
 
 
-_BUCKETS = {shop_channel(s.name, "new").removesuffix("-new") for s in SHOPS}
+_BUCKETS = {shop_channel(name, "new").removesuffix("-new") for name in (*(s.name for s in SHOPS), MERCHANT_FEEDS)}
 _KIND_RE = re.compile(rf"-(?:{'|'.join(SHOP_KINDS)})$")
 
 

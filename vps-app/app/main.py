@@ -274,6 +274,11 @@ def create_app(
     worker_pool.watchlist, worker_pool.auto_watch = watchlist, auto_watch
     claude_backlog.watchlist, claude_backlog.auto_watch = watchlist, auto_watch
     release_radar.auto_watch = topps_launches.auto_watch = auto_watch
+    from app.services.merchant_feeds import MerchantFeeds
+
+    merchant_feeds = worker_pool.merchant_feeds = MerchantFeeds(
+        app_settings, session_factory, _feed_handle, price_history, search_guard, watchlist=watchlist, known_which=worker_pool.product_memory.knows_which,
+        forget=lambda payload: forget_shop_post(session_factory, payload))
     from app.services.vinyl_drops import VinylDrops
 
     shop_watch.drops = VinylDrops(app_settings, session_factory, _watch_alert)
@@ -384,6 +389,7 @@ def create_app(
         await deal_feeds.start()
         await topps_launches.start()
         await retiring_lego.start()
+        await merchant_feeds.start()
         await shop_watch.start()
         await reddit_feed.start()
         await sold_compare.start()
@@ -404,6 +410,7 @@ def create_app(
             await deal_feeds.stop()
             await topps_launches.stop()
             await retiring_lego.stop()
+            await merchant_feeds.stop()
             await shop_watch.stop()
             await reddit_feed.stop()
             await sold_compare.stop()
@@ -474,6 +481,7 @@ def create_app(
     application.state.deal_feeds = deal_feeds
     application.state.topps_launches = topps_launches
     application.state.retiring_lego = retiring_lego
+    application.state.merchant_feeds = merchant_feeds
     application.state.free_screener = free_screener
     application.state.raffle_scanner = raffle_scanner
     application.state.release_radar = release_radar
@@ -554,6 +562,7 @@ def create_app(
             "deal_feeds": deal_feeds.status(),
             "topps_launches": topps_launches.status(),
             "retiring_lego": retiring_lego.status(),
+            "merchant_feeds": merchant_feeds.status(),
             "watchlist": watchlist.status(),
             "auto_watch": {**dict(auto_watch.stats), "weekly_check": weekly_sweep.status()},
             "holdings": holdings_check.status(),

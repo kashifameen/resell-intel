@@ -17,7 +17,7 @@ from app.config import Settings
 from app.models import SourceSwitch
 from app.services.raffles import LONDON
 from app.services.search_guard import DISCORD, HOTUKDEALS, REDDIT, WEEKLY_CHECK
-from app.services.shop_list import SHOPS, shop_channel
+from app.services.shop_list import MERCHANT_FEEDS, SHOPS, shop_channel
 
 logger = logging.getLogger("resell-intel.sources")
 
@@ -51,6 +51,9 @@ SOURCES: tuple[Source, ...] = (
     Source("radar_feed_enabled", "Release radar", "Upcoming releases from the daily research list."),
     Source("reddit_enabled", "Reddit (official API)", "New posts in the subreddits you list. Needs your own free Reddit API keys.", "reddit_client_id,reddit_client_secret",
            channel=REDDIT),
+    Source("affiliate_feeds_enabled", "Retailers' affiliate feeds", "The product files that Currys, Argos, John Lewis, Very, Zavvi and others give their "
+           "affiliates (Awin and similar). Prices 30% under other shops go on to an eBay check, within the shops' daily share. Needs your own feed address.",
+           "affiliate_feed_urls", channel=shop_channel(MERCHANT_FEEDS, "new")),
     *(_shop_source(shop) for shop in SHOPS),
     Source("shop_watch_magicmadhouse", "Magic Madhouse", "New product pages, checked against your watchlist only (its public list has no prices).",
            group=SHOP_GROUP),

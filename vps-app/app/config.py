@@ -249,6 +249,11 @@ class Settings(BaseSettings):
     auto_watch_days: int = 30  # without a fresh win, an entry removes itself after this long
     weekly_sweep_enabled: bool = True
     weekly_sweep_targets: int = 18  # products checked a week, one eBay search each
+    # Retailers' own affiliate product files, Awin and the like (services/merchant_feeds.py). The addresses hold your key
+    affiliate_feeds_enabled: bool = False
+    affiliate_feed_urls: str = ""  # one or more, separated by a space
+    affiliate_feed_hours: int = 12  # between two reads of the same file
+    affiliate_feed_max_mb: int = 150  # of a packed file; a bigger one is not read
     # LEGO's own list of sets about to retire, read once a week (services/retiring_lego.py). No paid searches
     retiring_lego_enabled: bool = True
     retiring_lego_off_pct: float = 30.0  # the target price is this far under the UK retail price

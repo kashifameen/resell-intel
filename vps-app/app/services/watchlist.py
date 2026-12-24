@@ -135,6 +135,7 @@ class Watchlist:
         self._loaded_at = 0.0
         self.auto_on: Callable[[], bool] = lambda: True  # the auto-watchlist's switch (set in main.py)
         self.retiring_on: Callable[[], bool] = lambda: True  # the same for the LEGO sets that retire soon
+        self._by_key: dict[str, float] = {}  # product key -> the highest target of any entry the app priced or added by it
         self._targets: dict[str, float] = {}  # product key -> the highest target of the app's own LEGO entries
         self._recent: dict[tuple[int, str], tuple[float, float | None]] = {}  # (entry, page) -> when it alerted, at what price
         self.path = path  # where that is kept for the app's own entries, so an update does not send them all again
@@ -195,8 +196,10 @@ class Watchlist:
                     self._items = [_Item(r.id, r.user_id, r.kind, r.term, r.target_price_gbp, r.source, r.product_key, r.note,
                                          r.payout_gbp, _page(r.last_hit_url), r.last_hit_price_gbp, _utc(r.last_hit_at),
                                          _utc(r.expires_at), r.rrp_gbp) for r in rows if not r.dismissed]
-                    self._targets = {}
+                    self._targets, self._by_key = {}, {}
                     for i in self._items:
+                        if i.product_key:
+                            self._by_key[i.product_key] = max(i.target or 1e9, self._by_key.get(i.product_key, 0.0))
                         if i.source and i.target and i.product_key.startswith("lego:"):
                             self._targets[i.product_key] = max(i.target, self._targets.get(i.product_key, 0.0))
             except Exception as exc:
@@ -209,6 +212,14 @@ class Watchlist:
         """One of the app's own LEGO entries wants this set at this price. A cheap question, for a shop's whole list."""
         self._active()
         return price <= self._targets.get(product, 0.0) + 0.005
+
+    def could_want(self, title: str, url: str, price: float, *, only_targets: bool = False) -> bool:
+        """Whether ``check`` is worth asking about this product. For files of thousands: changes nothing and reads only the title."""
+        for i in self._active():
+            if not i.product_key and (i.target is not None or not only_targets) and price <= (i.target or 1e9) + 0.005 \
+                    and term_matches(i.kind, i.term, title, title, [url]):
+                return True
+        return bool(self._by_key) and price <= self._by_key.get(product_key(title, url), 0.0) + 0.005
 
     def check(self, text: str, urls: list[str], channel_name: str = "") -> list[WatchHit]:
         """Hits for one post. Records each on its watch row; the caller sends the alerts."""

@@ -174,7 +174,7 @@ class SearchGuard:
         return self._data["spare"]
 
     def any_shop_on(self) -> bool:
-        return any(getattr(self.settings, shop.setting, False) for shop in SHOPS)
+        return any(getattr(self.settings, shop.setting, False) for shop in SHOPS) or self.settings.affiliate_feeds_enabled
 
     is_held, is_favoured = _held, _favoured
 

@@ -1,0 +1,529 @@
+"""Official affiliate product feeds (Awin and the like): what big retailers sell and ask, given to us instead of scraped.
+
+Currys, Argos, John Lewis, Very and Zavvi turn automated readers away, but they publish their whole range as a file for their
+affiliates. Join the network, pick a retailer, choose "Create-a-Feed" and paste the address into Settings > Integrations. A
+file is a gzipped CSV or JSON (one array, or one product on each line), read twice a day at most and never more often than it
+changes. Nothing on the retailer's website is touched.
+
+What happens to a product, all of it free:
+
+1. Only new, in-stock products in pounds with the shop's own link count, and only those we could flip (services/shop_filter.py).
+2. Of these we keep what can be compared or is wanted: products other shops have too, LEGO, hyped goods, big markdowns, and
+   whatever is on a watchlist. The rest of a file of 50,000 kettles is dropped again.
+3. Their prices go into the price history, which compares every shop's price for the same product. One that is 30% or more
+   under the other shops, its RRP or its own usual price is a find, like at any shop we read ourselves.
+4. A find waits here until the search guard has room for it. All the feeds together count as one more small shop: a few
+   searches an hour, out of the same share of the day, never from the reserve (services/search_guard.py).
+
+The address holds your affiliate key. It is stored encrypted, and never logged, shown again or written to the state file.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import csv
+import gzip
+import hashlib
+import html
+import io
+import json
+import logging
+import re
+import tempfile
+import time
+import zipfile
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator
+from urllib.parse import parse_qsl, urlencode
+
+import httpx
+from sqlalchemy import select
+
+from app.models import PricePoint
+from app.schemas import IngestPayload
+from app.services.lego import names_lego_set
+from app.services.link_checker import unwrap_affiliate
+from app.services.normalizer import is_second_hand
+from app.services.prefilter import is_hype
+from app.services.price_history import page_key
+from app.services.product_key import product_key
+from app.services.safe_web import host_of, is_safe_public_url, public_name, safe_client, split_url
+from app.services.shop_filter import MAX_PRICE_GBP, MIN_PRICE_GBP, score, why_skip
+from app.services.shop_list import MERCHANT_FEEDS, TOYS, known_shop, shop_channel
+from app.services.shop_watch import shop_payload
+
+logger = logging.getLogger("resell-intel.merchant-feeds")
+
+USER_AGENT = "affiliate-feed-reader/1.0 (reads the product files its owner is a member for)"
+MAX_FEEDS = 12
+MAX_ROWS = 400_000
+MAX_LINE = 1_000_000
+MAX_UNPACKED_BYTES = 1_500_000_000
+MAX_JSON_BYTES = 60_000_000  # one big array has to be read whole
+MAX_KEPT = 6_000  # products of one feed that go into the price history
+MARKED_DOWN = 0.7  # at 70% of the full price the shop gives, or less: worth keeping an eye on
+WAIT_SECONDS, MAX_WAITING, MAX_TRIES = 24 * 3600, 60, 3
+IN_FLIGHT_SECONDS = 3600
+REFUSED_SECONDS = 24 * 3600
+AT_A_TIME = 500  # products written to the price history in one go
+CHANGED = 0.98
+
+_TITLE = ("product_name", "title", "name", "product_title")
+_PRICE = ("search_price", "price", "store_price", "current_price", "product_price")
+_SALE = ("sale_price", "special_price")
+_WAS = ("rrp_price", "rrp", "product_price_old", "was_price", "base_price", "old_price")
+_LINK = ("merchant_deep_link", "merchant_product_url", "product_url", "link", "url", "aw_deep_link", "deep_link", "deeplink")
+_IMAGE = ("merchant_image_url", "image_link", "aw_image_url", "large_image", "image_url", "image")
+_STOCK = ("in_stock", "stock_status", "availability", "is_for_sale", "stock_quantity")
+_TYPE = ("merchant_category", "category_name", "product_type", "merchant_product_category_path", "category")
+_MONEY_RE = re.compile(r"(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d+)?)")
+_CURRENCY_RE = re.compile(r"\b([A-Z]{3})\b")
+_NOT_IN_STOCK = {"0", "no", "n", "false", "out of stock", "out_of_stock", "outofstock", "oos", "sold out", "discontinued", "unavailable", "backorder"}
+_TRACKING_RE = re.compile(r"^(?:utm_\w+|awc|awaid|aw_\w+|gclid|gclsrc|gad\w*|fbclid|cjevent|irclickid|clickid|cmpid|affiliate\w*)$", re.IGNORECASE)
+
+
+class FeedError(Exception):
+    """Why a feed could not be read, in words that never contain its address."""
+
+
+def feed_urls(text: str) -> list[str]:
+    """The addresses in the setting, separated by spaces or new lines. (Not by commas: Awin's own addresses are full of them.)"""
+    return list(dict.fromkeys(u for u in (text or "").split() if is_safe_public_url(u)))[:MAX_FEEDS]
+
+
+def feed_id(url: str) -> str:
+    return hashlib.sha256(url.encode()).hexdigest()[:12]
+
+
+# ---- the file ------------------------------------------------------------------------------------------------------
+class _Lines:
+    """The lines of a file, unpacked bit by bit: neither one endless line nor a file that unpacks to a mountain gets through."""
+
+    def __init__(self, stream) -> None:
+        self.stream, self.size = stream, 0
+
+    def __iter__(self) -> Iterator[str]:
+        try:
+            while line := self.stream.readline(MAX_LINE + 1):
+                self.size += len(line)
+                if len(line) > MAX_LINE or self.size > MAX_UNPACKED_BYTES:
+                    raise FeedError("too big to read")
+                yield line.decode("utf-8", errors="replace").replace("\0", "")
+        except (OSError, EOFError, zipfile.BadZipFile) as exc:
+            raise FeedError("the file is damaged or was cut off") from exc
+
+
+def _open(file):
+    start = file.read(4)
+    file.seek(0)
+    if start[:2] == b"\x1f\x8b":
+        return gzip.GzipFile(fileobj=file)
+    if start == b"PK\x03\x04":
+        try:
+            packed = zipfile.ZipFile(file)
+            return packed.open(packed.namelist()[0])
+        except (zipfile.BadZipFile, IndexError, RuntimeError, NotImplementedError) as exc:
+            raise FeedError("the file is damaged") from exc
+    return file
+
+
+def read_rows(file) -> Iterator[dict[str, Any]]:
+    """Each product in an opened feed file, as {column in small letters: value}. FeedError when it is not a product file."""
+    lines = iter(_Lines(_open(file)))
+    first = next((line for line in lines if line.strip()), "").lstrip("\ufeff")
+    if first.lstrip()[:1] in ("{", "["):
+        yield from _json_rows(first, lines)
+        return
+    if first.lstrip()[:1] == "<" or not first.strip():
+        raise FeedError("not a product file (is it set to CSV or JSON?)")
+    delimiter = max(",|;\t", key=first.count)
+    columns = [c.strip().lower().replace(" ", "_") for c in next(csv.reader([first], delimiter=delimiter), [])]
+    if not set(columns) & set(_TITLE) or not set(columns) & set(_PRICE):
+        raise FeedError("no product name or price column in it")
+    rows = csv.reader(lines, delimiter=delimiter)
+    while True:
+        try:
+            row = next(rows)
+        except StopIteration:
+            return
+        except csv.Error:  # one broken line is not the end of the file
+            continue
+        if len(row) == len(columns):
+            yield dict(zip(columns, row))
+
+
+def _json_rows(first: str, lines: Iterator[str]) -> Iterator[dict[str, Any]]:
+    def small(row: Any) -> dict[str, Any] | None:
+        return {str(k).lower(): v for k, v in row.items()} if isinstance(row, dict) else None
+
+    def one(line: str) -> dict[str, Any] | None:
+        try:
+            return small(json.loads(line.strip().rstrip(",")))
+        except (ValueError, RecursionError):
+            return None
+
+    row = one(first)
+    if row is not None and not any(isinstance(v, list) and v and isinstance(v[0], dict) for v in row.values()):  # one product on each line
+        yield row
+        yield from (r for line in lines if (r := one(line)) is not None)
+        return
+    text = io.StringIO()
+    size = text.write(first)
+    for line in lines:
+        size += text.write(line)
+        if size > MAX_JSON_BYTES:
+            raise FeedError("too big for one JSON array: ask for CSV")
+    try:
+        data = json.loads(text.getvalue())
+    except (ValueError, RecursionError) as exc:
+        raise FeedError("not valid JSON") from exc
+    if isinstance(data, dict):
+        data = next((v for v in data.values() if isinstance(v, list)), [])
+    yield from (r for item in data if (r := small(item)) is not None)
+
+
+# ---- one product ---------------------------------------------------------------------------------------------------
+def _first(row: dict[str, Any], names: tuple[str, ...]) -> str:
+    for name in names:
+        value = row.get(name)
+        if value not in (None, "") and not isinstance(value, (dict, list)) and (text := str(value).strip()):
+            return text
+    return ""
+
+
+def _money(text: str) -> float | None:
+    m = _MONEY_RE.search(text)
+    value = float(m[1].replace(",", "")) if m else 0.0
+    return round(value, 2) if 0 < value < 100_000 else None
+
+
+def _own_page(link: str) -> str:
+    """The product's page at the shop, without the network's tracking. "" when the link only leads through the network."""
+    link = unwrap_affiliate(html.unescape(link))
+    parts = split_url(link)
+    host = host_of(link)
+    if parts.scheme not in ("http", "https") or not public_name(host) or len(link) > 1500 or len(parts.path) < 2 \
+            or re.search(r"(?:^|\.)(?:awin1|awin|zenaps|linksynergy|webgains|tradedoubler|dwin1|prf\.hn|anrdoezrs|jdoqocy|tkqlhce|dpbolvw|kqzyfj)\b", host):
+        return ""
+    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if not _TRACKING_RE.match(k)]
+    return parts._replace(scheme="https", netloc=host, query=urlencode(query), fragment="").geturl()
+
+
+def read_product(row: dict[str, Any]) -> dict[str, Any] | str:
+    """A product as the shop watchers keep them, plus its shop; or in a few words why it does not count."""
+    price_text, sale_text = _first(row, _PRICE), _first(row, _SALE)
+    price, sale = _money(price_text), _money(sale_text)
+    was = _money(_first(row, _WAS))
+    if sale and price and sale < price:
+        price, was = sale, max(was or 0, price)
+    if not price:
+        return "no price"
+    if not MIN_PRICE_GBP <= price <= MAX_PRICE_GBP:
+        return "too cheap or too dear"
+    said = _CURRENCY_RE.search(_first(row, ("currency", "currency_code")).upper() or price_text.upper())
+    if (said and said[1] != "GBP") or "€" in price_text or "$" in price_text:
+        return "not in pounds"
+    if _first(row, _STOCK).lower() in _NOT_IN_STOCK:  # the first of them that is filled in: a "stock_quantity" of 0 may mean "not told"
+        return "out of stock"
+    title = " ".join(html.unescape(_first(row, _TITLE)).replace("’", "'").split())[:250]
+    condition = _first(row, ("condition", "product_condition")).lower()
+    if (condition and condition not in ("new", "brand new")) or is_second_hand(title):
+        return "not new"
+    url = _own_page(_first(row, _LINK))
+    if not title or not url:
+        return "no shop link (add the merchant_deep_link column)" if title else "no name"
+    image = _first(row, _IMAGE)
+    return {"id": page_key(url), "title": title, "url": url, "price": price, "was": was if was and price < was < price * 20 else None, "available": True,
+            "cart": "", "mixed": False, "image": image if is_safe_public_url(image) else "", "type": _first(row, _TYPE), "published": "",
+            "shop": known_shop(url) or host_of(url).removeprefix("www.")}
+
+
+@dataclass
+class Find:
+    points: int
+    payload: IngestPayload
+    price: float
+    since: float
+    tries: int = 0
+    claimed: bool = False  # it was handed on before without getting its search
+
+
+@dataclass
+class Reading:
+    """What came of one feed."""
+
+    products: list[dict[str, Any]] = field(default_factory=list)
+    rows: int = 0
+    left_out: Counter = field(default_factory=Counter)
+    shops: Counter = field(default_factory=Counter)
+
+
+class MerchantFeeds:
+    def __init__(self, settings, session_factory, handle, history, guard, watchlist=None, known_which=None, forget=lambda payload: None,
+                 http_client: httpx.AsyncClient | None = None) -> None:
+        self.settings, self.session_factory, self.handle, self.history = settings, session_factory, handle, history
+        self.guard, self.watchlist, self.http_client, self.forget = guard, watchlist, http_client, forget
+        self.known_which = known_which or (lambda texts: [False] * len(texts))
+        self.stats: Counter = Counter()
+        self.feeds: dict[str, dict[str, Any]] = {}  # feed id -> when it is due, its validators and what was in it
+        self.prices: dict[str, dict[str, float]] = {}  # feed id -> product page -> the price last time
+        self.waiting: dict[str, Find] = {}  # product page -> a find, until the search guard has room
+        self.out: dict[str, tuple[str, Find, float]] = {}  # page key -> (product page, what was handed on, when)
+        self._task: asyncio.Task | None = None
+        self.path = Path(settings.version_file_path).with_name("merchant_feeds.json")
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            self.feeds, self.prices = dict(data["feeds"]), dict(data["prices"])
+            self.waiting = {u: Find(**{**w, "payload": IngestPayload.model_validate(w["payload"])}) for u, w in data["waiting"].items()}
+        except FileNotFoundError:
+            pass
+        except Exception as exc:  # a damaged file only means starting afresh
+            logger.warning("Could not read what the merchant feeds held: %s", exc.__class__.__name__)
+
+    def _save(self) -> None:
+        unfinished = {url: find for url, find, _ in self.out.values()}
+        data = {"feeds": self.feeds, "prices": self.prices,
+                "waiting": {u: {**vars(f), "claimed": f.claimed or u in unfinished, "payload": f.payload.model_dump(mode="json")}
+                            for u, f in {**unfinished, **self.waiting}.items()}}
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            fresh = self.path.with_suffix(".new")
+            fresh.write_text(json.dumps(data), encoding="utf-8")
+            fresh.replace(self.path)
+        except OSError as exc:
+            logger.warning("Could not save the merchant feeds' state: %s", exc)
+
+    def on(self) -> bool:
+        return bool(self.settings.affiliate_feeds_enabled and self.settings.affiliate_feed_urls)
+
+    # ---- reading ---------------------------------------------------------------------------------------------
+    async def _download(self, url: str, file, state: dict[str, Any]) -> bool:
+        """The feed into ``file``. False when it has not changed since the last time."""
+        headers = {"User-Agent": USER_AGENT, "Accept": "*/*", "Accept-Encoding": "identity"}
+        if state.get("etag"):
+            headers["If-None-Match"] = state["etag"]
+        elif state.get("modified"):
+            headers["If-Modified-Since"] = state["modified"]
+        limit, size = self.settings.affiliate_feed_max_mb * 1_000_000, 0
+        client = self.http_client or safe_client(120.0)
+        try:
+            async with client.stream("GET", url, headers=headers) as resp:
+                if resp.status_code == 304:
+                    return False
+                if resp.status_code in (401, 403, 429):
+                    state["due"] = time.time() + REFUSED_SECONDS
+                if resp.status_code != 200:
+                    raise FeedError(f"answered {resp.status_code}" + (": check the address and its key" if resp.status_code in (400, 401, 403, 404) else ""))
+                async for chunk in resp.aiter_bytes():
+                    size += len(chunk)
+                    if size > limit:
+                        raise FeedError(f"bigger than {self.settings.affiliate_feed_max_mb} MB: choose fewer categories")
+                    await asyncio.to_thread(file.write, chunk)
+                state["new_etag"], state["new_modified"] = resp.headers.get("etag", "")[:200], resp.headers.get("last-modified", "")[:60]
+        except httpx.HTTPError as exc:  # its own words may hold the address
+            raise FeedError(f"could not be fetched ({exc.__class__.__name__})") from None
+        finally:
+            if self.http_client is None:
+                await client.aclose()
+        file.seek(0)
+        return True
+
+    def _known_products(self) -> set[str]:
+        """The keys of everything other shops have been seen to sell in the last weeks."""
+        with self.session_factory() as db:
+            return {key for key in db.execute(select(PricePoint.product_key).where(PricePoint.product_key != "").distinct()).scalars()}
+
+    def _sift(self, file) -> Reading:
+        """The products of a feed worth keeping. Runs in a thread, with pauses so that the website stays quick."""
+        out, known, done, seen = Reading(), self._known_products(), time.monotonic(), set()
+        for row in read_rows(file):
+            out.rows += 1
+            if out.rows > MAX_ROWS or len(out.products) >= MAX_KEPT:
+                out.left_out["over the limit"] += 1
+                break
+            if time.monotonic() - done > 0.05:
+                time.sleep(0.02)
+                done = time.monotonic()
+            product = read_product(row)
+            if isinstance(product, str):
+                out.left_out[product] += 1
+                continue
+            if product["id"] in seen:
+                continue  # sizes and colours of one page
+            seen.add(product["id"])
+            title, price = product["title"], product["price"]
+            if self.watchlist is None or not self.watchlist.could_want(title, product["url"], price):
+                if why := why_skip(product, TOYS):
+                    out.left_out[why] += 1
+                    continue
+                marked_down = product["was"] and price <= product["was"] * MARKED_DOWN
+                if not (marked_down or names_lego_set(title) or is_hype(title) or product_key(title, product["url"]) in known):
+                    out.left_out["nothing to compare it with"] += 1
+                    continue
+            out.products.append(product)
+            out.shops[product["shop"]] += 1
+        return out
+
+    async def poll(self, url: str) -> bool:
+        """Read one feed. True when there was something new in it."""
+        name = feed_id(url)
+        state = self.feeds.setdefault(name, {})
+        state.update(due=time.time() + max(self.settings.affiliate_feed_hours, 1) * 3600, at=time.time(), error="")
+        try:
+            with tempfile.TemporaryFile() as file:
+                if not await self._download(url, file, state):
+                    self.stats["unchanged"] += 1
+                    return False
+                reading = await asyncio.to_thread(self._sift, file)
+        except FeedError as exc:
+            state["error"] = str(exc)
+            self.stats["failed"] += 1
+            logger.warning("Merchant feed %s: %s", name, exc)
+            return False
+        finally:
+            etag, modified = state.pop("new_etag", None), state.pop("new_modified", None)
+        state.update(etag=etag or "", modified=modified or "", rows=reading.rows, kept=len(reading.products),
+                     shops=dict(reading.shops.most_common(5)), left_out=dict(reading.left_out.most_common(5)))
+        self.stats["read"] += 1
+        await self._take_in(name, reading.products)
+        return True
+
+    async def _take_in(self, name: str, products: list[dict[str, Any]]) -> None:
+        first, before = name not in self.prices, self.prices.get(name, {})
+        by_shop: dict[str, list[dict[str, Any]]] = {}
+        for p in products:
+            by_shop.setdefault(p["shop"], []).append(p)
+        now_at = {p["url"]: p["price"] for p in products}
+        shops = set(by_shop)
+        for url in [u for u, f in self.waiting.items() if f.payload.embeds[0].fields[-1].value in shops]:
+            if url not in now_at or now_at[url] > self.waiting[url].price + 0.01:
+                del self.waiting[url]  # sold out, gone or dearer since
+        for shop, mine in by_shop.items():
+            for i in range(0, len(mine), AT_A_TIME):
+                part = mine[i:i + AT_A_TIME]
+                signals, usual = await asyncio.to_thread(self.history.observe_shop, shop, part)
+                await self._found(shop, [p for p in part if p["url"] in signals], signals, usual)
+                await self._watched([p for p in part if p["price"] < before.get(p["id"], 1e9) * CHANGED], first)
+        self.prices[name] = {p["id"]: p["price"] for p in products}
+
+    async def _found(self, shop: str, products: list[dict[str, Any]], signals: dict, usual: dict[str, float]) -> None:
+        finds = []
+        for p in products:
+            signal = signals[p["url"]]
+            points = 0 if why_skip(p, TOYS) else score(p, TOYS, "", usual=usual.get(p["url"]), off_pct=signal.pct)
+            if points:
+                payload = shop_payload(shop, "price-drop", title=p["title"], url=p["url"], price=p["price"], was=p["was"], image=p["image"],
+                                       note=f"{signal.text} (from the shop's own product feed)", channel=shop_channel(MERCHANT_FEEDS, "price-drop"))
+                finds.append((p, Find(points, payload, p["price"], time.time())))
+        self.stats["finds"] += len(finds)
+        known = await asyncio.to_thread(self.known_which, [f"[Embed 1]\nTitle: {p['title']}\nURL: {p['url']}\nPrice: £{p['price']:.2f}" for p, _ in finds])
+        for (p, find), is_known in zip(finds, known):
+            if is_known:
+                await self._hand_on(find)  # priced already: it needs no search
+            else:
+                self.waiting[p["url"]] = find
+
+    async def _watched(self, products: list[dict[str, Any]], first: bool) -> None:
+        """New and cheaper products against the watchlists. In a feed read for the first time everything is new, so then only
+        entries with a target price count: "tell me about anything LEGO" must not set off 300 alerts at once."""
+        if self.watchlist is None or not getattr(self.settings, "watchlist_enabled", True):
+            return
+        for p in products:
+            if not self.watchlist.could_want(p["title"], p["url"], p["price"], only_targets=first):
+                continue
+            text = f"[Embed 1]\nTitle: {p['title']}\nURL: {p['url']}\nPrice: £{p['price']:.2f}\n" + (f"Was: £{p['was']:.2f}\n" if p["was"] else "") + f"Retailer: {p['shop']}"
+            for hit in self.watchlist.check(text, [p["url"]], shop_channel(MERCHANT_FEEDS, "price-drop")):
+                if first and hit.target_price_gbp is None:
+                    continue
+                self.stats["watchlist_hit"] += 1
+                await self.watchlist.send(hit)
+
+    # ---- finds, on to the paid check -------------------------------------------------------------------------
+    async def _hand_on(self, find: Find) -> str:
+        try:
+            if find.claimed:
+                self.forget(find.payload)
+            result = await self.handle(find.payload)
+        except Exception as exc:
+            logger.debug("A merchant feed find failed: %s", exc)
+            return "failed"
+        self.stats[f"{result.get('status', 'unknown')}:{result.get('reason', '') or 'ok'}"] += 1
+        return "queued" if result.get("status") == "queued" else "ignored"
+
+    async def send_waiting(self) -> int:
+        """Hand on the best finds, as many as the search guard has room for now. Returns how many."""
+        now, channel, sent = time.time(), shop_channel(MERCHANT_FEEDS, "price-drop"), 0
+        self.out = {k: v for k, v in self.out.items() if now - v[2] < IN_FLIGHT_SECONDS}
+        best = sorted(((u, f) for u, f in self.waiting.items() if now - f.since < WAIT_SECONDS), key=lambda uf: -uf[1].points)[:MAX_WAITING]
+        self.waiting = dict(best)
+        room = self.guard.room(channel) - len(self.out) if best else 0
+        for url, find in best[:max(room, 0)]:
+            del self.waiting[url]
+            self.out[page_key(url)] = (url, find, now)  # first: it may be refused at once
+            outcome = await self._hand_on(find)
+            if outcome == "failed":
+                self.put_back([url])
+            elif outcome == "ignored":
+                self.finished([url])
+            else:
+                sent += 1
+        return sent
+
+    def put_back(self, urls: list[str]) -> bool:
+        """The search for this find was refused or failed: it waits for its turn again."""
+        for link in urls:
+            url, find, _ = self.out.pop(page_key(link), ("", None, 0.0))
+            if find is not None and find.tries + 1 < MAX_TRIES:
+                find.tries, find.claimed = find.tries + 1, True
+                self.waiting.setdefault(url, find)
+                return True
+        return False
+
+    def finished(self, urls: list[str]) -> None:
+        for link in urls:
+            self.out.pop(page_key(link), None)
+
+    # ---- running ---------------------------------------------------------------------------------------------
+    async def run_once(self) -> None:
+        if not self.on():
+            return
+        urls = feed_urls(self.settings.affiliate_feed_urls)
+        ids = {feed_id(u) for u in urls}
+        self.feeds = {k: v for k, v in self.feeds.items() if k in ids}
+        self.prices = {k: v for k, v in self.prices.items() if k in ids}
+        for url in urls:
+            if self.feeds.get(feed_id(url), {}).get("due", 0) <= time.time():
+                await self.poll(url)
+        await self.send_waiting()
+        await asyncio.to_thread(self._save)
+
+    async def _loop(self) -> None:
+        await asyncio.sleep(300)  # let the app settle after a restart
+        while True:
+            try:
+                await self.run_once()
+            except Exception as exc:
+                logger.warning("Reading the merchant feeds failed: %s", exc.__class__.__name__)
+            await asyncio.sleep(600)
+
+    async def start(self) -> None:
+        if self._task is None:
+            self._task = asyncio.create_task(self._loop(), name="merchant-feeds")
+
+    async def stop(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+            self._task = None
+
+    def status(self) -> dict[str, Any]:
+        """For /health: counts, shops and errors. Never an address."""
+        def when(stamp) -> str:
+            return datetime.fromtimestamp(stamp, timezone.utc).isoformat(timespec="minutes") if stamp else ""
+
+        return {"enabled": self.on(), "addresses": len(feed_urls(self.settings.affiliate_feed_urls)), "waiting_for_a_search": len(self.waiting), **dict(self.stats),
+                "feeds": [{"read_at": when(f.get("at")), "next": when(f.get("due")), **{k: f[k] for k in ("rows", "kept", "shops", "left_out", "error") if f.get(k)}}
+                          for f in self.feeds.values()]}

@@ -77,7 +77,7 @@ _NOT_IT = {"case, bundle or mystery lot", "accessory", "bulky"}
 
 
 def shop_payload(shop: str, kind: str, *, title: str, url: str, price: float | None, was: float | None = None,
-                 image: str = "", note: str = "", cart: str = "") -> IngestPayload:
+                 image: str = "", note: str = "", cart: str = "", channel: str = "") -> IngestPayload:
     fields = []
     if price:
         fields.append(EmbedFieldPayload(name="Price", value=f"£{price:.2f}"))
@@ -86,7 +86,7 @@ def shop_payload(shop: str, kind: str, *, title: str, url: str, price: float | N
     fields.append(EmbedFieldPayload(name="Retailer", value=shop))
     if cart:
         fields.append(EmbedFieldPayload(name="Cart", value=cart))  # where services/checkout.py finds it
-    channel = shop_channel(shop, kind)
+    channel = channel or shop_channel(shop, kind)
     return IngestPayload(
         guild_name=SHOP_GUILD, channel_name=channel, category_name="SHOP WATCHERS",
         channel_id=str(zlib.crc32(channel.encode())),

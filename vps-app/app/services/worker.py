@@ -776,15 +776,15 @@ class DealWorkerPool:
 
     def _put_back(self, lead: NormalizedLead) -> None:
         """A shop's listing that never got its search goes back in the shop watchers' queue."""
-        shop_watch = getattr(self, "shop_watch", None)
-        if shop_watch is not None:
-            shop_watch.put_back(list(lead.urls or []))
+        for watcher in (getattr(self, "shop_watch", None), getattr(self, "merchant_feeds", None)):
+            if watcher is not None and watcher.put_back(list(lead.urls or [])):
+                return
 
     def _checked(self, lead: NormalizedLead) -> None:
         """Tell the shop watchers their listing had its check, unless its search failed and is about to be tried again."""
-        shop_watch = getattr(self, "shop_watch", None)
-        if shop_watch is not None and is_strict(lead.channel_name) and (lead.retried or not lead.lookup_failed):
-            shop_watch.finished(list(lead.urls or []))
+        for watcher in (getattr(self, "shop_watch", None), getattr(self, "merchant_feeds", None)):
+            if watcher is not None and is_strict(lead.channel_name) and (lead.retried or not lead.lookup_failed):
+                watcher.finished(list(lead.urls or []))
 
     def _leave_for_claude(self, lead: NormalizedLead) -> None:
         backlog = getattr(self, "backlog", None)
