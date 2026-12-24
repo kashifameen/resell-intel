@@ -16,7 +16,9 @@ cd "$(dirname "$(readlink -f "$0")")"
 APP=vps-app
 UPDATER=resell-intel-updater
 say() { echo "[restore] $*"; }
-in_app() { docker compose run --rm --no-deps -T "$APP" python -m app.backup "$@"; }
+JOB="resell-intel-backup-$$"  # the container that opens the backup, by name, so that it can be waited for
+in_job() { docker compose run --rm --no-deps -T --name "$JOB" "$APP" "$@"; }
+in_app() { in_job python -m app.backup "$@"; }
 
 TODO=restore
 case "${1:-}" in
@@ -56,7 +58,7 @@ with_backup() {
   if [[ -z "$FROM_ELSEWHERE" ]]; then
     in_app "$todo" "$WHICH" "$@"
   else
-    docker compose run --rm --no-deps -T "$APP" sh -c \
+    in_job sh -c \
       'file="$(mktemp -d)/$1" && cat > "$file" && todo="$2" && shift 2 && exec python -m app.backup "$todo" "$file" "$@"' \
       sh "$(basename "$FROM_ELSEWHERE")" "$todo" "$@" < "$FROM_ELSEWHERE"
   fi
@@ -73,23 +75,30 @@ fi
 # the restored database is another file under the same name, so this tells which one is there, however the restore ended
 database() { ls -i data/resell_intel.db 2>/dev/null || true; }
 
-# the updater would start the app in the middle of it
-PAUSED=()
+PAUSED=()  # the updater's timers
+STOPPED=0
 RESTORED=0
 BEFORE="$(database)"
-if command -v systemctl >/dev/null; then
-  for unit in "$UPDATER.timer" "$UPDATER.path"; do
-    if systemctl is-active --quiet "$unit" 2>/dev/null; then systemctl stop "$unit" && PAUSED+=("$unit"); fi
-  done
-fi
+apart() { setsid --wait "$@"; }  # out of reach of another Ctrl-C: docker listens to it even where this script does not
+# Docker goes on with what it was doing when this script was cut off. An "up" in the middle of that would find the app still
+# running a second before it stops, or start it on files that are being swapped. So both are let finish first.
+settle() {
+  apart docker compose stop "$APP" || true
+  if [[ "$(apart docker inspect -f '{{.State.Running}}' "$JOB" 2>/dev/null || true)" == true ]]; then
+    [[ "$(apart timeout 900 docker wait "$JOB" 2>/dev/null || true)" != 0 ]] || RESTORED=1
+  fi
+  apart docker rm -f "$JOB" || true
+} >/dev/null 2>&1
 finish() {
   local code=$? ended="The restore did NOT happen. The app is running with the data it had."
   trap - EXIT
+  trap '' INT TERM HUP
+  [[ "$STOPPED" == 0 ]] || settle
   if [[ "$RESTORED" == 1 ]]; then ended="Done: the app is running with the restored data."
   elif [[ "$(database)" != "$BEFORE" ]]; then ended="The app is running with the restored data, but the restore was cut off near its end. Run the same command again to finish it."; fi
   say "Starting the app ..." || exec > /dev/null 2>&1  # the SSH connection was lost: go on without a screen
-  docker compose up -d --no-build "$APP" || code=1
-  for unit in ${PAUSED[@]+"${PAUSED[@]}"}; do systemctl start "$unit" || code=1; done
+  apart docker compose up -d --no-build "$APP" || code=1
+  for unit in ${PAUSED[@]+"${PAUSED[@]}"}; do apart systemctl start "$unit" || code=1; done
   for _ in $(seq 1 45); do
     if docker compose exec -T "$APP" curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1; then
       say "$ended"
@@ -101,6 +110,12 @@ finish() {
   exit 1
 }
 trap finish EXIT
+# the updater would start the app in the middle of it
+if command -v systemctl >/dev/null; then
+  for unit in "$UPDATER.timer" "$UPDATER.path"; do
+    if systemctl is-active --quiet "$unit" 2>/dev/null; then systemctl stop "$unit" && PAUSED+=("$unit"); fi
+  done
+fi
 for i in $(seq 1 60); do  # an update that is under way right now is let finish
   [[ "$(systemctl show -p ActiveState --value "$UPDATER.service" 2>/dev/null || true)" == activating ]] || break
   [[ "$i" != 1 ]] || say "Waiting for the updater to finish ..."
@@ -108,6 +123,7 @@ for i in $(seq 1 60); do  # an update that is under way right now is let finish
 done
 
 say "Stopping the app ..."
+STOPPED=1
 docker compose stop "$APP"
 with_backup restore --yes
 RESTORED=1

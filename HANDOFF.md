@@ -20,16 +20,20 @@ Six phases, asked for on 23 Dec. **`main` stays at `8d2a46f` until the user says
 **Working on it**
 - After any change to a template, `app/static/*.js`, `ui/styles.css` or `ui/tailwind.config.js`, run `bash vps-app/ui/build.sh`. Scripts and styles are the app's own; tests refuse inline scripts and outside hosts.
 - Libraries are pinned with hashes in `requirements.lock`. Change `requirements.txt`, then run `vps-app/update_libraries.sh`.
-- Tests: `cd vps-app && .venv/bin/python -m pytest tests -n 4 -q`: **1,975 pass** (1,227 on `main`). GitHub runs them on every push (`tests.yml`).
+- Tests: `cd vps-app && .venv/bin/python -m pytest tests -n 4 -q`: **2,028 pass** (1,227 on `main`). GitHub runs them on every push (`tests.yml`).
 - Price benchmark: `.venv/bin/python tests/title_benchmark.py`: 985 labelled title pairs, **0 wrong matches**, 364 of 442 genuine sales kept, 92.1% right; prices in the right band for 67 of 70. On titles it had never seen, its first scores were 7 wrong in 180, then 5 wrong in 198; those were fixed and added. Expect a rare wrong match on new titles.
 - Pages from a stranger's link are only read through `services/safe_web.py` (1 MB, 15 s, no internal addresses). Only shops in `shop_list._KNOWN` count towards a price; an unknown one is shown by its address. Sales that Claude looked up are `ai_found`: Low confidence, never HIGH PRIORITY.
 - Trading allowance: £1,000, and £3,000 from 6 April 2027. The allowance itself rises, not only the reporting limit ([HMRC, 28 Oct 2026](https://www.gov.uk/government/publications/income-tax-increasing-the-trading-allowance/increasing-the-trading-allowance); needs the Finance Bill 2026-27, so check that it passed).
+- "Same product" is asked in one place only, `same_item.is_same_item`: for sales, for a purchase and its deal (`services/purchase_match.py`) and for the product memory. LEGO only by set number. Sales with a word nothing explains never set a price without two certain ones that agree.
+- An order e-mail that could not be read is tried again for 3 days (`order_importer._failed`), a forwarded one five times over 2 days; the note stays in Settings until then.
+- "Mark sold" on a card sells what is held first and says which one; it only adds a purchase when none is held. Forms carry a one-time token (`services/sent_forms.py` keeps a hash of the answer for an hour, never the text).
 
 **Backups**
 - Nightly at 03:10 UTC into `vps-app/data/backups`: SQLite's online backup, sealed with AES-256-GCM, read back before it counts. Kept: 7 daily, 4 weekly, 6 monthly. A failure alerts in the app, ntfy, Telegram and Discord. Status: Settings → Backups, `/health` → `backup`.
 - **Put one back (one command, on the VPS):** `cd /opt/resell-intel/vps-app && ./restore.sh`
   - `./restore.sh --list` shows them, `./restore.sh --check` opens the newest and changes nothing, `./restore.sh <name or file>` takes that one.
   - A file from anywhere may be named, in any form. It is only read: never changed, removed or added to `data/backups`. If the script says it was cut off near the end, run the same command again.
+  - Ctrl-C or a lost connection never leaves the app down: Docker is let finish what it was doing, then the app is started (tried on a real Docker at 27 moments).
   - It checks first, moves the old data to `data/before-restore-<time>`, and always starts the app again. This month's CompsAPI and AI counts are kept, so a restore cannot overspend. Delete `before-restore-*` when all is well: it is not encrypted.
 - **Set up after the merge (user):**
   1. Put a `BACKUP_PASSPHRASE` in the VPS `.env`. **Keep a copy of `.env` and `firebase-service-account.json` somewhere else:** without the passphrase no backup opens, and neither file is in the backups.

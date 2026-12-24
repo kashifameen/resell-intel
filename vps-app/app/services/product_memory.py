@@ -19,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models import Deal, Raffle, SoldComp
+from app.schemas import SoldCompItem
 from app.services.alert_speed import parse_posted
 from app.services.gems import is_gem
 from app.services.lego import may_be_accessory
@@ -27,9 +28,10 @@ from app.services.monitor_embed import (branded_title, first_shop_url, names_bra
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
 from app.services.price_basis import ASK_ESTIMATE
+from app.services.product_key import plain_title
 from app.services.research import calculate_uk_roi
 from app.services.safe_web import host_of
-from app.services.same_item import adds_something, kind_conflict, title_tokens
+from app.services.same_item import adds_something, is_same_item, kind_conflict, title_tokens
 
 WINNER_DAYS = 7  # a stored sold value is reused for this long
 LOSER_HOURS = 48
@@ -52,6 +54,14 @@ def same_product(a: frozenset[str], b: frozenset[str]) -> bool:
     return len(a & b) / len(a | b) >= 0.8
 
 
+def _says_the_same(a: str, b: str) -> bool:
+    """Eight words in ten alike is also true of an RX 9070 and an RX 9070 XT: what is left over must say nothing either way."""
+    if a.lower().split() == b.lower().split():
+        return True
+    a, b = plain_title(a), plain_title(b)
+    return all(is_same_item(ours, SoldCompItem(title=theirs, price_gbp=1)) for ours, theirs in ((a, b), (b, a)))
+
+
 @dataclass(frozen=True)
 class Name:
     """What a product is called: its words, and its maker's when the post gave one."""
@@ -71,7 +81,8 @@ class Name:
             return False
         if any(b and not names_brand(name, b) for b, name in ((self.brand, other.title), (other.brand, self.title))):
             return False
-        return not kind_conflict(self.title, other.title) and may_be_accessory(self.title) == may_be_accessory(other.title)
+        return not kind_conflict(self.title, other.title) and may_be_accessory(self.title) == may_be_accessory(other.title) \
+            and _says_the_same(self.title, other.title)
 
 
 def post_title(text: str) -> str:

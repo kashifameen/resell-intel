@@ -25,7 +25,7 @@ DOCKER = """#!/bin/bash
 echo "$*" >> "$CALLS"
 cd "$HERE"
 case "$2" in
-  run) shift 6; [ -t 0 ] && exec "$@"; cat | "$@";;   # through a pipe, as docker does it
+  run) shift 8; [ -t 0 ] && exec "$@"; cat | "$@";;   # through a pipe, as docker does it
   up) KILL= python "$BIN/start_app.py";;
 esac
 """
@@ -189,7 +189,7 @@ def test_a_restore_that_is_killed_leaves_a_database_and_says_which(server, when,
 
 def test_the_app_comes_back_when_the_connection_is_lost(server):
     docker = Path(server.env["BIN"]) / "docker"
-    docker.write_text(docker.read_text().replace("shift 6;", 'shift 6; case "$*" in *" restore "*) sleep 1;; esac;'))
+    docker.write_text(docker.read_text().replace("shift 8;", 'shift 8; case "$*" in *" restore "*) sleep 1;; esac;'))
     ours, its = pty.openpty()
     script = subprocess.Popen(["setsid", "--ctty", "bash", "restore.sh"], cwd=server.here, env=server.env, stdin=its, stdout=its, stderr=its)
     os.close(its)
@@ -199,6 +199,33 @@ def test_the_app_comes_back_when_the_connection_is_lost(server):
     os.close(ours)
     script.wait(timeout=30)
     assert "compose up" in server.calls.read_text() and server.app_found() in (NOW, THEN)
+
+
+# as the real one does it: a stop goes on in the background when the command is cut off, and "up" leaves an app that still runs alone
+STOPPING = """  stop) [ ! -e "$BIN/on" ] || { [ -e "$BIN/stopping" ] || { touch "$BIN/stopping"; setsid sh -c 'sleep 1.5; rm -f "$BIN/on" "$BIN/stopping"' & }
+        while [ -e "$BIN/on" ]; do sleep 0.05; done; };;
+  up) [ ! -e "$BIN/on" ] || exit 0; touch "$BIN/on"; KILL= python"""
+
+
+@pytest.mark.parametrize("times", [1, 6])
+def test_ctrl_c_while_the_app_is_being_stopped_does_not_leave_it_down(server, times):
+    stand_ins = Path(server.env["BIN"])
+    docker = stand_ins / "docker"
+    docker.write_text(docker.read_text().replace("  up) KILL= python", STOPPING))
+    (stand_ins / "on").touch()
+    ours, its = pty.openpty()
+    script = subprocess.Popen(["setsid", "--ctty", "bash", "restore.sh"], cwd=server.here, env=server.env, stdin=its, stdout=its, stderr=its)
+    os.close(its)
+    until = time.monotonic() + 20
+    while not (stand_ins / "stopping").exists() and time.monotonic() < until:
+        time.sleep(0.02)
+    for _ in range(times):
+        os.write(ours, b"\x03")
+        time.sleep(0.2)
+    assert script.wait(timeout=30) != 0
+    said = os.read(ours, 100_000).decode()
+    os.close(ours)
+    assert "did NOT happen" in said and (stand_ins / "on").exists() and server.app_found() == NOW, said
 
 
 def test_the_newest_is_not_one_that_a_wrong_clock_dated_in_the_future(server):

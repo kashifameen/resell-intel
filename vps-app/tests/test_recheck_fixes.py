@@ -21,6 +21,7 @@ from app.services.model_check import model_numbers
 from app.services.normalizer import is_second_hand
 from app.services.order_importer import InboundEmail, import_email, sync_microsoft_account
 from app.services.product_key import product_key
+from app.services.product_memory import Name
 from app.services.purchase_match import is_of, still_of
 from app.services.same_item import agreeing, is_same_item, names_product
 from app.services.sent_forms import SentForms, fingerprint
@@ -130,6 +131,23 @@ def test_a_price_error_on_a_known_dead_end_is_left_for_claude(app, monkeypatch, 
     for n, price in enumerate((330, 85)):
         asyncio.run(pool.process_lead(_lead(SET, price, n, "price-errors")))
     assert any("85" in price for price in kept)
+
+
+def test_what_the_memory_takes_for_the_same_product():
+    """It uses the price of the last time again, so eight words in ten alike is not enough."""
+    same = lambda a, b: Name.of(a, "").is_same(Name.of(b, ""))  # noqa: E731
+    for a, b in (("Sapphire PULSE AMD Radeon RX 9070 XT 16GB GDDR6 Graphics Card", "Sapphire Pulse AMD Radeon RX 9070 16GB GDDR6 Graphics Card"),
+                 ("Magic The Gathering Final Fantasy X Commander Deck", "Magic The Gathering Final Fantasy VII Commander Deck"),
+                 ("Samsung T7 Portable SSD 1TB USB 3.2 Gen 2 - Blue", "Samsung T7 Shield 1TB Portable SSD USB 3.2 Gen 2 Blue"),
+                 ("Amazon Echo Dot (5th Gen) Smart Speaker with Alexa - Glacier White", "Amazon Echo Dot 5th Gen With Clock Glacier White Alexa Speaker"),
+                 ("Shark FlexStyle 5-in-1 Air Styler & Hair Dryer HD440UK", "Shark FlexStyle 5-in-1 Air Styler & Hair Dryer HD440UK Certified Refurbished"),
+                 ("Topps Match Attax Extra 2024/25 Booster Pack", "Topps Match Attax 2024/25 Booster Pack")):
+        assert not same(a, b) and not same(b, a), (a, b)
+    box = "2026 Topps Chrome Marvel Studios Value Box"
+    for said in (" - Factory Sealed", " PRESALE", " - IN STOCK", " - UK Stock"):
+        assert same(box, box + said) and same(box + said, box) and one(box + said, box), said
+    assert one(f"{box} (Pre-Order, releases 18 December)", box)
+    assert same("Pokemon TCG Prismatic Evolutions Elite Trainer Box", "Pokemon Prismatic Evolutions Elite Trainer Box - In Stock")
 
 
 def test_sales_that_set_the_price_also_count_for_the_speed():

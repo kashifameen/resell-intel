@@ -132,7 +132,9 @@ _SHOP_TALK_RE = re.compile(
     r"|\b(?:in-?\s?store|(?:free\s+)?(?:c\s?&\s?c|click\s*(?:&|and|\+)\s*collect))\b(?:\s+only\b)?"
     r"|\b(?:very\s+)?limited\s+stock\b(?:\s+available\b)?|\bpegi\s+\d+\b"
     r"|\b(?:one|two|max(?:imum)?\s+\d|limit(?:ed\s+to)?\s+\d|\d)\s+per\s+(?:person|customer|household)\b"
-    r"|\bnow\s+(?:£\s*\d[\d.,]*|\d+\.\d\d)!*|£\s*\d[\d.,]*", re.IGNORECASE)
+    r"|\bnow\s+(?:£\s*\d[\d.,]*|\d+\.\d\d)!*|£\s*\d[\d.,]*"
+    r"|\bfactory\s+sealed\b|\bpre-?\s?sale\b|\b(?:(?:now|back|uk)\s+)?in[\s-](?:hand|stock)\b|\buk\s+stock\b|\bpre-?\s?orders?\s+confirmed\b"
+    r"|\(\s*(?:pre-?\s?order\s*[-–,:]?\s*)?(?:releas(?:e|es|ed|ing)|ships?|shipping|due|out)\b[^()]{0,30}\)", re.IGNORECASE)
 _GRAPHICS_RE = re.compile(r"\br(?:t)?x\d{4}")  # as norm() writes it
 # A whole computer with that graphics card in it. Card listings say "PC", "PCIe" and "GDDR7" too, so those prove nothing
 _COMPUTER_RE = re.compile(r"\b(?:laptops?|notebooks?|desktops?|tower|prebuilt|pre-?built|workstation|gaming\s+(?:pc|computer|rig|system)|all-?in-?one|ryzen|"
