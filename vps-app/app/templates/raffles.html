@@ -58,6 +58,36 @@
   <p class="mt-1 text-sm text-slate-400">Open UK raffles picked up from your channels and from the daily web research run. These are new releases, so most have <strong class="text-slate-300">no sales yet</strong>. Where eBay does, the profit comes from those; otherwise each estimate comes from hype, pre-order and asking prices, and how the brand's past releases resold.</p>
 </div>
 
+{% if drops %}
+<section class="mt-5 scroll-mt-20" id="drops">
+  <h2 class="text-lg font-bold text-white">⏰ Coming drops</h2>
+  <p class="mt-1 text-sm text-slate-400">What goes on sale at a set time in the next three weeks, in UK time, soonest first. With alerts on you are told ahead and again 15 minutes before. Nobody has checked what these resell for.</p>
+  <div class="mt-3 glass-card rounded-2xl border border-cyan-500/30 px-3">
+    <ul class="divide-y divide-slate-800/70 text-sm">
+      {% for item in drops %}{% set d = item.d %}
+      <li class="flex items-start gap-3 py-3" data-drop="{{ d.id }}">
+        <div class="min-w-0 flex-1">
+          <div class="flex flex-wrap items-center gap-1.5 text-xs">
+            <span class="whitespace-nowrap font-semibold {% if item.open %}text-emerald-300{% else %}text-cyan-300{% endif %}">{{ item.when }}</span>
+            {% if item.open %}<span class="rounded-lg bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">Opened</span>{% endif %}
+            {% if item.usual %}<span class="rounded-lg bg-slate-700/40 px-2 py-0.5 text-[11px] text-slate-300" data-usual>usual time, not confirmed</span>{% endif %}
+            {% if item.no_hour %}<span class="rounded-lg bg-slate-700/40 px-2 py-0.5 text-[11px] text-slate-300" data-no-hour>hour not known</span>{% endif %}
+            {% if d.members_only %}<span class="rounded-lg bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-300" data-members>members only</span>{% endif %}
+          </div>
+          <div class="mt-1 break-words text-slate-100">{{ item.name }}</div>
+          <div class="mt-0.5 text-xs text-slate-400">{{ item.lane }}{% if d.shop != item.lane %} · {{ d.shop }}{% endif %}{% for term in item.terms %} · {{ term }}{% endfor %}{% if not d.alerts %} · no alert for this one{% endif %}</div>
+        </div>
+        <div class="flex-none text-right">
+          <div class="font-mono text-slate-200">{% if d.price_gbp %}£{{ "%.2f"|format(d.price_gbp) }}{% else %}?{% endif %}</div>
+          {% if d.url %}<a href="{{ d.url }}" target="_blank" rel="noopener noreferrer" class="mt-1 inline-block whitespace-nowrap rounded-lg bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400">Open page ↗</a>{% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+</section>
+{% endif %}
+
 {% if preorders or preorders_soon %}
 <section class="mt-5" id="preorders">
   <h2 class="text-lg font-bold text-white">🛒 Pre-order now</h2>

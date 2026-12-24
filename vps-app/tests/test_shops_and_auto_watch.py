@@ -1081,9 +1081,9 @@ def test_the_hourly_checks_winners_are_watched_too(app, monkeypatch):
 
 
 def test_no_reader_names_the_project():
-    from app.services import alert_speed, deal_feeds, link_checker, reddit_feed, shop_watch
+    from app.services import alert_speed, deal_feeds, drop_calendar, link_checker, reddit_feed, shop_watch
 
-    names = [reader.USER_AGENT.lower() for reader in (alert_speed, deal_feeds, link_checker, reddit_feed, shop_watch)]
+    names = [reader.USER_AGENT.lower() for reader in (alert_speed, deal_feeds, drop_calendar, link_checker, reddit_feed, shop_watch)]
     assert not [name for name in names if "resell" in name or "mozilla" in name or "@" in name]
 
 

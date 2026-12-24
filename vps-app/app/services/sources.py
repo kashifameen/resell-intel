@@ -23,6 +23,7 @@ logger = logging.getLogger("resell-intel.sources")
 
 
 FEEDS, SHOP_GROUP, WATCH, ALERTS = "Discord and deal feeds", "UK shops, each read once an hour", "Watchlist", "Where alerts go"
+DROPS = "Drop calendar, what goes on sale at a set time"
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,12 @@ SOURCES: tuple[Source, ...] = (
     Source("topps_launches_enabled", "Topps UK launches", "Topps' own public list of hobby box draws, checked every 5 minutes. Most draws "
            "are open for one hour.", channel="topps-uk-launches"),
     Source("radar_feed_enabled", "Release radar", "Upcoming releases from the daily research list."),
+    Source("drop_superrare_enabled", "Super Rare Games drops", "Numbered Switch and PlayStation games, about 4,000 of each, on their page a week before the sale. "
+           "One small list an hour. No searches.", group=DROPS),
+    Source("drop_mattel_enabled", "Mattel Creations UK drops", "Red Line Club cars, Skullector dolls, Elite 64 and what the shop rations per customer. "
+           "One small list an hour. No searches.", group=DROPS),
+    Source("drop_research_enabled", "Drops from the research list", "Dates the daily research finds, such as Black Library's special editions. Needs the release "
+           "radar on. No searches.", group=DROPS),
     Source("reddit_enabled", "Reddit (official API)", "New posts in the subreddits you list. Needs your own free Reddit API keys.", "reddit_client_id,reddit_client_secret",
            channel=REDDIT),
     Source("affiliate_feeds_enabled", "Retailers' affiliate feeds", "The product files that Currys, Argos, John Lewis, Very, Zavvi and others give their "
@@ -108,8 +115,7 @@ def save_switches(session_factory: sessionmaker[Session], settings: Settings, wa
 
 
 def shops_paused(state) -> dict[str, float]:
-    watch = getattr(state, "shop_watch", None)
-    return watch.paused() if watch is not None else {}
+    return {key: until for name in ("shop_watch", "drop_calendar") if (reader := getattr(state, name, None)) is not None for key, until in reader.paused().items()}
 
 
 def source_status(settings: Settings, guard=None, paused: dict[str, float] | None = None) -> list[dict]:
