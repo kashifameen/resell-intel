@@ -153,8 +153,9 @@ EBAY_BOT_MARKERS = ("pardon our interruption", "checking your browser", "verify 
 EBAY_BLOCK_STATUSES = (403, 429)  # eBay's edge refusing this IP ("Error Page | eBay"): back off like a captcha
 # Slow probe while eBay refuses: wait 1 h, then 6 h, then 24 h between single tries; a good page resets it
 EBAY_BACKOFF_SECONDS = (3600, 6 * 3600, 24 * 3600)
+USER_AGENT = "resell-intel-forwarder/1.0"  # this program's own name, for eBay as for the app: never a browser's
 EBAY_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "User-Agent": f"{USER_AGENT} (personal price tracker; one eBay page a minute at most)",
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "en-GB,en;q=0.9",
 }
@@ -308,7 +309,7 @@ class ReadOnlyForwarderClient(discord.Client):
                 headers={
                     "X-API-Key": self.ingest_secret,
                     "Content-Type": "application/json",
-                    "User-Agent": "resell-intel-forwarder/1.0",
+                    "User-Agent": USER_AGENT,
                 },
             )
         if self.heartbeat_url and self._heartbeat_task is None:

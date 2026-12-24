@@ -15,10 +15,12 @@ from bs4 import BeautifulSoup
 from app.schemas import SoldCompItem
 from app.services.remote_fetch import get_remote_fetcher
 from app.services.safe_web import read_page, safe_client
+from app.services.user_agent import PAGE_READER
 
 logger = logging.getLogger("resell-intel.ebay-uk")
 
 EBAY_UK_SEARCH_URL = "https://www.ebay.co.uk/sch/i.html"
+PAGE_HEADERS = {"User-Agent": PAGE_READER, "Accept-Language": "en-GB,en;q=0.9", "Accept": "text/html,application/xhtml+xml"}
 PRICE_GBP_RE = re.compile(r"£\s*([\d,]+(?:\.\d{1,2})?)")
 BOT_CHECK_MARKERS = (
     "pardon our interruption",
@@ -132,6 +134,9 @@ def _record(event: str) -> None:
         broker.record(event)
 
 
+# eBay's robots.txt closes its search pages (/sch/) to every robot, and an app that gives its own name is one. So it does not ask
+# for them: sold prices come from the paid services. create_app sets this from EBAY_PAGE_READS.
+PAGE_READS = True
 # eBay refuses the VPS (a datacenter IP) every time, so trying it directly only adds refusals. Off by default;
 # create_app sets this from EBAY_DIRECT_FALLBACK.
 DIRECT_FALLBACK = False
@@ -140,8 +145,11 @@ COMPSAPI = None  # CompsApi: asked first on a paid plan, after Apify on the free
 APIFY = None  # ApifySold: paid-but-free-tier sold prices, only for callers that ask (paid_fallback=True)
 
 
-async def _get_ebay_html(url: str, client: httpx.AsyncClient, headers: dict[str, str]) -> tuple[int, str, str]:
+async def _get_ebay_html(url: str, client: httpx.AsyncClient) -> tuple[int, str, str]:
     """(status, html, via). Tries the Proxmox LXC's home connection first, then (if enabled) the VPS directly."""
+    if not PAGE_READS:
+        _record("page_reads_off")
+        return 503, "", "off"
     broker = get_remote_fetcher()
     if broker is not None and broker.online:
         result = await broker.fetch(url)
@@ -154,7 +162,7 @@ async def _get_ebay_html(url: str, client: httpx.AsyncClient, headers: dict[str,
         _record("skipped_no_home")
         return 503, "", "home"
     try:
-        resp = await client.get(url, headers=headers)
+        resp = await client.get(url, headers=PAGE_HEADERS)
     except httpx.HTTPError:
         _record("direct_error")
         raise
@@ -337,19 +345,11 @@ async def _fetch_sold_direct(
     if is_lego_query(cleaned_query):
         params["LH_ItemCondition"] = "1000"  # New: sealed LEGO sales only
     url = f"{EBAY_UK_SEARCH_URL}?{urlencode(params)}"
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        ),
-        "Accept-Language": "en-GB,en;q=0.9",
-        "Accept": "text/html,application/xhtml+xml",
-    }
 
     owns_client = http_client is None
     client = http_client or httpx.AsyncClient(timeout=4.0, follow_redirects=True)
     try:
-        status, html, via = await _get_ebay_html(url, client, headers)
+        status, html, via = await _get_ebay_html(url, client)
         if status != 200:
             logger.info("eBay UK returned HTTP %d for query %r (%s)", status, cleaned_query, via)
             return [], False
@@ -434,18 +434,10 @@ async def verify_listing_url(
     if "ebay." in cleaned.lower() and "/itm/" in cleaned.lower():
         cleaned = cleaned.split("?")[0]
 
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        ),
-        "Accept-Language": "en-GB,en;q=0.9",
-        "Accept": "text/html,application/xhtml+xml",
-    }
     owns_client = http_client is None
     client = http_client or safe_client(4.0)
     try:
-        page = await read_page(client, cleaned, headers, seconds=8.0)
+        page = await read_page(client, cleaned, PAGE_HEADERS, seconds=8.0)
         if page.status_code != 200:
             logger.debug("Dropped dead listing URL (HTTP %d): %s", page.status_code, cleaned)
             return ""
@@ -504,15 +496,10 @@ async def fetch_ebay_uk_active_asks(
     if not cleaned_query:
         return None, []
     url = f"{EBAY_UK_SEARCH_URL}?{urlencode({'_nkw': cleaned_query, 'LH_PrefLoc': '1', 'LH_BIN': '1', '_sop': '15'})}"
-    headers = {
-        "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        "Accept-Language": "en-GB,en;q=0.9",
-        "Accept": "text/html,application/xhtml+xml",
-    }
     owns_client = http_client is None
     client = http_client or httpx.AsyncClient(timeout=4.0, follow_redirects=True)
     try:
-        status, html, _via = await _get_ebay_html(url, client, headers)
+        status, html, _via = await _get_ebay_html(url, client)
         if status != 200:
             return None, []
         cards = parse_ebay_uk_sold_html(html, max_items=max_items)  # same card markup on active searches
@@ -535,14 +522,6 @@ async def fetch_ebay_uk_listing_counts(
     if not cleaned_query:
         return None, None
 
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-        ),
-        "Accept-Language": "en-GB,en;q=0.9",
-        "Accept": "text/html,application/xhtml+xml",
-    }
     active_url = f"{EBAY_UK_SEARCH_URL}?{urlencode({'_nkw': cleaned_query, 'LH_PrefLoc': '1', 'LH_BIN': '1'})}"
     # eBay only exposes ~90 days of completed listings, so the sold search count approximates 90-day sales
     sold_params = {'_nkw': cleaned_query, 'LH_PrefLoc': '1', 'LH_Sold': '1', 'LH_Complete': '1'}
@@ -555,7 +534,7 @@ async def fetch_ebay_uk_listing_counts(
 
     async def _count(url: str) -> int | None:
         try:
-            status, html, via = await _get_ebay_html(url, client, headers)
+            status, html, via = await _get_ebay_html(url, client)
         except httpx.HTTPError as exc:
             logger.info("eBay UK count lookup failed for %r: %s", cleaned_query, exc)
             return None

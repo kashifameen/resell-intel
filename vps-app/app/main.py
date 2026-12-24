@@ -179,7 +179,7 @@ def create_app(
     free_screener.backlog = claude_backlog
     from app.services import ebay_uk as _ebay_uk
 
-    _ebay_uk.DIRECT_FALLBACK = app_settings.ebay_direct_fallback
+    _ebay_uk.PAGE_READS, _ebay_uk.DIRECT_FALLBACK = app_settings.ebay_page_reads, app_settings.ebay_direct_fallback
     apify_sold = ApifySold(app_settings)
     _ebay_uk.APIFY = apify_sold
     from app.services.compsapi import CompsApi

@@ -91,8 +91,8 @@ class Settings(BaseSettings):
     admin_emails: str = ""  # comma-separated: existing accounts to make admin too (.env on the VPS only)
     admin_display_name: str = "Admin"
     registration_invite_code: str = ""
-    # Public sign-up (no invite code). Set OPEN_REGISTRATION=false to go back to invite-only.
-    open_registration: bool = True
+    # Who may sign up: only people with the invite code above. OPEN_REGISTRATION=true lets anyone in.
+    open_registration: bool = False
 
     # Microsoft OAuth2 (Sign in with Microsoft + Outlook/Hotmail order sync)
     ms_client_id: str = ""
@@ -178,6 +178,8 @@ class Settings(BaseSettings):
     apify_results_per_check: int = 5
     apify_min_buy_gbp: float = 10.0
     deal_ai_enabled: bool = False  # channel posts are priced from eBay sales alone (user, 21 Dec); True = AI for the rest
+    # eBay's robots.txt closes its search pages to robots, so they are left alone. True reads them again, through home
+    ebay_page_reads: bool = False
     ebay_direct_fallback: bool = False  # try eBay from the VPS when home can't: eBay refuses datacenter IPs
     ebay_client_id: str = ""
     ebay_client_secret: str = ""

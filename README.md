@@ -148,7 +148,7 @@ Add to the VPS `vps-app/.env` (see `.env.example`):
 | Variable | Purpose |
 |---|---|
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Primary admin, created on first V2 boot. All existing deals, statuses, realized profits, settings and FCM devices are moved onto this account (one-time, idempotent `schema_migrations` marker; no columns dropped). To recover access, change `ADMIN_PASSWORD` and restart; a password chosen in Settings stays until then. If blank, the legacy `DASHBOARD_PASSWORD` is used. |
-| `OPEN_REGISTRATION` | `true` (the default when it is not set): anyone can sign up with no invite code. `false`: invite-only (recommended). |
+| `OPEN_REGISTRATION` | `false` (the default when it is not set): only people with the invite code can sign up. `true`: anyone can. |
 | `REGISTRATION_INVITE_CODE` | Required on `/register` when `OPEN_REGISTRATION=false` (blank = registration closed). |
 | `MS_CLIENT_ID` / `MS_CLIENT_SECRET` / `MS_REDIRECT_URI` | Azure App Registration (personal + work accounts), Web redirect `https://deals.kashjelly.vip/auth/microsoft/callback`, delegated `Mail.Read`. Powers **Sign in with Microsoft** and Outlook/Hotmail/Live order sync (15-min Graph polling + "Sync Orders Now"). |
 | `TOKEN_ENCRYPTION_KEY` | Fernet key for OAuth tokens at rest (falls back to an HKDF of `SESSION_SECRET`). |
@@ -293,7 +293,9 @@ A vague search ("coat") returns trench coats and double-breasted overcoats that 
 - **Visual check.** Each eBay sold result's thumbnail is compared with the listing photo by the vision model. Results that aren't the same product (different brand, style, colour; lots vs single items) are dropped before the price is worked out, and the report says how many were left out. With no photo it judges from titles. If the check fails, nothing is dropped. Report rows show each sale's thumbnail.
 
 ### eBay sold searches run from the Proxmox LXC (home connection)
-eBay blocks or empties searches from the VPS's datacenter IP, which left every price as an AI estimate. The forwarder now long-polls `/api/forwarder/jobs` (outbound only, same API key), fetches the eBay sold/count pages from home and posts the HTML back gzip-compressed. The VPS parses it.
+**Off since 24 Dec 2026.** eBay's robots.txt closes its search pages (`/sch/`) to every robot, and the app now gives its own name instead of a browser's, so it leaves them alone: sold prices come from CompsAPI and Apify. `EBAY_PAGE_READS=true` in the VPS `.env` turns the reading back on. How it works then:
+
+eBay blocks or empties searches from the VPS's datacenter IP, which left every price as an AI estimate. The forwarder long-polls `/api/forwarder/jobs` (outbound only, same API key), fetches the eBay sold/count pages from home and posts the HTML back gzip-compressed. The VPS parses it.
 - Only `https://www.ebay.co.uk` URLs are ever handed out or fetched; both ends enforce it.
 - Home IP protection: one eBay request a minute at most, `EBAY_FETCH_PER_HOUR` (20) an hour. If eBay shows a captcha or refuses (403/429), it switches to a slow probe: one try after 1 h, then 6 h, then every 24 h, back to normal as soon as a page comes through. The VPS doesn't try eBay directly (eBay refuses datacenter IPs); `EBAY_DIRECT_FALLBACK=true` turns that back on. Turn it off with `EBAY_VIA_HOME=false` in the LXC `.env`.
 - If the LXC isn't polling, or a home fetch fails or times out (15 s), the VPS falls back to fetching directly.
@@ -317,7 +319,7 @@ Every `LINK_CHECK_MINUTES` (default 30) the app opens up to `LINK_CHECK_BATCH` d
 - Some retailers block datacenter IPs. Their links stay "unknown" (and visible); after 3 blocked tries the card shows a "Link check blocked" note.
 
 ### Public browsing and sign-up
-Anyone can open the live feed and `/reports/<id>` without an account. Guests see only the shared Discord feed (never other people's scans) and can try the cashback calculator. Nothing they do is saved. Watch/Bought/Pass, the ledger, `/scan`, alerts and settings send them to **Sign up**, and they return to the page they were on afterwards. Sign-up is open by default (`OPEN_REGISTRATION=true`) and has a hidden honeypot field to catch bots. Set `OPEN_REGISTRATION=false` to require `REGISTRATION_INVITE_CODE` again. `/health` reports `gemini_configured` (true/false only), so you can confirm the Gemini key is loaded without exposing it.
+Anyone can open the live feed and `/reports/<id>` without an account. Guests see only the shared Discord feed (never other people's scans) and can try the cashback calculator. Nothing they do is saved. Watch/Bought/Pass, the ledger, `/scan`, alerts and settings send them to **Sign up**, and they return to the page they were on afterwards. Sign-up needs `REGISTRATION_INVITE_CODE` (none set = closed) and has a hidden honeypot field to catch bots. `OPEN_REGISTRATION=true` lets anyone in without a code. `/health` reports `gemini_configured` (true/false only), so you can confirm the Gemini key is loaded without exposing it.
 
 ### Signed APK via GitHub Actions
 `.github/workflows/android-release.yml` builds and signs the APK on GitHub's runners on every push to `main` that touches `android-app/`, on manual **Run workflow**, and on `v*` tags. A tag push also attaches the APK to a GitHub Release. Add these repository secrets once (Settings → Secrets and variables → Actions), running the commands from the machine that holds the release keystore:
