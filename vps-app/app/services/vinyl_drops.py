@@ -35,28 +35,61 @@ logger = logging.getLogger("resell-intel.vinyl-drops")
 
 AT_ONCE = 3  # more records than this from one read: one message for all of them
 _RECORD_RE = re.compile(r"\b(?:vinyl|\d?x?lps?|picture\s+disc|pressed|pressing|splatter|swirl|liquid|(?:7|10|12)\s?(?:\"|”|''|-?inch))", re.IGNORECASE)
-_NOT_A_RECORD_RE = re.compile(r"\b(?:t-?shirt|tee|hoodie|tote|slipmat|cassette|cd|poster|gift\s*card|ticket|mystery)\b", re.IGNORECASE)
-_COPIES_RE = re.compile(r"\b(?:limited\s+to|edition\s+of|pressing\s+of|run\s+of)\s+(?:just\s+|only\s+)?(\d{1,2},\d{3}|\d{2,5})\b(?!\s*(?:%|min|hour|day|track|song|year))"
-                        r"|\b(?:just|only)\s+(\d{1,2},\d{3}|\d{2,5})\s+(?:copies|units|made|pressed)\b", re.IGNORECASE)
-_NUMBERED_RE = re.compile(r"\b(?:hand[\s-]?|individually\s+|foil[\s-]?)?numbered\b", re.IGNORECASE)
+# What it is, at the end of its name or its type: "Bicep Tour T-Shirt", "Slug (Cassette)". Not "Magical Mystery Tour" or "LP + Signed Poster"
+_NOT_A_RECORD_RE = re.compile(r"\b(?:t-?shirt|tee|hoodie|tote(?:\s+bag)?|slipmat|cassette|cd|poster|gift\s*card|tickets?|mystery\s+(?:box|record|bundle|vinyl|lp))s?\b", re.IGNORECASE)
+_WITH_IT_RE = re.compile(r"(?:\+|&|\bwith\b|\bincl\w*|\bplus\b).*$", re.IGNORECASE)
+_WORN_RE = re.compile(r"\b(?:b[\s-]?grade|ex[\s-]?display|pre[\s-]?owned|second[\s-]?hand|used|test\s+press(?:ing)?s?\s+\(used\)|(?:dented|bumped|creased|damaged)\s+(?:sleeve|corner|copy|copies|box|stock)|\((?:damaged|dented|bumped|creased)\))\b", re.IGNORECASE)
+_NUMBER = r"(\d{1,2},\d{3}|\d{2,5})\b(?!\s*(?:%|min|hour|day|track|song|year|gram|g\b|rpm|per\b|each\b|a\s+(?:person|customer)))"
+_COPIES_RE = re.compile(rf"\b(?:limited\s+to|limited:|edition\s+of|pressing\s+of|run\s+of|one\s+of)\s+(?:just\s+|only\s+)?{_NUMBER}"
+                        r"|\b(?:just|only)\s+(\d{1,2},\d{3}|\d{2,5})\s+(?:copies|units|made|pressed|worldwide|available)\b"
+                        r"|\b(\d{1,2},\d{3}|\d{2,5})\s+(?:numbered\s+|hand-?numbered\s+)?(?:copies|units)\s+(?:only|worldwide|made|pressed)\b", re.IGNORECASE)
+_NUMBERED_RE = re.compile(r"\b(?:hand[\s-]?|individually\s+|foil[\s-]?)?numbered\b|\bstamped\s+with\s+its\s+(?:own\s+)?number\b", re.IGNORECASE)
 _LIMITED_RE = re.compile(r"\blimited[\s-]+(?:\w+[\s-]+){0,2}(?:edition|press(?:ing)?|run|vinyl|lp|copies|quantit)", re.IGNORECASE)
-_EXCLUSIVE_RE = re.compile(r"\bexclusiv(?:e|ely)\b", re.IGNORECASE)
+# "exclusive 'Atlantic Red' liquid-filled LP" and "pressed to flower filled LP with pull-out booklet via Bad World", but not "vinyl LP with an
+# exclusive interview", "recorded exclusively at Abbey Road" or "black vinyl LP. Shipped by Bad World"
+_EXTRAS = r"(?:interview|poster|postcard|show|access|content|print|photo|booklet|bonus|tracks?|demo|artwork|offer|pre\s?sale|merch|footage|live|video|recorded|at|available|shipp\w+|sold|order\w*|delivered|in\s+stock|standard)\b"
+_FEW_WORDS = rf"(?:(?!{_EXTRAS})[^\s.;!?]+\s+){{0,7}}?"
+_ON = r"(?:\s+(?!(?:available|shipp\w+|sold|order\w*|delivered|out\s+now)\b)[^\s.;!?]+){0,9}?,?\s+"
+_PRESSED = r"(?:press(?:ing|ed)|reissued|edition|variant|vinyl|colou?r(?:way)?|splatter|zoetrope|liquid|lp2?|disc|sleeve)\b"
+_NOT_SO_RE = re.compile(r"\b(?:not|no|non|isn'?t|aren'?t|without|un|after|since|once|previous(?:ly)?|sold[\s-]out|original|repress\w*)\b(?:[\s-]+\w+){0,3}[\s-]*$", re.IGNORECASE)
 _JSON_LD_RE = re.compile(r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>', re.IGNORECASE | re.DOTALL)
 _TAG_RE = re.compile(r"<[^>]+>")
 
 
+def _says(pattern: re.Pattern, text: str) -> re.Match | None:
+    """The first match that the words before it do not deny: "this edition is not numbered", "after the limited edition sold out"."""
+    m = pattern.search(text)
+    for _ in range(20):
+        if m is None or not _NOT_SO_RE.search(re.split(r"[.!?;:•|]", text[max(0, m.start() - 60):m.start()])[-1]):
+            return m
+        m = pattern.search(text, m.start() + 1)
+    return None
+
+
+def is_new_record(title: str, kind: str = "") -> bool:
+    """A new record by its name, whatever else its album is called ("Talking Book", "Damaged"). Its price does not matter: this is an
+    announcement and uses no search."""
+    name = _WITH_IT_RE.sub("", title)
+    return not (_NOT_A_RECORD_RE.search(name) and not _RECORD_RE.search(name)) and not _WORN_RE.search(title) \
+        and not re.search(r"\b(?:event|ticket|gift\s*card|digital|clothing|t-?shirt|hoodie|book|poster|cd|cassette)s?\b", re.sub(r"(?i)vinyl.*", "", kind), re.IGNORECASE)
+
+
 def limited_pressing(title: str, about: str, label: str) -> str:
     """"numbered, limited to 500 copies" in the shop's own words, or "" for an open edition or something that is no record."""
-    text = " ".join(html.unescape(_TAG_RE.sub(" ", about[:20_000])).split())[:2500]
-    if _NOT_A_RECORD_RE.search(title) or not _RECORD_RE.search(f"{title} {text}"):
+    text = " ".join(html.unescape(_TAG_RE.sub(" ", about[:60_000])).split())[:20_000]
+    if not is_new_record(title) or not _RECORD_RE.search(f"{title} {text}"):
         return ""
-    copies, both = _COPIES_RE.search(text), f"{title} {text}"
-    said = [w for w in ("numbered" if _NUMBERED_RE.search(both) else "", f"limited to {copies[1] or copies[2]} copies" if copies else "") if w]
+    copies, both = _says(_COPIES_RE, text), f"{title}. {text}"
+    said = [w for w in ("numbered" if _says(_NUMBERED_RE, both) else "", f"limited to {next(g for g in copies.groups() if g)} copies" if copies else "") if w]
     if said:
         return ", ".join(said)
-    if _LIMITED_RE.search(both):
+    if _says(_LIMITED_RE, both):
         return "limited edition"
-    return f"pressed only for {label}" if _EXCLUSIVE_RE.search(text) or label.lower() in text.lower() else ""
+    plain = re.sub(r"[-\s]+", " ", re.sub(r"['‘’\"“”]", "", text))
+    name = re.escape(label.replace("-", " "))
+    alone = re.compile(rf"\bexclusiv(?:e|ely)\s+{_FEW_WORDS}{_PRESSED}|\b{_PRESSED}{_ON}(?:via|exclusive(?:ly)?\s+(?:to|for|at|from|via|on))\s+{name}\b"
+                       rf"|\b{_PRESSED}\s+(?:only\s+)?(?:for|from|by)\s+{name}\b|\b{name}(?:s)?\s+(?:exclusive|{_FEW_WORDS}{_PRESSED})", re.IGNORECASE)
+    return f"pressed only for {label}" if _says(alone, plain) else ""
 
 
 def pressing_title(title: str, label: str) -> str:

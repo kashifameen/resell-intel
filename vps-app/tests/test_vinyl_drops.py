@@ -33,6 +33,20 @@ NUMBERED = "Everything Everything’s new album ‘Poison Pop’ comes exclusive
     ("Bicep T-Shirt", "Exclusive print, limited to 500 copies", "Blood Records", ""),
     ("Bicep - Slug CD", "Hand-numbered, limited to 500 copies", "Blood Records", ""),
     ("Gig at the Garage", "Exclusive show, limited to 500 people", "Blood Records", ""),
+    # as real shops write it
+    ("OsamaSon - Jump Out", "OsamaSon's Jump Out pressed on an exclusive 'Atlantic Red' liquid-filled LP.", "Bad World", "pressed only for Bad World"),
+    ("Take Me Back To Eden", "comes pressed to granite-filled LP with grey and cream A/B effect disc 2 via Bad World. The album", "Bad World", "pressed only for Bad World"),
+    ("Lizzy McAlpine - Angel", "comes pressed to double paper angel-filled vinyl exclusively on Bad World, with the chain", "Bad World", "pressed only for Bad World"),
+    ("Bicep - Slug", "Splatter LP. Only 500 worldwide.", "Blood Records", "limited to 500 copies"), ("Bicep - Slug", "Splatter LP. One of 500.", "Blood Records", "limited to 500 copies"),
+    ("Bicep - Slug", "Splatter LP, strictly limited: 750 copies", "Blood Records", "limited to 750 copies"), ("Bicep - Slug", "Splatter LP limited pressing", "Blood Records", "limited edition"),
+    ("Bicep - Slug (LP + CD)", NUMBERED, "Blood Records", "numbered, limited to 500 copies"), ("The Beatles - Magical Mystery Tour", NUMBERED, "Blood Records", "numbered, limited to 500 copies"),
+    ("Bicep - Slug", "About the band. " * 400 + NUMBERED, "Blood Records", "numbered, limited to 500 copies"),  # after a long story
+    # words that say the opposite, or are about something else
+    ("Bicep - Slug", "Open edition black vinyl LP. This edition is not numbered.", "Blood Records", ""), ("Bicep - Slug", "Unnumbered open edition on black vinyl", "Blood Records", ""),
+    ("Bicep - Slug", "Black vinyl LP. Please note this is not a limited edition.", "Blood Records", ""), ("Bicep - Slug", "Black vinyl LP. Orders are limited to 10 per customer.", "Blood Records", ""),
+    ("Bicep - Slug", "Repress on standard black vinyl after the limited edition sold out.", "Blood Records", ""), ("Bicep - Slug", "Black vinyl LP. Shipped by Bad World from the UK.", "Bad World", ""),
+    ("Bicep - Slug", "Standard black vinyl LP. Includes an exclusive interview with the band.", "Blood Records", ""), ("Bicep - Slug", "Black vinyl LP. Recorded exclusively at Abbey Road.", "Blood Records", ""),
+    ("Bicep - Slug (used)", NUMBERED, "Blood Records", ""), ("Bicep - Slug (damaged sleeve)", NUMBERED, "Blood Records", ""), ("Bicep Tour Poster", NUMBERED, "Blood Records", ""),
 ])
 def test_what_counts_as_a_limited_pressing(title, about, label, want):
     assert limited_pressing(title, about, label) == want
@@ -236,9 +250,64 @@ def test_a_page_that_never_works_is_given_up(web, labels):
         asyncio.run(labels.poll())
     assert web.record_pages().count("broken") == 5
     shop = next(s for s in labels.shopify if isinstance(s, LabelPages))
-    shop.coming[f"{BLOOD}/products/r1"] = [time.time() - 40 * 86400, 0]
+    shop.coming[f"{BLOOD}/products/r1"] = [time.time() - 40 * 86400, 0, 0.0, False]
     asyncio.run(labels.poll())
     assert shop.coming == {}
+
+
+def test_every_waiting_page_gets_its_turn(web, labels):
+    """Found in review: with more than five records waiting for their sale, the newest five were read for ever and the others never."""
+    web.pages = {"r0": record("Artist 0 - Album", stock="OutOfStock")}
+    asyncio.run(labels.poll())
+    web.pages |= {f"r{n}": record(f"Artist {n} - Album", stock="OutOfStock") for n in range(1, 12)}
+    web.asked.clear()
+    for _ in range(3):
+        asyncio.run(labels.poll())
+    assert set(web.record_pages()) == {f"r{n}" for n in range(12)}
+    web.pages["r1"] = record("Artist 1 - Album")
+    for _ in range(3):
+        asyncio.run(labels.poll())
+    assert [h.term for h in labels.told] == ["Artist 1 - Album - Blood Records Vinyl"]
+
+
+def test_a_page_that_failed_at_the_first_look_is_no_news_later(web, labels):
+    web.pages = {"r1": record("Artist 1 - Album"), "r2": record("Artist 2 - Album")}
+    web.refuse[f"{BLOOD}/products/r2"] = 502
+    for _ in range(7):  # an error of the shop's, however often, is not the page's fault
+        asyncio.run(labels.poll())
+    web.refuse.clear()
+    asyncio.run(labels.poll())
+    assert labels.told == [] and next(s for s in labels.shopify if isinstance(s, LabelPages)).coming == {}
+
+
+def test_a_message_that_did_not_go_out_is_tried_again(web, labels):
+    web.world = [world("idols", days=30)]
+    asyncio.run(labels.poll())
+    web.world += [world("poppy"), world("angel", "Lizzy McAlpine - Angel", about="limited edition LP")]
+    notify, refused = labels.drops.notify, []
+
+    async def down(hit):
+        refused.append(hit)
+        return False
+
+    labels.drops.notify = down
+    asyncio.run(labels.poll())
+    assert len(refused) == 2 and labels.told == []
+    after = labels.again()  # an update in between
+    web.world[2]["variants"][0]["available"] = False  # sold out by now
+    asyncio.run(after.poll())
+    assert [h.url for h in after.told] == [f"{WORLD}/products/poppy"]
+    asyncio.run(after.poll())
+    assert len(after.told) == 1 and after.untold == {}
+
+
+@pytest.mark.parametrize("title,price", [("Stevie Wonder - Talking Book", "35.00"), ("Black Flag - Damaged", "35.00"), ("Kraftwerk - Radiator", "35.00"), ("Radiohead - The Box", "149.00")])
+def test_an_albums_name_or_price_does_not_hide_it(web, labels, title, price):
+    web.world = [world("idols", days=30)]
+    asyncio.run(labels.poll())
+    web.world.append(world("new", title, price=price, about="limited edition LP"))
+    asyncio.run(labels.poll())
+    assert [h.term for h in labels.told] == [f"{title} - Bad World Vinyl"] and labels.waiting == {}
 
 
 def test_the_stock_check_reads_the_page_and_not_the_forbidden_data(web):
