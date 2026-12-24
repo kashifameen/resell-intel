@@ -20,7 +20,7 @@
   data-deal="{{ deal.id }}" data-ok="{{ 1 if deal.qualified else 0 }}" data-status="{{ ustatus }}" data-title="{{ deal.title }}"
   data-net="{{ '%.2f'|format(net) }}" data-roi="{{ '%.1f'|format(roi) }}" data-sold="{{ deal.sold_30d_count if deal.sold_30d_count is not none else '' }}" data-pace="{{ _speed.rating if _speed else '' }}"
   data-sure="{{ _sure.score if _sure and _sure.level else 0 }}" data-level="{{ _sure.level if _sure else '' }}" data-shop="{{ deal.retailer }}" data-category="{{ deal.category }}"
-  data-at="{{ (deal.ingested_at.timestamp() if deal.ingested_at else 0)|int }}" data-words="{{ [deal.title, deal.brand or '', deal.sku or '', deal.retailer or '', deal.channel_name or '', posts.words if posts else '']|join(' ')|lower }}">
+  data-at="{{ (deal.ingested_at.timestamp() if deal.ingested_at else 0)|int }}" data-words="{{ [deal.title, deal.brand or '', deal.sku or '', deal.retailer or '', deal.channel_name or '']|join(' ')|lower }}{% if posts and posts.words %} {{ posts.words }}{% endif %}">
   <script type="application/json" id="comps-data-{{ deal.id }}">{{ {"title": deal.title, "avg_sold": deal.avg_sold_price_gbp, "ebay_sold": ebay_sold_url(deal), "velocity": deal.sell_through_velocity, "comps": comp_list} | tojson }}</script>
   <div class="deal-hint" aria-hidden="true"><span data-hint="log">{{ icon("plus") }} Log purchase</span><span data-hint="out">Dismiss {{ icon("close") }}</span></div>
 

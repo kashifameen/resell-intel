@@ -107,10 +107,12 @@ def test_mute_takes_the_product_off_every_shops_card_and_unmute_brings_it_back(a
     assert "LEGO Icons Optimus Prime 10302" in alerts and f'/mutes/{said["id"]}/delete' in alerts
     assert client.post("/deals/a/mute").json()["id"] == said["id"]  # a second press is not a second mute
     bob = register_user(app, "bob@example.com")
-    assert {"a", "c"} <= set(titles(bob.get("/").text)) and "Optimus" not in bob.get("/alerts").text
+    assert set(titles(bob.get("/").text)) in ({"a", "c"}, {"b", "c"}, {"kept", "c"}) and "Optimus" not in bob.get("/alerts").text
     assert bob.post(f"/mutes/{said['id']}/delete").status_code == 404  # not theirs to lift
     assert client.post(f"/mutes/{said['id']}/delete", follow_redirects=False).status_code == 303
-    assert "a" in titles(client.get("/").text) and "Optimus" not in client.get("/alerts").text
+    assert client.post("/deals/kept/status", data={"status": "passed"}) and "Optimus Prime" not in client.get("/").text  # one card, dismissed as one
+    client.post("/deals/kept/status", data={"status": "new"})
+    assert "Optimus Prime" in client.get("/").text and "Optimus" not in client.get("/alerts").text
 
 
 def test_a_muted_product_sends_that_user_no_alert_and_comes_back_after_30_days(app, client, monkeypatch):

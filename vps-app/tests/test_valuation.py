@@ -203,6 +203,7 @@ def test_card_and_report_show_range_confidence_and_reason(client, app):
     with app.state.session_factory() as db:
         good, bad = deal(), deal(prices=(300, 310))
         good.id, bad.id = "good", "bad"
+        bad.title, bad.buy_url = "LEGO 10326 Natural History Museum", "https://shop.co.uk/p/10326"  # each product has one card
         db.add_all([good, bad])
         db.commit()
     feed = client.get("/?show=all").text
