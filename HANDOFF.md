@@ -77,7 +77,7 @@ Six phases, asked for on 23 Dec. The user said yes to the merge on 24 Dec; the v
    awk -F= '/^(INGEST_SECRET|SESSION_SECRET|ADMIN_PASSWORD|TOKEN_ENCRYPTION_KEY|NTFY_TOPIC)=/ {v=substr($0,length($1)+2); gsub(/["\r ]/,"",v); print $1, (v=="" || v ~ /^(replace_with|dev-|resell-deals-private$)/) ? "NOT REAL: set your own" : "ok"}' /opt/resell-intel/vps-app/.env
    ```
    v2 ignores the examples. An empty `TOKEN_ENCRYPTION_KEY` is fine when `SESSION_SECRET` is ok. A new `INGEST_SECRET` must also go into the forwarder's `.env`.
-- The user still has to: press Settings → Backups → "Back up now", then run `./restore.sh --check` on the VPS, and do the two backup steps above.
+- The first backup was made by itself on 24 Dec, 10 minutes after v2 started (`/health`: `backup.ok` true, no offsite copy). The user still has to: run `./restore.sh --check` on the VPS, and do the two backup steps above.
 - The database changes only add things, so `8d2a46f` still runs on it if v2 has to be taken back.
 
 ## Goals
