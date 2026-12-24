@@ -1,12 +1,12 @@
 # Handover: Resell Intel
 
-_Last updated: 24 Dec 2026 (v2 branch). Update this file at the end of any session that changes things._
+_Last updated: 24 Dec 2026 (v2 merged). Update this file at the end of any session that changes things._
 
-## v2 upgrade: on branch `feat/v2-upgrade`, NOT merged, NOT live (24 Dec)
+## v2 upgrade: merged into `main` on 24 Dec 2026
 
-Six phases, asked for on 23 Dec. **`main` stays at `8d2a46f` until the user says to merge** (it is in a clean 24-hour quota test). Everything below this section describes `main`.
+Six phases, asked for on 23 Dec. The user said yes to the merge on 24 Dec; the version before it is `8d2a46f`. The sections below this one were written before v2: where they differ, this section is right.
 
-**The user's rules for it:** no change to the search gate, hourly caps, 60% reserve, honest User-Agent or `robots.txt` handling; no Vinted, second-hand, single cards or bot evasion; never push it to `main` unasked. While `main` is frozen, the daily triage (08:55 UK) is read-only and its fixes go on this branch.
+**The user's rules for it:** no change to the search gate, hourly caps, 60% reserve, honest User-Agent or `robots.txt` handling; no Vinted, second-hand, single cards or bot evasion; `main` is no longer frozen, so the daily triage (08:55 UK) works as its own prompt says again.
 
 | Phase | What it is | Where |
 |---|---|---|
@@ -57,16 +57,15 @@ Six phases, asked for on 23 Dec. **`main` stays at `8d2a46f` until the user says
 - Ideas, not done: `SEARCH_RESERVE_SHARE` 0.6 → 0.75; blister packs as products of their own; the Topps UK release calendar in the radar.
 - Ideas from the triage of 24 Dec, not done: **"Stock near you" posts (`#argos-instore`) never give a price, so a sealed Elite Trainer Box in stock at nine Argos shops is not shown.** The last price stored for the same page (`PriceHistory.recent`) could be used and named as such. A member's tip with a shop link, a price and "sells for £70+" but no product name could be shown as "member's tip, not checked". A record whose artist is only in the link ("Live at Third Man Records") could take it from there.
 
-**To merge**
-1. Check the VPS `.env` has real values. This prints no secret:
+**After the merge**
+- The quota test on `8d2a46f` ran from 23 Dec 18:26 UTC and was ended by the merge after about 20 hours. At 14:30 UTC on 24 Dec: 101 of the day's 136 paid searches used, 35 left; weaker channels 15, shops 10 of their 27; 1,154 of 5,009 this month.
+- Which secrets in the VPS `.env` are still the public examples. This prints no secret:
    ```bash
    awk -F= '/^(INGEST_SECRET|SESSION_SECRET|ADMIN_PASSWORD|TOKEN_ENCRYPTION_KEY|NTFY_TOPIC)=/ {v=substr($0,length($1)+2); gsub(/["\r ]/,"",v); print $1, (v=="" || v ~ /^(replace_with|dev-|resell-deals-private$)/) ? "NOT REAL: set your own" : "ok"}' /opt/resell-intel/vps-app/.env
    ```
-   An empty `TOKEN_ENCRYPTION_KEY` is fine when `SESSION_SECRET` is ok. A new `INGEST_SECRET` must also go into the forwarder's `.env`.
-2. Look through https://github.com/kashifameen/resell-intel/compare/main...feat/v2-upgrade
-3. Tell Claude "merge v2" (a fast-forward: `git push origin feat/v2-upgrade:main`), or open a pull request there and merge it. The VPS deploys by itself and goes back to the old version if `/health` fails; the forwarder at home follows within 5 minutes.
-4. After it: `/health` shows the new `git_sha`; sign in; Settings → Backups → "Back up now"; then `./restore.sh --check` on the VPS.
-5. The database changes only add things, so the old version still runs on it if you need to go back.
+   v2 ignores the examples. An empty `TOKEN_ENCRYPTION_KEY` is fine when `SESSION_SECRET` is ok. A new `INGEST_SECRET` must also go into the forwarder's `.env`.
+- The user still has to: press Settings → Backups → "Back up now", then run `./restore.sh --check` on the VPS, and do the two backup steps above.
+- The database changes only add things, so `8d2a46f` still runs on it if v2 has to be taken back.
 
 ## Goals
 - UK retail-arbitrage deal finder: read Discord deal posts, price them against UK resale (eBay sold first), and alert only on real profit.
