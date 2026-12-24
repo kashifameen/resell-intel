@@ -16,7 +16,7 @@ from app.models import LedgerEntry, LedgerExpense
 from app.routers.holdings import day, number, once
 from app.services.accounts import CATEGORIES, CSV_COLUMNS, MILEAGE, REPEATS, costs, csv_text, read_period, transactions
 from app.services.accounts_pdf import accounts_pdf
-from app.services.tax import uk_today
+from app.services.tax import uk_day, uk_today
 
 router = APIRouter(tags=["ledger"])
 MAX_EXPENSES = 5_000
@@ -47,7 +47,7 @@ async def add_cost(request: Request, category: str = Form(...), description: str
         raise HTTPException(status_code=400, detail="Please give the miles you drove.")
     if category != MILEAGE and not amount:
         raise HTTPException(status_code=400, detail="Please give the amount.")
-    when = day(spent_on).date()
+    when = uk_day(day(spent_on))
     with request.app.state.session_factory() as db:
         if db.query(LedgerExpense).filter_by(user_id=user.id).count() >= MAX_EXPENSES:
             raise HTTPException(status_code=400, detail="The cost log is full.")

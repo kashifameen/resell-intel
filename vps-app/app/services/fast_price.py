@@ -28,7 +28,7 @@ from app.services.postage import with_postage
 from app.services.prefilter import is_hype
 from app.services.price_basis import ASK_ESTIMATE, ASK_LABEL, VERIFIED, WIDE_SPREAD, classify_single, is_verified_url
 from app.services.product_key import plain_title
-from app.services.same_item import agreeing, is_multi, is_same_item, names_product, same_count, search_words, title_tokens  # noqa: F401
+from app.services.same_item import agreeing, is_multi, is_same_item, names_product, same_count, same_items, search_words, title_tokens  # noqa: F401
 from app.services.research import LeadAnalysis, SaturationResult, calculate_uk_roi
 from app.services.sales_speed import LABELS as SPEED_LABELS
 from app.services.sales_speed import count_text, rating, sold_in_30_days
@@ -152,6 +152,7 @@ class FastPrice:
                 self.stats[refused] += 1
                 if refused == DEAD_END and (few := guard.few_sales(product)) is not None:
                     lead.too_few_sales, lead.few_sales = True, few
+                    lead.far_below = bool(few) and min(c.price_gbp for c in few) > post.price * MAX_MARKUP
                 return None
             lead.searches += int(not known)
         lead.searched, asked = query, time.monotonic()
@@ -252,7 +253,7 @@ class FastPrice:
             buy_price_gbp=post.price, avg_sold_price_gbp=value, fee_pct=runtime.platform_fee_pct,
             shipping_gbp=runtime.default_shipping_gbp, min_roi_pct=runtime.min_roi_pct,
             min_net_profit_gbp=runtime.min_net_profit_gbp, cashback_pct=cashback)
-        sold_30d = sold_in_30_days([c for c in usable if is_same_item(post.title, c)])
+        sold_30d = sold_in_30_days(same_items(post.title, usable))
         basis, note = classify_single(matches, query=query, model="eBay")
         note += asked_elsewhere
         if value < worth.price:  # the shops' prices decided it, so it must say so

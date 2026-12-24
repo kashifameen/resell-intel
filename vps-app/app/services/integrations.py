@@ -54,7 +54,7 @@ def reseal(session_factory: sessionmaker[Session], settings: Settings) -> int:
     file = made_secret_file(settings)
     earlier = [settings.session_secret, settings.session_secret_was, file.read_text().strip() if file and file.is_file() else "",
                Settings.model_fields["session_secret"].default, "replace_with_generated_session_secret"]
-    now, old, done = _cipher(settings), [TokenCipher("", secret) for secret in dict.fromkeys(filter(None, earlier))], 0
+    now, old, done = _cipher(settings), [TokenCipher("", secret) for secret in dict.fromkeys([*filter(None, earlier), ""])], 0  # "": .env had it empty
     with session_factory() as db:
         for table, columns in ((IntegrationSecret, ("value_encrypted",)), (OAuthMailAccount, ("encrypted_access_token", "encrypted_refresh_token"))):
             for row in db.execute(select(table)).scalars():

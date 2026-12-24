@@ -35,15 +35,19 @@ SHORTER = {SEALED: ("New Sealed", "Sealed", "New"), NEW: ("New",), WITH_TAGS: ("
 
 _EMOJI_RE = re.compile(r"[^\w\s!-~£€×·–—’‘“”&]", re.UNICODE)
 _COLLECT = r"(?:in-?\s?store|c\s*[&+]\s*c|click\s*(?:&|and)\s*collect)"
+_CHILD = r"(?:kids?|child(?:ren)?|boys?|girls?|toddlers?|adults?|teens?)"
+_CHILDREN = rf"{_CHILD}(?:\s*(?:,|&|and|or|\s)\s*{_CHILD}){{0,4}}"
 _PROMO = (
     rf"(?:free\s+)?{_COLLECT}(?:[\s,/&-]+(?:{_COLLECT}|only|limited|(?:selected\s+)?stores?))+", r"in-?store", r"fba|fbm",
     r"(?:only\s+|now\s+|was\s+|rrp\s*:?\s*)?£\s*\d[\d,.]*(?:\s+(?:with|w/)\s*(?:the\s+)?code\b(?:\s+[A-Z0-9]{4,})?)?",
     r"(?:with|w/|using)\s*(?:the\s+)?(?:discount\s+|voucher\s+|promo\s+)?code\b(?:\s+[A-Z0-9]{4,})?",
     r"\d+%\s+off", r"(?:save|up\s+to)\s+(?:over\s+)?\d+\s*%", r"\d+%\s+vat(?:\s+gvms)?", r"free\s+(?:uk\s+)?(?:delivery|postage|shipping|c\s*[&+]\s*c|click\s*(?:&|and)\s*collect|returns)",
-    r"\d+[\s-]+years?(?:\s+\w+){0,3}\s+(?:warranty|guarantee)", r"ee\s+one\s+(?:up|rewards?|members?)(?:\s+customers?)?",
+    r"(?:(?:with|incl\w*|plus|\+)\s+(?:an?\s+)?)?\d+[\s-]+years?(?:\s+\w+){0,3}\s+(?:warranty|guarantee)", r"ee\s+one\s+(?:up|rewards?|members?)(?:\s+customers?)?",
     r"(?:one|\d+)\s+per\s+(?:person|customer|household|order)", r"max(?:imum)?\s+\d+\s+per\s+\w+",
     r"(?:back\s+)?in\s+stock(?:\s+now)?", r"out\s+of\s+stock", r"re-?stock(?:ed)?", r"pre-?\s?orders?(?:\s+now)?", r"online\s+only",
     r"(?:sold|dispatched|fulfilled)\s+by\s+[^-|()]+", r"stock\s+near\s+[^-|()]+", r"clearance", r"sale\s+price",
+    rf"(?:(?:{_CHILD}\s+)?(?:toys?|gifts?)\s+)?(?:for\s+)?(?:{_CHILDREN}\s+)?(?:aged?\s+)?\d+\s*(?:\+|plus|-\s*\d+\+?)?\s*[\s-]years?[\s-]olds?(?:\s+{_CHILDREN})?",
+    rf"(?:(?:toys?|gifts?)\s+)?(?:for\s+)?\d+\s*(?:\+|plus)\s*years?\s+{_CHILDREN}",
     r"(?:suitable\s+)?(?:for\s+)?ages?\s*\d+\s*(?:\+|plus|years?(?:\s+plus)?|yrs?|-\s*\d+)?\s*\+?", r"(?:(?:for\s+)?(?:kids|children|boys|girls)\s+)?\d+\s*(?:\+|plus)\s*years?(?:\s+old)?", r"rrp",
     r"(?:with|w/)\s*voucher", r"voucher\s+off\s+[^-|()]+", r"discount\s+(?:applied\s+)?at\s+checkout\w*",
     r"pegi\s*\d+", r"price\s+(?:drop|error|glitch)", r"limited\s+stock(?:\s+available)?", r"new\s+release", r"with\s+prime|prime\s+(?:only|exclusive)",
@@ -67,11 +71,12 @@ _KEEP_CAPS = {"LEGO", "OLED", "QLED", "HDMI", "UEFA", "FIFA", "NBA", "NFL", "WWE
               "VSTAR", "GX", "II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "XII", "XV", "ABBA", "AC/DC", "INXS", "ELO"}
 _NAMES = {"PLAYSTATION": "PlayStation", "DUALSENSE": "DualSense", "MACBOOK": "MacBook", "IPHONE": "iPhone", "IPAD": "iPad", "AIRPODS": "AirPods"}
 # Words that help nobody find it, dropped first when the title is too long
-_FILLER_RE = re.compile(r"\b(?:building\s+(?:set|kit|toy|blocks|bricks)(?:\s+for\s+(?:adults|kids|boys|girls))?|for\s+(?:adults|kids|boys|girls|him|her)|"
+_FILLER_RE = re.compile(r"\b(?:(?:with\s+|incl\w*\s+)?\d+\s+mini-?figures?(?:\s+(?:and|&)\s+(?:\w+\s+){1,2}toys?)?|building\s+(?:set|kit|toy|blocks|bricks)(?:\s+for\s+(?:adults|kids|boys|girls))?|for\s+(?:adults|kids|boys|girls|him|her)|"
                         r"(?:perfect|great|ideal)\s+gift(?:\s+\w+)?|gifts?(?!\s+(?:set|box|card))(?:\s+for\s+\w+)?|toy(?!\s+story)|playset|collectible|official|genuine|"
                         r"display\s+model(?:\s+kit)?|model\s+kit)\b", re.IGNORECASE)
 _SMALL_RE = re.compile(r"\b(?:the|with|and|a|an|by|your)\b", re.IGNORECASE)
 _LINK_RE = re.compile(r"the|with|and|an?|by|your|&|of|for|on|in|to", re.IGNORECASE)  # says nothing without the word after it
+_IN_THE_BOX_RE = re.compile(r"\b(?:includ\w+|contains?|\d+\s*x?\s+(?:[\w'-]+\s+){0,3}(?:packs?|packets|boosters|cards?|boxes|sleeves|dice|figures?|stickers))\b", re.IGNORECASE)
 _PIECES_RE = re.compile(r"\b[\d,]+\s*(?:pieces|pcs)\b", re.IGNORECASE)
 _OBVIOUS = {"wireless", "bluetooth", "cordless", "rechargeable", "portable"}
 # The kind of thing it is, which often stands at the end: "... Destined Rivals Elite Trainer Box"
@@ -95,7 +100,7 @@ _NOT_A_GAME_RE = re.compile(r"\b(?:consoles?|controllers?|joy-?cons?|dualsense|d
                             r"adapters?|skins?|bags?|lights?|rgb|compatible|membership|gift\s*cards?|points|figures?|plush|lamp|mug|bundle|ssd|remote|stylus|amiibo|"
                             r"hori|powera|8bitdo|nacon|for\s+(?:the\s+)?(?:sony|microsoft|nintendo|ps\s?\d|playstation|xbox|switch))\b", re.IGNORECASE)
 _DISC_RE = re.compile(r"\b(?:\d*\s?lps?|vinyl|cds?|dvds?|blu-?rays?|steelbook|cassette)\b", re.IGNORECASE)
-_NOT_A_DISC_RE = re.compile(r"\b(?:players?|turntables?|plush|figures?|dolls?|funko|pop|cleaner|cleaning|storage|stickers?|floor\w*|gloves|cases?|speakers?|keyring|pendant)\b", re.IGNORECASE)
+_NOT_A_DISC_RE = re.compile(r"\b(?:hi-?fis?|(?:micro|mini|audio|music|stereo)\s+system|boombox|radio|dab\+?|stereo|receiver|amplifier|record\s+deck|players?|turntables?|plush|figures?|dolls?|funko|pop|cleaner|cleaning|storage|stickers?|floor\w*|gloves|cases?|speakers?|keyring|pendant)\b", re.IGNORECASE)
 _TOY_RE = re.compile(r"\b(?:barbie|dolls?|lego|funko|figures?|plush|pokemon|game|vinyl|playset)\b", re.IGNORECASE)
 _CARDS_RE = re.compile(r"\b(?:pokemon|lorcana|one\s+piece|yu-?gi-?oh|digimon|magic:?\s+the\s+gathering)\b", re.IGNORECASE)
 _SEALED_CARDS_RE = re.compile(r"\b(?:booster|elite\s+trainer|etb|starter\s+deck|(?:theme|structure|commander|battle)\s+deck|premium\s+collection|blister|tin|illumineer'?s\s+trove)\b",
@@ -216,9 +221,22 @@ def _shorten(parts: list[str], endings: list[str], keep: set[str]) -> tuple[str,
 
     if len(name()) <= room:
         return name(), []
+    noted: list[str] = []  # "(9 Booster Packs, 1 Foil Promo Card & Premium Accessories)": what is in it, not which one it is
+
+    def note(m: re.Match) -> str:
+        inside = m[1]
+        if _NOT_NEW_RE.search(inside) or not _IN_THE_BOX_RE.search(inside) and (
+                len(inside.split()) <= 3 or _DETAIL_RE.search(inside) or _COLOURS_RE.search(inside.lower())):
+            return m[0]
+        noted.append(inside.strip())
+        return " "
+
+    parts = [_tidy(re.sub(r"\(([^()]*)\)", note, p)) for p in parts]
+    if len(name()) <= room:
+        return name(), noted
     parts = [re.sub(r"[()]", "", p) for p in parts]
     if len(name()) <= short:
-        return name(), []
+        return name(), noted
     parts = [re.sub(r"\btrading\s+card\s+game\b", "TCG", p, flags=re.IGNORECASE) for p in parts]
     cut(_FILLER_RE, short)
     if re.search(r"\blego\b", name(), re.IGNORECASE):  # the set number says it
@@ -259,7 +277,7 @@ def _shorten(parts: list[str], endings: list[str], keep: set[str]) -> tuple[str,
             left_out[-1] = (n, f"{left_out[-1][1]} {w}")
         else:
             left_out.append((n, w))
-    return title, [text for _, text in left_out]
+    return title, [*(text for _, text in left_out), *noted]
 
 
 def fit_title(title: str, end: str, brand: str = "", number: str = "") -> tuple[str, list[str]]:

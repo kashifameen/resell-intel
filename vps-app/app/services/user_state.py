@@ -62,7 +62,7 @@ def attach_user_state(db: Session, user: User, deals: list[Deal]) -> None:
         d.user_cashback_pct = st.cashback_pct if st else None
         d.user_ledger = entries
         d.user_sold = any(e.is_sold for e in entries)
-        realized = [e.realized_profit_gbp for e in entries if e.realized_profit_gbp is not None]
+        realized = [e.realized_profit_gbp for e in entries if e.is_sold and e.realized_profit_gbp is not None]
         d.user_realized = round(sum(realized), 2) if realized else None
 
 

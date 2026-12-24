@@ -21,6 +21,7 @@ from app.services import mutes, stock
 from app.services.payouts import KNOWN_PLATFORMS, PLATFORMS, FeeConfig, compute_payout_matrix
 from app.services.price_basis import price_basis
 from app.services.raffles import LONDON
+from app.services.tax import uk_day
 from app.services.user_state import attach_user_state, get_state, get_visible_deal, not_dismissed, utcnow, visible_to
 from app.services.link_checker import DEAD_STATUSES, _as_utc
 from app.services.stacking import stack_of
@@ -233,12 +234,12 @@ async def new_deals(request: Request, since: str = "") -> JSONResponse:
     return JSONResponse({"count": int(count)}, headers={"Cache-Control": "no-store"})
 
 
-def _render_card(request: Request, user: User, deal_id: str) -> HTMLResponse:
+def _render_card(request: Request, user: User, deal_id: str, said: str = "") -> HTMLResponse:
     with request.app.state.session_factory() as db:
         deal = get_visible_deal(db, user, deal_id)
         attach_user_state(db, user, [deal])
     return request.app.state.templates.TemplateResponse(
-        request=request, name="partials/deal_card.html", context=_card_context(user, deal)
+        request=request, name="partials/deal_card.html", context={**_card_context(user, deal), "card_said": said}
     )
 
 
@@ -404,7 +405,19 @@ async def log_deal_bought(
     return _render_card(request, user, deal_id)
 
 
+def _what_was_sold(rows: list[LedgerEntry], price: float, left: int) -> str:
+    """The oldest one you hold is sold first, and it may have come from another deal, so the card says which one it was."""
+    count, first = sum(e.quantity_bought for e in rows), rows[0]
+    where = f" from {first.retailer}" if first.retailer else ""
+    made = sum(e.realized_profit_gbp or 0.0 for e in rows)
+    return (f"Sold {count} for £{price:.2f}{' each' if count > 1 else ''}: the {'ones' if count > 1 else 'one'} you bought first, on "
+            f"{uk_day(first.bought_at):%-d %b %Y}{where} for £{first.actual_buy_gbp:.2f}. "
+            + (f"Profit £{made:.2f}." if made >= 0 else f"Loss £{-made:.2f}.")
+            + (f" You still hold {left}." if left else ""))
+
+
 @router.post("/deals/{deal_id}/profit", response_class=HTMLResponse)
+@once
 async def update_deal_profit(
     deal_id: str,
     request: Request,
@@ -429,10 +442,11 @@ async def update_deal_profit(
         entries = list(db.execute(select(LedgerEntry).where(LedgerEntry.user_id == user.id, LedgerEntry.deal_id == deal.id)
                                   .order_by(LedgerEntry.id.desc())).scalars())
         entry, rows = entries[0] if entries else None, [e for e in entries if e.is_sold]
+        said, from_this_deal = "", True
         if profit_val is not None and sell_val is None and not rows:
             raise HTTPException(status_code=400, detail="Please give the price it sold for. The profit, your stock and the tax figures follow from it.")
         if entry is None:
-            entry = LedgerEntry(
+            bought = LedgerEntry(
                 user_id=user.id,
                 deal_id=deal.id,
                 title=deal.title,
@@ -441,8 +455,13 @@ async def update_deal_profit(
                 actual_buy_gbp=buy_val if buy_val is not None else deal.buy_price_gbp,
                 target_exit_platform=deal.best_exit_platform or "",
             )
-            db.add(entry)
-            db.flush()
+            held = stock.lots(db, bought) if sell_val is not None and buy_val is None else []
+            if held:  # the product is in stock already, bought elsewhere: no second purchase of it
+                entry, from_this_deal = held[0], False
+            else:
+                entry = bought
+                db.add(entry)
+                db.flush()
         elif buy_val is not None:
             entry.actual_buy_gbp = buy_val
 
@@ -452,15 +471,17 @@ async def update_deal_profit(
                 platform = entry.target_exit_platform if entry.target_exit_platform in KNOWN_PLATFORMS else PLATFORMS[0]
                 rows = stock.record(db, stock.sale_rows(db, entry), runtime, price=sell_val, when=entry.sold_at, platform=platform).rows
             else:
-                rows = stock.sell(db, entry, runtime, price=sell_val, when=utcnow()).rows
+                rows = stock.sell(db, entry, runtime, price=sell_val, when=utcnow(), units=None if from_this_deal else 1).rows
+                said = _what_was_sold(rows, sell_val, sum(e.quantity_bought for e in stock.lots(db, rows[0])))
         if profit_val is not None:
             stock.correct_profit(rows, profit_val)
 
-        state = get_state(db, user.id, deal.id, create=True)
-        if state.status in ("new", "watching"):
-            state.status = "bought"
+        if from_this_deal:
+            state = get_state(db, user.id, deal.id, create=True)
+            if state.status in ("new", "watching"):
+                state.status = "bought"
         db.commit()
-    return _render_card(request, user, deal_id)
+    return _render_card(request, user, deal_id, said)
 
 
 def _payout_context(deal: Deal, runtime_settings, cashback_pct: float) -> dict:

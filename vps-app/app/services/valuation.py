@@ -351,8 +351,14 @@ def confidence_of(deal: Any) -> Confidence:
     return Confidence(v.confidence, v.score, v.why)
 
 
+def cautious_net(deal: Any, net: float) -> float:
+    """The profit shown on the page (`net`), had it only fetched the conservative price: same fees, same postage."""
+    drop = max(0.0, float(deal.avg_sold_price_gbp or 0) - float(deal.value_low_gbp or deal.avg_sold_price_gbp or 0))
+    return round(net - drop * (1 - float(deal.fee_pct_used or 0) / 100), 2)
+
+
 def floor_net(deal: Any) -> float:
-    """The profit if it only fetches the conservative price, on the same selling route as the profit shown."""
+    """The profit if it only fetches the conservative price, on its best selling route (what the alert rules look at)."""
     net = deal.best_exit_net_gbp if getattr(deal, "best_exit_net_gbp", None) is not None else deal.net_profit_gbp
     low, used = getattr(deal, "value_low_gbp", None), float(getattr(deal, "avg_sold_price_gbp", 0) or 0)
     return round(float(net or 0) - max(0.0, used - low), 2) if low else round(float(net or 0), 2)

@@ -86,6 +86,7 @@ async def sync_orders_now(request: Request):
     return HTMLResponse(
         f'<span class="text-emerald-300">Synced: {result.processed} new emails checked, '
         f"{result.ledger_rows} purchase(s) added to your ledger ({result.matched_deals} matched to deals).</span>"
+        + (f' <span class="text-amber-300">{result.failed} could not be read yet and will be tried again.</span>' if result.failed else "")
     )
 
 
@@ -121,4 +122,6 @@ async def inbound_forwarded_email(
         return {"status": "forwarding_verification"}
     if result.skipped_duplicates:
         return {"status": "duplicate"}
+    if result.failed:  # nothing was saved, so the relay should send it again
+        raise HTTPException(status_code=503, detail="The email could not be read just now. Please send it again later.", headers={"Retry-After": "900"})
     return {"status": "processed", "purchases": result.purchases, "ledger_rows": result.ledger_rows, "matched_deals": result.matched_deals}

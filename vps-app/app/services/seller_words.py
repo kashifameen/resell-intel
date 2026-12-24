@@ -53,6 +53,7 @@ _RULES = tuple((re.compile(rx), ours) for rx, ours in (
     (r"\bgames\s+workshop\b|\bdays\s+of\s+wonder\b", " "),
     (r"\bjoy-?\s?cons?\b(?=.*\bconsole\b)|(?<=console)(.*?)\bjoy-?\s?cons?\b", r"\1"), (r"\bplay\s?sta\w{2,6}\b", "playstation"),
     (r"(?<!apple )\b(macbook|ipad|iphone|airpods?|airtags?)(?=\b|\d)", r"apple \1"), (r"\bfuji\b(?:\s+film\b(?!\s+camera))?", "fujifilm"), (r"\binstant\s+film\s+camera\b", "instant camera"),
+    (r"\b(ipad|macbook|iphone)\b([^+]{0,40}?)\bair\b", r"\1\2 airmodel"),  # "air" alone is a word for fryers and beds: here it is the dearer one
     (r"\bsamsung\s+(?=(?:tab|s\d{2}|a\d{2}|z\s?(?:fold|flip)|watch|buds)\b)", "samsung galaxy "), (r"\b(s\d{1,2})(fe)\b", r"\1 \2"), (r"\bwith\s+s[\s-]?pen\b", " "),
     (r"\bwi-?fi\s+only\b", "wifi"), (r"\bgddr\d\w?\b", " "), (r"(\d{1,3}),(\d{3})(?=\s?mah\b)", r"\1\2"), (r"\bportable\s+charger\b", "power bank"),
     (r"\b(?:3|three)[\s-]?pin\b(?:\s+(?:uk\s+)?plug\b)?", " "), (r"\blxt\b(?=.*\b18v\b)|(?<=18v)\s+lxt\b", " "), (r"\bover[\s-]ear\b", " "),
@@ -72,14 +73,31 @@ _RULES = tuple((re.compile(rx), ours) for rx, ours in (
 ))
 
 
-_MAGIC_RE = re.compile(r"\b(?:magic|mtg)\b")
-_FINAL_FANTASY_RE = re.compile(r"\b(?:ff\s?|final\s+fantasy\s+)(?:x{0,2}(?:iv|vi{0,3}|i{1,3})|x{1,2}|\d{1,2})\b")
+_MAGIC_RE = re.compile(r"\b(?:magic|mtg)\b", re.IGNORECASE)
+# Magic's four Final Fantasy decks: half the sellers give the name, the others the number, and each deck has its own price
+_FF_DECKS = {"vi": "revival trance", "6": "revival trance", "vii": "limit break", "7": "limit break", "x": "counter blitz", "10": "counter blitz",
+             "xiv": "scions spellcraft", "14": "scions spellcraft"}
+_FF_DECK_RE = re.compile(r"\brevival\s+trance\b|\blimit\s+break\b|\bcounter\s+blitz\b|\bscions\b", re.IGNORECASE)
+_FF_NUMBER_RE = re.compile(r"\b(?:ff\s?|final\s+fantasy\s+)(vii?|xiv|x|6|7|10|14)\b", re.IGNORECASE)
+_WATCH_OR_TABLET_RE = re.compile(r"\b(?:ipads?|tab(?:let)?s?|watch(?:es)?)\b")
+
+
+def deck_by_name(title: str) -> str:
+    """"Final Fantasy VI Commander Deck" by the deck's own name, and the number left out where the name is there already."""
+    if not _MAGIC_RE.search(title) or "commander" not in title.lower():
+        return title
+    number = _FF_NUMBER_RE.search(title)
+    name = "" if number is None or _FF_DECK_RE.search(title) else f" {_FF_DECKS[number[1].lower()]}"
+    return _FF_NUMBER_RE.sub("Final Fantasy", title) + name
 
 
 def one_spelling(text: str) -> str:
     """A title in lower case with one spelling for what sellers write in several ways."""
-    if _MAGIC_RE.search(text):  # "Limit Break (FFVII)": a Magic deck's own name says it, and half the sellers leave the number out
-        text = _FINAL_FANTASY_RE.sub("final fantasy", text)
+    text = deck_by_name(text).lower()
+    if _WATCH_OR_TABLET_RE.search(text):  # one with a SIM costs more than the Wi-Fi one, whichever word says so
+        text = re.sub(r"\b(?:esim|lte|cellular)(?:[\s/+&]+(?:esim|lte|cellular))*\b", "cellular", text)
+    else:  # every new phone has an eSIM
+        text = re.sub(r"\besim\b", " ", text)
     for words, ours in _RULES:
         text = words.sub(ours, text)
     return _NUMBER_WORDS_RE.sub(lambda m: str(_NUMBER_WORDS[m[0]]), text)
@@ -110,7 +128,7 @@ NOISE = frozenset("""
     mattel hasbro funko bandai namco sega capcom konami ubisoft activision atlus bethesda rockstar warner bros square enix ea sport disney marvel
     nvidia amd high performance professional sensor dial paper opened used top wallet
     men women lady ladie boy girl unisex size awaits die cast fast great new
-    pcie nand esim spatial immersive auracast dustproof lightweight esports ergonomic multisport cooperative teddy nrfb
+    pcie nand spatial immersive auracast dustproof lightweight esports ergonomic multisport cooperative teddy nrfb
     ravensburger asmodee spin master vtech playmobil sylvanian tomy topp panini valve steam deck
     """.split())
 # ... but these change what it is, short as they are: "RX 9070" and "RX 9070 XT"

@@ -81,10 +81,10 @@ def test_a_form_that_was_refused_can_be_put_right_and_sent_again(app, client):
 
 
 def test_tokens_are_forgotten_after_a_while(app, client, monkeypatch):
-    monkeypatch.setattr("app.routers.holdings.SENT_FORMS", 2)
+    monkeypatch.setattr("app.services.sent_forms.EACH_USER", 2)
     for token in ("a", "b", "c", "d"):
         client.post("/holdings", data={"title": "Thing one", "actual_buy_gbp": "5", "once": token})
-    assert len(lines(app)) == 4 and len(app.state.sent_forms[1][1]) == 2
+    assert len(lines(app)) == 4 and len(app.state.sent_forms) == 2
 
 
 def test_programs_get_the_answers_they_always_got(app, client):

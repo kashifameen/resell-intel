@@ -130,7 +130,7 @@
     </div>
     {% endif %}
     {% if _sure.level %}
-    <p id="price-confidence" data-confidence="{{ _sure.level }}" class="mt-2 text-xs"><strong class="{% if _sure.level == 'high' %}text-emerald-300{% elif _sure.level == 'medium' %}text-sky-200{% else %}text-orange-300{% endif %}">{{ _sure.label }}</strong> ({{ _sure.score }}/100){% if _sure.why %}: {{ _sure.why }}{% endif %}.{% if _sure.level == 'low' %} A low-confidence price is never marked High Priority.{% endif %}{% if deal.value_low_gbp %} At the conservative price the profit would be £{{ "%.2f"|format(floor_net(deal)) }}.{% endif %}</p>
+    <p id="price-confidence" data-confidence="{{ _sure.level }}" class="mt-2 text-xs"><strong class="{% if _sure.level == 'high' %}text-emerald-300{% elif _sure.level == 'medium' %}text-sky-200{% else %}text-orange-300{% endif %}">{{ _sure.label }}</strong> ({{ _sure.score }}/100){% if _sure.why %}: {{ _sure.why }}{% endif %}.{% if _sure.level == 'low' %} A low-confidence price is never marked High Priority.{% endif %}{% if deal.value_low_gbp %} At the conservative price the profit would be £{{ "%.2f"|format(cautious_net(deal, net)) }}.{% endif %}</p>
     {% endif %}
     <p class="mt-2 leading-relaxed">{{ pb.note }}</p>
     {% if pb.tone != 'verified' %}

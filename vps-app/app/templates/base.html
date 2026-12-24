@@ -2,7 +2,7 @@
 {% set member = current_user if current_user is defined else none %}
 {% set admin = member and member.is_admin %}
 <!DOCTYPE html>
-<html lang="en" class="dark">
+<html lang="en" class="dark"{% if request.method == "POST" %} data-answer{% endif %}>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />

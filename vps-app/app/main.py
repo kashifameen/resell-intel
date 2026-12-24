@@ -463,11 +463,11 @@ def create_app(
                           counted_discount=stacking.BOOK.counted_for_priority)
     application.state.templates.env.globals["alert_tier"] = _alert_tier.alert_tier
     from app.services.sales_speed import speed_of as _speed_of
-    from app.services.valuation import confidence_of as _confidence_of, floor_net as _floor_net
+    from app.services.valuation import cautious_net as _cautious_net, confidence_of as _confidence_of
 
     application.state.templates.env.globals["speed_of"] = _speed_of
     application.state.templates.env.globals["confidence_of"] = _confidence_of
-    application.state.templates.env.globals["floor_net"] = _floor_net
+    application.state.templates.env.globals["cautious_net"] = _cautious_net
     application.state.templates.env.globals["price_points"] = price_history.count
     from app.services.postage import deal_parcel
 

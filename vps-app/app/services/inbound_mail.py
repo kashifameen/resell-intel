@@ -128,6 +128,9 @@ def _user_id_for_rcpt(session_factory: sessionmaker[Session], address: str, doma
         return db.execute(select(User.id).where(User.forwarding_token == local)).scalar_one_or_none()
 
 
+TRY_AGAIN_AFTER = (60, 900, 4 * 3600, 24 * 3600, 48 * 3600)  # seconds
+
+
 class ForwardedReceiptHandler:
     """aiosmtpd handler: accept mail only for existing users' forwarding addresses (never an open relay)."""
 
@@ -138,6 +141,7 @@ class ForwardedReceiptHandler:
         self.settings = settings
         self.extractor = extractor
         self._tasks: set[asyncio.Task] = set()
+        self._waiting = 0
         self.stats = {"accepted": 0, "unknown_address": 0}
 
     async def handle_RCPT(self, server, session, envelope, address, rcpt_options):  # noqa: N802 (aiosmtpd API)
@@ -170,7 +174,24 @@ class ForwardedReceiptHandler:
         self.stats["accepted"] += 1
         return "250 2.0.0 Message accepted"
 
-    async def _process(self, user_id: int, sender: str, subject: str, body: str, message_id: str) -> None:
+    def _again(self, tries: int, mail: tuple) -> None:
+        """The sender was told it has arrived, so a mail that could not be read is ours to try again."""
+        if tries < len(TRY_AGAIN_AFTER) and self._waiting < 50:
+            self._waiting += 1
+
+            def go() -> None:
+                self._waiting -= 1
+                task = asyncio.create_task(self._process(*mail, tries=tries + 1))
+                self._tasks.add(task)
+                task.add_done_callback(self._tasks.discard)
+
+            asyncio.get_running_loop().call_later(TRY_AGAIN_AFTER[tries], go)
+        else:
+            self.stats["given_up"] = self.stats.get("given_up", 0) + 1
+            logger.error("A forwarded email of user %s could not be read and is given up", mail[0])
+
+    async def _process(self, user_id: int, sender: str, subject: str, body: str, message_id: str, tries: int = 0) -> None:
+        mail = (user_id, sender, subject, body, message_id)
         try:
             result = await handle_inbound_for_user(
                 self.session_factory, self.extractor, user_id, sender=sender, subject=subject, body=body, message_id=message_id
@@ -179,8 +200,11 @@ class ForwardedReceiptHandler:
                 logger.info(
                     "Inbound receipt for user %s: %s purchase(s), %s ledger row(s)", user_id, result.purchases, result.ledger_rows
                 )
+                if result.failed:
+                    self._again(tries, mail)
         except Exception:
             logger.exception("Failed to process inbound email for user %s", user_id)
+            self._again(tries, mail)
 
     async def drain(self) -> None:
         if self._tasks:

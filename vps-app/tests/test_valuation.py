@@ -214,6 +214,19 @@ def test_card_and_report_show_range_confidence_and_reason(client, app):
     assert "never marked High Priority" in client.get("/reports/bad").text
 
 
+def test_the_report_never_shows_more_profit_at_the_conservative_price(client, app):
+    """The headline counts eBay's fees and postage, but the line under it used Vinted: £24.03 at £96, and £37.82 at £92.81."""
+    with app.state.session_factory() as db:
+        row = deal()
+        row.id, row.buy_price_gbp, row.avg_sold_price_gbp, row.value_low_gbp, row.value_market_gbp = "v", 54.99, 96.0, 92.81, 96.0
+        row.fee_pct_used, row.fee_amount_gbp, row.shipping_gbp, row.net_profit_gbp, row.net_roi_pct = 13.0, 12.48, 4.5, 24.03, 43.7
+        row.best_exit_platform, row.best_exit_net_gbp, row.cashback_gbp = "Vinted UK", 41.01, 0.0
+        db.add(row)
+        db.commit()
+    page = client.get("/reports/v").text
+    assert "£24.03" in page and "At the conservative price the profit would be £21.25." in page
+
+
 def test_research_results_carry_the_range():
     r = MarketResearchResult(avg_sold_price_gbp=1)
     put_on(r, value_sales(SET, [sale(p, 1) for p in (100, 101, 102, 103, 104, 105)], TODAY))

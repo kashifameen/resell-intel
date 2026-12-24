@@ -144,6 +144,7 @@ class AskEstimator:
         if ask.market > post.price * MAX_MARKUP or page_key(post.product_url) in self.history.mixed \
                 or names_lego_set(title) and ask.market > post.price * DOUBT_MARKUP and may_be_accessory(title, post.product_url):
             self.stats["too_good_to_be_true"] += 1
+            lead.far_below = True
             return None
         runtime = with_postage(runtime, title, post.price)
         cashback = getattr(runtime, "default_cashback_pct", 0.0) or 0.0

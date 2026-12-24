@@ -22,7 +22,7 @@ from app.services.compsapi import ACTIVE_URL, SOLD_URL, CompsApi
 from app.services.payouts import FeeConfig, compute_payout_matrix, net_profit_for_platform, EBAY_PRIVATE
 from app.services.price_basis import ASK_ESTIMATE, realistic_of
 from app.services.sales_speed import sold_in_30_days
-from app.services.same_item import agreeing, is_same_item, search_words
+from app.services.same_item import agreeing, same_items, search_words
 
 logger = logging.getLogger("resell-intel.market-check")
 
@@ -158,7 +158,7 @@ class MarketCheck:
         if not wanted or not self._count_missing(deal):
             return None
         sales, ok = await ebay_uk.fetch_ebay_uk_sold_comps_checked(query, max_items=PAGE, paid_fallback=True)
-        return sold_in_30_days([c for c in sales if is_same_item(deal.title, c)]) if ok else None
+        return sold_in_30_days(same_items(deal.title, sales)) if ok else None
 
     def apply(self, deal: Deal, found: dict[str, Any] | None) -> Deal:
         """The deal with today's market saved on it, or the same deal when there is nothing to add."""

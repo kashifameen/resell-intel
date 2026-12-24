@@ -34,6 +34,8 @@ def mute(db: Session, user_id: int, deal: Deal, now: datetime | None = None) -> 
     if row is None:
         row = MutedProduct(user_id=user_id, product_key=key, title=(deal.title or "")[:300])
         db.add(row)
+    elif (row.until if row.until.tzinfo else row.until.replace(tzinfo=timezone.utc)) <= now:
+        row.created_at = now  # that one had ended: this is a new mute, not weeks of the old one
     row.until = now + timedelta(days=DAYS)
     gone = []
     recent = db.execute(select(Deal.id, Deal.title, Deal.buy_url).where(

@@ -338,7 +338,7 @@
       <div class="text-sm font-semibold text-white">Outlook / Hotmail / Live (Microsoft Graph)</div>
       {% if mail_account %}
       <p class="mt-1 text-xs text-slate-400">Connected as <strong class="text-slate-200">{{ mail_account.email or 'Microsoft account' }}</strong>
-        · Last sync: <span class="font-mono">{{ mail_account.last_synced_at.strftime('%d %b %H:%M') if mail_account.last_synced_at else 'never' }}</span></p>
+        · Read up to: <span class="font-mono">{{ mail_account.last_synced_at.strftime('%d %b %H:%M') if mail_account.last_synced_at else 'never' }}</span></p>
       {% if mail_account.last_error %}<p class="mt-1 text-xs text-rose-300">Last error: {{ mail_account.last_error }}</p>{% endif %}
       <div class="mt-3 flex flex-wrap items-center gap-2">
         <button type="button" hx-post="/mail/sync" hx-target="#mail-sync-result" hx-indicator="#mail-sync-spinner"

@@ -70,6 +70,8 @@
       </div>
     </div>
 
+    {% if card_said is defined and card_said %}<p role="status" data-said class="mt-2.5 text-[13px] font-semibold text-emerald-200">{{ card_said }}</p>{% endif %}
+
     <!-- what must be read before buying -->
     {% if not deal.qualified %}
     <p class="mt-2.5 text-[13px] text-rose-200"><span class="font-semibold">Why Disqualified:</span> {{ deal.disqualification_reason or ("Net profit £%.2f (%.1f%% ROI) did not meet your minimum ROI & profit gate." | format(deal.net_profit_gbp, deal.net_roi_pct)) }}</p>
@@ -120,6 +122,7 @@
             hx-confirm="Out of stock? This moves the deal to another shop that had it, or takes it off the feed until it's back in stock.">Out of stock</button>
           {% endif %}
           <form hx-post="/deals/{{ deal.id }}/profit" hx-target="#deal-{{ deal.id }}" hx-swap="outerHTML" class="flex items-center gap-2">
+            <input type="hidden" name="once" value="{{ range(10 ** 15)|random }}" autocomplete="off" />
             {% if deal.user_sold is defined and deal.user_sold %}
             <label class="sr-only" for="made-{{ deal.id }}">What you made on it in all, in pounds</label>
             <input id="made-{{ deal.id }}" type="number" step="0.01" name="realized_profit_gbp" value="{{ '%.2f'|format(deal.user_realized) if deal.user_realized is not none else '' }}" placeholder="Made £" title="What all your sales of it made" class="field w-28 font-mono" />

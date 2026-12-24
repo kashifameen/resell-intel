@@ -17,6 +17,9 @@ _AMOUNT_RE = re.compile(r"\d+-?(?:pieces?|pcs?|gm|grams?|lumens?|mts?|watts?|vol
                         r"sheets?|puffs?|strong)", re.IGNORECASE)
 _ASIN_RE = re.compile(r"b0[a-z0-9]{8}", re.IGNORECASE)
 _GAME_RE = re.compile(r"\b(?:ps\s?[345]|playstation|xbox|nintendo|switch|steam|dualsense|joy-?con)\b", re.IGNORECASE)
+# "Blink-182" and "UB40" make records, not models; what plays them does have a model number
+_RECORD_RE = re.compile(r"\b(?:vinyl|lps?|\dx?lp|cds?|cassette|album)\b", re.IGNORECASE)
+_PLAYER_RE = re.compile(r"\b(?:turntables?|players?|record\s+decks?|stylus|cartridges?|needles?|speakers?|boombox|radio|hi-?fi|cleaner|amplifier)\b|\bLP\d", re.IGNORECASE)
 _NO_MODELS = {"trading_cards", "clothes"}  # named by set or style, not by a model number
 BIG_GAP = 2.5  # sold value this many times the price: more often another version than a miracle (the wrong Daily Bugle was 4x)
 
@@ -24,6 +27,8 @@ BIG_GAP = 2.5  # sold value this many times the price: more often another versio
 def model_numbers(text: str) -> list[str]:
     """Model numbers such as LU250UKT, WH-1000XM5 or XP9407 (from "XP9407/37"), best first. Not sizes or Amazon ids."""
     found: list[tuple[bool, str]] = []
+    if _RECORD_RE.search(text or "") and not _PLAYER_RE.search(text):
+        return []
     for m in _TOKEN_RE.finditer(text or ""):
         word = m.group(1)
         digits = sum(c.isdigit() for c in word)

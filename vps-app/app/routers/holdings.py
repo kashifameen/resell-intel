@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-import time
-from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 
@@ -15,12 +12,12 @@ from sqlalchemy import func, select
 from app.auth import get_current_user, login_redirect
 from app.models import Deal, LedgerEntry
 from app.services.holdings import points, portfolio
+from app.services.sent_forms import SentForms, fingerprint
 from app.services.tax import uk_day, uk_today
 from app.services.worker import get_or_create_runtime_settings
 
 router = APIRouter(tags=["holdings"])
 MAX_GBP, MAX_UNITS = 100_000, 10_000
-SENT_SECONDS, SENT_FORMS = 3600, 50  # how long, and how many of one user's forms, are remembered
 
 
 def number(raw: str, field: str, *, top: float = MAX_GBP, low: float = 0.0) -> float | None:
@@ -72,18 +69,16 @@ def once(handler):
         if user is None or not isinstance(token, str) or not 0 < len(token) <= 64:
             return await handler(**given)
         if not hasattr(state, "sent_forms"):
-            state.sent_forms = {}
-        lock, sent = state.sent_forms.setdefault(user.id, (asyncio.Lock(), OrderedDict()))
-        key, fields = (request.url.path, token), sorted((name, str(value)) for name, value in form.multi_items())
-        async with lock:  # the second tap waits here until the first one is saved
-            if key in sent and time.monotonic() - sent[key][0] < SENT_SECONDS:
-                if sent[key][1] != fields:
+            state.sent_forms = SentForms()
+        sent: SentForms = state.sent_forms
+        key, fields = (user.id, request.url.path, token), fingerprint(sorted((name, str(value)) for name, value in form.multi_items()))
+        async with sent.lock(user.id):  # the second tap waits here until the first one is saved
+            if (before := sent.get(key)) is not None:
+                if before.fields != fields:
                     raise HTTPException(status_code=409, detail="This was saved a moment ago. Reload the page to see it before you send it again.")
-                return sent[key][2]
+                return sent.answer(before)
             answer = await handler(**given)  # one that is refused raises, and is not remembered
-            sent[key] = (time.monotonic(), fields, answer)
-            while len(sent) > SENT_FORMS:
-                sent.popitem(last=False)
+            sent.keep(key, fields, answer)
             return answer
 
     return carry_out
@@ -130,18 +125,8 @@ async def latest_holding(request: Request):
 
 
 async def _after(request: Request, entry_id: int, *, target: bool = True) -> None:
-    """Price the changed line from the app's own deals and see whether its target is met, off the event loop."""
-    check = request.app.state.holdings_check
-
-    def work() -> None:
-        check.value_free(only=entry_id)
-        if target:
-            with request.app.state.session_factory() as db:
-                if (entry := db.get(LedgerEntry, entry_id)) is not None:
-                    check.target_changed(db, entry)
-                    db.commit()
-
-    await asyncio.to_thread(work)
+    """Price the changed line from the app's own deals and see whether its target is met."""
+    await request.app.state.holdings_check.first_look(entry_id, target=target)
 
 
 @router.post("/holdings")

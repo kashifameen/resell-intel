@@ -376,7 +376,10 @@
     try {
       await window.sendForm(button && button.hasAttribute('formaction') ? button.formAction : form.action, new FormData(form));
       form.reset();
-      if (form.dataset.stay) location.href = form.dataset.stay; else location.reload();
+      if (form.dataset.stay) location.href = form.dataset.stay;
+      // Settings is also the answer to its own buttons, and reloading an answer would press that button again
+      else if (document.documentElement.dataset.answer !== undefined) location.href = '/settings?drawn=' + Date.now() + '#discounts';
+      else location.reload();
     } catch (e) {
       free(form);
       complain(form, e instanceof TypeError ? 'No connection. Please try again.' : e.message);

@@ -156,11 +156,24 @@ def set_profit(rows: list[LedgerEntry], profit: float) -> None:
 
 
 def correct_profit(rows: list[LedgerEntry], total: float) -> None:
-    """The user's own figure for what several sales made in all: the difference is shared out, so each sale keeps its place."""
+    """The user's own figure for what several sales made in all. The difference belongs to the newest sale, so that an earlier
+    one, perhaps of another tax year, stays as it is. More than that sale's whole costs goes on to the one before it."""
     difference = round(total - sum(e.realized_profit_gbp or 0.0 for e in rows), 2)
-    if difference:
-        for e, share in zip(rows, _shares(difference, [e.quantity_bought for e in rows])):
-            set_profit([e], round((e.realized_profit_gbp or 0.0) + share, 2))
+    sales: dict[str, list[LedgerEntry]] = {}
+    for e in sorted(rows, key=lambda e: (_aware(e.sold_at), e.id), reverse=True):
+        sales.setdefault(e.sale_group or f"line {e.id}", []).append(e)
+    left = difference
+    parts = []
+    for sale in sales.values():
+        part = min(left, round(sum(sum(sale_costs(e)) for e in sale), 2)) if left > 0 else left
+        parts.append([sale, part])
+        left = round(left - part, 2)
+    if left and parts:
+        parts[0][1] = round(parts[0][1] + left, 2)
+    for sale, part in parts:
+        if part:
+            for e, share in zip(sale, _shares(part, [e.quantity_bought for e in sale])):
+                set_profit([e], round((e.realized_profit_gbp or 0.0) + share, 2))
 
 
 def undo(db, entry: LedgerEntry) -> int:

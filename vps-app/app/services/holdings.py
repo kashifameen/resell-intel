@@ -24,15 +24,15 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 
 from app.models import Deal, LedgerEntry, PortfolioPoint, User
-from app.schemas import SoldCompItem
 from app.services import ebay_uk
 from app.services.lego import names_lego_set, number_in, number_in_post, post_is_accessory
 from app.services.payouts import EBAY_BUSINESS, EBAY_PRIVATE, FeeConfig, net_profit_for_platform
 from app.services.postage import with_postage
 from app.services.price_basis import AI_ESTIMATE, is_verified_url
 from app.services.product_key import comparable, plain_title, product_key
+from app.services.purchase_match import still_of
 from app.services.sales_speed import LABELS, count_text, rating, sold_in_30_days
-from app.services.same_item import agreeing, is_multi, is_same_item, names_product, same_count, search_words
+from app.services.same_item import agreeing, is_multi, names_product, same_count, same_items, search_words
 from app.services.search_guard import HOLDINGS
 from app.services.tax import uk_day
 from app.services.valuation import CONFIDENCE_LABELS, LOW, Valuation, value_sales
@@ -246,7 +246,7 @@ def value_from_sales(title: str, sales: list[Any]) -> tuple[Valuation | None, in
     matches = agreeing(title, usable)[:30]
     if not matches:
         return None, None
-    return value_sales(title, matches), sold_in_30_days([c for c in usable if is_same_item(title, c)])
+    return value_sales(title, matches), sold_in_30_days(same_items(title, usable))
 
 
 # ---- the weekly check --------------------------------------------------------------------------------------------------
@@ -326,15 +326,12 @@ class HoldingsCheck:
 
     def _is(self, entry: LedgerEntry, deal: Deal) -> bool:
         """The line may be linked to a deal of something like it (order e-mails), or have been renamed since."""
-        if " ".join(entry.title.lower().split()) == " ".join((deal.title or "").lower().split()):
-            return True
-        key = product_key(entry.title)
-        return bool(key and key == self._key(deal.title, deal.buy_url) and comparable(entry.title, deal.title)) \
-            or is_same_item(entry.title, SoldCompItem(title=deal.title or "", price_gbp=1))
+        return still_of(entry.title, deal, entry.sku)
 
     async def first_look(self, entry_id: int, *, target: bool = True) -> None:
         """Price a line that was just added or changed from the app's own deals, off the event loop. A target that is met already
-        is on the user's screen, so only a later crossing is an alert."""
+        is on the user's screen, so only a later crossing is an alert. The line is saved by now, so a problem here is not one of
+        the form: answered with an error, it would be sent again and added twice."""
         def work() -> None:
             self.value_free(only=entry_id)
             if target:
@@ -343,7 +340,10 @@ class HoldingsCheck:
                         self.target_changed(db, entry)
                         db.commit()
 
-        await asyncio.to_thread(work)
+        try:
+            await asyncio.to_thread(work)
+        except Exception:
+            logger.exception("Holding %s is saved, but could not be priced yet", entry_id)
 
     def _key(self, title: str, url: str) -> str:
         if len(self._keys) > 6000:

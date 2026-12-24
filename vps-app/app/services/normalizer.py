@@ -410,11 +410,16 @@ _SECOND_HAND_RE = re.compile(  # (a new one "can be used as a mouse")
     r"\b(?:(?<!\bbe\s)used(?!\s+(?:code|codes|voucher|discount|promo|with|at|on|to|for|in|the|by)\b)|pre[-\s]?owned|"
     r"pre[-\s]?loved|second[-\s]?hand|worn(?:\s+(?:once|twice|a\s+few))?|refurb(?:ished)?|ex[-\s]?display|"
     r"box\s+opened|opened\s+(?:box|set|bags?|but)|open(?:ed)?\s+box|unsealed|played\s+with|"
-    r"spares\s+(?:or|and|&)\s+repairs?|re-?conditioned|(?:amazon|certified)\s+renewed|amazon\s+(?:warehouse|resale)|"
-    r"(?:condition|used|grade)\s*[-:]?\s*(?:very\s+good|like\s+new)|customer\s+returns?(?=\s+(?:stock|unit|item|grade|pallet)))\b|"
-    r"[(\[-]\s*(?:renewed|like\s+new)\b|\brenewed\s*$",
-    re.IGNORECASE | re.MULTILINE,
+    r"spares\s+(?:or|and|&)\s+repairs?|re-?conditioned|(?:amazon|certified)\s+renewed)\b",
+    re.IGNORECASE,
 )
+# Words that a brand-new product's description says too ("like new in minutes", "Amazon Warehouse £171"): only the lines that
+# say what is for sale, in what condition and by whom are read for them
+_RESOLD_LINE_RE = re.compile(r"^[^\w\n]{0,8}(?:title|condition|sold\s+(?:and\s+dispatched\s+)?by|seller|author|retailer|store|site)\b.*$", re.IGNORECASE | re.MULTILINE)
+_RESOLD_RE = re.compile(
+    r"\bamazon\s+(?:warehouse|resale)\b|\b(?:condition|used|grade)\s*[-:]?\s*(?:very\s+good|like\s+new)\b|\bcustomer\s+returns?\s+(?:stock|unit|item|grade|pallet)|"
+    r"(?:[(\[]|\s[-–]|[-–]\s)\s*(?:renewed|like\s+new(?!\s+in\b))\b|(?<!\bnot\s)(?<!-)\brenewed\s*$", re.IGNORECASE)
+_NOT_FROM_RE = re.compile(r"\b(?:not|dispatched\s+from|vs|versus|compare)\b.*$", re.IGNORECASE)
 
 
 def is_second_hand(text: str, urls: list[str] | None = None) -> bool:
@@ -423,7 +428,10 @@ def is_second_hand(text: str, urls: list[str] | None = None) -> bool:
         low = (u or "").lower()
         if any(h in low for h in SECOND_HAND_HOSTS):
             return True
-    return bool(_SECOND_HAND_RE.search(text or ""))
+    if _SECOND_HAND_RE.search(text or ""):
+        return True
+    first = (text or "").strip().split("\n", 1)[0]
+    return any(_RESOLD_RE.search(_NOT_FROM_RE.sub("", line)) for line in {first, *_RESOLD_LINE_RE.findall(text or "")})
 
 
 # Single trading cards (Pokémon etc.) are not tracked: one card number sells for anything from £2 to £200, so

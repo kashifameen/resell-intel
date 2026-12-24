@@ -21,7 +21,8 @@ from app.config import Settings
 from app.models import Deal, LedgerEntry, OAuthMailAccount, ProcessedEmail, User, UserDealState
 from app.security import TokenCipher
 from app.services import microsoft
-from app.services.product_key import comparable
+from app.services.ai_budget import AIBudgetExceeded
+from app.services.purchase_match import is_of
 from app.services.research import extract_json_object
 
 logger = logging.getLogger("resell-intel.orders")
@@ -46,6 +47,23 @@ class ImportResult:
     ledger_rows: int = 0
     matched_deals: int = 0
     skipped_duplicates: int = 0
+    failed: int = 0  # could not be read this time
+    unpaid: bool = False  # ... because the AI allowance is used up, which is not the e-mail's fault
+
+
+# E-mails that could not be imported: {(user, message id): (first failure, tries, not again before)}. Reading one costs a little,
+# so the tries get further apart; after TRY_FOR the sync stops asking for it and the user has been told for that long.
+TRY_FOR = timedelta(days=3)
+_failed: dict[tuple[int, str], tuple[datetime, int, datetime]] = {}
+
+
+def _failed_again(key: tuple[int, str], now: datetime) -> bool:
+    """Note one more failure. False once it has been tried for long enough."""
+    first, tries, _ = _failed.get(key, (now, 0, now))
+    if len(_failed) > 500:
+        _failed.clear()
+    _failed[key] = (first, tries + 1, now + min(timedelta(hours=24), timedelta(minutes=15) * 4 ** min(tries, 5)))
+    return now - first < TRY_FOR
 
 
 def _without_code(raw: str) -> str:
@@ -146,8 +164,8 @@ def _match_deal(db: Session, user_id: int, title: str, sku: str, retailer: str) 
             ratio += 0.05
         if ratio >= 0.7:
             likely.append((-ratio, i))
-    # "... Booster Bundle" reads much like "... Elite Trainer Box" of the same set, but it is not that deal
-    return next((candidates[i] for _, i in sorted(likely) if comparable(title, candidates[i].title)), None)
+    # "... Booster Bundle" reads much like "... Elite Trainer Box" of the same set, and a LEGO set shares its name with others
+    return next((candidates[i] for _, i in sorted(likely) if is_of(title, candidates[i], sku)), None)
 
 
 async def import_email(
@@ -178,7 +196,8 @@ async def import_email(
         data = await extractor.extract(email)
     except Exception as exc:
         logger.warning("Order extraction failed for user %s message %s: %s", user_id, msg_id[:40], exc)
-        return result  # not marked processed, retried on next sync
+        result.failed, result.unpaid = 1, isinstance(exc, AIBudgetExceeded)  # not marked processed: the next sync tries it again
+        return result
 
     is_purchase = bool(data.get("is_retail_purchase"))
     items = [i for i in (data.get("items") or []) if isinstance(i, dict)] if is_purchase else []
@@ -362,7 +381,8 @@ async def sync_microsoft_account(
         last = account.last_synced_at
     if last is not None and last.tzinfo is None:
         last = last.replace(tzinfo=timezone.utc)
-    since = (last - timedelta(hours=1)) if last else datetime.now(timezone.utc) - timedelta(days=14)
+    now = datetime.now(timezone.utc)
+    since = (last - timedelta(hours=1)) if last else now - timedelta(days=14)
     try:
         token = await ensure_fresh_token(session_factory, settings, account_id, http_client=http_client)
         messages = await fetch_graph_messages(settings, token, since=since, http_client=http_client)
@@ -374,14 +394,23 @@ async def sync_microsoft_account(
                 db.commit()
         raise
 
-    problem = ""
+    missed, read_until = [], now
     for email in messages:
-        try:
-            r = await import_email(session_factory, user_id, email, extractor)
-        except Exception:  # one e-mail must not keep the others out
-            logger.exception("An order email of user %s could not be imported", user_id)
-            problem = f"One order email could not be imported, so please log it by hand: {email.subject[:120]}"
+        key = (user_id, (email.internet_message_id or "").strip())
+        waits = key in _failed and now < _failed[key][2]
+        r = ImportResult(failed=1)
+        if not waits:
+            try:
+                r = await import_email(session_factory, user_id, email, extractor)
+            except Exception:  # one e-mail must not keep the others out
+                logger.exception("An order email of user %s could not be imported", user_id)
+        if r.failed:
+            if r.unpaid or (now - _failed[key][0] < TRY_FOR if waits else _failed_again(key, now)):
+                read_until = min(read_until, email.received_at or now)  # so the next sync asks for it again
+                missed.append(email.subject[:120])
+                total.failed += 1
             continue
+        _failed.pop(key, None)
         total.processed += r.processed
         total.purchases += r.purchases
         total.ledger_rows += r.ledger_rows
@@ -391,8 +420,10 @@ async def sync_microsoft_account(
     with session_factory() as db:
         account = db.get(OAuthMailAccount, account_id)
         if account is not None:
-            account.last_synced_at = datetime.now(timezone.utc)
-            account.last_error = problem
+            account.last_synced_at = read_until
+            account.last_error = "" if not missed else (
+                f"{len(missed)} email{'s' if len(missed) > 1 else ''} could not be read yet. The app keeps trying for 3 days; if an order is "
+                f"still not in your ledger then, please log it by hand: {', '.join(missed[:5])}")
             db.commit()
     return total
 

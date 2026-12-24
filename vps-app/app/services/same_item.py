@@ -18,7 +18,7 @@ from app.services import card_games
 from app.services.lego import is_accessory
 from app.services.model_check import mentions, model_numbers
 from app.services.monitor_embed import fold
-from app.services.seller_words import NOISE, SUFFIXES, misspelt, one_spelling as seller_spelling
+from app.services.seller_words import NOISE, SUFFIXES, deck_by_name, misspelt, one_spelling as seller_spelling
 from app.services.valuation import FULL_WEIGHT_DAYS, HARD_LOW, age_in_days
 
 _STOP = {"the", "a", "an", "and", "of", "for", "with", "in", "new", "sealed", "uk", "english", "pokemon", "pokémon",
@@ -57,7 +57,7 @@ _EXTRA_KIND_RE = re.compile(
     r"personalised|acrylic|protectors?|sleeves?|only|left|right|earpieces?|earbud|moc|extension|compatible|replacement|"
     r"fits|covers?|shell|skins?|straps?|cables?|chargers?|adapt[eo]rs?|stands?|holder|mount|stickers?|sheet|posters?|"
     r"keychains?|keyrings?|light\s*(?:ing)?\s*kit|led|gift\s+with\s+purchase|gwp|weapons?|figures?|statues?|sampling|"
-    r"console|controller|dualsense|headset|steelbook|arabic|completed|1tb|oled|combo|cellular|lte|bareunit|instrument|hori|powera|pdp|8bitdo|nacon|numskull|stuck|filled|complete\s+all|full\s+set|all\s+designs|set\s+of\s+all|"
+    r"console|controller|airmodel|dualsense|headset|steelbook|arabic|completed|1tb|oled|combo|cellular|lte|bareunit|instrument|hori|powera|pdp|8bitdo|nacon|numskull|stuck|filled|complete\s+all|full\s+set|all\s+designs|set\s+of\s+all|"
     r"promos?|singles?|pick\s+from|choose|select|cleaning)\b")
 _LETTER_RE = re.compile(r"\b((?:[a-z]+\d+|\d+[a-z]+))\s+([xsez])\b")
 _STATE_RE = re.compile(
@@ -77,6 +77,7 @@ _TIERS = {"pro", "max", "plus", "ultra", "lite", "digital", "mini"}
 _PART_RE = re.compile(r"\b(?:hoses?|batter(?:y|ies)|filters?|brush(?:es)?|rollers?|(?:shaver|shaving|toothbrush|brush)?\s*heads?|blades?|foils?|"
                       r"cutters?|(?:ear\s*)?pads?|remotes?|lids?|jugs?|belts?|motors?|wands?|nozzles?|parts?|attachments?|tools?|bags?|hinges?|"
                       r"screens?|keycaps?|feet|receivers?|dongles?|bod(?:y|ies)|bare\s+unit)\b")
+_SPARE_RE = re.compile(r"\b(?:replacement|spares?|refills?)\b")
 _JUST_ONE_RE = re.compile(r"^\W*1\s*[x×]\s+(?=\w)", re.IGNORECASE)  # "1 × 2026 Topps Chrome ...": one of it
 _COUNTED = {"pack", "booster", "card", "pc", "pcs", "piece", "box", "x", "day", "year", "month", "hour", "quart", "litre", "figure", "drawer", "player", "mode"}
 
@@ -133,6 +134,9 @@ _SHOP_TALK_RE = re.compile(
     r"|\b(?:one|two|max(?:imum)?\s+\d|limit(?:ed\s+to)?\s+\d|\d)\s+per\s+(?:person|customer|household)\b"
     r"|\bnow\s+(?:£\s*\d[\d.,]*|\d+\.\d\d)!*|£\s*\d[\d.,]*", re.IGNORECASE)
 _GRAPHICS_RE = re.compile(r"\br(?:t)?x\d{4}")  # as norm() writes it
+# A whole computer with that graphics card in it. Card listings say "PC", "PCIe" and "GDDR7" too, so those prove nothing
+_COMPUTER_RE = re.compile(r"\b(?:laptops?|notebooks?|desktops?|tower|prebuilt|pre-?built|workstation|gaming\s+(?:pc|computer|rig|system)|all-?in-?one|ryzen|"
+                          r"(?:intel\s+|core\s+)+(?:ultra\s+)?i?\d|i[3579]-?\d{4,5}\w*|ultra\s+[579]\s+\d{3}\w*|ddr[345]|ssd|nvme|hdd|windows\s*1[01]|win\s?1[01]|\d\s?tb)\b", re.IGNORECASE)
 _FIGURE_RE = re.compile(r"\b(?:amiibo|funko|pop!)", re.IGNORECASE)  # always a figure, whether the title says so or not
 _MAKER_OF = {"ps": "sony", "xbox": "microsoft", "switch": "nintendo"}  # who makes the console a game is for: sellers leave it out
 _PUBLISHERS = {"sega", "capcom", "atlus", "ubisoft", "hasbro", "mattel", "activision", "warner", "microsoft", "sony"}
@@ -157,7 +161,7 @@ def core(title: str) -> str:
     """A shop's title without what sellers leave out: "with 2 cars & storage", lists of platforms, "2-in-1", part codes.
 
     Leaving out an extra that comes with it can only make our price lower, never higher."""
-    title = title or ""
+    title = deck_by_name(title or "")
     clean = " ".join(_SHOP_TALK_RE.sub(" ", title).split()).strip(" -–|/!+")
     title = clean if name_length(clean) >= 3 else title
     t = re.sub(r"[®™©]", " ", title)
@@ -365,7 +369,10 @@ def name_length(title: str) -> int:
 
 def names_product(title: str) -> bool:
     """Enough of a name to look it up: three words, or two when one is a model number ("Sony WH-1000XM5", "RTX 5080 16GB")."""
-    words = name_length(title)
+    text, words = norm(title), name_length(title)
+    if card_games.is_card_game(text) and card_games.form(text) and not {
+            w for w in _tokens(text) - _FORM_WORDS - (_BENIGN - {"day"}) - _DESCRIBES - _ON_THE_FIRST_BOXES if len(w) > 1}:
+        return False  # "Pokemon Elite Trainer Box": every set has one
     return words >= 3 or words == 2 and bool(_models(title) or _GRAPHICS_RE.search(norm(title)))
 
 
@@ -513,10 +520,14 @@ def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None)
         return False  # a 110V site tool, a double LP
     if {_wired(whole), _wired(b)} == {True, False}:
         return False  # the "G502 X Wired" is not the "G502 X Lightspeed Wireless"
+    if _SPARE_RE.search(a) and not _SPARE_RE.search(b):
+        return False  # "Replacement Heads QP220": the shaver has that number too
     if _PLUS_RE.search(b) and "+" not in whole:
         return False  # "Zelda + Pro Controller + ..."
     if _SERIES_RE.search(a) and _SERIES_RE.search(b) and not _xbox(a) & _xbox(b):
         return False
+    if _GRAPHICS_RE.search(b) and bool(_COMPUTER_RE.search(full)) != bool(_COMPUTER_RE.search(sold)):
+        return False  # a gaming PC with that card in it is not the card
     if "airpod" in b and _anc(whole) != _anc(b) or {_anc(whole), _anc(b)} == {"yes", "no"}:
         return False  # AirPods 4 come with and without it
     if _models(full) and _same_model(full, sold) or _same_funko(whole, b):
@@ -564,33 +575,26 @@ def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None)
 ENOUGH = 3
 
 
-def _same_items(title: str, comps: Sequence[SoldCompItem]) -> list[SoldCompItem]:
-    """The sales of this product. When too few are certain, those with a word nobody can explain ("Nickel", "for Gamers") count
-    too if their price says it is the same thing: near the certain ones, or near each other with a different word in each."""
+def same_items(title: str, comps: Sequence[SoldCompItem]) -> list[SoldCompItem]:
+    """The sales of this product. With only two certain ones that agree, those with a word nobody can explain ("Nickel", "for
+    Gamers") count too when they went for the same price. On their own they prove nothing: three dearer editions do look alike."""
     sure, unsure = [], []
     for c in comps:
         doubts: set[str] = set()
         if is_same_item(title, c, doubts):
             (unsure if doubts else sure).append((c, doubts))
     certain = [c.price_gbp for c, _ in sure]
-    if len(sure) >= ENOUGH or not unsure:
+    if len(sure) != 2 or max(certain) > min(certain) * 1.25:
         unsure = []
-    elif len(sure) == 2:
-        middle = median(certain)
-        unsure = [(c, d) for c, d in unsure if max(certain) <= min(certain) * 1.25 and middle * 0.85 <= c.price_gbp <= middle * 1.18]
-    else:
-        said = Counter(w for _, doubts in unsure for w in doubts)
-        unsure = [(c, d) for c, d in unsure if all(said[w] == 1 for w in d)]  # a word that several use names a version ("T7 Shield")
-        prices = [*certain, *(c.price_gbp for c, _ in unsure)]
-        if len(prices) < ENOUGH or max(prices) > min(prices) * 1.3:
-            unsure = []
+    middle = median(certain) if certain else 0.0
+    unsure = [(c, d) for c, d in unsure if middle * 0.85 <= c.price_gbp <= middle * 1.18]
     ours = {id(c) for c, _ in [*sure, *unsure]}
     return [c for c in comps if id(c) in ours]
 
 
 def agreeing(title: str, comps: Sequence[SoldCompItem], today: date | None = None) -> list[SoldCompItem]:
     """The matches that also agree with each other: hidden variants, oddities and odd prices left out."""
-    kept = _same_items(title, comps)
+    kept = same_items(title, comps)
     if kind_of_box(title) and not years(title) and len({frozenset(years(c.title)) for c in kept if years(c.title)}) > 1:
         return []  # sales of several years' boxes, and the post does not say which one it is
     if len(kept) < 3:
