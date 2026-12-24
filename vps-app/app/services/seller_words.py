@@ -34,6 +34,7 @@ _RULES = tuple((re.compile(rx), ours) for rx, ours in (
     (r"[\[(]?\b(?:vinyl\s+(?:lp|record|album)|lp\s+vinyl|vinyl|lp)\b[\])]?(?:\s+(?:lp|record|album|vinyl)\b)*", " vinyl "), (r"\bremastered\b", "remaster"),
     (r"\bsticker\s+collection\b(?=.*\bbox\b)", "sticker"), (r"\bstickers\b(?=.*\bbox\b)", "sticker"), (r"\bfull\s+(?=(?:sticker\s+)?box\b)", " "),
     # games
+    (r"\bfantastic\s+4\b", "fantastic four"),
     (r"\b(?:gta|grand\s+theft\s+auto)\s+v\b", "gta 5"), (r"\bffvii\b", "final fantasy 7"), (r"\bbrothers\b", "bros"),
     # electronics
     (r"\b(?:nvidia\s+|amd\s+)?(?:geforce\s+|radeon\s+)?(rtx|rx)\s*(\d{4})(?:\s*(ti\s+super|xtx|xt|ti|super|gre))?\b", r"\1\2\3"),  # "RTX 5070 Ti" is one word: never its little sister
@@ -46,7 +47,7 @@ _RULES = tuple((re.compile(rx), ours) for rx, ours in (
     (r"\b(\d\dmm\b.*?\b(?:aluminium|aluminum|titanium|steel))\s+case\b", r"\1"),  # a watch's own case
     (r"\b(?:in|with|inc|including)\s+(?:a\s+|its\s+)?(?:carry(?:ing)?|storage)\s+case\b(?=.*)", " carrycase "),
     (r"\bwi-fi\b", "wifi"), (r"\b(pro|platinum|fe|buds|now|deck|[a-z]\d{1,2}|iphone\s?\d{1,2})\+(?!\w)|\b(deck)\s\+(?!\s*\w)", r"\1\2 plus"), (r"\bgo\s?pro\s+hero\s?(\d+)", r"gopro hero \1"), (r"\bgo\s+pro\b", "gopro"),
-    (r"\b(buds|fold|flip|watch|pixel|mini)(\d{1,2})\b", r"\1 \2"), (r"\bcam\b", "camera"), (r"\bvac\b|\bvacuum\s+cleaner\b", "vacuum"),
+    (r"\b(buds|fold|flip|watch|pixel|mini)(\d{1,2})\b", r"\1 \2"), (r"\bcam\b", "camera"), (r"\bvideo\s+(?=doorbells?\b)", " "), (r"^\W*100\s?(?:%|percent\b)", "100percent"), (r"\bvac\b|\bvacuum\s+cleaner\b", "vacuum"),
     (r"\bhero\s+(?:\d+k?\s+)?sensor\b|\bworld[\s-]+class\b|\b(?:pc|windows)\s*(?:[/,&+]|and\b)?\s*mac\b", " "),
     (r"\blightspeed\b(?=.*\bsuperlight\b)|(?<=superlight)(.*?)\blightspeed\b", r"\1"),  # every one of these mice is
     # makers and names that sellers leave out or run together

@@ -505,7 +505,7 @@ _CARD_WORD_RE = re.compile(
 )
 # A card number ("125/197", "SV-P 123", "TG05/TG30") or a grade always means a single card.
 _CARD_NUMBER_RE = re.compile(
-    r"\b(?:\d{1,3}\s*/\s*\d{2,3}|tg\d{2}\s*/\s*tg\d{2}|sv-?p\s*\d{1,3}|swsh\d{3})\b", re.IGNORECASE)
+    r"(?<![\d/])\b(?:\d{1,3}\s*/\s*\d{2,3}(?!\s*/\s*\d)|tg\d{2}\s*/\s*tg\d{2}|sv-?p\s*\d{1,3}|swsh\d{3})\b", re.IGNORECASE)
 _GRADED_RE = re.compile(r"\b(?:psa|bgs|cgc|ace)\s*(?:\d{1,2}(?:\.5)?|gem\s*mint)\b|\bgraded\b|\bslab(?:bed|s)?\b",
                         re.IGNORECASE)
 _SINGLE_WORD_RE = re.compile(

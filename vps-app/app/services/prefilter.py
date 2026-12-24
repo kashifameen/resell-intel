@@ -86,7 +86,7 @@ _BULKY_RE = re.compile(
     r"suitcases?|luggage\s+set)\b",
     re.IGNORECASE,
 )
-_BIG_SCREEN_RE = re.compile(r"\b(?:4\d|[5-9]\d|1\d\d)[\s-]*(?:\"|”|''|in(?:ch(?:es)?)?\b)", re.IGNORECASE)
+_BIG_SCREEN_RE = re.compile(r"(?<![\d.])\b(?:4\d|[5-9]\d|1\d\d)[\s-]*(?:\"|”|''|in(?:ch(?:es)?)?\b)", re.IGNORECASE)
 _SCREEN_RE = re.compile(r"\b(?:tv|television|oled|qled|monitor|soundbar)\b", re.IGNORECASE)
 # Toy and model versions of big things are small boxes.
 _SMALL_VERSION_RE = re.compile(r"\b(?:lego|pok[eé]mon|funko|playmobil|sylvanian|hot\s+wheels|barbie|dolls?\s*house|miniature|"

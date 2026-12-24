@@ -25,7 +25,7 @@ from sqlalchemy import select
 
 from app.models import Deal, LedgerEntry, PortfolioPoint, User
 from app.services import ebay_uk
-from app.services.lego import names_lego_set, number_in, number_in_post, post_is_accessory
+from app.services.lego import names_lego_set, names_two_sets, number_in, number_in_post, post_is_accessory
 from app.services.payouts import EBAY_BUSINESS, EBAY_PRIVATE, FeeConfig, net_profit_for_platform
 from app.services.postage import with_postage
 from app.services.price_basis import AI_ESTIMATE, is_verified_url
@@ -226,7 +226,7 @@ def value_from_deal(entry: LedgerEntry, deal: Deal) -> bool:
 def query_for(entry: LedgerEntry, buy_url: str = "") -> tuple[str, str, str]:
     """(eBay search, title to judge the sales by, why it cannot be searched). LEGO goes by its set number and nothing else."""
     title = plain_title(entry.title)
-    if is_multi(title):
+    if is_multi(title) or names_two_sets(title):
         return "", title, "it names several products, so no single price fits"
     if post_is_accessory(f"Title: {title}"):
         return "", title, "it is an accessory made for another product, which would be priced as that product"

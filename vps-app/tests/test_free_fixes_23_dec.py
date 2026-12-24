@@ -545,7 +545,7 @@ def test_a_second_search_that_failed_is_no_dead_end(app, lane, monkeypatch):
         return [], len(lane.asked) == 1
 
     monkeypatch.setattr(fast_price, "fetch_ebay_uk_sold_comps_checked", second_fails)
-    asyncio.run(lane.pool.fast_price.price(lead_of("Philips OneBlade Pro 360 QP6551/15 Face and Body Trimmer", price=90, channel="weak"), None))
+    asyncio.run(lane.pool.fast_price.price(lead_of("Loungefly Disney Stitch Luau Tropical Backpack Purse", price=90, channel="weak"), None))
     assert len(lane.asked) == 2 and guard.stats["dead_ends_noted"] == 0
 
 
@@ -690,9 +690,9 @@ def test_restock_oos_still_uses_sold_prices_already_paid_for(app, lane, monkeypa
 def test_a_second_look_that_had_to_wait_is_not_remembered_as_a_dead_end(app, lane):
     guard = lane.pool.fast_price.guard = SearchGuard(app.state.settings, app.state.session_factory, lambda name: True)
     ebay_uk.COMPSAPI.left_today, lane.sales = lambda: 20, []  # under a fifth of the day left: first looks only
-    post = "Philips OneBlade Pro 360 QP6551/15 Face and Body Trimmer"
+    post = "Loungefly Disney Stitch Luau Tropical Backpack Purse"
     assert asyncio.run(lane.pool.process_lead(lead_of(post, price=90, channel="proven"))) is None and len(lane.asked) == 1
-    ebay_uk.COMPSAPI.left_today, lane.sales = lambda: 100, [_comp(p, "Philips OneBlade Pro 360 QP6551/15 Face Body Trimmer") for p in (180, 182, 184)]
+    ebay_uk.COMPSAPI.left_today, lane.sales = lambda: 100, [_comp(p, "Loungefly Disney Stitch Luau Tropical Backpack Purse") for p in (180, 182, 184)]
     assert asyncio.run(lane.pool.process_lead(lead_of(post, price=89, channel="proven"))).qualified
     assert guard.stats["dead_ends_noted"] == 0
 

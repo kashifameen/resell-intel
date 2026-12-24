@@ -162,6 +162,11 @@ def number_in(*texts: str) -> str:
     return next((n for n in map(_pick, texts) if n), "")
 
 
+def names_two_sets(title: str) -> bool:
+    """"Venator 75441 £42, Munchlax 72150 £36": the price of one must never be compared with what another sells for."""
+    return is_lego_set(title) and len({n for n in _NUMBER_RE.findall(title or "") if len(n) == 5}) > 1
+
+
 def number_in_post(text: str, urls: list[str] | None = None) -> str:
     """The set number the shop itself gave: in the title, next to the word LEGO, labelled, or in the product link."""
     plain = re.sub(r"https?://\S+", " ", text or "")

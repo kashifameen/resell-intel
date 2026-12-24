@@ -19,7 +19,7 @@ from statistics import quantiles
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
 from app.services import ebay_uk
 from app.services.ebay_uk import fetch_ebay_uk_sold_comps_checked
-from app.services.lego import may_be_accessory, names_lego_set, number_in_post, post_is_accessory
+from app.services.lego import may_be_accessory, names_lego_set, names_two_sets, number_in_post, post_is_accessory
 from app.services.model_check import model_numbers
 from app.services.monitor_embed import (MonitorPost, brand_words, first_shop_url, is_unbranded, names_brand, post_brand, read_monitor_post,
                                         retailer_name, sold_as, without_brand)
@@ -103,8 +103,9 @@ class FastPrice:
         shop = (post.product_url if post else "") or first_shop_url(text, urls)
         # the maker, when only its own sales can price the item: no model number or well-known product name says it
         maker = post_brand(text) if post is not None and not is_hype(post.title) and not model_numbers(post.title) else ""
-        if post is None or not (post.price and post.title and shop) or is_multi(post.title) \
-                or not names_product(without_brand(post.title, maker)):  # "Ribbed Scarf" names nothing, whoever makes it
+        number = number_in_post(text, urls) if post is not None and names_lego_set(post.title) else ""
+        if post is None or not (post.price and post.title and shop) or is_multi(post.title) or names_two_sets(post.title) \
+                or not (number or names_product(without_brand(post.title, maker))):  # "Ribbed Scarf" names nothing, whoever makes it
             lead.not_priced = "not_priced_unclear_post"
             self.stats["not_priced_unclear_post"] += 1
             return None
@@ -122,7 +123,6 @@ class FastPrice:
             self.stats["not_priced_too_cheap"] += 1  # not worth a search, and the home route can take 15 s
             return None
         query, started = search_words(post.title), time.monotonic()
-        number = number_in_post(text, urls) if names_lego_set(post.title) else ""
         if names_lego_set(post.title):
             if not number:
                 lead.not_priced, lead.no_profit = "lego_no_set_number", True
@@ -186,6 +186,8 @@ class FastPrice:
         makers = set(brand_words(maker).split())  # "Kate Spade New York" alone finds everything she makes
         shorter = named if named and named != query else " ".join(query.split()[:max(4, 2 + sum(w in makers for w in query.split()))])
         thorough = True
+        if set(query.split()) <= set(shorter.split()) and len(comps) < 60:
+            shorter = query  # the same words and more can find nothing that was not in the first answer
         if len(matches) < 2 and paid and shorter != query:
             thorough = ebay_uk.is_cached(shorter) or not guard.spend(lead.channel_name, post.title, second=True) \
                 if guard is not None else ebay_uk.COMPSAPI.has_spare()

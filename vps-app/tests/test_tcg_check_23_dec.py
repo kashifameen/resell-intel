@@ -98,7 +98,9 @@ def test_the_names_sellers_use(post, sale):
     ("Dragon Ball Super CG Masters  Booster Box  Ultra Bout 5 B32", "dragon ball booster box ultra bout"),
     ("Topps Match Attax 2025/26 Mega Tin", "topps match attax 2025 26 mega tin"),  # was "s2526", which no seller writes
     ("Panini Prizm NBA 2025-26 Hobby Box", "panini prizm nba 2025 26 hobby box"),
-    ("Pokemon Mega Evolution Delta Reign Booster Bundle", "mega evolution delta reign booster bundle"),
+    ("Pokemon Mega Evolution Delta Reign Booster Bundle", "delta reign booster bundle"),  # half the sellers leave the era out
+    ("ME Delta Reign Booster Bundle", "delta reign booster bundle"), ("SWSH Astral Radiance Booster Box", "astral radiance booster box"),
+    ("Pokemon Mega Evolution Booster Box", "mega evolution booster box"),  # here it is the set's own name
     # what is left would be a PlayStation bundle or somebody else's tin: the game's name stays
     ("Magic: The Gathering Final Fantasy Bundle", "magic final fantasy bundle"), ("Yu-Gi-Oh! 2025 Mega Tin", "yu gi oh 2025 mega tin"),
     ("Yu-Gi-Oh! 25th Anniversary Tin", "yu gi oh 25th anniversary tin"), ("Ravensburger Pokemon 1000 Piece Jigsaw Puzzle", "ravensburger 1000 piece jigsaw puzzle"),

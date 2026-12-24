@@ -70,7 +70,10 @@ _ANC_RE = re.compile(r"\b(no|non|without)[\s-]+(?:anc|active\s+noise)\b|\b(?:anc
 _USED_COND = re.compile(r"used|pre-?owned|opened|open\s+box|refurb|parts|not\s+working|\(other|best\s+offer", re.IGNORECASE)
 # ("LEGO 76294 X-Men" and "Shaver X9001" are no multipacks)
 _MULTI_RE = re.compile(r"\b\d{1,3}\s*x\b|\b\d{1,3}\s*×|×\s*\d{1,3}\b|\bx\s*\d{1,3}\b|\b(?:pack|set|box|bundle|lot|case)\s+of\s+\d+|\b\d+\s*-?\s*(?:pack|pk|boxes|bundles|sets|units)\b(?!s)"
-                       r"|\b(?:[2-9]|\d\d)\s*-?\s*box\b|\b(?:two|three|four|twin\s+pack|double\s+pack|triple\s+pack|pair\s+of)\b", re.IGNORECASE)
+                       r"|\b(?:[2-9]|\d\d)\s*-?\s*box\b|\b(?:twin\s+pack|double\s+pack|triple\s+pack|pair\s+of)\b"
+                       # (not "It Takes Two", "Fantastic Four", "The Two Towers", "Two Point Museum", "Part Two")
+                       r"|(?<!takes )(?<!fantastic )(?<!part )(?<!season )(?<!series )(?<!volume )(?<!episode )(?<!act )(?<!army of )"
+                       r"\b(?:two|three|four)\b(?![\s-]+(?:towers?|point|houses|kingdoms|swords|seasons|musketeers|tone|players?)\b)", re.IGNORECASE)
 # With the same model number these only describe it; without one they are different products
 _TIERS = {"pro", "max", "plus", "ultra", "lite", "digital", "mini"}
 # Sold for a product under its model number: a part, not the product
@@ -103,8 +106,11 @@ def norm(text: str) -> str:
     t = seller_spelling(_plain(text))
     t = re.sub(r"(?<!replacement )\b(?:magsafe |wireless |lightning |usb.?c )*charging case\b(?!\s+(?:only|cover|for))", " ", t)
     t = re.sub(r"\bplay\s?station\b", "ps", t)
+    if re.search(r"\bdualsense\b|\bps\s+(?:portal|vr\s?2)\b", t):  # there is only the PS5's, whether the title says so or not
+        t = re.sub(r"\bps\b(?!\s?\d)", "ps 5", t)
     t = re.sub(r"\b(\d+)(?:st|nd|rd|th)\b(?=\s*gen)", r"\1", t)
     t = re.sub(r"\b(switch|airpods?|ps|iphone|ipad)(\d)\b", r"\1 \2", t)
+    t = re.sub(r"\b(?:with|incl?|including)\s+(?:exclusive\s+)?(?:magic|mtg)\b[^|()]{0,40}?\bpromo(?:tional)?\s+cards?\b", " ", t)  # it comes with the game
     t = card_games.one_name(re.sub(r"\bpromo(?:tional)?\s+cards?\b", " ", t))
     return t.replace("limited edition", " ") if "lego" in t else t
 
@@ -132,6 +138,7 @@ _SHOP_TALK_RE = re.compile(
     r"|\(\s*(?:(?:single|sealed|new|english|standard|uk|factory|brand)\b[\s,&]*)+\)|\([^()]*\w\s+or\s+\w[^()]*\)"
     r"|\|\s*video\s?game\b.*$|\b\d+\s*[-–]\s*\d+\s+players?\b|\bsold\s+by\b.*$|(?:\bw/|\busing\s+|\buse\s+)code\b.*$|\+\s*£\s*\d[\d.]*\s+(?:voucher|gift\s*card|cashback|credit)\b.*$"
     r"|\b(?:in-?\s?store|(?:free\s+)?(?:c\s?&\s?c|click\s*(?:&|and|\+)\s*collect))\b(?:\s+only\b)?"
+    r"|\(\s*(?:assorted\b[^()]{0,30}|trade\s*/\s*import)\)|(?<!station )(?<!switch )(?<!ps )\(\s*\d{1,2}\s*\)\s*$|\bno\s+subscription(?:\s+fees?)?\b"
     r"|\b(?:very\s+)?limited\s+stock\b(?:\s+available\b)?|\bpegi\s+\d+\b"
     r"|\b(?:one|two|max(?:imum)?\s+\d|limit(?:ed\s+to)?\s+\d|\d)\s+per\s+(?:person|customer|household)\b"
     r"|\bnow\s+(?:£\s*\d[\d.,]*|\d+\.\d\d)!*|£\s*\d[\d.,]*"
@@ -180,6 +187,8 @@ def core(title: str) -> str:
     t = re.sub(rf"\bfor\s+(?={_PLATFORM}\s*,)", " ", t, flags=re.IGNORECASE)
     t = _PLATFORMS_RE.sub(" ", t)
     t = re.sub(r"(?<=\w)\s+with\s+.*$", " ", t, flags=re.IGNORECASE)
+    if re.search(r"\bsunglasses\b", t, re.IGNORECASE):  # one size, and sellers name the model, not whom it is for or its shape
+        t = re.sub(r"\b(?:(?:wo)?men'?s|ladies|unisex|rectang(?:le|ular)|square|round|oversized)\b", " ", t.replace("’", "'"), flags=re.IGNORECASE)
     t = re.sub(r"\b\d\s*-?in-?\s*\d\b", " ", t, flags=re.IGNORECASE)
     if not re.search(r"\bconsole\b", t, re.IGNORECASE) and re.search(rf"\b{_PLATFORM}\b", t, re.IGNORECASE):
         t = re.sub(r"[-–,|]?\s*\b(?:(?:standard|disc|physical)\s+(?:edition|version|copy)|physical)\b", " ", t, flags=re.IGNORECASE)  # a game's plain version
@@ -217,6 +226,9 @@ def _same_model(title: str, comp_title: str) -> bool:
     return not words or len(words & _tokens(b)) >= max(1, len(words) / 3)
 
 
+_ONLY_A_CONSOLE_RE = re.compile(r"(?:(?:nintendo\s+)?switch(?:\s+2|\s+oled|\s+lite)?|(?:sony\s+)?ps[45](?:\s+(?:pro|slim|digital|disc))*|(?:microsoft\s+)?xbox\s+series\s+[xs])(?:\s+edition)?")
+
+
 def search_words(title: str, limit: int = 6, by_name: bool = False) -> str:
     """The words that name the product, for a search where every word must be in the listing's title."""
     if not by_name and (models := _models(title)):  # "philips xp9407": the model number names it better than the shop's description
@@ -227,7 +239,15 @@ def search_words(title: str, limit: int = 6, by_name: bool = False) -> str:
     text = re.sub(rf"\((?!\s*{card_games.IN_BRACKETS}\s*\))[^)]*\)", " ", _plain(core(title)))
     if card_games.is_card_game(text):  # (the code as the shop writes it: eBay reads "OP-18" as two words)
         text = card_games.one_name(re.sub(rf"\b({card_games.CODE})-(\d\d)\b", r"\1_\2", text)).replace("_", " ")
+        text = card_games.without_era(text)
     text = re.sub(r"\bplay\s?station\s?(\d)\b", r"ps\1", text)
+    text = re.sub(r"^\W*100\s?percent\b", "100", text)  # the cycling brand: sellers write "100%"
+    if _ONLY_A_CONSOLE_RE.fullmatch(text.strip()):  # its name alone finds every game for it
+        text += " console"
+    elif re.search(r"\bdualsense\b", text):
+        text = re.sub(r"\b(?:ps5|play\s?station)\b", " ", text)
+    elif re.search(r"^\W*ring\b.*\b(?:doorbell|camera)\b", text):  # "Ring Outdoor Cam Plus": what else it is, each seller says in other words
+        text = re.sub(r"\b(?:camera|security|video|2k|4k)\b", " ", text)
     text = re.sub(r"\b\d+\.\d+[a-z]*\b", " ", text)  # "1.9L": searched as "1 9l" it finds nothing
     drop = _STOP | _DESCRIBES | _FILLER | {"limited", "edition"}
     words = [w for w in re.findall(r"[a-z0-9]+(?:'[a-z]+)?", text) if w not in drop and _stem(w) not in drop]
@@ -240,8 +260,8 @@ def search_words(title: str, limit: int = 6, by_name: bool = False) -> str:
     if len(words) > limit and re.fullmatch(card_games.CODE, words[limit - 1]) and re.fullmatch(r"\d\d", words[limit]):
         words = [*words[:limit - 1], *words[limit + 1:]]  # "PRB-02" is two words here: both or neither
     code = [w for w in words[limit:] if re.fullmatch(rf"{_CODE}\d\d", w)][:1]  # names the set better than the sixth word does
-    # a season is one word to us ("s2627"), but sellers write "2026-27" or "2026/27"
-    return " ".join(re.sub(r"^s(\d\d)(\d\d)$", r"20\1 \2", w) for w in [*words[:limit - len(code)], *code])
+    # a season is one word to us ("s2627"), but sellers write "2026-27" or "2026/27" (Philips' S3143 is a shaver)
+    return " ".join(re.sub(r"^s(\d\d)(\d\d)$", lambda m: f"20{m[1]} {m[2]}" if int(m[2]) == int(m[1]) + 1 else m[0], w) for w in [*words[:limit - len(code)], *code])
 
 
 _PACK_COUNT_RE = re.compile(r"\b(?:contains\s+)?\d+\s*(?:x\s*)?(?:(?:booster|sealed)\s+){0,2}(?:packs?|boosters|booster(?!\s+(?:box|bundle|display|case|pack))|cards?)\b(?:\s+per\s+(?:pack|box))?"

@@ -51,6 +51,9 @@ def one_name(text: str) -> str:
     """A card game's title (in lower case) with one spelling for the game, the set's code and the kind of box."""
     if not is_card_game(text):
         return text
+    text = re.sub(r"\blol\s+tcg\b", "riftbound", text)
+    if "riftbound" in text:  # "Riftbound: League of Legends": sellers leave the second half out
+        text = re.sub(r"[-–|:(]?\s*\bleague\s+of\s+legends\b\s*\)?", " ", text)
     text = re.sub(r"\b30th\s+anniversary\b(?!\s+celebration)", "30th celebration", text)  # what sellers call that set
     t = _MAGIC_RE.sub("mtg", _PUBLISHER_RE.sub(" ", text) if _CARDS_RE.search(text) else text)
     t = _YUGIOH_RE.sub("yugioh", t if _OTHER_GAME_RE.search(t) else _JUST_MAGIC_RE.sub("mtg", t))
@@ -108,6 +111,17 @@ def other_form(title: str, other: str) -> bool:
     if not a or not b or a == b:
         return False
     return {a, b} not in ({"pack", "booster"}, {"gift", "collection"})
+
+
+_ERA_NAME_RE = re.compile(r"\b(?:me\d{0,2}|mega\s+evolution|swsh\d{0,2}|sword\s*(?:&|and)?\s*shield|sun\s*(?:&|and)\s*moon|scarlet\s*(?:&|and)?\s*violet)\b")
+_SORT_OF_THING = {"pokemon", "tcg", "card", "game", "trading", "booster", "box", "bundle", "pack", "elite", "trainer", "etb", "case", "display", "tin", "blister", "collection",
+                  "premium", "ultra", "sealed", "new", "set", "the", "and", "series", "enhanced", "sleeved"}
+
+
+def without_era(text: str) -> str:
+    """"ME Delta Reign Booster Bundle": a search with the era in it leaves out the sellers who only give the set's own name."""
+    rest = _ERA_NAME_RE.sub(" ", text)
+    return rest if [w for w in re.findall(r"[a-z]{3,}|\d{3}", rest) if w not in _SORT_OF_THING] else text
 
 
 def for_search(words: list[str], limit: int) -> list[str]:
