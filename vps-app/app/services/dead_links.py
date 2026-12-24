@@ -80,7 +80,7 @@ def switch_to_other_shop(deal: Deal, runtime) -> bool:
                              f"at £{price:.2f}.").strip()[:1000]
     deal.link_status, deal.link_status_detail = "unchecked", f"moved from {old_shop}"[:160]
     deal.link_dead_strikes, deal.link_dead_since, deal.link_unknown_streak = 0, None, 0
-    deal.link_checked_at = None
+    deal.link_checked_at, deal.cart_url = None, ""  # the new shop's page is not read yet
     return True
 
 

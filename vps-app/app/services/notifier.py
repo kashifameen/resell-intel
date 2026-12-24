@@ -406,13 +406,12 @@ def _ntfy_actions(links: list[tuple[str, str]], codes: list[str] | None = None) 
     return "; ".join(buttons[:3])
 
 
-async def _post_ntfy(client: httpx.AsyncClient, url: str, body: str, headers: dict[str, str]) -> httpx.Response:
+async def _post_ntfy(client: httpx.AsyncClient, url: str, body: str, headers: dict[str, str], links: list[tuple[str, str]]) -> httpx.Response:
     """Send one ntfy alert. A server older than 2.17 does not know the copy button and refuses the whole message, so it then goes
     again with the other buttons: the code is in the text too."""
     resp = await client.post(url, content=body.encode("utf-8"), headers=headers)
     if resp.status_code == 400 and "copy, " in headers.get("Actions", ""):
-        rest = "; ".join(a for a in headers["Actions"].split("; ") if not a.startswith("copy, "))
-        resp = await client.post(url, content=body.encode("utf-8"), headers={**headers, "Actions": rest})
+        resp = await client.post(url, content=body.encode("utf-8"), headers={**headers, "Actions": _ntfy_actions(links)})
     return resp
 
 
@@ -448,13 +447,13 @@ async def _send_ntfy(
     body = "\n".join(alert.lines[1:] + [f"Report: {report_url}"])
 
     try:
-        resp = await _post_ntfy(client, url, body, headers)
+        resp = await _post_ntfy(client, url, body, headers, alert.links)
         if 200 <= resp.status_code < 300:
             logger.info("ntfy alert sent for deal %s to topic %s", deal.id, topic)
             return True
         logger.error("ntfy returned HTTP %d: %s", resp.status_code, resp.text[:200])
         return False
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, UnicodeError) as exc:
         logger.error("ntfy request failed for deal %s: %s", deal.id, exc)
         return False
 
@@ -656,9 +655,9 @@ async def send_user_alert(
         owns = http_client is None
         client = http_client or httpx.AsyncClient(timeout=10.0)
         try:
-            resp = await _post_ntfy(client, f"{settings.ntfy_base_url.rstrip('/')}/{topic.lstrip('/')}", body, headers)
+            resp = await _post_ntfy(client, f"{settings.ntfy_base_url.rstrip('/')}/{topic.lstrip('/')}", body, headers, links)
             sent = sent or 200 <= resp.status_code < 300
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, UnicodeError) as exc:
             logger.warning("User ntfy alert failed: %s", exc)
         finally:
             if owns:

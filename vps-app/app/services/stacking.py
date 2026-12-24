@@ -33,7 +33,7 @@ _ALIASES = {"ms": "marksspencer", "marksandspencer": "marksspencer", "jl": "john
 
 def shop_key(name: str) -> str:
     """One key for "Argos", "argos.co.uk", "https://www.argos.co.uk/product/1" and "Argos UK"."""
-    text = "".join(c for c in unicodedata.normalize("NFKD", name or "") if not unicodedata.combining(c))  # "Pokémon Center"
+    text = "".join(c for c in unicodedata.normalize("NFKD", re.sub("[™®©]", "", name or "")) if not unicodedata.combining(c))  # "Pokémon Center"
     text = text.strip().lower().replace("'", "").replace("’", "")
     if "://" in text or re.fullmatch(r"[\w-]+(?:\.[\w-]+)+", text):
         host = host_of(text if "://" in text else f"//{text}").split(".")
@@ -110,7 +110,7 @@ class Discounts:
             row = db.execute(select(AppSettings.default_cashback_pct, AppSettings.high_priority_on_stacked)
                              .where(AppSettings.user_id == who)).first()
             rates = db.execute(select(RetailerDiscount).where(RetailerDiscount.user_id == who)).scalars()
-            book = _Book({r.shop_key: Rate(r.shop, r.gift_pct, r.gift_via, r.cashback_pct, r.cashback_via) for r in rates},
+            book = _Book({shop_key(r.shop) or r.shop_key: Rate(r.shop, r.gift_pct, r.gift_via, r.cashback_pct, r.cashback_via) for r in rates},
                          float(row[0] or 0) if row else 0.0, bool(row[1]) if row else False, time.monotonic())
         with self._lock:
             self._books[user_id or 0] = book

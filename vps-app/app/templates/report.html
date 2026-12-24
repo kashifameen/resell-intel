@@ -76,7 +76,7 @@
       <div>
         <div class="text-[11px] font-semibold text-slate-400">Buy Price</div>
         <div class="font-mono text-3xl font-extrabold text-white">£{{ "%.2f"|format(deal.buy_price_gbp) }}</div>
-        {% if codes %}<div data-voucher class="mt-1 max-w-xs text-xs font-semibold text-amber-300">🎟️ Voucher code{{ 's' if codes|length > 1 }} in the post: {% for code in codes %}<button type="button" data-copy-text="{{ code }}" title="Copy the voucher code" class="font-mono underline">{{ code }}</button>{% if not loop.last %} or {% endif %}{% endfor %}</div>
+        {% if codes %}<div data-voucher class="mt-1 max-w-xs text-xs font-semibold text-amber-300">🎟️ Voucher code{{ 's' if codes|length > 1 }} in the post: {% for code in codes %}<button type="button" data-copy-text="{{ code }}" title="Copy the voucher code" class="font-mono underline">{{ code }}</button>{% if not loop.last %}, {% endif %}{% endfor %}</div>
         {% elif code_note is defined and code_note(deal) %}<div data-code-note class="mt-1 max-w-xs text-xs font-semibold text-amber-300">{{ code_note(deal) }}</div>{% endif %}
       </div>
       {% set pb = price_basis(deal) %}

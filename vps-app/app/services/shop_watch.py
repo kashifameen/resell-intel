@@ -122,7 +122,7 @@ def parse_shopify_products(data: Any, base_url: str, label: str = "") -> list[di
         out.append({
             "id": str(p.get("id") or p["handle"]), "title": " ".join(str(p["title"]).replace("\u2019", "'").split())[:250],
             "url": f"{base_url.rstrip('/')}/products/{p['handle']}", "price": money(pick.get("price")),
-            "was": money(pick.get("compare_at_price")), "available": bool(in_stock), "cart": cart_url(base_url, clear_variant(variants, money)),
+            "was": money(pick.get("compare_at_price")), "available": bool(in_stock), "cart": cart_url(base_url, clear_variant(variants, money, str(p["title"]))),
             "mixed": len(prices) > 1 and max(prices) > min(prices) * SAME_PRICE,  # a bundle and a case of ten on one page
             "image": str((images[0] or {}).get("src") or "") if images else "",
             "type": f"{p.get('product_type') or ''} {' '.join(p.get('tags') or []) if isinstance(p.get('tags'), list) else ''}",
