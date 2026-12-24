@@ -520,6 +520,7 @@ class WaitingEmail(Base):
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     tries: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     next_try_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    given_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class IntegrationSecret(Base):

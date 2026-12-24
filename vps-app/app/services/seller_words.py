@@ -45,7 +45,7 @@ _RULES = tuple((re.compile(rx), ours) for rx, ours in (
     (r"\busb[\s-]*(?:c\b|a\b)?\s*\d(?:\.\d)?(?:\s*gen\s*\d(?:x\d)?)?\b", " usb "), (r"\b(?:bose\s+)qc\b", "bose quietcomfort"),
     (r"\b(\d\dmm\b.*?\b(?:aluminium|aluminum|titanium|steel))\s+case\b", r"\1"),  # a watch's own case
     (r"\b(?:in|with|inc|including)\s+(?:a\s+|its\s+)?(?:carry(?:ing)?|storage)\s+case\b(?=.*)", " carrycase "),
-    (r"\bwi-fi\b", "wifi"), (r"\b(pro|platinum|[a-z]\d{1,2})\+(?!\w)", r"\1 plus"), (r"\bgo\s?pro\s+hero\s?(\d+)", r"gopro hero \1"), (r"\bgo\s+pro\b", "gopro"),
+    (r"\bwi-fi\b", "wifi"), (r"\b(pro|platinum|fe|buds|now|deck|[a-z]\d{1,2}|iphone\s?\d{1,2})\+(?!\w)|\b(deck)\s\+(?!\s*\w)", r"\1\2 plus"), (r"\bgo\s?pro\s+hero\s?(\d+)", r"gopro hero \1"), (r"\bgo\s+pro\b", "gopro"),
     (r"\b(buds|fold|flip|watch|pixel|mini)(\d{1,2})\b", r"\1 \2"), (r"\bcam\b", "camera"), (r"\bvac\b|\bvacuum\s+cleaner\b", "vacuum"),
     (r"\bhero\s+(?:\d+k?\s+)?sensor\b|\bworld[\s-]+class\b|\b(?:pc|windows)\s*(?:[/,&+]|and\b)?\s*mac\b", " "),
     (r"\blightspeed\b(?=.*\bsuperlight\b)|(?<=superlight)(.*?)\blightspeed\b", r"\1"),  # every one of these mice is
@@ -79,7 +79,7 @@ _FF_DECKS = {"vi": "revival trance", "6": "revival trance", "vii": "limit break"
              "xiv": "scions spellcraft", "14": "scions spellcraft"}
 _FF_DECK_RE = re.compile(r"\brevival\s+trance\b|\blimit\s+break\b|\bcounter\s+blitz\b|\bscions\b", re.IGNORECASE)
 _FF_NUMBER_RE = re.compile(r"\b(?:ff\s?|final\s+fantasy\s+)(vii?|xiv|x|6|7|10|14)\b", re.IGNORECASE)
-_WATCH_OR_TABLET_RE = re.compile(r"\b(?:ipads?|tab(?:let)?s?|watch(?:es)?)\b")
+_WATCH_OR_TABLET_RE = re.compile(r"\b(?:ipads?|tab(?:let)?s?|watch(?:es)?\d{0,2})\b")
 
 
 def deck_by_name(title: str) -> str:

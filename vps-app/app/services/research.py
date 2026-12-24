@@ -45,6 +45,7 @@ from app.services.payouts import FeeConfig, PayoutMatrix, compute_payout_matrix
 from app.services.price_basis import classify_bundle, classify_single, realistic_of, verified_median
 
 logger = logging.getLogger("resell-intel.research")
+ANSWER_WITHIN = 180  # seconds: a call whose connection has died would hold its worker for ever
 
 JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
 
@@ -261,7 +262,7 @@ class MarketResearchEngine:
         if self._client is None:
             if not self.settings.gemini_api_key:
                 raise RuntimeError("GEMINI_API_KEY is not configured")
-            self._client = genai.Client(api_key=self.settings.gemini_api_key)
+            self._client = genai.Client(api_key=self.settings.gemini_api_key, http_options=types.HttpOptions(timeout=ANSWER_WITHIN * 1000))
         return self._client
 
     def can_search(self) -> bool:

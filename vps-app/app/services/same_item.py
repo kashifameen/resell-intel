@@ -129,7 +129,7 @@ _PLATFORMS_RE = re.compile(rf"\b{_PLATFORM}(?:\s*(?:,|&|/|and)\s*{_PLATFORM})+\b
 _SHOP_TALK_RE = re.compile(
     r"\(\s*\+[^()]*\)|\([^()]*\b(?:members?|rewards?|customers?|accounts?)\b[^()]*\)|\bee\s+one\s+(?:rewards?|members?|customers?|up)\b.*$"
     r"|[-–|(]?\s*\bstock\s+(?:near|at|in)\b.*$|[-–|+(]\s*(?:with|includes?)\s+(?:a\s+)?(?:£\d+\s+)?(?:vouchers?|codes?|coupons?|free\b).*$|\bdiscount\s+at\s+checkout\b.*$"
-    r"|\((?:\s*(?:single|sealed|new|english|standard|uk|factory|brand)\b[\s,&]*)+\)|\([^()]*\w\s+or\s+\w[^()]*\)"
+    r"|\(\s*(?:(?:single|sealed|new|english|standard|uk|factory|brand)\b[\s,&]*)+\)|\([^()]*\w\s+or\s+\w[^()]*\)"
     r"|\|\s*video\s?game\b.*$|\b\d+\s*[-–]\s*\d+\s+players?\b|\bsold\s+by\b.*$|(?:\bw/|\busing\s+|\buse\s+)code\b.*$|\+\s*£\s*\d[\d.]*\s+(?:voucher|gift\s*card|cashback|credit)\b.*$"
     r"|\b(?:in-?\s?store|(?:free\s+)?(?:c\s?&\s?c|click\s*(?:&|and|\+)\s*collect))\b(?:\s+only\b)?"
     r"|\b(?:very\s+)?limited\s+stock\b(?:\s+available\b)?|\bpegi\s+\d+\b"
@@ -163,12 +163,18 @@ def _set_number(title: str) -> str:
     return next((n for n in numbers if len(n) == 5), max(numbers, key=len, default=""))
 
 
+def tidy_ends(title: str) -> str:
+    """Without the joining signs that are left where something was cut off. The plus of "Buds+" and "Stream Deck +" is the product's own."""
+    title = " ".join(title.split()).strip(" -–|/!").lstrip("+ ")
+    return title if title.lower().endswith("deck +") else re.sub(r"\s\+$", "", title).rstrip(" -–|/!")
+
+
 def core(title: str) -> str:
     """A shop's title without what sellers leave out: "with 2 cars & storage", lists of platforms, "2-in-1", part codes.
 
     Leaving out an extra that comes with it can only make our price lower, never higher."""
     title = deck_by_name(title or "")
-    clean = " ".join(_SHOP_TALK_RE.sub(" ", title).split()).strip(" -–|/!+")
+    clean = tidy_ends(_SHOP_TALK_RE.sub(" ", title))
     title = clean if name_length(clean) >= 3 else title
     t = re.sub(r"[®™©]", " ", title)
     t = re.sub(rf"\bfor\s+(?={_PLATFORM}\s*,)", " ", t, flags=re.IGNORECASE)
@@ -307,9 +313,25 @@ def _kinds(text: str) -> set[str]:
     return {_stem(re.sub(r"\s+", " ", w).replace("centre", "center")) for w in _KIND_RE.findall(text)}
 
 
+_MONEY_CARD_RE = re.compile(r"\bgift\s*(?:cards?|vouchers?)|\be-?gift\b|\bwallet\b.{0,20}\b(?:code|card|top)|\btop[\s-]?up\b|\bstore\s+credit\b", re.IGNORECASE)
+_MONEY_RE = re.compile(r"£\s?(\d+)|\b(\d+)\s?(?:gbp|pounds?)\b", re.IGNORECASE)
+# Said in one title only, it is the other version of these: (which products, what it says)
+_VERSION_OF = tuple((re.compile(which, re.IGNORECASE), re.compile(says, re.IGNORECASE)) for which, says in (
+    (r"\bfire\s+(?:hd|max|7)\b|\btablet\b|\bkindle\b", r"\bkid'?s\b"), (r"\bkeyboard\b", r"\btouch\s?id\b"), (r"\bssd\b|\bnvme\b|\b\d\s?tb\b", r"\bheat\s?sink\b")))
+
+
+def other_version(title: str, other: str) -> bool:
+    """A £50 gift card and a £100 one, a tablet and its Kids edition: the one word or sum that sets them apart is easily overlooked."""
+    if _MONEY_CARD_RE.search(title) and _MONEY_CARD_RE.search(other):
+        sums, others = ({a or b for a, b in _MONEY_RE.findall(t)} for t in (title, other))
+        if (sums or others) and not sums & others:
+            return True
+    return any(which.search(title) and which.search(other) and bool(says.search(title)) != bool(says.search(other)) for which, says in _VERSION_OF)
+
+
 def kind_conflict(title: str, other: str) -> bool:
     """One of the two is a different kind of thing: a case of ten, an accessory, a special edition, another version."""
-    return bool(_kinds(norm(title)) - _kinds(norm(other))) or adds_something(title, other)
+    return other_version(title, other) or bool(_kinds(norm(title)) - _kinds(norm(other))) or adds_something(title, other)
 
 
 def _not_extra(a: str, b: str) -> set[str]:
@@ -512,7 +534,7 @@ def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None)
     full, title = title, core(title)
     sold = without_pack_count(comp.title) if is_multi(comp.title) else comp.title  # "Sticker Box x100 Packs" is one box
     a, b, whole = norm(title), norm(sold), norm(full)
-    if _USED_COND.search(comp.condition or "") or _worn(b) != _worn(whole):
+    if _USED_COND.search(comp.condition or "") or _worn(b) != _worn(whole) or other_version(full, comp.title):
         return False
     if "lego" in b and is_accessory(full) != is_accessory(sold):
         return False  # a light kit for a set and the set
@@ -574,6 +596,8 @@ def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None)
         return want <= got  # "Marvel" for "Marvel Studios" is another set: nothing may be missing from a card box's name
     if first_word(a) in want - got:
         return False  # the maker: "HORI ... Ocarina of Time" is a toy, not the game
+    if "cellular" in want - got:
+        return False  # the one without a SIM is cheaper
     # a long title may have a word that sellers leave out, but not one they swap for another ("Rebirth" for "Remake")
     swapped = {w for w in got - _tokens(a) - _BENIGN - _DESCRIBES if not w.isdigit()}
     return len(want) >= 7 and len(want & got) / len(want) >= 0.85 and not swapped

@@ -247,13 +247,13 @@ def test_a_shorter_name_keeps_its_deal():
 
 class Order:
     def __init__(self, *items):
-        self.items, self.calls, self.fails = items, 0, {}
+        self.items, self.calls, self.fails, self.number = items, 0, {}, ""
 
     async def extract(self, email):
         self.calls += 1
         if self.fails.get(email.subject):
             raise self.fails[email.subject]
-        return {"is_retail_purchase": True, "retailer": "Argos", "order_number": "1", "cashback_gbp": 0,
+        return {"is_retail_purchase": True, "retailer": "Argos", "order_number": self.number or email.internet_message_id, "cashback_gbp": 0,
                 "items": [{"title": t, "sku": s, "quantity": 1, "unit_price_gbp": p} for t, s, p in self.items]}
 
 
@@ -361,13 +361,14 @@ def test_an_email_that_never_works_is_given_up_and_said_but_not_while_only_the_m
     for _ in range(5):
         _due(app)
         asyncio.run(queue.read_due())
-    assert _mail_note(app) == {"waiting": [], "given_up": ["Smyths <b>5531</b>"]}
+    note = _mail_note(app)
+    assert note["waiting"] == [] and [m["subject"] for m in note["given_up"]] == ["Smyths <b>5531</b>"]
     page, asked = client.get("/settings").text, reader.calls
     assert "Please log this order by hand" in page and "5531" in page
     asyncio.run(queue.read_due())
     with app.state.session_factory() as db:
         assert reader.calls == asked and db.scalar(select(WaitingEmail)).body == ""
-    assert client.post("/settings/order-emails/done", follow_redirects=False).status_code == 303
+    assert client.post("/settings/order-emails/done", data={"ids": str(note["given_up"][0]["id"])}, follow_redirects=False).status_code == 303
     assert _mail_note(app)["given_up"] == [] and "by hand:" not in client.get("/settings").text
 
 

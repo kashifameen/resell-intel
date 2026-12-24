@@ -12,7 +12,7 @@ from __future__ import annotations
 import html
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Iterable
 
 from app.models import Deal, LedgerEntry
 from app.services import simple_delivery
@@ -30,6 +30,7 @@ from app.services.worker import is_second_hand
 from app.services.valuation import CONFIDENCE_LABELS, LOW, confidence_of, judge
 
 TITLE_MAX = 80
+_AND_THEN = "\u2063"  # stands between the things in a bracket; never shown
 SEALED, NEW, WITH_TAGS = "Brand New Sealed", "Brand New", "Brand New With Tags"
 SHORTER = {SEALED: ("New Sealed", "Sealed", "New"), NEW: ("New",), WITH_TAGS: ("New With Tags", "BNWT", "New")}  # when the name needs the room
 
@@ -38,7 +39,8 @@ _COLLECT = r"(?:in-?\s?store|c\s*[&+]\s*c|click\s*(?:&|and)\s*collect)"
 _CHILD = r"(?:kids?|child(?:ren)?|boys?|girls?|toddlers?|adults?|teens?)"
 _CHILDREN = rf"{_CHILD}(?:\s*(?:,|&|and|or|\s)\s*{_CHILD}){{0,4}}"
 _SOME = r"\d+(?:\.\d+)?\s*(?:\+|plus|(?:-|–|to)\s*\d+\s*\+?)"  # "3+", "4 to 8"
-_OLD = r"[\s-]*years?[\s-]olds?(?:\s*(?:&|and)\s*(?:up|older|over|above))?"
+_UP = r"(?:&|and)\s*(?:up|older|over|above)"
+_OLD = rf"[\s-]*years?[\s-]olds?(?:\s*{_UP}|\s+plus\b)?"
 _FOR_WHOM = rf"(?:(?:(?:{_CHILD}\s+)?(?:toys?|gifts?)\s+)(?:for\s+)?(?:{_CHILDREN}\s+)?|for\s+(?:{_CHILDREN}\s+)?|{_CHILDREN}\s+)(?:aged?\s+)?|aged\s+"
 _PROMO = (
     rf"(?:free\s+)?{_COLLECT}(?:[\s,/&-]+(?:{_COLLECT}|only|limited|(?:selected\s+)?stores?))+", r"in-?store", r"fba|fbm",
@@ -50,9 +52,11 @@ _PROMO = (
     r"(?:back\s+)?in\s+stock(?:\s+now)?", r"out\s+of\s+stock", r"re-?stock(?:ed)?", r"pre-?\s?orders?(?:\s+now)?", r"online\s+only",
     r"(?:sold|dispatched|fulfilled)\s+by\s+[^-|()]+", r"stock\s+near\s+[^-|()]+", r"clearance", r"sale\s+price",
     # who it is for, never how old it is: a "12 Year Old" whisky keeps its age
-    rf"(?:{_FOR_WHOM})(?:{_SOME}|\d+(?:\.\d+)?){_OLD}(?:\s+{_CHILDREN})?", rf"{_SOME}{_OLD}(?:\s+{_CHILDREN})?", rf"\d+{_OLD}\s+{_CHILDREN}", r"\d+[\s-]*years?[\s-]olds?\s*(?:&|and)\s*(?:up|older|over|above)",
+    rf"(?:{_FOR_WHOM})(?:{_SOME}|\d+(?:\.\d+)?){_OLD}(?:\s+{_CHILDREN})?", rf"{_SOME}{_OLD}(?:\s+{_CHILDREN})?", rf"\d+{_OLD}\s+{_CHILDREN}", rf"\d+[\s-]*years?[\s-]olds?\s*(?:{_UP}|plus\b)",
+    rf"(?:for\s+)?(?:{_CHILDREN}\s+)?(?:ages?d?\s+)?\d+\s*(?:years?|yrs?|months?)\s*{_UP}", rf"(?:for\s+)?(?:{_CHILDREN}\s+)?(?:ages?d?\s+)?\d+\s*(?:months?|years?)?\s*(?:-|to)\s*\d+\s*(?:months|years)(?!\s+old)",
+    rf"for\s+{_CHILDREN}\s+\d+\s*(?:\+|plus\b)(?!\s*years?)",
     rf"(?:(?:toys?|gifts?)\s+)?(?:for\s+)?\d+\s*(?:\+|plus)\s*years?\s+{_CHILDREN}",
-    r"(?:suitable\s+)?(?:for\s+)?ages?\s*\d+\s*(?:\+|plus|years?(?:\s+plus)?|yrs?|(?:-|to)\s*\d+)?\s*\+?(?:\s*(?:&|and)\s*(?:up|older|over|above))?", r"(?:(?:for\s+)?(?:kids|children|boys|girls)\s+)?\d+\s*(?:\+|plus)\s*years?(?:\s+old)?", r"rrp",
+    r"(?:suitable\s+)?(?:for\s+)?ages?\s*\d+\s*(?:\+|plus|years?(?:\s+plus)?|yrs?|(?:-|to)\s*\d+)?\s*\+?" rf"(?:\s*{_UP})?", r"(?:(?:for\s+)?(?:kids|children|boys|girls)\s+)?\d+\s*(?:\+|plus)\s*years?(?:\s+old)?", r"rrp",
     r"(?:with|w/)\s*voucher", r"voucher\s+off\s+[^-|()]+", r"discount\s+(?:applied\s+)?at\s+checkout\w*",
     r"pegi\s*\d+", r"price\s+(?:drop|error|glitch)", r"limited\s+stock(?:\s+available)?", r"new\s+release", r"with\s+prime|prime\s+(?:only|exclusive)",
 )
@@ -75,28 +79,58 @@ _KEEP_CAPS = {"LEGO", "OLED", "QLED", "HDMI", "UEFA", "FIFA", "NBA", "NFL", "WWE
               "VSTAR", "GX", "II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "XII", "XV", "ABBA", "AC/DC", "INXS", "ELO"}
 _NAMES = {"PLAYSTATION": "PlayStation", "DUALSENSE": "DualSense", "MACBOOK": "MacBook", "IPHONE": "iPhone", "IPAD": "iPad", "AIRPODS": "AirPods"}
 # Words that help nobody find it, dropped first when the title is too long
-_FILLER_RE = re.compile(r"\b(?:up\s+to\s+[\d,]+\s*sq\.?\s*(?:ft|feet|m|metres)(?:\s+coverage)?|(?:with\s+|incl\w*\s+)?(?<!\bof\s)\d+\s+mini-?figures?(?:\s+(?:and|&)\s+(?:\w+\s+){1,2}toys?)?|building\s+(?:set|kit|toy|blocks|bricks)(?:\s+for\s+(?:adults|kids|boys|girls))?|for\s+(?:adults|kids|boys|girls|him|her)|"
-                        r"(?:perfect|great|ideal)\s+gift(?:\s+\w+)?|gifts?(?!\s+(?:set|box|card))(?:\s+for\s+\w+)?|toy(?!\s+story)|playset|collectible|official|genuine|"
+_FILLER_RE = re.compile(r"\b(?:up\s+to\s+[\d,]+\s*sq\.?\s*(?:ft|feet|m|metres)(?:\s+coverage)?|(?:with\s+|incl\w*\s+)?(?<!\bof\s)\d+\s+mini-?figures?(?:\s+(?:and|&)\s+(?:\w+\s+){1,2}toys?)?|building\s+(?:set|kit|toy)(?:\s+for\s+(?:adults|kids|boys|girls))?|for\s+(?:adults|kids|boys|girls|him|her)|"
+                        r"(?:perfect|great|ideal)\s+gift(?:\s+\w+)?|gifts?(?!\s+(?:set|box|card|tube|tin))(?:\s+idea)?(?:\s+for\s+\w+)?|toy(?!\s+story)|playset|collectible|official|genuine|"
                         r"display\s+model(?:\s+kit)?|model\s+kit)\b", re.IGNORECASE)
-_SMALL_RE = re.compile(r"\b(?:the|with|and|a|an|by|your)\b", re.IGNORECASE)
+_SMALL_RE = re.compile(r"\b(?:(?<!\bmagic )(?<!\bmagic: )the|with|and|a|an|by|your)\b", re.IGNORECASE)
 _LINK_RE = re.compile(r"the|with|and|an?|by|your|&|of|for|on|in|to", re.IGNORECASE)  # says nothing without the word after it
 _IN_THE_BOX_RE = re.compile(r"\b(?:includ\w+|contains?|\d+\s*x?\s+(?:[\w'-]+\s+){0,3}(?:packs?|packets|boosters|cards?|boxes|sleeves|dice|figures?|stickers))\b", re.IGNORECASE)
-# "(Japanese Version)", "(Batteries Not Included)": a buyer who is not told sends it back
-_NOT_WITH_IT_RE = re.compile(r"\bnot\s+included\b|\bwithout\b|\b(?:body|bare|tool)\s+only\b|\b(?:english|japan(?:ese)?|korean?|chinese|german|french|italian|spanish|import)\b", re.IGNORECASE)
-_NO_BATTERY_RE = re.compile(r"\(?\s*\b(?:batter(?:y|ies)|chargers?)(?:\s*(?:and|&|or|/|\s)\s*(?:batter(?:y|ies)|chargers?))?\s+(?:are\s+)?not\s+included\b\s*\)?", re.IGNORECASE)
-_HOW_MANY_RE = re.compile(r"\b\d+\s*-?\s*pack\b|\b(?:box|set|case|pack)\s+of\s+\d+\b", re.IGNORECASE)  # of the thing itself, not of what is in it
+# "(Batteries and Charger Not Included)": a buyer who is not told sends it back
+_NOT_WITH_IT_RE = re.compile(r"\([^()]*\)|(?<![\w-])(?:\d+\s*x?\s+)?(?:aa+a?\s+)?(?:batter(?:y|ies)|chargers?)(?:\s*(?:and|&|or|/|\s)\s*(?:batter(?:y|ies)|chargers?))?\s+(?:are\s+|is\s+)?not\s+included\b|"
+                             r"^(?:[\w'/-]+\s+){1,4}not\s+included$", re.IGNORECASE)
+_WITHOUT_RE = re.compile(r"\bnot\s+included\b|^without\b", re.IGNORECASE)
+_BATTERY_RE = re.compile(r"\bbatter(?:y|ies)\b", re.IGNORECASE)
+_BARE_RE = re.compile(r"\b(?:body|bare|tool)\s+(?:only|unit)\b", re.IGNORECASE)
+_TOOL_RE = re.compile(r"\b(?:drills?|(?:impact\s+|screw)drivers?|impact|wrench|saws?|jigsaw|grinder|blower|sanders?|nailer|trimmer|strimmer|mower|planer|multi-?tool)\b", re.IGNORECASE)
+_HOW_MANY_RE = re.compile(r"\b\d+\s*-?\s*pack\b|\b(?:twin|double|triple)\s+pack\b|\b(?:box|set|case|pack)\s+of\s+\d+\b", re.IGNORECASE)  # of the thing itself, not of what is in it
+_OURS_RE = re.compile(r"(?:english|uk|gb|us/uk)(?:\s+(?:version|edition|import|stock|plug|language|model))?|international\s+version|standard(?:\s+edition)?", re.IGNORECASE)  # what a buyer here expects
+_LANGUAGE_RE = re.compile(r"(japan(?:ese)?|korean?|chinese|german|french|italian|spanish)(?:\s+(?:version|edition|import|language))?", re.IGNORECASE)
 _PIECES_RE = re.compile(r"\b[\d,]+\s*(?:pieces|pcs)\b", re.IGNORECASE)
-_OBVIOUS = {"wireless", "bluetooth", "cordless", "rechargeable", "portable"}
+_OBVIOUS = {"wireless", "bluetooth", "cordless", "rechargeable", "portable", "smartphone", "brushless", "compact", "lithium-ion", "li-ion", "up"}
+_VERSION_RE = re.compile(r"ultra|pro|plus|max|mini|air|fe|tab|xl|se|lite|edge|fold|flip|collector|play|draft|ti|super|nural|deluxe", re.IGNORECASE)  # another version, another price
+_PHONE_RE = re.compile(r"\b(?:galaxy|pixel|smart\s?phone|phone|xiaomi|redmi|tablet|sim\s+free)\b", re.IGNORECASE)
+# Of a phone or a tablet this says nothing that its name does not
+_PHONE_TALK_RE = re.compile(r"\b(?:android|\d+\s?gb\s+ram|\d+\s?mp(?:\s+camera)?|camera|ai|sim\s+free|unlocked|(?:s\s+)?pen(?:\s+included)?)\b", re.IGNORECASE)
+_THING_RE = re.compile(r"drills?|drivers?|screwdriver|wrench|saw|grinder|blower|sander|trimmer|mower|battery|vacuum|fryer|machine|maker|heads?|refills|blades?|washer|whiske?y|malt|rum|gin|ssd|hdd|"
+                       r"mouse|keyboard|monitor|router|laptop|speaker|camera|printer|watch", re.IGNORECASE)
+_CARD_KIND_RE = re.compile(r"elite|trainer|booster|box|bundle|pack|deck|collection|tin|set", re.IGNORECASE)
+_SIZE_RE = re.compile(r"\d\s?(?:gb|tb|mm|cm|inch|ml|cl|l|kg|g|litres?)\b|\d\"|\b(?:cellular|gps|wi-?fi|m[1-9]|a1\d)\b", re.IGNORECASE)
+_ALSO_FOR_RE = re.compile(r"\b(?:pc|mac|mobile|windows)\b", re.IGNORECASE)  # after a console's name
+# Said in several words and worth nothing by halves: what it is worth stands next to it. _GLUE keeps them together
+_GLUE = "\u2064"
+_TOGETHER = [(re.compile(pattern, re.IGNORECASE), worth) for pattern, worth in (
+    (r"\b(?:uk\s+)?(?:english|uk)\s+(?:version|edition|language)\b", 0.2),
+    (r"\b(?:scarlet\s*(?:&|and)\s*violet|sword\s*(?:&|and)\s*shield|sun\s*(?:&|and)\s*moon|mega\s+evolution)\b", 0.8),
+    (r"\b\d+\s*x\s*[\d.,]+\s?(?:ah|ml|cl|gb|tb|kg|g|l|min)\b(?:\s+(?:batter(?:y|ies)|tubs|modules|sticks|bottles))?", 2.5),
+    (r"\b\d+\s+years?\s+old\b|\b(?:box|set|case|pack)\s+of\s+\d+\b|\b\d+\s+[gt]b\b(?!\s+ram)", 3.0),
+    (r"\b\d+(?:\.\d+)?\s+(?:mm|cm|cl|ml|ah|kg|inch|litres?)\b|\bwi-?fi\s+\de?\b", 2.0),
+    (r"\bnoise[\s-]cancell?(?:ing|ation)\b|\bbean\s+to\s+cup\b|\bice\s+cream\b", 1.6),
+    (r"\bpcie\s+\d(?:\.\d)?\b|\b[\d,]+\s?mb/s(?:\s+(?:read|write))?\b", 0.9),
+    (r"(?:(?:^|(?<=\bwith )|(?<=\band )|(?<=& )|(?<=\bto )|(?<=\bover )|(?<=\bincl )|(?<=\bplus ))\d{1,3}(?:\.\d+)?\+?|\b\d+(?:\.\d+)?)\s+(?:hours?|hrs?|min(?:ute)?s?|months?|bar|watts?|nm|[gmk]?hz|dpi|fps|gbps|l/h|devices|"
+     r"attachments|drawers|modes|colou?rs|shapes|capsules|ports|(?:cup\s+)?sizes|speeds?|macro\s+keys|programmable\s+buttons|chairs|darts|characters|autographs?|autos?|v-bucks)\b", 0.9),
+)]
+# The era of a card set, and words of an edition that is known by its other words
+_ERA_RE = re.compile(r"\b(?:scarlet\s*(?:&|and)?\s*violet|sword\s*(?:&|and)?\s*shield|sun\s*(?:&|and)?\s*moon|mega\s+evolution|limited(?=\s+edition)|(?:uk|english|international)\s+version)\b", re.IGNORECASE)
 # The kind of thing it is, which often stands at the end: "... Destined Rivals Elite Trainer Box"
 _KIND_WORD_RE = re.compile(r"elite|trainer|booster|hobby|blaster|jumbo|value|box|bundle|collection|tin|deck|blister|pack|chest|starter|console|"
                            r"controllers?|(?:super|ultra)-premium|premium|hanger|headphones|earbuds|vinyl|\d*lp|cd|steelbook|\d+[gt]b", re.IGNORECASE)
 _SET_CODE_RE = re.compile(r"(?:[A-Z]{2,3}|[a-z]{2,3})-?\d{2}")  # OP-13, EB-05
 # What decides which one it is: the platform, generation, edition, language, size, how many, and what is not with it
 _DETAIL_RE = re.compile(rf"\b(?:{_PLATFORM}(?:\s+(?:lite|oled))?|nintendo|ps\s?vr2?|steam\s+deck|wii(?:\s+u)?|3ds|ios|android|windows|"
-                        r"\w+\s+gen(?:eration)?|gen(?:eration)?\s+\w+|mk\s?\w+|(?:[\w']+\s+){0,3}(?:edition|version)|"
+                        r"\w+\s+gen(?:eration)?|gen(?:eration)?\s+\w+|mk\s?\w+|(?:\d+\w*\s+)?(?:[\w']+\s+)?(?:limited\s+)?(?:edition|version)|"
                         r"english|japan(?:ese)?|korean?|chinese|german|french|italian|spanish|import|uk|us|eu|qwerty|"
                         r"size\s+\w+|x*[sml]/x*[sml]|[\d.,]+\s*x?\s+(?:\w+\s+)?(?:litres?|inch(?:es)?|pieces|cards|figures|games|box(?:es)?|packs?|packets|boosters)|"
-                        r"(?:twin|double|triple)\s+pack|(?:box|set|case|pack)\s+of\s+\d+|no\s+batteries|\w+\s+only|(?:set\s+)?not\s+included)\b", re.IGNORECASE)
+                        r"(?:twin|double|triple)\s+pack|(?:box|set|case|pack)\s+of\s+\d+|\w+\s+only|(?:set\s+)?not\s+included)\b", re.IGNORECASE)
 # Cards come sealed in all of these, and only sealed cards are bought
 _CARD_GAME_RE = re.compile(r"\b(?:tcg|ccg|trading\s+cards?|card\s+game|mtg|magic:?\s+the\s+gathering|yu-?gi-?oh|riftbound)\b", re.IGNORECASE)
 _PACKED_RE = re.compile(r"\b(?:box(?:es)?|packs?|packets|decks?|bundles?|tins?|collection|case|boosters?|etb|trove|starter\s+kit|calendar)\b", re.IGNORECASE)
@@ -138,7 +172,7 @@ def _parts(title: str) -> list[str]:
     text = html.unescape(title or "")
     text = re.sub(r"[®™©]", "", text).replace("é", "e").replace("’", "'").replace("‘", "'").replace('""', '"')
     text = re.sub(r"\[([^\[\]]*)\]", r" \1 ", _EMOJI_RE.sub(" ", text))
-    text = re.sub(r"\([^()]*\)", lambda m: re.sub(r",(?!\d{3}\b)", " ", m.group(0)), text)
+    text = re.sub(r"\([^()]*\)", lambda m: re.sub(rf",(?!\d{{3}}\b)\s*|\s+[-–—|+]+\s+", f" {_AND_THEN} ", m.group(0)), text)
     text = re.sub(r"^\s*1\s*[x×]\s+", "", text, flags=re.IGNORECASE)
     for _ in range(3):
         before = text
@@ -158,9 +192,13 @@ def _parts(title: str) -> list[str]:
     return parts
 
 
+def _joined(words: Iterable[str]) -> str:
+    return " ".join(" ".join(words).replace(_AND_THEN, " ").split())
+
+
 def product_name(title: str) -> str:
     """The product's own name, whole."""
-    return " ".join(_parts(title))
+    return _joined(_parts(title))
 
 
 def maker_of(brand: str, raw_text: str, name: str) -> str:
@@ -212,104 +250,182 @@ def _room(end: str) -> int:
     return TITLE_MAX - (len(end) + 1 if end else 0)
 
 
-def _shorten(parts: list[str], endings: list[str], keep: set[str]) -> tuple[str, list[str]]:
-    """(the name, the words left out of it). What says least goes first: brackets, a long ending, filler and small words.
-    Only then words of the name itself, from the end, and what tells two versions apart last of all."""
-    room, short, least = _room(endings[0]), _room(endings[min(1, len(endings) - 1)]), _room(endings[-1])
+@dataclass
+class _Bit:
+    """A word of the name, or a whole statement from a bracket. The lowest worth goes first."""
+    text: str
+    worth: float
+    bracket: bool = False
 
-    def name() -> str:
-        return " ".join(p for p in parts if p)
 
-    def cut(pattern: re.Pattern, enough: int) -> None:
-        for at in reversed(range(len(parts))):
-            for m in reversed(list(pattern.finditer(parts[at]))):
-                if len(name()) <= enough:
-                    return
-                parts[at] = _tidy(parts[at][:m.start()] + " " + parts[at][m.end():])
-
-    if len(name()) <= room:
-        return name(), []
-    noted: list[str] = []  # "(9 Booster Packs, 1 Foil Promo Card & Premium Accessories)": what is in it, not which one it is
-
-    def note(m: re.Match) -> str:
-        inside = m[1]
-        if _NOT_NEW_RE.search(inside) or _NOT_WITH_IT_RE.search(inside) or _HOW_MANY_RE.search(inside):
-            return m[0]
-        contents = re.match(r"\s*(?:includ\w+|contains?|with)\b", inside, re.IGNORECASE) or len(re.findall(r"(?<![\w.])\d+\s*x?\s+[a-z]", inside, re.IGNORECASE)) > 1 \
-            or _IN_THE_BOX_RE.search(inside) and re.search(r"[&+]|\band\b", inside, re.IGNORECASE)
-        if not contents and not (last and _IN_THE_BOX_RE.search(inside)) and (len(inside.split()) <= 3 or _IN_THE_BOX_RE.search(inside) or _DETAIL_RE.search(inside) or _COLOURS_RE.search(inside.lower())):
-            return m[0]
-        noted.append(inside.strip())
-        return " "
-
-    def fits_opened() -> bool:
-        """Without its brackets and words like "official" there is room for what the brackets say."""
-        nonlocal parts
-        if "(" not in name():
-            return False
-        whole, parts = parts, [_tidy(re.sub(r"[()]", " ", p)) for p in parts]
-        cut(_FILLER_RE, short)
-        if len(name()) <= least:
-            return True
-        parts = whole
-        return False
-
-    if fits_opened():
-        return name(), []
-    last = False
-    parts = [_tidy(re.sub(r"\(([^()]*)\)", note, _NO_BATTERY_RE.sub("No Batteries", p))) for p in parts]
-    if len(name()) <= room:
-        return name(), noted
-    if fits_opened():
-        return name(), noted
-    last = True
-    parts = [_tidy(re.sub(r"\(([^()]*)\)", note, p)) for p in parts]
-    if len(name()) <= room:
-        return name(), noted
-    parts = [re.sub(r"[()]", "", p) for p in parts]
-    if len(name()) <= short:
-        return name(), noted
-    parts = [re.sub(r"\btrading\s+card\s+game\b", "TCG", p, flags=re.IGNORECASE) for p in parts]
-    cut(_FILLER_RE, short)
-    if re.search(r"\blego\b", name(), re.IGNORECASE):  # the set number says it
-        cut(_PIECES_RE, short)
-    cut(_SMALL_RE, least)
-    words, said, start = name().split(), set(), 0
-    flaws, details = ([m.span() for m in found.finditer(name())] for found in (_NOT_NEW_RE, _DETAIL_RE))
-    worth = []  # 4: never cut, 3: last, 2: colours and numbers, 1: other words, 0: first (said before, or little use)
-    for w, after in zip(words, [*words[1:], ""]):
-        bare, end = w.lower(), start + len(w)
-        again = bare in said and not after[:1].isdigit() and not _KIND_WORD_RE.fullmatch(w)  # not the second "Switch" of "Switch 2"
-        if any(a < end and start < b for a, b in flaws):
-            worth.append(4)
-        elif again or bare in _OBVIOUS:
-            worth.append(0)
-        elif _KIND_WORD_RE.fullmatch(w) or _SET_CODE_RE.fullmatch(w) or any(a < end and start < b for a, b in details):
-            worth.append(3)
+def _from_bracket(inside: str, outside: str) -> list[_Bit]:
+    """What a bracket says, one thing at a time. It is worth less than the name in front of it, unless it tells two versions apart."""
+    bits: list[_Bit] = []
+    for said in (" ".join(x.split()) for x in inside.split(_AND_THEN)):
+        if not re.search(r"\w", said):
+            continue
+        said = re.sub(r"(?<=\w\s)limited\s+(?=edition\b)", "", said, flags=re.IGNORECASE)  # "100th Anniversary Limited Edition"
+        if _NOT_NEW_RE.search(said):
+            worth = 9.0
+        elif _WITHOUT_RE.search(said):
+            worth = 0.6
+            if _BATTERY_RE.search(said):
+                if _BATTERY_RE.search(outside) or _BARE_RE.search(f"{outside} {inside}"):
+                    worth = 0.1  # the name says it, or it is a battery or a charger itself
+                else:
+                    said, worth = "No Batteries", 2.5 if _TOOL_RE.search(outside) else 0.7
+            elif re.match(r"(?:the\s+)?(?:\w+\s+)?charger\b", said, re.IGNORECASE):
+                worth = 0.1
+        elif _OURS_RE.fullmatch(said):
+            worth = 0.2
+        elif language := _LANGUAGE_RE.fullmatch(said):
+            said, worth = said if re.search(r"\bimport\b", said, re.IGNORECASE) else language[1], 2.8
+        elif _HOW_MANY_RE.search(said) or _BARE_RE.search(said):
+            worth = 3.0
+        elif _IN_THE_BOX_RE.search(said):  # "50 Packets" may be all there is to tell two boxes apart, "1 Promo Card & Accessories" never is
+            worth = 0.1 if re.match(r"(?:includ|contain)", said, re.IGNORECASE) or re.search(r"[&]|\band\b", said) or any(b.worth <= 0.5 for b in bits) else 0.5
+        elif _DETAIL_RE.search(said) or _SIZE_RE.search(said):
+            worth = 3.0 if len(said.split()) <= 4 else 0.8
+        elif _COLOURS_RE.search(said.lower()) and len(said.split()) <= 4:
+            worth = 2.0
         else:
-            worth.append(4 if bare in keep else 2 if re.search(r"\d", w) or _COLOURS_RE.search(bare) or _SHADES_RE.search(bare) else 1)
+            worth = 0.9 if len(said.split()) <= 3 else 0.1
+        if said.lower() not in {b.text.lower() for b in bits}:
+            bits.append(_Bit(said, worth, True))
+    return bits
+
+
+def _words(text: str, keep: set[str], early: int) -> list[_Bit]:
+    """The words of the name itself, each with its worth: 4 never goes, then what tells versions apart, colours and numbers, and other
+    words from the end. The first words say what it is, and the shop's first two phrases (``early`` words) more than those behind."""
+    spans = {name: [m.span() for m in found.finditer(text)] for name, found in
+             (("flaw", _NOT_NEW_RE), ("detail", _DETAIL_RE), ("era", _ERA_RE), ("talk", _PHONE_TALK_RE))}
+    if not _PHONE_RE.search(text):
+        spans["talk"] = [m.span() for m in _ALSO_FOR_RE.finditer(text)] if _GAME_RE.search(text) else []
+    bits, said, start, words = [], set(), 0, text.split()
+    lego = bool(re.search(r"\blego\b", text, re.IGNORECASE))
+    # "La Specialista Arte Evo EC9255.M": what stands before the model number is the name
+    first = max(4, next((at for at, w in enumerate(words[:9]) if w.lower() in keep and re.search(r"\d", w)), 0))
+    for at, (w, after) in enumerate(zip(words, [*words[1:], ""])):
+        bare, end = w.lower().strip(".,:"), start + len(w)
+
+        def in_a(kind: str) -> bool:
+            return any(a < end and start < b for a, b in spans[kind])
+
+        kind = _KIND_WORD_RE.fullmatch(w) or not lego and _THING_RE.fullmatch(w)
+        again = bare in said and not bare[:1].isdigit() and not after[:1].isdigit() and not _CARD_KIND_RE.fullmatch(w)  # not the second "Switch" of "Switch 2"
+        if _GLUE in w:
+            worth = next((worth for pattern, worth in _TOGETHER if pattern.search(w.replace(_GLUE, " "))), 1.0)
+        elif in_a("flaw") or bare in keep:
+            worth = 9.0 if in_a("flaw") else 4.0
+        elif again or bare in _OBVIOUS or bare == "english" and at:  # what a buyer here expects
+            worth = 0.3
+        elif bare == "display" and after.lower() == "box":
+            worth = 0.8
+        elif in_a("talk"):
+            worth = 0.4
+        elif in_a("era"):
+            worth = 0.8
+        elif kind or _SET_CODE_RE.fullmatch(w) or _VERSION_RE.fullmatch(w) or w.endswith("+") and at < 8 or in_a("detail"):
+            worth = 3.0
+        elif _COLOURS_RE.search(bare) or _SHADES_RE.search(bare):
+            worth = 2.0
+        elif re.search(r"\d", w):  # (a long code is the maker's own number)
+            worth = 2.0 if at < early else 2.3 if re.fullmatch(r"[A-Z0-9][A-Z0-9/.-]{5,}", w) else 1.4
+        else:
+            worth = 2.6 if at < first else 1.6 if at < early else 1.0
+        if worth == 3.0 and bits and bits[-1].worth in (1.0, 1.6) and kind and not _LINK_RE.fullmatch(bits[-1].text):
+            bits[-1].worth = 2.2  # "Percussion Drill", "Pressure Washer", "Mario Kart World Bundle"
+        bits.append(_Bit(w, worth))
         said.add(bare)
         start = end + 1
-    kept = list(range(len(words)))
-    for enough in range(4):
-        for at in range(len(words) - 1, 0, -1):
-            if len(" ".join(words[n] for n in kept)) <= least:
+    return bits
+
+
+def _shorten(parts: list[str], endings: list[str], keep: set[str]) -> tuple[str, list[str]]:
+    """(the name, the words left out of it). What says least goes first: lists of what is in the box, a long ending, filler and small
+    words. Only then words of the name itself, from the end, and what tells two versions apart last of all."""
+    room, short, least = _room(endings[0]), _room(endings[min(1, len(endings) - 1)]), _room(endings[-1])
+    if len(whole := _joined(parts)) <= room:
+        return whole, []
+    outside = " ".join(_NOT_WITH_IT_RE.sub(" ", p) for p in parts)
+    pieces: list[str | _Bit] = []  # the name in order: its own text, and what its brackets say
+    ends_early = 0
+    for n, part in enumerate(parts):
+        if n == 2 + (parts[0].lower() in keep):  # (the maker's name may have been put in front)
+            ends_early = len(pieces)
+        at = 0
+        for m in _NOT_WITH_IT_RE.finditer(part):
+            pieces += [part[at:m.start()], *_from_bracket(m[0].strip("()"), outside)]
+            at = m.end()
+        pieces.append(part[at:])
+    pieces = [_tidy(p) if isinstance(p, str) else p for p in pieces]
+    noted: list[tuple[int, str]] = []  # (where it stood, what it said)
+
+    def name() -> str:
+        return " ".join(p if isinstance(p, str) else p.text for p in pieces if p)
+
+    def drop(worth: float, enough: int) -> None:
+        """Take out what brackets say, up to this worth, until the name is short enough."""
+        while len(name()) > enough and (found := [(p.worth, -n) for n, p in enumerate(pieces) if isinstance(p, _Bit) and p.worth <= worth]):
+            at = -min(found)[1]
+            noted.append((at, pieces[at].text))
+            pieces[at] = ""
+
+    def cut(pattern: re.Pattern, enough: int) -> None:
+        for at in reversed(range(len(pieces))):
+            if isinstance(pieces[at], str):
+                for m in reversed(list(pattern.finditer(pieces[at]))):
+                    if len(name()) <= enough:
+                        return
+                    pieces[at] = _tidy(pieces[at][:m.start()] + " " + pieces[at][m.end():])
+
+    drop(0.2, room)
+    if len(name()) > short:
+        pieces = [re.sub(r"\b(?:trading\s+)?card\s+game\b", "TCG", p, flags=re.IGNORECASE) if isinstance(p, str) else p for p in pieces]
+        cut(_FILLER_RE, short)
+    if re.search(r"\blego\b", name(), re.IGNORECASE):  # the set number says it
+        cut(_PIECES_RE, short)
+    if len(name()) > least:
+        for pattern, _ in _TOGETHER:
+            pieces = [pattern.sub(lambda m: _GLUE.join(m[0].split()), p) if isinstance(p, str) else p for p in pieces]
+    cut(_SMALL_RE, least)
+    drop(0.6, least)
+    if len(name()) > least:
+        pieces = [re.sub(r"\bmagic:?\s+the\s+gathering\b(?:\s+(?:tcg|mtg))?", "MTG", p, flags=re.IGNORECASE) if isinstance(p, str) else p for p in pieces]
+    early = sum(len(p.split()) for p in pieces[:ends_early or None] if isinstance(p, str))
+    own = iter(_words(" ".join(p for p in pieces if isinstance(p, str) and p), keep, early))
+    bits: list[_Bit] = []
+    for p in pieces:
+        bits += [next(own) for _ in p.split()] if isinstance(p, str) else [p]
+    kept = list(range(len(bits)))
+    for worth in sorted({b.worth for b in bits if b.worth < 4}):
+        for at in range(len(bits) - 1, 0, -1):
+            if len(" ".join(bits[n].text for n in kept)) <= least:
                 break
-            if worth[at] == enough:
+            if bits[at].worth == worth:
                 kept.remove(at)
+    for at in sorted(set(range(len(bits))) - set(kept), key=lambda n: (-bits[n].worth, n)):  # a long one that went may leave room for others
+        if (bits[at].worth >= 2 or bits[at].worth >= 1 and at - 1 in kept) and not _LINK_RE.fullmatch(bits[at].text) and len(" ".join(bits[n].text for n in kept)) + 1 + len(bits[at].text) <= least:
+            kept = sorted([*kept, at])
     for at in reversed(kept[1:]):
-        if _LINK_RE.fullmatch(words[at]) and at + 1 not in kept:
-            kept.remove(at)
-    title = " ".join(words[n] for n in kept)[:least].strip(" -,&(")
+        text, alone = bits[at].text, at - 1 not in kept or bits[at - 1].text.lower() in ("incl", "with", "and", "&")
+        if at + 1 not in kept and (_LINK_RE.fullmatch(text) or alone and at > 3 and re.fullmatch(r"\d{1,2}", text)) or text.lower() == "of" and alone:
+            kept.remove(at)  # says nothing without its neighbour
+    for bit in bits:
+        bit.text = bit.text.replace(_GLUE, " ")
+    title = " ".join(bits[n].text for n in kept)[:least].strip(" -,&(")
+    if endings[-1]:
+        title = re.sub(r"\s+new$", "", title, flags=re.IGNORECASE)  # "with New Remixes"
     there, left_out = set(title.lower().split()), []
-    for n, w in enumerate(words):
-        if n in kept or w.lower() in there or _LINK_RE.fullmatch(w) or not re.search(r"\w", w):
+    for n, bit in enumerate(bits):
+        if n in kept or bit.text.lower() in there or _LINK_RE.fullmatch(bit.text) or not re.search(r"\w", bit.text):
             continue
-        if left_out and not any(k in kept for k in range(left_out[-1][0], n)):
-            left_out[-1] = (n, f"{left_out[-1][1]} {w}")
+        if left_out and not bit.bracket and not any(k in kept for k in range(left_out[-1][0], n)):
+            left_out[-1] = (n, f"{left_out[-1][1]} {bit.text}")
         else:
-            left_out.append((n, w))
-    return title, [*(text for _, text in left_out), *noted]
+            left_out.append((n, bit.text))
+    return title, [*(text for _, text in left_out), *(text for _, text in sorted(noted))]
 
 
 def fit_title(title: str, end: str, brand: str = "", number: str = "") -> tuple[str, list[str]]:
@@ -318,7 +434,7 @@ def fit_title(title: str, end: str, brand: str = "", number: str = "") -> tuple[
     keep = {*brand_words(brand).split(), number.lower(), "lego"} - {""}
     if brand:
         parts.insert(0, brand)
-    whole = " ".join(parts)
+    whole = _joined(parts)
     if number and not (number in re.findall(r"\d+", whole) if number.isdigit() else mentions(number.lower(), whole)):
         parts.append(number)
     endings = [end, *SHORTER.get(end, ())]
@@ -472,5 +588,5 @@ _MADE_FOR_RE = re.compile(r"\b(?:for|fits?|fitting|compatible|suitable|works\s+w
 
 def brand_from_name(name: str) -> list[str]:
     """The maker written in the product's own name."""
-    name = re.sub(r"\belden\s+ring\b", " ", _MADE_FOR_RE.sub("", name), flags=re.IGNORECASE)
+    name = re.sub(r"\belden\s+ring\b|\bninja\s+turtles?\b", " ", _MADE_FOR_RE.sub("", name), flags=re.IGNORECASE)
     return [m for m in _KNOWN_MAKERS if re.search(rf"\b{re.escape(m)}\b", name, re.IGNORECASE)][:1]

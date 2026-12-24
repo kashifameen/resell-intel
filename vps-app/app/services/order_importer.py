@@ -29,6 +29,13 @@ logger = logging.getLogger("resell-intel.orders")
 
 TAG_RE = re.compile(r"<[^<>]+>")
 WS_RE = re.compile(r"\s+")
+ANSWER_WITHIN = 60  # seconds for the AI: a connection that died without a word must not hold up the e-mails behind it
+READ_WITHIN = 90  # ... and for the whole reading of one e-mail
+
+
+def storable(text: str) -> str:
+    """Half an emoji, where a subject was cut, is no letter that the database takes."""
+    return (text or "").encode("utf-8", "replace").decode()
 
 
 @dataclass
@@ -38,6 +45,9 @@ class InboundEmail:
     sender: str
     body_text: str
     received_at: datetime | None = None
+
+    def __post_init__(self) -> None:
+        self.internet_message_id, self.subject, self.sender, self.body_text = map(storable, (self.internet_message_id, self.subject, self.sender, self.body_text))
 
 
 @dataclass
@@ -93,7 +103,7 @@ class OrderEmailExtractor:
 
             if not self.settings.gemini_api_key:
                 raise RuntimeError("GEMINI_API_KEY is not configured")
-            self._client = genai.Client(api_key=self.settings.gemini_api_key)
+            self._client = genai.Client(api_key=self.settings.gemini_api_key, http_options=types.HttpOptions(timeout=ANSWER_WITHIN * 1000))
         return self._client
 
     async def extract(self, email: InboundEmail) -> dict[str, Any]:
@@ -126,12 +136,12 @@ Body:
         return extract_json_object(getattr(response, "text", None) or "")
 
 
-def _match_deal(db: Session, user_id: int, title: str, sku: str, retailer: str) -> Deal | None:
-    """Match an imported purchase to a recent deal visible to the user: SKU first, then fuzzy title (+retailer)."""
-    since = datetime.now(timezone.utc) - timedelta(days=14)
+def _match_deal(db: Session, user_id: int, title: str, sku: str, retailer: str, bought_at: datetime) -> Deal | None:
+    """Match an imported purchase to a deal the user could see when it was made: SKU first, then fuzzy title (+retailer). An
+    e-mail can be read days late, and a cheaper deal posted since then is not the one that was bought."""
     candidates = db.execute(
         select(Deal)
-        .where(Deal.ingested_at >= since)
+        .where(Deal.ingested_at >= bought_at - timedelta(days=14), Deal.ingested_at <= bought_at + timedelta(hours=1))
         .where((Deal.owner_user_id.is_(None)) | (Deal.owner_user_id == user_id))
         .order_by(Deal.ingested_at.desc())
         .limit(500)
@@ -151,6 +161,12 @@ def _match_deal(db: Session, user_id: int, title: str, sku: str, retailer: str) 
             likely.append((-ratio, i))
     # "... Booster Bundle" reads much like "... Elite Trainer Box" of the same set, and a LEGO set shares its name with others
     return next((candidates[i] for _, i in sorted(likely) if is_of(title, candidates[i], sku)), None)
+
+
+def _same_line(a: str, b: str) -> bool:
+    """One line of one order, read twice: the AI may write the name a little differently, but not its numbers."""
+    a, b = " ".join(a.lower().split()), " ".join(b.lower().split())
+    return a == b or sorted(re.findall(r"\d+", a)) == sorted(re.findall(r"\d+", b)) and difflib.SequenceMatcher(None, a, b).ratio() >= 0.8
 
 
 def already_read(session_factory: sessionmaker[Session], user_id: int, message_id: str) -> bool:
@@ -177,16 +193,16 @@ async def import_email(
         return result
 
     try:
-        data = await extractor.extract(email)
+        data = await asyncio.wait_for(extractor.extract(email), READ_WITHIN)
     except Exception as exc:
-        logger.warning("Order extraction failed for user %s message %s: %s", user_id, msg_id[:40], exc)
+        logger.warning("Order extraction failed for user %s message %s: %s", user_id, msg_id[:40], exc or type(exc).__name__)
         result.failed, result.unpaid = 1, isinstance(exc, AIBudgetExceeded)  # not marked processed: mail_queue tries it again
         return result
 
     is_purchase = bool(data.get("is_retail_purchase"))
     items = [i for i in (data.get("items") or []) if isinstance(i, dict)] if is_purchase else []
-    retailer = str(data.get("retailer") or "").strip()[:160]
-    order_number = str(data.get("order_number") or "").strip()[:120]
+    retailer = storable(str(data.get("retailer") or "")).strip()[:160]
+    order_number = storable(str(data.get("order_number") or "")).strip()[:120]
     try:
         cashback_total = max(float(data.get("cashback_gbp") or 0.0), 0.0)
     except (TypeError, ValueError):
@@ -212,8 +228,11 @@ async def import_email(
         if is_purchase and items:
             result.purchases = 1
         bought_at = email.received_at or datetime.now(timezone.utc)
+        # A mailbox that is read here and also forwards its orders: the copy has a Message-ID of its own
+        here = [r for r in db.scalars(select(LedgerEntry).where(LedgerEntry.user_id == user_id, LedgerEntry.order_number == order_number, LedgerEntry.source == source))
+                if r.retailer.lower() == retailer.lower()] if order_number else []
         for idx, item in enumerate(items):
-            title = str(item.get("title") or "").strip()[:300]
+            title = storable(str(item.get("title") or "")).strip()[:300]
             if not title:
                 continue
             try:
@@ -221,8 +240,12 @@ async def import_email(
                 unit_price = max(float(str(item.get("unit_price_gbp") or 0).replace("£", "").replace(",", "")), 0.0)
             except (TypeError, ValueError):
                 qty, unit_price = 1, 0.0
-            sku = str(item.get("sku") or "").strip()[:120]
-            deal = _match_deal(db, user_id, title, sku, retailer)
+            if (known := next((r for r in here if r.quantity_bought == qty and abs(r.actual_buy_gbp - unit_price) < 0.01 and _same_line(r.title, title)), None)) is not None:
+                here.remove(known)
+                result.skipped_duplicates = 1
+                continue
+            sku = storable(str(item.get("sku") or "")).strip()[:120]
+            deal = _match_deal(db, user_id, title, sku, retailer, bought_at)
             if deal is not None:
                 result.matched_deals += 1
                 state = db.execute(
@@ -297,11 +320,12 @@ async def fetch_graph_messages(
     since: datetime,
     http_client: httpx.AsyncClient | None = None,
     max_pages: int = 4,
-) -> list[InboundEmail]:
+) -> tuple[list[InboundEmail], bool]:
+    """The e-mails since then, oldest first, and whether that is all of them: after a long pause the rest is read next time."""
     params = {
         "$filter": f"receivedDateTime ge {since.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}",
         "$select": "internetMessageId,subject,from,body,bodyPreview,receivedDateTime",
-        "$orderby": "receivedDateTime desc",
+        "$orderby": "receivedDateTime asc",
         "$top": "50",
     }
     url: str | None = f"{settings.ms_graph_base_url.rstrip('/')}/me/messages"
@@ -310,7 +334,7 @@ async def fetch_graph_messages(
     messages: list[InboundEmail] = []
     try:
         pages = 0
-        while url and pages < max_pages:
+        while url and pages < max_pages * (1 if messages and (messages[-1].received_at or since) > since + timedelta(hours=2) else 10):  # it has to get further each time
             resp = await client.get(
                 url,
                 params=params if pages == 0 else None,
@@ -345,7 +369,7 @@ async def fetch_graph_messages(
     finally:
         if owns:
             await client.aclose()
-    return messages
+    return messages, not url
 
 
 async def sync_microsoft_account(
@@ -369,7 +393,7 @@ async def sync_microsoft_account(
     since = (last - timedelta(hours=1)) if last else now - timedelta(days=14)
     try:
         token = await ensure_fresh_token(session_factory, settings, account_id, http_client=http_client)
-        messages = await fetch_graph_messages(settings, token, since=since, http_client=http_client)
+        messages, all_of_them = await fetch_graph_messages(settings, token, since=since, http_client=http_client)
     except Exception as exc:
         with session_factory() as db:
             account = db.get(OAuthMailAccount, account_id)
@@ -378,10 +402,11 @@ async def sync_microsoft_account(
                 db.commit()
         raise
 
-    missed, read_until = [], now
+    missed, read_until = [], now if all_of_them else min(now, messages[-1].received_at or now)
     for email in messages:
         if mail_queue.is_kept(session_factory, user_id, (email.internet_message_id or "").strip()):
             continue
+        kept = None
         try:
             r = await import_email(session_factory, user_id, email, extractor)
         except Exception:  # one e-mail must not keep the others out
@@ -389,7 +414,11 @@ async def sync_microsoft_account(
             r = ImportResult(failed=1)
         if r.failed:
             total.failed += 1
-            if mail_queue.keep(session_factory, user_id, email) is None:  # far too many wait already: the mailbox keeps this one
+            try:
+                kept = mail_queue.keep(session_factory, user_id, email)
+            except Exception:
+                logger.exception("An order email of user %s could not be kept", user_id)
+            if kept is None:  # far too many wait already: the mailbox keeps this one
                 read_until = min(read_until, email.received_at or now)
                 missed.append(email.subject[:120])
             continue

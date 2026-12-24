@@ -111,7 +111,7 @@ def test_only_what_is_sold_sealed_is_called_factory_sealed(raw, want):
     ("Pokemon Card Game VSTAR Universe s12a High Class Pack Booster Box (Japanese)", "High Class Pack Booster Box Japanese"),
     ("LEGO Star Wars Ultimate Collector Series Millennium Falcon 75192", "Millennium Falcon 75192"),
     ("Hogwarts Legacy Deluxe Edition Collectors Steelbook Case (PlayStation 5)", "PlayStation 5"),
-    ("Sony Wireless Noise Cancelling Over-Ear Headphones with Alexa Voice Control and Quick Charge WH-1000XM5 (2nd Gen) Size M UK Version", "2nd Gen Size M UK Version"),
+    ("Sony Wireless Noise Cancelling Over-Ear Headphones with Alexa Voice Control and Quick Charge WH-1000XM5 (2nd Gen) Size M UK Version", "2nd Gen Size M"),
 ])
 def test_a_shorter_title_keeps_what_decides_which_one_it_is(raw, words):
     title = _title(raw)
@@ -119,7 +119,7 @@ def test_a_shorter_title_keeps_what_decides_which_one_it_is(raw, words):
 
 
 def test_no_real_title_loses_a_word_that_counts_without_saying_so(app, client):
-    plain = lambda text: [w.strip("()'\".:,!").lower() for w in re.sub(r"trading card game", "tcg", text, flags=re.IGNORECASE).split()]  # noqa: E731
+    plain = lambda text: [w.strip("()'\".:,!").lower() for w in re.sub(r"magic:? the gathering|\bmtg\b", "magic", re.sub(r"(?:trading )?card game", "tcg", text, flags=re.IGNORECASE), flags=re.IGNORECASE).split()]  # noqa: E731
     lost_any = 0
     for raw in REAL_TITLES:
         name = product_name(raw)

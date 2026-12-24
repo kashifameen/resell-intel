@@ -253,13 +253,13 @@ async def settings_update(
 
 
 @router.post("/settings/order-emails/done")
-async def order_emails_done(request: Request):
-    """The orders whose e-mail could not be read have been logged by hand: take the note away."""
+async def order_emails_done(request: Request, ids: str = Form("", max_length=20_000)):
+    """The orders whose e-mail could not be read have been logged by hand: take away the ones the page showed."""
     user = get_current_user(request)
     if user is None:
         return login_redirect(request)
     with request.app.state.session_factory() as db:
-        mail_queue.forget_given_up(db, user.id)
+        mail_queue.forget_given_up(db, user.id, [int(i) for i in ids.split(",") if i.isascii() and i.isdigit() and len(i) < 16])
     return RedirectResponse(url="/settings#mail", status_code=303)
 
 

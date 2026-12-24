@@ -20,7 +20,6 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.models import Deal, Raffle, SoldComp
 from app.schemas import SoldCompItem
-from app.services import shop_list
 from app.services.alert_speed import parse_posted
 from app.services.gems import is_gem
 from app.services.lego import may_be_accessory
@@ -32,7 +31,7 @@ from app.services.price_basis import ASK_ESTIMATE
 from app.services.product_key import plain_title
 from app.services.research import calculate_uk_roi
 from app.services.safe_web import host_of
-from app.services.same_item import _SHOP_TALK_RE, adds_something, is_same_item, kind_conflict, name_length, title_tokens
+from app.services.same_item import _SHOP_TALK_RE, adds_something, is_same_item, kind_conflict, name_length, other_version, tidy_ends, title_tokens
 
 WINNER_DAYS = 7  # a stored sold value is reused for this long
 LOSER_HOURS = 48
@@ -55,19 +54,27 @@ def same_product(a: frozenset[str], b: frozenset[str]) -> bool:
     return len(a & b) / len(a | b) >= 0.8
 
 
-# What a shop hangs on the end of a name: "| Argos", "*LIVE*", "- Clearance". Behind a dash, "Next" and "Game" are names of products
-_ALSO_WORDS = {"next", "game", "very", "boots", "the range", "ao", "apple", "samsung", "dyson", "lego", "nintendo", "xbox", "microsoft"}
-_SHOP_NAMES = sorted({name.lower() for name in shop_list._KNOWN.values()}, key=len, reverse=True)
+# What a shop hangs on the end of a name: "| Argos", "*LIVE*", "- Clearance". Only shops that sell every maker's goods: "- Pokemon Center",
+# "- Box", "| Xbox" and "- Harrods" say which product it is. Behind a dash, "Very" and "Boots" are names of products too
+_SHOPS = r"argos|currys|john\s+lewis|smyths(?:\s+toys)?|amazon(?:\.co\.uk)?|tesco|asda|sainsbury'?s|littlewoods|the\s+entertainer|magic\s+madhouse|chaos\s+cards|zatu(?:\s+games)?|ebuyer|costco"
 _ENDING_RE = re.compile(
-    r"\s*(?:\*\s*(?:now\s+)?live\s*\*|\b(?:now|queue|is)\s+live|\|\s*(?:now\s+)?live|[-–|(*]\s*(?:clearance|(?:on\s+)?sale|new\s+(?:release|in)|(?:price\s+)?drop|back|assortment)"
-    rf"|\|\s*(?:{'|'.join(map(re.escape, _SHOP_NAMES))})(?:\s+uk)?|[-–]\s*(?:{'|'.join(re.escape(n) for n in _SHOP_NAMES if n not in _ALSO_WORDS)})(?:\s+uk)?)[\s*)!.]*$", re.IGNORECASE)
+    r"\s*(?:(?P<live>\*\s*(?:now\s+)?live\s*\*|\b(?:now|queue|is)\s+live|\|\s*(?:now\s+)?live)|[-–|(*]\s*(?:clearance|(?:on\s+)?sale|new\s+(?:release|in)|(?:price\s+)?drop|back|assortment)"
+    rf"|\|\s*(?:{_SHOPS}|very|boots)(?:\s+uk)?|[-–]\s*(?:{_SHOPS})(?:\s+uk)?)[\s*)!.]*$", re.IGNORECASE)
+_RECORD_RE = re.compile(r"\b(?:vinyl|\d*lps?|cds?|blu-?ray|dvd)\b", re.IGNORECASE)  # "Live" is the concert
+_SHOPS_OWN_RE = re.compile(r"\badvent\s+calendar|\bhamper\b", re.IGNORECASE)  # each shop fills its own
 
 
 def _name_alone(title: str) -> str:
     """The title without what the shop or the channel added to it, or whole when hardly anything would be left."""
     name = plain_title(title)
+    if _SHOPS_OWN_RE.search(name):
+        return name
     for _ in range(3):
-        shorter = " ".join(_ENDING_RE.sub("", _SHOP_TALK_RE.sub(" ", name)).split()).strip(" -–|/!+")
+        shorter = _SHOP_TALK_RE.sub(" ", name)
+        ending = _ENDING_RE.search(shorter)
+        if ending and not (ending["live"] and _RECORD_RE.search(name)):
+            shorter = shorter[:ending.start()]
+        shorter = tidy_ends(shorter)
         if shorter == name or name_length(shorter) < 3:
             break
         name = shorter
@@ -102,6 +109,8 @@ class Name:
         if any(b and not names_brand(name, b) for b, name in ((self.brand, other.title), (other.brand, self.title))):
             return False
         ours, theirs = _name_alone(self.title), _name_alone(other.title)
+        if other_version(self.title, other.title) or kind_conflict(*(_SHOP_TALK_RE.sub(" ", n.title) for n in (self, other))):
+            return False  # asked with the endings on: one of them may be a version
         return not kind_conflict(ours, theirs) and may_be_accessory(ours) == may_be_accessory(theirs) and _says_the_same(ours, theirs)
 
 

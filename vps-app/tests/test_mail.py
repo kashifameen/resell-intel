@@ -118,7 +118,8 @@ def test_connect_mailbox_refresh_graph_sync_and_dedup(mail_app):
     app, mock, extractor = mail_app
     with app.state.session_factory() as db:
         db.add(Deal(id="orchid", title="LEGO Botanicals Orchid 10311", retailer="Argos", sku="10311", buy_price_gbp=27.99,
-                    avg_sold_price_gbp=45.0, fee_amount_gbp=5.85, net_profit_gbp=6.66, net_roi_pct=23.8, qualified=False))
+                    avg_sold_price_gbp=45.0, fee_amount_gbp=5.85, net_profit_gbp=6.66, net_roi_pct=23.8, qualified=False,
+                    ingested_at=datetime(2026, 12, 12, 9, tzinfo=timezone.utc)))
         db.commit()
 
     web = login(TestClient(app))

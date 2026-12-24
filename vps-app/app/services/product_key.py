@@ -18,7 +18,7 @@ from app.services.card_box import box_words, one_spelling, without_box_count
 from app.services.lego import _NOT_THE_SET_RE, is_accessory, is_lego_set, number_in_post
 from app.services.model_check import _GAME_RE, model_numbers
 from app.services.normalizer import _CARD_PRODUCT_RE, is_second_hand, is_single_card, season_as_word
-from app.services.same_item import _DESCRIBES, _FILLER, _PART_RE, _tokens, adds_something, core, is_multi, just_one, kind_conflict, norm, without_pack_count
+from app.services.same_item import _DESCRIBES, _FILLER, _PART_RE, _tokens, adds_something, core, is_multi, just_one, kind_conflict, norm, other_version, without_pack_count
 
 # Words that say what sort of thing it is, not which one: a name made only of these is not a product
 _GENERIC = {"elite", "trainer", "box", "booster", "bundle", "display", "collection", "premium", "tin", "pack", "blister",
@@ -122,7 +122,7 @@ def comparable(title: str, other: str) -> bool:
 
     It is asked both ways round: either title may be the accessory. When in doubt, no."""
     packs, other_packs = set(_PACKS_RE.findall(title or "")), set(_PACKS_RE.findall(other or ""))
-    if packs and other_packs and packs != other_packs:
+    if packs and other_packs and packs != other_packs or other_version(title or "", other or ""):
         return False  # an 18-pack box is not a 36-pack box
     title, other = _one_spelling(plain_title(title)), _one_spelling(plain_title(other))
     if is_lego_set(title) and is_lego_set(other):  # one set number: only something made for the set, or several, can differ

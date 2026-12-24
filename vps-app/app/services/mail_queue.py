@@ -61,16 +61,20 @@ def keep(session_factory: sessionmaker[Session], user_id: int, email, *, tries: 
         return row.id
 
 
-def subjects(db: Session, user_id: int) -> dict[str, list[str]]:
-    """For the user's Settings page: what is still being tried, and what has to be logged by hand."""
-    rows = db.execute(select(WaitingEmail.subject, WaitingEmail.next_try_at, WaitingEmail.tries).where(WaitingEmail.user_id == user_id)
-                      .order_by(WaitingEmail.received_at.desc())).all()
+def subjects(db: Session, user_id: int) -> dict[str, list]:
+    """For the user's Settings page: the subjects of what is still being tried, and the e-mails to be logged by hand."""
+    rows = db.execute(select(WaitingEmail.id, WaitingEmail.subject, WaitingEmail.sender, WaitingEmail.received_at, WaitingEmail.next_try_at, WaitingEmail.tries)
+                      .where(WaitingEmail.user_id == user_id).order_by(WaitingEmail.received_at.desc())).all()
     named = [(r.subject.strip() or "(no subject)", r) for r in rows]
-    return {"waiting": [s for s, r in named if r.next_try_at is not None and r.tries], "given_up": [s for s, r in named if r.next_try_at is None]}
+    return {"waiting": [s for s, r in named if r.next_try_at is not None and r.tries],
+            "given_up": [{"id": r.id, "subject": s, "sender": (r.sender.split("<")[0].strip(' "') or r.sender.strip(" <>"))[:60], "day": f"{_aware(r.received_at):%-d %b}"}
+                         for s, r in named if r.next_try_at is None]}
 
 
-def forget_given_up(db: Session, user_id: int) -> None:
-    db.execute(delete(WaitingEmail).where(WaitingEmail.user_id == user_id, WaitingEmail.next_try_at.is_(None)))
+def forget_given_up(db: Session, user_id: int, ids: list[int]) -> None:
+    """Only those the user was shown: another may have been given up since the page was opened."""
+    for start in range(0, len(ids), 500):
+        db.execute(delete(WaitingEmail).where(WaitingEmail.user_id == user_id, WaitingEmail.next_try_at.is_(None), WaitingEmail.id.in_(ids[start:start + 500])))
     db.commit()
 
 
@@ -124,14 +128,14 @@ class MailQueue:
                 row.next_try_at = _now() + TRY_AGAIN_AFTER[row.tries]
                 row.tries += 1
             else:
-                row.next_try_at, row.body, row.received_at = None, "", _now()
+                row.next_try_at, row.body, row.given_up_at = None, "", _now()
                 logger.error("An order email of user %s could not be read and is given up", user_id)
             db.commit()
         return result
 
     async def read_due(self) -> None:
         with self.session_factory() as db:
-            db.execute(delete(WaitingEmail).where(WaitingEmail.next_try_at.is_(None), WaitingEmail.received_at < _now() - SHOWN_FOR))
+            db.execute(delete(WaitingEmail).where(WaitingEmail.next_try_at.is_(None), WaitingEmail.given_up_at < _now() - SHOWN_FOR))
             db.commit()
             due = list(db.scalars(select(WaitingEmail.id).where(WaitingEmail.next_try_at <= _now()).order_by(WaitingEmail.next_try_at).limit(50)))
         for row_id in due:

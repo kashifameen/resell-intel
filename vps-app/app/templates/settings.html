@@ -336,8 +336,15 @@
     {% if unread_mail.given_up %}
     <div class="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-100">
       <strong>Could not be read. Please log {{ 'this order' if unread_mail.given_up|length == 1 else 'these orders' }} by hand:</strong>
-      {{ unread_mail.given_up[:5]|join('; ') }}{% if unread_mail.given_up|length > 5 %} and {{ unread_mail.given_up|length - 5 }} more{% endif %}
-      <form method="post" action="/settings/order-emails/done" class="mt-2"><button type="submit" class="btn">Done</button></form>
+      {% macro unread(mails) %}<ul class="mt-1.5 list-disc space-y-0.5 pl-4">{% for m in mails %}<li>{{ m.subject }}{% if m.sender %} · {{ m.sender }}{% endif %} · {{ m.day }}</li>{% endfor %}</ul>{% endmacro %}
+      {{ unread(unread_mail.given_up[:5]) }}
+      {% if unread_mail.given_up|length > 5 %}
+      <details class="mt-1.5"><summary class="cursor-pointer font-semibold">{{ unread_mail.given_up|length - 5 }} more</summary>{{ unread(unread_mail.given_up[5:]) }}</details>
+      {% endif %}
+      <form method="post" action="/settings/order-emails/done" class="mt-2">
+        <input type="hidden" name="ids" value="{{ unread_mail.given_up|map(attribute='id')|join(',') }}">
+        <button type="submit" class="btn">Done, take {{ 'it' if unread_mail.given_up|length == 1 else 'these' }} off the list</button>
+      </form>
     </div>
     {% endif %}
     {% if unread_mail.waiting %}
