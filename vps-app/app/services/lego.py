@@ -162,8 +162,8 @@ def number_in(*texts: str) -> str:
     return next((n for n in map(_pick, texts) if n), "")
 
 
-# What follows is not for sale here: the present, the set it can be put together with, the shop's own number
-_MENTIONED_RE = re.compile(r"\b(?:free|gwp|gift\s+with\s+purchase|works\s+with|goes\s+with|needs|requires|compatible\s+with|replaces|sku|item\s+(?:no|number|code)|product\s+code)\b.*$", re.IGNORECASE | re.DOTALL)
+# This number is not for sale here: the present, the set it can be put together with, the shop's own. (Free delivery is no present.)
+_MENTIONED_RE = re.compile(r"\b(?:free(?!\s+(?:uk\s+)?(?:delivery|postage|shipping|returns?|p\s?&\s?p|c\s?&\s?c|click|collect))|gwp|gift\s+with\s+purchase|works\s+with|goes\s+with|needs|requires|compatible\s+with|replaces|sku|item\s+(?:no|number|code)|product\s+code)\b[^,;/|£\d]{0,40}\d{5}\b", re.IGNORECASE)
 
 
 def names_two_sets(title: str) -> bool:

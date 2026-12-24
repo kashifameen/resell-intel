@@ -7,6 +7,7 @@ import difflib
 import html as html_lib
 import logging
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
@@ -32,7 +33,7 @@ TAG_RE = re.compile(r"<[^<>]+>")
 WS_RE = re.compile(r"\s+")
 ANSWER_WITHIN = 60  # seconds for the AI: a connection that died without a word must not hold up the e-mails behind it
 READ_WITHIN = 90  # ... and for the whole reading of one e-mail
-SAME_ORDER_WITHIN = timedelta(days=14)
+SAME_ORDER_WITHIN = timedelta(days=180)  # a pre-order's receipt can come months after its confirmation; later the shop may use the number again
 NEW_AT_ONCE = 200  # e-mails of a mailbox read in one go
 MOST_PAGES = 400  # of 50 each: more than a mailbox takes in in two hours
 # Words that say nothing about which product it is
@@ -169,12 +170,19 @@ def _match_deal(db: Session, user_id: int, title: str, sku: str, retailer: str, 
     return next((candidates[i] for _, i in sorted(likely) if is_of(title, candidates[i], sku)), None)
 
 
+def _plain_words(name: str) -> set[str]:
+    """Its words, with one spelling for "Pokémon" and "Pokemon", "2 TB" and "2TB", "Men's" and "Mens"."""
+    text = "".join(c for c in unicodedata.normalize("NFKD", name.lower()) if not unicodedata.combining(c)).replace("'", "").replace("’", "")
+    text = re.sub(r"\b(\d+(?:\.\d+)?)\s+(?=(?:tb|gb|mb|mm|cm|ml|cl|kg|g|l|w|v|mah|inch|pcs|pc|pack)\b)", r"\1", text)
+    return set(re.findall(r"\w+", text)) - _FILLER
+
+
 def _same_line(a: str, b: str) -> bool:
     """One line of one order, read twice: the AI may write the name in another order or leave a small word out. Any other word
     may be another product (Blue and Grey, Disc and Digital), and a purchase too many is seen, but one that is missing is not."""
     if is_lego_set(a) and is_lego_set(b) and (number := number_in(a)):
         return number == number_in(b)
-    ours, theirs = (set(re.findall(r"\w+", text.lower())) - _FILLER for text in (a, b))
+    ours, theirs = _plain_words(a), _plain_words(b)
     return ours == theirs and bool(ours)
 
 

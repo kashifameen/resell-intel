@@ -18,7 +18,7 @@ from app.services.card_box import box_words, one_spelling, without_box_count
 from app.services.lego import _NOT_THE_SET_RE, is_accessory, is_lego_set, number_in_post
 from app.services.model_check import _GAME_RE, model_numbers
 from app.services.normalizer import _CARD_PRODUCT_RE, is_second_hand, is_single_card, season_as_word
-from app.services.same_item import _DESCRIBES, _FILLER, _PART_RE, _tokens, adds_something, core, is_multi, just_one, kind_conflict, norm, other_version, without_pack_count
+from app.services.same_item import _DESCRIBES, _FILLER, _PART_RE, PLAIN_DOORBELL_RE, _tokens, adds_something, core, is_multi, just_one, kind_conflict, norm, other_version, without_pack_count
 
 # Words that say what sort of thing it is, not which one: a name made only of these is not a product
 _GENERIC = {"elite", "trainer", "box", "booster", "bundle", "display", "collection", "premium", "tin", "pack", "blister",
@@ -105,7 +105,7 @@ def product_key(title: str, url: str = "") -> str:
     if short - _GENERIC - {"base", "set"}:  # each family has a "Base Set" of its own
         words = short
     words = box_words(title, words)
-    if len(words) < 3 and not (len(words) == 2 and (_CARD_PRODUCT_RE.search(title) or re.search(r"\bvideo\s+doorbell", title, re.IGNORECASE))):
+    if len(words) < 3 and not (len(words) == 2 and (_CARD_PRODUCT_RE.search(title) or PLAIN_DOORBELL_RE.search(title))):
         return ""
     if not {w for w in words if w not in _GENERIC and len(w) > 1} or len(words) > 14:
         return ""

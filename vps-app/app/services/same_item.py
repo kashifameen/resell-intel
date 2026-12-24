@@ -138,7 +138,7 @@ _SHOP_TALK_RE = re.compile(
     r"|\(\s*(?:(?:single|sealed|new|english|standard|uk|factory|brand)\b[\s,&]*)+\)|\([^()]*\w\s+or\s+\w[^()]*\)"
     r"|\|\s*video\s?game\b.*$|\b\d+\s*[-–]\s*\d+\s+players?\b|\bsold\s+by\b.*$|(?:\bw/|\busing\s+|\buse\s+)code\b.*$|\+\s*£\s*\d[\d.]*\s+(?:voucher|gift\s*card|cashback|credit)\b.*$"
     r"|\b(?:in-?\s?store|(?:free\s+)?(?:c\s?&\s?c|click\s*(?:&|and|\+)\s*collect))\b(?:\s+only\b)?"
-    r"|\(\s*(?:assorted\b[^()]{0,30}|trade\s*/\s*import)\)|(?:(?<=\bbox )|(?<=\bpack )|(?<=\bbundle )|(?<=\btin )|(?<=\bblister )|(?<=\betb ))\(\s*\d{1,2}\s*\)\s*$|\bno\s+subscription(?:\s+fees?)?\b"
+    r"|\(\s*(?:assorted\b[^()]{0,30}|trade\s*/\s*import)\)|(?:(?<=\bbox )|(?<=\bpack )|(?<=\bbundle )|(?<=\btin )|(?<=\bblister )|(?<=\betb )|(?<=\bcollection )|(?<=\bdeck )|(?<=\bpacks )|(?<=\bboxes )|(?<=\btins )|(?<=\bbundles )|(?<=\btrove )|(?<=\bdisplay )|(?<=\bdoorbell plus ))\(\s*\d{1,2}\s*\)\s*$|\bno\s+subscription(?:\s+fees?)?\b"
     r"|\b(?:very\s+)?limited\s+stock\b(?:\s+available\b)?|\bpegi\s+\d+\b"
     r"|\b(?:one|two|max(?:imum)?\s+\d|limit(?:ed\s+to)?\s+\d|\d)\s+per\s+(?:person|customer|household)\b"
     r"|\bnow\s+(?:£\s*\d[\d.,]*|\d+\.\d\d)!*|£\s*\d[\d.,]*"
@@ -178,7 +178,8 @@ def tidy_ends(title: str) -> str:
 
 _SUNGLASSES_RE = re.compile(r"\bsunglasses\b", re.IGNORECASE)
 _SHAPE_RE = re.compile(r"\b(?:rect(?=ang)|squa(?=re)|roun(?=d))", re.IGNORECASE)
-_SUNGLASSES_SAY_RE = re.compile(r"\b(?:(?:wo)?men'?s|ladies|unisex|rectang(?:le|ular)|square|round|oversized)\b", re.IGNORECASE)
+_FOR_WHOM_RE = re.compile(r"\b(?:((?:wo)?men)'?s|(ladies)|unisex)\b", re.IGNORECASE)
+_SUNGLASSES_SAY_RE = re.compile(rf"{_FOR_WHOM_RE.pattern}|\b(?:rectang(?:le|ular)|square|round|oversized)\b", re.IGNORECASE)
 # Makers, frames, colours: what is left of the name after these is the model. A maker missing here only costs a match
 _SUNGLASSES_MAKER_RE = re.compile(
     r"\b(?:ray[\s-]?bans?|oakley|tom\s+ford|michael\s+kors|kate\s+spade(?:\s+new\s+york)?|palm\s+angels|jimmy\s+choo|(?:yves\s+)?saint\s+laurent|ysl|prada(?:\s+linea\s+rossa)?|celine|"
@@ -196,11 +197,13 @@ def _names_the_sunglasses(title: str) -> bool:
 
 
 def _other_shape(title: str, other: str) -> bool:
-    """Square sunglasses are not the round ones of that maker. One may leave the shape out where the model is named."""
+    """Square sunglasses are not the round ones of that maker, nor the men's the women's. One may leave the shape out where the model is named."""
     if not _SUNGLASSES_RE.search(title) or not _SUNGLASSES_RE.search(other):
         return False
     mine, theirs = ({s.lower() for s in _SHAPE_RE.findall(t)} for t in (title, other))
-    return mine != theirs and (bool(mine and theirs) or not _names_the_sunglasses(title))
+    named = _names_the_sunglasses(title)
+    for_us, for_them = ({(man or "women").lower() for man, lady in _FOR_WHOM_RE.findall(t.replace("’", "'")) if man or lady} for t in (title, other))
+    return mine != theirs and (bool(mine and theirs) or not named) or not named and bool(for_us and for_them) and not for_us & for_them
 
 
 def core(title: str) -> str:
@@ -214,8 +217,8 @@ def core(title: str) -> str:
     t = re.sub(rf"\bfor\s+(?={_PLATFORM}\s*,)", " ", t, flags=re.IGNORECASE)
     t = _PLATFORMS_RE.sub(" ", t)
     t = re.sub(r"(?<=\w)\s+with\s+.*$", " ", t, flags=re.IGNORECASE)
-    if _names_the_sunglasses(t):  # one size, and sellers name the model, not whom it is for or its shape
-        t = _SUNGLASSES_SAY_RE.sub(" ", t.replace("’", "'"))
+    if _SUNGLASSES_RE.search(t):  # one size: sellers seldom say whom they are for, nor their shape where the model has a name
+        t = (_SUNGLASSES_SAY_RE if _names_the_sunglasses(t) else _FOR_WHOM_RE).sub(" ", t.replace("’", "'"))
     t = re.sub(r"\b\d\s*-?in-?\s*\d\b", " ", t, flags=re.IGNORECASE)
     if not re.search(r"\bconsole\b", t, re.IGNORECASE) and re.search(rf"\b{_PLATFORM}\b", t, re.IGNORECASE):
         t = re.sub(r"[-–,|]?\s*\b(?:(?:standard|disc|physical)\s+(?:edition|version|copy)|physical)\b", " ", t, flags=re.IGNORECASE)  # a game's plain version
@@ -373,7 +376,7 @@ _MONEY_CARD_RE = re.compile(r"\bgift\s*(?:cards?|vouchers?)|\be-?gift\b|\bwallet
 _MONEY_RE = re.compile(r"£\s?(\d+)|\b(\d+)\s?(?:gbp|pounds?)\b", re.IGNORECASE)
 # Said in one title only, it is the other version of these: (which products, what it says)
 _VERSION_OF = tuple((re.compile(which, re.IGNORECASE), re.compile(says, re.IGNORECASE)) for which, says in (
-    (r"\bfire\s+(?:hd|max|7)\b|\btablet\b|\bkindle\b", r"\bkid'?s\b"), (r"\bkeyboard\b", r"\btouch\s?id\b"), (r"\bssd\b|\bnvme\b|\b\d\s?tb\b", r"\bheat\s?sink\b")))
+    (r"\bring\b.*\bdoorbell\b", r"\bwired\b"), (r"\bfire\s+(?:hd|max|7)\b|\btablet\b|\bkindle\b", r"\bkid'?s\b"), (r"\bkeyboard\b", r"\btouch\s?id\b"), (r"\bssd\b|\bnvme\b|\b\d\s?tb\b", r"\bheat\s?sink\b")))
 
 
 _WITHOUT_RE = re.compile(r"\b(?:no|non|without|w/o|not|excluding|excl\.?)[\s-]+(?:(?:with|incl(?:uding|uded)?|an?|the|any|integrated|built-in)\s+){0,2}(?:heat\s?sink|touch\s?id|kid'?s)\b"
@@ -453,9 +456,12 @@ def adds_something(title: str, other: str, said: str = "") -> bool:
     return False
 
 
+PLAIN_DOORBELL_RE = re.compile(r"\b(?:ring|blink)\s+video\s+doorbells?\b", re.IGNORECASE)  # really called that; a "Eufy Video Doorbell" may be any of a dozen
+
+
 def name_length(title: str) -> int:
     """How many words really name the product. ("Ring Video Doorbell": norm() leaves the "video" out, as many sellers do.)"""
-    return len(_tokens(norm(title))) + bool(re.search(r"\bvideo\s+doorbells?\b", title or "", re.IGNORECASE))
+    return len(_tokens(norm(title))) + bool(PLAIN_DOORBELL_RE.search(title or ""))
 
 
 def names_product(title: str) -> bool:

@@ -92,7 +92,7 @@ _NOT_WITH_IT_RE = re.compile(r"\([^()]*\)|(?<![\w-])(?:\d+\s*x?\s+)?(?:aa+a?\s+)
                              r"^(?:[\w'/-]+\s+){1,4}not\s+included$|\b(?:(?:does|do)\s+)?(?:not|doesn'?t|don'?t)\s+includ(?:e|es|ing)\b[^()]{0,80}$|\bno\s+(?:[\w'/-]+\s+){1,4}included\b", re.IGNORECASE)
 _WITHOUT_RE = re.compile(r"\bnot\s+included\b|^without\b|\b(?:not|doesn'?t|don'?t)\s+includ|^no\b.*\bincluded\b", re.IGNORECASE)
 # What tells two records or figures of one name apart, however many words it takes
-_WHICH_ONE_RE = re.compile(r"\b(?:vinyl|\d*lp|anniversary|deluxe|exclusive|glow\s+in\s+the\s+dark|chase|(?:limited|special|collector'?s)\s+edition)\b", re.IGNORECASE)
+_WHICH_ONE_RE = re.compile(r"\b(?:vinyl|\d*lp|anniversary|deluxe|glow\s+in\s+the\s+dark|chase|(?:limited|special|collector'?s)\s+edition)\b", re.IGNORECASE)
 _BATTERY_RE = re.compile(r"\bbatter(?:y|ies)\b", re.IGNORECASE)
 _BARE_RE = re.compile(r"\b(?:body|bare|tool)\s+(?:only|unit)\b", re.IGNORECASE)
 _TOOL_RE = re.compile(r"\b(?:drills?|(?:impact\s+|screw)drivers?|impact|wrench|saws?|jigsaw|grinder|blower|sanders?|nailer|trimmer|strimmer|mower|planer|multi-?tool)\b", re.IGNORECASE)
@@ -111,6 +111,7 @@ _CARD_KIND_RE = re.compile(r"elite|trainer|booster|box|bundle|pack|deck|collecti
 _SIZE_RE = re.compile(r"\d\s?(?:gb|tb|mm|cm|inch|ml|cl|l|kg|g|litres?)\b|\d\"|\b(?:cellular|gps|wi-?fi|m[1-9]|a1\d)\b", re.IGNORECASE)
 _ALSO_FOR_RE = re.compile(r"\b(?:pc|mac|mobile|windows)\b", re.IGNORECASE)  # after a console's name
 _CONSOLE_WITH_RE = re.compile(r"^.{0,60}\b(?:playstation|ps5|xbox|switch|console|quest)\b.{0,60}?\b(?:console|edition|oled|lite|slim|digital|disc|\d+\s?[gt]b)\b.{0,30}?\swith\s", re.IGNORECASE)
+_GOES_WITH_ONE_RE = re.compile(r"\b(?:controller|headset|case|card|wheel|dock|stand|charger)\b", re.IGNORECASE)  # "Wireless Controller for Xbox with ..." is no console
 # Said in several words and worth nothing by halves: what it is worth stands next to it. _GLUE keeps them together
 _GLUE = "\u2064"
 _TOGETHER = [(re.compile(pattern, re.IGNORECASE), worth) for pattern, worth in (
@@ -286,11 +287,14 @@ def _from_bracket(inside: str, outside: str) -> list[_Bit]:
             worth = 0.2
         elif language := _LANGUAGE_RE.fullmatch(said):
             said, worth = said if re.search(r"\bimport\b", said, re.IGNORECASE) else language[1], 2.8
-        elif many := _HOW_MANY_RE.search(said):  # "Store Display Shipper Box of 4": how many counts, not what they stand in
-            before, after = said[:many.start()].strip(), said[many.end():].strip()
-            bits += [_Bit(before, 0.5, True)] if before else []
-            bits += [_Bit(many[0], 3.5, True)] + ([_Bit(after, 0.5, True)] if after else [])
-            continue
+        elif many := _HOW_MANY_RE.search(said):
+            before = said[:many.start()].strip()
+            if said[many.end():].strip() or re.match(r"(?:incl|contain|comes|with|plus|and)|[+&]", before, re.IGNORECASE):
+                worth = 3.0  # "Includes 4 Pack Replacement Heads" is not four toothbrushes: whole or not at all
+            else:  # "Store Display Shipper Box of 4": how many counts, not what they stand in
+                bits += [_Bit(before, 0.5, True)] if before else []
+                bits.append(_Bit(many[0], 3.5, True))
+                continue
         elif _BARE_RE.search(said):
             worth = 3.0
         elif _IN_THE_BOX_RE.search(said):  # "50 Packets" may be all there is to tell two boxes apart, "1 Promo Card & Accessories" never is
@@ -359,9 +363,9 @@ def _words(text: str, keep: set[str], early: int) -> list[_Bit]:
 def _whole_extras(text: str) -> str:
     """What comes with a console, each thing kept together: "EA Sports FC 26" is in the title whole or not at all."""
     found = _CONSOLE_WITH_RE.search(text)
-    if not found:
+    if not found or _GOES_WITH_ONE_RE.search(text[:found.end()]):
         return text
-    things = [_GLUE.join(thing.split()) for thing in re.split(r"\s+and\s+|,\s*", text[found.end():]) if thing.strip()]
+    things = [_GLUE.join(thing.split()) for thing in re.split(r"\s+(?:and|[&+])\s+|,\s*", text[found.end():]) if thing.strip()]
     return " ".join([text[:found.end()].rstrip(), *(" and ".join(things)).split()])
 
 

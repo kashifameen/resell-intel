@@ -68,7 +68,7 @@ def test_a_number_that_is_part_of_a_name_makes_no_multipack():
      ("2025 Topps Chrome Fantastic Four Hobby Box Sealed", "Topps Chrome Fantastic 4 2025 Hobby Box"), ("2025 Topps Chrome Fantastic Four Value Box",)),
     ("Riftbound: League of Legends TCG - Radiance Booster Box", "riftbound radiance booster box",
      ("Riftbound Radiance Booster Box Sealed", "Riftbound League of Legends TCG Radiance Booster Box"), ("Riftbound Origins Booster Box Sealed", "Riftbound Radiance Booster Pack")),
-    ("Ring Battery Video Doorbell Plus", "ring battery doorbell plus", ("Ring Battery Doorbell Plus", "Ring Battery Video Doorbell Plus New Sealed"),
+    ("Ring Battery Video Doorbell Plus (5)", "ring battery doorbell plus", ("Ring Battery Doorbell Plus", "Ring Battery Video Doorbell Plus New Sealed"),
      ("Ring Battery Doorbell", "Ring Battery Doorbell Pro")),
     ("Ring Outdoor Camera Plus Battery 2K Security Camera - Black", "ring outdoor plus battery", ("Ring Outdoor Cam Plus Battery 2K Security Camera Black",), ("Ring Indoor Camera 2K Black",)),
     ("Palm Angels Men's Hinkley Rectangle Sunglasses", "palm angels hinkley sunglasses", ("Palm Angels Hinkley Sunglasses New",), ("Palm Angels Laguna Sunglasses",)),
