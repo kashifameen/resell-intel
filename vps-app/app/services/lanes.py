@@ -46,7 +46,7 @@ _APPLIANCE_RE = _rx(r"dyson|oral[\s-]?b|ghd|(?:shark|ninja)\b(?=.*\b(?:vacuum|ho
 _SHOPS = {"jellycat.com": JELLYCAT, "popmart.com": POPMART, "warhammer.com": WARHAMMER, "blacklibrary.com": WARHAMMER,
           "elementgames.co.uk": WARHAMMER, "waylandgames.co.uk": WARHAMMER, "waterstones.com": BOOK, "goldsborobooks.com": BOOK,
           "thebrokenbinding.co.uk": BOOK, "illumicrate.com": BOOK, "fairyloot.com": BOOK, "foliosociety.com": BOOK,
-          "bloodrecords.co.uk": VINYL, "theperfumeshop.com": FRAGRANCE, "thefragranceshop.co.uk": FRAGRANCE}
+          "blood-records.co.uk": VINYL, "bad-world.co.uk": VINYL, "theperfumeshop.com": FRAGRANCE, "thefragranceshop.co.uk": FRAGRANCE}
 
 
 @lru_cache(8192)
@@ -79,3 +79,129 @@ def lane_of(title: str, url: str = "") -> str:
         return ""
     host = host_of(url)
     return next((lane for shop, lane in _SHOPS.items() if host == shop or host.endswith("." + shop)), "")
+
+
+# ---- worth a paid search? ----------------------------------------------------------------------------------------
+# At a £30 bar an ordinary £25 Jellycat has to sell for £68 and a £14 blind box for £56: they never do. What does is retired, signed,
+# numbered, a whole set, or well under its old price. So a post is asked for that first, which is free (services/fast_price.py).
+DIGITAL, NO_EDGE, PART, SAMPLE, COPY, NEVER, UNSAID = REASONS = (
+    "digital_code", "lane_no_edge", "lane_accessory", "lane_sample", "lane_copy", "lane_never_sells", "lane_no_size_given")
+CHEAPER_BY = {JELLYCAT: 30, POPMART: 30, WARHAMMER: 30, BOOK: 30, VINYL: 30, FRAGRANCE: 40, BEAUTY_TECH: 25}  # % under the old price
+REFILLS_FROM = 20.0  # £; below that a pack of refills cannot make anything
+
+_PLAYER_RE = _rx(r"turn\s?tables?|record\s+players?")  # "Audio-Technica AT-LP60 Vinyl Turntable" is a machine, not a record
+_EDITION_RE = _rx(
+    r"(?:limited|ltd|special|collector'?s?|exclusive)\s+(?:\w+\s+)?ed(?:itio)?ns?|limited\s+(?:pressing|run|vinyl|(?:\d\s?x?\s?)?lps?|to\s+\d[\d,]*)|"
+    r"(?:hand[\s-]?)?signed|autographed|numbered|"
+    r"exclusives?(?!\s+(?:offers?|deals?|prices?|discounts?|codes?|access|drops?|restocks?|sales?|savings?))")
+_COPY_NUMBER_RE = re.compile(r"(?<![\d/.])(?!20\d\d/20\d\d)\d{1,5}\s?/\s?[1-9]\d{2,4}(?![\d/])")  # "No. 123/500"
+_EDGES = {
+    JELLYCAT: _rx(r"retired|retiring|event|diner|fish\s*(?:&|and|'?n'?)\s*chips|patisserie|pop[\s-]?up"),
+    POPMART: _rx(r"retired|mega|(?:400|1000)\s?%|(?<!chance of )(?<!chance of a )(?<!chance of the )(?:secret|chase)(?!\s+(?:gallery|chance|odds))|"
+                 r"(?:whole|full|complete)\s+(?:set|case|box)|sealed\s+(?:case|set|display|carton)|set\s+of\s+\d+|"
+                 r"(?:case|box|display)\s+of\s+(?:[6-9]|1\d|2[0-4])|(?:[6-9]|1\d|2[0-4])\s*(?:pcs|pieces|(?:blind\s+)?boxes)|event"),
+    WARHAMMER: _rx(r"battle\s?force|army\s+set|made\s+to\s+order|store\s+anniversary|commemorative|event"),
+    BOOK: _rx(r"(?:sprayed|sten?cil+ed|painted|gilt|gilded|decorated|digitally\s+printed)\s+(?:page\s+)?edges?|slip\s?cased?|box(?:ed)?\s?set|"
+              r"complete\s+set|fairy\s?loot|illumicrate|owl\s?crate|goldsboro|broken\s+binding|folio(?:\s+society)?|1st/1st|leather\s?bound"),
+    VINYL: _rx(r"zoetrope|picture\s+disc|liquid[\s-]?filled|box(?:ed)?\s?set|rsd|record\s+store\s+day|dinked|assai|blood\s+records|bad\s+world|test\s+pressing"),
+    FRAGRANCE: _rx(r"gift\s?-?\s?sets?|coffret"),
+}
+
+# It comes with the product: "Air Styler with 5 Attachments, Travel Case", and for a code or a sample only "LP + free download code"
+_LISTED_RE = re.compile(r"(?:(?<!\w)(?:with|w/|incl?\w*|plus|and)|[+&,(|])\s*(?:[\w'.-]+\s+){0,3}$|\d+\s*x?\s*(?:\w+\s+){0,2}$", re.IGNORECASE)
+_COMES_WITH_RE = re.compile(r"(?:(?<!\w)(?:with|w/|incl?\w*|plus)|[+&])\s*(?:(?:an?|the|free|bonus|mp3|digital|full|\d+\s?x?)\s+){0,3}$", re.IGNORECASE)
+_DIGITAL_RE = _rx(
+    r"(?:steam|epic(?:\s+games)?|gog|ubisoft|uplay|battle\.?net|xbox(?:\s+(?:live|one|series\s+[xs/| ]+))?|psn|playstation|ps[45]|nintendo|switch(?:\s?2)?|e-?shop|"
+    r"microsoft|windows|pc|mac|game|activation|licen[cs]e|product|cd|instant)\s+(?:(?:digital|download|activation|game|product|redeem)\s+)?"
+    r"(?:keys?(?!\s*-?\s*cards?)|codes?|downloads?)|"
+    r"digital\s+(?:downloads?|codes?|keys?|deluxe|copy|game)|download\s+(?:codes?|keys?)|e-?gift\s+(?:cards?|codes?)|windows\s+1\d\s+(?:\w+\s+){1,2}keys?")
+# A console sold with a game to download, a record with an MP3 code: the box is what is sold
+_BOXED_RE = _rx(r"consoles?|(?:switch(?:\s?2)?|ps\s?5|xbox)(?!\w).*(?<!\w)bundle|controllers?|headsets?|vinyl|(?:\d\s?x?\s?)?lps?|blu-?ray|steelbook|"
+                r"collector'?s\s+edition|hard\s?(?:back|cover)")
+_E_BOOK_RE = _rx(r"e-?books?|audio\s?books?|kindle\s+edition|mp3")
+_PAPERBACK_RE = _rx(r"paper\s?backs?|mass\s+market|mmpb")
+_CD_RE = re.compile(r"\s[-–]\s.*(?<!\w)(?:\d\s?x?\s?)?cds?\W*$|(?<!\w)(?:audio\s+cds?|cd\s+(?:album|single|digipak))(?!\w)|[(\[]\s*(?:\d\s?x?\s?)?cds?\s*[)\]]", re.IGNORECASE)
+_RECORD_RE = _rx(r"vinyl|(?:\d\s?x?\s?)?lps?|box\s?set|dvd|players?|boom\s?box|radio|stereo|hi-?fi|system")
+_JELLYCAT_NEVER_RE = _rx(r"(?:board\s?)?books?|soothers?|comforters?|blankies?")
+_TOY_EXTRA_RE = _rx(
+    r"outfits?|clothes|clothing|(?:protective|display|clear|acrylic|carry(?:ing)?|travel|storage|earphone|airpods?|phone)\s+(?:cases?|covers?|pouch|stands?)|"
+    r"dust\s?-?\s?(?:covers?|bags?)|empty\s+box|(?:box|card)\s+only|for\s+(?:\w+\s+){0,2}labubus?")
+_COPY_RE = _rx(r"la\s?fu\s?fu|replicas?|fakes?|knock-?\s?offs?|dupes?|look-?\s?alikes?|inspired\s+(?:by|labubu|fragrance|perfume)|smells?\s+like|unbranded|"
+               r"labubu[\s-]+(?:style|type|like)")
+_SAMPLE_RE = _rx(r"testers?|decants?|decanted|samples?|vials?|miniatures?")
+_BODY_SPRAY_RE = _rx(r"body\s+(?:sprays?|mists?)|hair\s+mists?")
+_FITS_RE = _rx(r"compatible\s+with|(?:replacement|spare)\s+(?:parts?|heads?|filters?|stylus|batter(?:y|ies)|brush\w*|blades?|jugs?|cups?|lids?)|spares|"
+               r"(?:for|fits?)\s+(?:the\s+|your\s+|use\s+with\s+)?(?:dyson|shark|ninja|oral[\s-]?b|ghd|jelly\s?cat)")
+_PART_RE = _rx(
+    r"(?:tooth\s?brush\s+|brush\s+|cleaner\s+|refill\s+|roller\s+)?heads?|(?:hepa\s+)?filters?|attachments?|accessor(?:y|ies)|nozzles?|(?:soft\s+)?rollers?|tool\s+(?:kits?|sets?)|"
+    r"batter(?:y|ies)|chargers?|docks?|stands?(?!\s+(?:mixer|fan))|(?:carry|carrying|storage|travel)\s+(?:cases?|bags?|pouch)|barrels?|pints?|tubs?|lids?|wand|hose")
+_MACHINE_RE = _rx(r"tooth\s?brush(?:es)?(?!\s+heads?)|io\s?(?:series\s?)?\d+|vacuum(?:\s+cleaner)?|hoover|purifier|fan|hair\s?dryer|supersonic|airwrap|airstrait|corrale|"
+                  r"styler|flexstyle|speedstyle|straighteners?|curler|cryoglow|mask|blender|creami\s+\w+|slushi|(?:ice\s+cream|coffee|drinks?|soup)\s+maker|"
+                  r"fryer|grill|cooker|oven|processor|mop|steam\s+cleaner|v\d{1,2}s?|gen\s?5\w*|cookware|(?:pan|pot|knife)\s+(?:set|block)")
+_REFILL_RE = _rx(r"refills?")
+
+
+def held_lane(title: str, url: str = "") -> str:
+    """The lane whose own few paid searches this post would use, or "". Games are searched for like anything else."""
+    lane = lane_of(title, url)
+    return "" if lane == GAME or (lane == VINYL and _PLAYER_RE.search(title or "")) else lane
+
+
+def has_edge(title: str, url: str = "") -> bool:
+    """The title itself says why it could sell for more than the shop asks: signed, numbered, retired, a whole set, sprayed edges."""
+    text, lane = (title or "").replace("’", "'"), held_lane(title, url)
+    if not lane or lane == BEAUTY_TECH:
+        return False
+    if lane == FRAGRANCE:
+        return bool(_EDGES[lane].search(text))
+    if _EDITION_RE.search(text) or (lane != POPMART and _COPY_NUMBER_RE.search(text)):  # a blind box's "1/144" is the chance of the secret
+        return True
+    return any(_EDGES[each].search(text) for each in {lane, *lanes(title)} if each in _EDGES)
+
+
+def _only_a_part(text: str, words: re.Pattern) -> bool:
+    """"Oral-B iO Brush Heads 8 pack", "Dyson V11 Filter". Not "Shark FlexStyle Air Styler with 5 Attachments"."""
+    part = words.search(text)
+    if part is None:
+        return False
+    machine = None
+    for machine in _MACHINE_RE.finditer(text[:part.start()]):
+        pass
+    return machine is None or not _LISTED_RE.search(text[machine.end():part.start()])
+
+
+def never_worth(title: str, price: float | None = None, url: str = "") -> str:
+    """Why nobody makes money on this one, whatever it costs and whoever posted it, or ""."""
+    text, lane = (title or "").replace("’", "'"), held_lane(title, url)
+    if (code := _DIGITAL_RE.search(text)) and not _BOXED_RE.search(text) and not _COMES_WITH_RE.search(text[:code.start()]):
+        return DIGITAL
+    if _CD_RE.search(text) and not _RECORD_RE.search(text):
+        return NEVER
+    if not lane:
+        return ""
+    if lane in (BOOK, WARHAMMER) and (_E_BOOK_RE.search(text) or (_PAPERBACK_RE.search(text) and not has_edge(title, url))):
+        return NEVER
+    if lane == JELLYCAT and _JELLYCAT_NEVER_RE.search(text):
+        return NEVER
+    if lane in (POPMART, FRAGRANCE, JELLYCAT) and _COPY_RE.search(text):
+        return COPY
+    if lane == BEAUTY_TECH:
+        refill = _REFILL_RE.search(text) and price and price < REFILLS_FROM
+        return PART if refill or _only_a_part(text, _FITS_RE) or _only_a_part(text, _PART_RE) else ""
+    if _FITS_RE.search(text) or (lane == POPMART and _TOY_EXTRA_RE.search(text)):
+        return PART
+    if lane == FRAGRANCE and not has_edge(title, url):
+        sample = _SAMPLE_RE.search(text)
+        if _BODY_SPRAY_RE.search(text) or (sample and not _COMES_WITH_RE.search(text[:sample.start()])):
+            return SAMPLE
+    return ""
+
+
+def why_not_worth(title: str, price: float | None, was_price: float | None, url: str = "") -> str:
+    """Why a post is not worth a paid search, or "". Free: it only reads the title and the two prices."""
+    lane = held_lane(title, url)
+    why = never_worth(title, price, url)
+    if why or not lane or has_edge(title, url):
+        return why
+    cheaper = price and was_price and price <= was_price * (1 - CHEAPER_BY[lane] / 100) + 0.005
+    return "" if cheaper else NO_EDGE

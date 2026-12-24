@@ -15,6 +15,9 @@ One burst of designer clothes used 200 searches in minutes, and #70-90-discount 
   more between them all, a small share of the day in total, never from the reserve and never a second search. A slice of
   the spare searches is set aside for them, so busy weak channels cannot use it all by breakfast. A shop that has
   produced winners is treated like any other proven channel.
+* The resell lanes (services/lanes.py): from a channel that has not proven itself, a Jellycat, Pop Mart, Warhammer, book, record,
+  fragrance or beauty tech post is held to its lane's few searches an hour and a day as well, one for each post, never from the
+  reserve. Most of them sell for what the shop asks. A small slice of the spare searches waits for them too. Games are no such lane.
 
 Counts are kept on disk, so an update does not hand a capped channel a fresh hour.
 """
@@ -38,7 +41,8 @@ from app.schemas import SoldCompItem
 from app.services import ebay_uk
 from app.services.card_box import is_release_box
 from app.services.channel_picker import plain_channel_name
-from app.services.prefilter import is_hype
+from app.services.lanes import ALL as LANES, GAME, held_lane
+from app.services.prefilter import is_hype, opens_reserve
 from app.services.shop_list import SHOP_KINDS, SHOPS, shop_bucket
 
 logger = logging.getLogger("resell-intel.search-guard")
@@ -63,6 +67,12 @@ def read_caps(text: str) -> dict[str, int]:
     return caps
 
 
+def read_lane_caps(text: str) -> dict[str, tuple[int, int]]:
+    """"warhammer:3/6": three searches an hour and six a day. A lane that is not named only has the cap for all of them together."""
+    return {name: (int(hour), int(day)) for name, hour, day in re.findall(r"([a-z_]+)\s*:\s*(\d+)\s*/\s*(\d+)", (text or "").lower())
+            if name in LANES and name != GAME}
+
+
 def bucket(channel: str) -> str:
     """The name a channel's searches are counted under: all of one shop's posts together."""
     name = plain_channel_name(channel)
@@ -83,6 +93,9 @@ class SearchGuard:
         self.settings, self.session_factory = settings, session_factory
         self.is_proven, self._clock = is_proven, clock
         self.caps = read_caps(settings.channel_search_caps)
+        self.lane_caps = read_lane_caps(settings.lane_search_caps)
+        both = re.fullmatch(r"\s*(\d+)\s*/\s*(\d+)\s*", settings.lane_search_cap_all or "")
+        self.lane_cap_all = (int(both[1]), int(both[2])) if both else (6, 24)
         self.path = Path(settings.version_file_path).with_name("search_guard.json")
         self.stats: Counter = Counter()
         try:
@@ -91,31 +104,35 @@ class SearchGuard:
         except (OSError, ValueError, KeyError, TypeError):
             self._data = {"day": "", "today": {}, "recent": []}
         self._data.setdefault("spare", 0)  # today's searches out of the part that is not reserved
+        self._data.setdefault("lanes", {})  # today's searches of each resell lane by channels that have not proven themselves
+        self._data.setdefault("lanes_shops", 0)  # ... of which by our own shop watchers, who have a slice of their own
+        if ebay_uk.COMPSAPI is not None:  # the day's share is let out there
+            ebay_uk.COMPSAPI.lanes_aside, ebay_uk.COMPSAPI.lanes_now = self.lanes_aside, self.lanes_now
 
     # ---- caps and reserve ------------------------------------------------------------------------------------
     def _proven(self, channel: str) -> bool:
         return not self._held(channel) if is_strict(channel) else self.is_proven(channel)
 
-    def _favoured(self, channel: str, title: str) -> bool:
-        return self._proven(channel) or (not is_strict(channel) and (is_hype(title) or is_release_box(title)))
+    def _favoured(self, channel: str, title: str, url: str = "") -> bool:
+        return self._proven(channel) or (not is_strict(channel) and (opens_reserve(title, url) or is_release_box(title)))
 
     def never(self, channel: str) -> bool:
         """A channel whose posts get no paid search of any kind."""
         return self.caps.get(bucket(channel)) == 0
 
-    def cap(self, channel: str, title: str = "") -> int:
+    def cap(self, channel: str, title: str = "", url: str = "") -> int:
         fixed = self.caps.get(bucket(channel))
         if fixed is not None:
             return fixed
         if self._held(channel):
             return self.settings.shop_search_cap
-        return self.settings.search_cap_favoured if self._favoured(channel, title) else self.settings.search_cap_other
+        return self.settings.search_cap_favoured if self._favoured(channel, title, url) else self.settings.search_cap_other
 
     def _roll(self) -> None:
         now = self._clock()
         day = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
         if self._data["day"] != day:
-            self._data.update(day=day, today={}, spare=0)
+            self._data.update(day=day, today={}, spare=0, lanes={}, lanes_shops=0)
         self._data["recent"] = [r for r in self._data["recent"] if now - r[0] < 3600]
 
     def last_hour(self, channel: str) -> int:
@@ -138,6 +155,38 @@ class SearchGuard:
                 "" if is_strict(name) or name in (LEGO_HUNT, HOLDINGS) else DISCORD
 
         return sum(used for n, used in self._data["today"].items() if feed(n) == source and n != "hotukdeals-trending-deals")
+
+    # ---- the resell lanes ------------------------------------------------------------------------------------
+    def lane(self, channel: str, title: str, url: str = "") -> str:
+        """The lane whose few searches this post would use, or "": a proven channel's posts and new hobby boxes use none."""
+        return "" if self._proven(channel) or is_release_box(title) else held_lane(title, url)
+
+    def _lane_full(self, lane: str) -> bool:
+        self._roll()
+        hour = [r[2] for r in self._data["recent"] if len(r) > 2]
+        of_its_own = self.lane_caps.get(lane, self.lane_cap_all)
+        return hour.count(lane) >= of_its_own[0] or self._data["lanes"].get(lane, 0) >= of_its_own[1] \
+            or len(hour) >= self.lane_cap_all[0] or sum(self._data["lanes"].values()) >= self.lane_cap_all[1]
+
+    def _lane_slice(self) -> tuple[int, int]:
+        """(a day's searches kept for the lanes, how many of them are used). The shop watchers' own are paid from their slice."""
+        self._roll()
+        return int(self.settings.lane_search_set_aside * ebay_uk.COMPSAPI.day_total()), sum(self._data["lanes"].values()) - self._data["lanes_shops"]
+
+    def lanes_aside(self) -> int:
+        """Of the spare searches, how many are still kept for the lanes today."""
+        kept, used = self._lane_slice()
+        return max(0, kept - used)
+
+    def lanes_now(self) -> int:
+        """How much of that slice is let out by now and still theirs."""
+        kept, used = self._lane_slice()
+        return max(0, ceil(ebay_uk.COMPSAPI.released() * kept) - used)
+
+    def lane_room(self, channel: str, title: str, url: str = "") -> bool:
+        """A post of a lane, from a channel that is not proven, that could be searched for right now."""
+        lane, comps = self.lane(channel, title, url), ebay_uk.COMPSAPI
+        return bool(lane) and comps is not None and comps.paid_plan and not self._lane_full(lane) and comps.spare(for_lane=True) > 0
 
     # ---- new shops and the weekly check ----------------------------------------------------------------------
     def _held(self, channel: str) -> bool:
@@ -208,15 +257,20 @@ class SearchGuard:
             return min(own, self.room_together())
         return own if ebay_uk.COMPSAPI is not None and ebay_uk.COMPSAPI.left_today() > 0 else 0
 
-    def spend(self, channel: str, title: str, *, second: bool = False) -> str:
-        """"" and the search is counted, or why this post may not have one."""
-        name, why, comps = bucket(channel), "", ebay_uk.COMPSAPI
-        if self.last_hour(channel) >= self.cap(channel, title) or (second and (name in self.caps or self._held(channel))):
+    def spend(self, channel: str, title: str, *, second: bool = False, url: str = "") -> str:
+        """"" and the search is counted, or why this post may not have one. ``url``: the shop, which can say what lane it is."""
+        name, why, comps, lane = bucket(channel), "", ebay_uk.COMPSAPI, self.lane(channel, title, url)
+        if self.last_hour(channel) >= self.cap(channel, title, url) or (second and (name in self.caps or self._held(channel) or lane)):
             why = OVER_CAP
+        elif lane and self._lane_full(lane):
+            why = OVER_CAP
+            self.stats["lane_cap_reached"] += 1
         elif self._held(channel):
             if self.room(channel) <= 0:
                 why = OVER_CAP if comps.has_spare(for_shops=True) else RESERVED
-        elif not self._favoured(channel, title) and not comps.has_spare():
+        elif lane:
+            why = "" if comps.spare(for_lane=True) > 0 else RESERVED
+        elif not self._favoured(channel, title, url) and not comps.has_spare():
             why = RESERVED
         elif is_release_box(title):
             pass
@@ -229,23 +283,34 @@ class SearchGuard:
         if why:
             self.stats[why if not second else "second_search_refused"] += 1
             return why
-        self._data["recent"].append([round(self._clock()), name])
-        self.note(channel, 1, spare=not self._favoured(channel, title))
+        self._data["recent"].append([round(self._clock()), name, lane] if lane else [round(self._clock()), name])
+        self._count_lane(channel, lane, 1)
+        self.note(channel, 1, spare=not self._favoured(channel, title, url))
         return ""
 
-    def refund(self, channel: str, title: str) -> None:
+    def refund(self, channel: str, title: str, *, url: str = "") -> None:
         """That search got no answer, so it was not charged and does not count."""
-        name = bucket(channel)
+        lane = self.lane(channel, title, url)
+        entry = [bucket(channel), lane] if lane else [bucket(channel)]
         for i in range(len(self._data["recent"]) - 1, -1, -1):
-            if self._data["recent"][i][1] == name:
+            if self._data["recent"][i][1:] == entry:
                 del self._data["recent"][i]
-                self.note(channel, -1, spare=not self._favoured(channel, title))
+                self._count_lane(channel, lane, -1)
+                self.note(channel, -1, spare=not self._favoured(channel, title, url))
                 self.stats["given_back"] += 1
                 return
 
-    def note(self, channel: str, searches: int, *, spare: bool | None = None) -> None:
-        """Count searches towards the channel's day. The last look at a winner (services/market_check.py) adds its own here."""
+    def _count_lane(self, channel: str, lane: str, searches: int) -> None:
+        if lane:
+            self._roll()
+            self._data["lanes"][lane] = max(0, self._data["lanes"].get(lane, 0) + searches)
+            self._data["lanes_shops"] = max(0, self._data["lanes_shops"] + (searches if self._held(channel) else 0))
+
+    def note(self, channel: str, searches: int, *, spare: bool | None = None, title: str = "", url: str = "") -> None:
+        """Count searches towards the channel's day. The last look at a winner (services/market_check.py) adds its own here,
+        with its ``title``: a lane's winner uses its lane's searches of the day too."""
         self._roll()
+        self._count_lane(channel, self.lane(channel, title, url) if title else "", searches)
         name = bucket(channel)
         if self._held(channel) if spare is None else spare:
             self._data["spare"] = max(0, self._data["spare"] + searches)
@@ -299,5 +364,9 @@ class SearchGuard:
                 "shops_today": self.held_today(), "shops_day_max": int(self.settings.shop_search_day_share * ebay_uk.COMPSAPI.day_total()) if paid else 0,
                 "shops_hour_max": self.settings.shop_search_cap_all, "shop_hour_max": self.settings.shop_search_cap,
                 "set_aside_for_shops": self.set_aside() if paid else 0,
+                "lanes_today": {lane: n for lane, n in self._data["lanes"].items() if n},
+                "lane_caps": {lane: f"{hour}/{day}" for lane, (hour, day) in self.lane_caps.items()},
+                "lane_cap_all": f"{self.lane_cap_all[0]}/{self.lane_cap_all[1]}",
+                "set_aside_for_lanes": self.lanes_aside() if paid else 0,
                 "weaker_channels_today": self.spare_used(), "weaker_channels_may_use_now": ebay_uk.COMPSAPI.spare() if paid else 0,
                 "all_but_proven_may_use_now": ebay_uk.COMPSAPI.on_pace() if paid else 0}

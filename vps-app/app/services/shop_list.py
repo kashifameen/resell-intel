@@ -145,7 +145,18 @@ _KNOWN = {
     "funko.com": "Funko", "warhammer.com": "Warhammer", "richersounds.com": "Richer Sounds", "ebuyer.com": "Ebuyer", "scan.co.uk": "Scan",
     "overclockers.co.uk": "Overclockers UK", "box.co.uk": "Box", "laptopsdirect.co.uk": "Laptops Direct", "cclonline.com": "CCL",
     "hughes.co.uk": "Hughes", "prodirectsport.com": "Pro:Direct", "nike.com": "Nike", "adidas.co.uk": "Adidas", "size.co.uk": "Size?",
-    "endclothing.com": "END.", "hotukdeals.com": "HotUKDeals", **_NAMES,
+    "endclothing.com": "END.", "hotukdeals.com": "HotUKDeals",
+    # The resell lanes (24 Dec 2026). No marketplaces: there a stranger's price would pass for a shop's. One company has one name,
+    # also where it has two addresses, because a price needs two *other* shops: Games Workshop's old addresses and Black Library's now
+    # lead to warhammer.com, and Shark's and Ninja's to one shop. (brokenbinding.com is not The Broken Binding.)
+    "popmart.com": "Pop Mart", "games-workshop.com": "Warhammer", "blacklibrary.com": "Warhammer", "elementgames.co.uk": "Element Games",
+    "waylandgames.co.uk": "Wayland Games", "firestormgames.co.uk": "Firestorm Games", "goblingaming.co.uk": "Goblin Gaming",
+    "goldsborobooks.com": "Goldsboro Books", "thebrokenbinding.co.uk": "The Broken Binding", "thebrokenbindingsub.com": "The Broken Binding",
+    "illumicrate.com": "Illumicrate", "fairyloot.com": "FairyLoot", "foliosociety.com": "The Folio Society",
+    "roughtrade.com": "Rough Trade", "banquetrecords.com": "Banquet Records", "normanrecords.com": "Norman Records",
+    "shopto.net": "ShopTo", "superraregames.com": "Super Rare Games", "creations.mattel.com": "Mattel Creations", "thefragranceshop.co.uk": "The Fragrance Shop",
+    "escentual.com": "Escentual", "sharkninja.co.uk": "SharkNinja", "sharkclean.co.uk": "SharkNinja", "ninjakitchen.co.uk": "SharkNinja",
+    "oralb.co.uk": "Oral-B", "ghdhair.com": "ghd", **_NAMES,
 }
 
 

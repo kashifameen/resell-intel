@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.models import SeenLead
 from app.schemas import IngestPayload, NormalizedLead
+from app.services.lanes import JELLYCAT, POPMART, VINYL, held_lane, lanes
 from app.services.monitor_embed import IN_HOUSE, branded_title, post_brand, read_price, without_brand
 
 URL_REGEX = re.compile(r"https?://[^\s<>()\[\]\"']+", re.IGNORECASE)
@@ -287,6 +288,8 @@ EXCLUDED_TEXT_REGEX = re.compile(
     re.IGNORECASE,
 )
 
+_WORN_RE = re.compile(r"(?:football|rugby|hiking|walking|chelsea|work|ankle|wellington)\s+boots?|sneakers?|running\s+shoes", re.IGNORECASE)
+
 CHANNEL_TOKEN_SPLIT_RE = re.compile(r"[^a-z0-9]+")
 
 
@@ -489,9 +492,14 @@ def _said_like_new(text: str) -> bool:
         _RENEWED_FIRST_RE.search(_TITLE_LINE_RE.sub("", line)) or _LIKE_NEW_PRICE_RE.search(_LOOKS_LIKE_RE.sub(" ", line)) for line in titles)
 
 
+_THE_BAND_RE = re.compile(r"\b(?:The Used|THE USED)\b")
+
+
 def is_second_hand(text: str, urls: list[str] | None = None) -> bool:
     """A second-hand listing (Vinted, Depop, used/pre-owned/refurbished...). Only brand-new stock is tracked."""
     text = text or ""
+    if _THE_BAND_RE.search(title := _title_line(text)) and VINYL in lanes(title):  # "The Used - In Love and Death Vinyl LP"
+        text = _THE_BAND_RE.sub(" ", text)
     for u in urls or []:
         low = (u or "").lower()
         if any(h in low for h in SECOND_HAND_HOSTS):
@@ -543,13 +551,29 @@ def season_as_word(text: str) -> str:
     return _SEASON_RE.sub(lambda m: f"s{m[1]}{m[2]}" if 10 <= int(m[1]) <= 40 and int(m[2]) == int(m[1]) + 1 else m[0], t)
 
 
+# "Comes with an art card", "incl. download card": nothing to do with trading cards
+_NO_TRADING_CARD_RE = re.compile(r"\b(?:gift|download|lyric|credit|debit|loyalty|advantage|greetings?|birthday|thank[\s-]you|(?<!alt )(?<!alternate )(?<!full )art)\s+cards?\b",
+                                 re.IGNORECASE)
+_NAMES_CARDS_RE = re.compile(r"\b(?:pok[eé]mon|tcg|trading\s+cards?|yu-?gi-?oh|mtg|magic\s+the\s+gathering|lorcana|topps|panini|charizard|pikachu|"
+                             r"one\s+piece\s+(?:card|tcg|op))\b", re.IGNORECASE)
+_PRINT_RE = re.compile(r"\b(?:(?:art|screen|giclee|gicl[eé]e|fine\s+art|signed)\s?-?\s?prints?|lithographs?|screenprints?|gicl[eé]es?)\b", re.IGNORECASE)
+
+
+def _numbered_thing(text: str) -> bool:
+    """A record, book, print or blind box: "No. 123/500" is its number and "1/144" the chance of the secret one, no card's number."""
+    title = _title_line(text)
+    return bool(held_lane(title) or _PRINT_RE.search(title)) and not _NAMES_CARDS_RE.search(text)
+
+
 def is_single_card(text: str, urls: list[str] | None = None) -> bool:
     """A single (or graded) trading card: not tracked. Sealed TCG product is allowed."""
-    t = season_as_word(text)
+    t = _NO_TRADING_CARD_RE.sub(" ", season_as_word(text))
     if not _CARD_WORD_RE.search(t) and not any("pokemoncenter.com" in (u or "").lower() for u in urls or []):
         return False
     if _GRADED_RE.search(t):
         return True
+    if _numbered_thing(text or ""):
+        return False
     has_number = bool(_CARD_NUMBER_RE.search(t))
     if _SEALED_TCG_RE.search(t) and not has_number:
         return False
@@ -600,20 +624,48 @@ def _own_name(text: str) -> str:
     return without_brand(_title_line(text), post_brand(text))
 
 
+# "Jellycat Cordy Roy Fox in a Jumper", "Labubu Sneaker Head": what the toy wears. Shoes and clothes with the toy on them are still that
+_FOR_PEOPLE_RE = re.compile(
+    r"\b(?:nike|adidas|jordans?|vans|converse|crocs|puma|reebok|asics|ugg|timberland|dr\.?\s*martens?|skechers|new\s+balance|moon\s+boots?|uniqlo|"
+    r"men'?s|women'?s|ladies|adults?|size\s+(?:x{0,3}[sml]|x+l|uk|eu|\d)|uk\s?\d{1,2}|age\s+\d|"
+    r"(?<!in )(?<!in a )(?<!with )(?<!wearing )(?<!wearing a )(?:t-?shirts?|hood(?:ie|y|ies)|sweat(?:er|shirt|pant)s?|joggers|leggings|tracksuits?|jeans|jerseys?|pyjamas?|trainers|slippers))\b",
+    re.IGNORECASE)
+
+
+def _is_toy(title: str) -> bool:
+    return bool(lanes(title) & {JELLYCAT, POPMART}) and not _FOR_PEOPLE_RE.search((title or "").replace("’", "'"))
+
+
+# Boots the chemist, not boots: "/deals/no7-gift-set-at-boots-4507123", "boots.com/boots-advent-calendar"
+_AT_BOOTS_RE = re.compile(r"(?<=[/-])(?:(?:at|from|in|via|exclusive-to)-(?:the-)?boots|boots-(?:uk|com|chemist|pharmacy|advantage|app|online|stores?|star-gifts?|opticians))(?=[/?#-]|$)", re.IGNORECASE)
+
+
+def _shoe_link(url: str) -> bool:
+    try:
+        parts = urlparse(url)
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return False
+    path = _AT_BOOTS_RE.sub("", parts.path)
+    if host == "boots.com" or host.endswith(".boots.com"):
+        path = re.sub(r"(?<=/)boots(?=[/-]|$)", "", path, flags=re.IGNORECASE)  # "/boots-vitamin-c", its own brand. Not "/lotto-solista-adult-boots"
+    return bool(_SHOE_LINK_RE.search(path))
+
+
 def is_footwear_post(text: str, urls: list[str]) -> bool:
     title = _title_line(text)
-    if re.search(r"\b(?:lego|pok[eé]mon|funko|hot\s+wheels|barbie|dolls?)\b", title, re.IGNORECASE):
+    if re.search(r"\b(?:lego|pok[eé]mon|funko|hot\s+wheels|barbie|dolls?)\b", title, re.IGNORECASE) or _is_toy(title):
         return False
     own = _own_name(text)  # "Classic Backpack" by Vans is not the shoe "Vans Classic"
     if _BOOT_CODE_RE.search(title) or (_SHOE_MODEL_RE.search(title) and (
             own == title or not (_NOT_SHOES_RE.search(own) or _SIZED_CLOTHES_RE.search(own)))):
         return True
-    return any(_SHOE_LINK_RE.search(urlparse(u).path) for u in urls if u.startswith("http"))
+    return any(_shoe_link(u) for u in urls if u.startswith("http"))
 
 
 def is_clothing_post(text: str, urls: list[str]) -> bool:
     """Sized clothing: hard to price from sold listings, so the weaker channels' posts of it are not worth a search."""
-    return bool(_SIZED_CLOTHES_RE.search(_own_name(text))) or any(s in u.lower() for u in urls for s in _SPORTSWEAR_SHOPS)
+    return bool(_SIZED_CLOTHES_RE.search(_own_name(text)) and not _is_toy(_title_line(text))) or any(s in u.lower() for u in urls for s in _SPORTSWEAR_SHOPS)
 
 
 # Card and collectible products are never shoes, whatever quick links, "Sizes:" lines or footers the monitor adds
@@ -627,6 +679,7 @@ _CARD_CHANNEL_RE = re.compile(r"\b(?:tcg|pokemon|panini|topps|mtg|one-piece|lorc
 def why_excluded(unified_text: str, urls: list[str], channel: str = "") -> str:
     """What marks this post as a ticket or footwear, or "" when nothing does."""
     title = _title_line(unified_text)
+    toy = _is_toy(title)
     if _CARD_PRODUCT_RE.search(title) or _CARD_CHANNEL_RE.search(channel or ""):
         m = EXCLUDED_TEXT_REGEX.search(title)
         return f"title says {m.group(0)!r}" if m else ""
@@ -646,9 +699,9 @@ def why_excluded(unified_text: str, urls: list[str], channel: str = "") -> str:
             shops = True
     if resale and not shops:
         return f"{resale} link and no shop link"
-    if resale and (m := _FOOTWEAR_WITH_RESALE_RE.search(unified_text)):
+    if resale and not toy and (m := _FOOTWEAR_WITH_RESALE_RE.search(unified_text)):
         return f"{resale} link with {m.group(0)!r}"
-    if m := EXCLUDED_TEXT_REGEX.search(unified_text):
+    if (m := EXCLUDED_TEXT_REGEX.search(unified_text)) and not (toy and _WORN_RE.fullmatch(m.group(0))):
         return f"text says {m.group(0)!r}"
     return "looks like shoes" if is_footwear_post(unified_text, urls) else ""
 

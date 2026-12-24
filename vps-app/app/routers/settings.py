@@ -22,6 +22,7 @@ from app.security import TooBusy, check_password, hash_password_async, weak_pass
 from app.services import mail_queue, microsoft, mutes
 from app.services.notifier import send_test_fcm, send_test_ntfy, topic_ok
 from app.services.sources import shops_paused, source_status
+from app.services.stacking import examples_for
 from app.services.worker import get_or_create_runtime_settings
 
 router = APIRouter(tags=["settings"])
@@ -86,6 +87,7 @@ def _render_settings(
             "env_settings": settings,
             "device_count": device_count,
             "shop_discounts": shop_discounts,
+            "discount_examples": examples_for([d.shop for d in shop_discounts]),
             "alert_category_choices": ALERT_CATEGORY_CHOICES,
             "selected_alert_categories": runtime_settings.notify_category_set,
             "version_info": settings.read_version_info(),

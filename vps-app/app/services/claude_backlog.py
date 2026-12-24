@@ -23,6 +23,7 @@ from app.config import Settings
 from app.models import BacklogLead, Deal, SeenLead
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
 from app.services.alert_speed import parse_posted
+from app.services.lanes import has_edge, never_worth
 from app.services.links import marketplace_from_url
 from app.services.monitor_embed import first_shop_url, is_shop_url
 from app.services.normalizer import is_excluded_category, is_second_hand, is_single_card, is_unsealed_lego
@@ -77,7 +78,9 @@ _BRAND_RE = re.compile(
     r"\b(?:lego|pok[eé]mon|etb|elite\s+trainer|booster|topps|panini|bowman|upper\s+deck|hobby\s+box|one\s+piece|lorcana|riftbound|yu-?gi-?oh|nintendo|switch|playstation|ps5|xbox|apple|ipad|airpods|"
     r"macbook|dyson|ninja|shark|sony|bose|jbl|beats|samsung|garmin|gopro|dji|meta\s+quest|jellycat|stanley|funko|"
     r"hot\s+wheels|warhammer|games\s+workshop|squishmallows?|sylvanian|barbie|nerf|kitchenaid|de'?longhi|"
-    r"sage|smeg|le\s+creuset|ralph\s+lauren|north\s+face|arc'?teryx|patagonia|barbour|stone\s+island)\b",
+    r"pop\s?mart|labubu|skull\s?panda|black\s+library|horus\s+heresy|age\s+of\s+sigmar|oral[\s-]?b|ghd|"
+    # the coffee machines, not Jo Malone's "Wood Sage & Sea Salt" or a sage green rug
+    r"sage(?=.*\b(?:coffee|espresso|barista|bambino|oracle|precision|grinder|kettle|toaster|oven|blender|smart|mixer|juicer|machine)\b)|smeg|le\s+creuset|ralph\s+lauren|north\s+face|arc'?teryx|patagonia|barbour|stone\s+island)\b",
     re.IGNORECASE,
 )
 _DISCOUNT_RE = re.compile(r"\b(?:discount|off)\D{0,4}(\d{2})(?:\.\d+)?\s*%|(\d{2})(?:\.\d+)?\s*%\s*off", re.IGNORECASE)
@@ -86,19 +89,30 @@ _DISCOUNT_RE = re.compile(r"\b(?:discount|off)\D{0,4}(\d{2})(?:\.\d+)?\s*%|(\d{2
 TIDIED = "not worth the hourly check"
 
 
+_NAMED_RE = re.compile(r"\bTitle:\s*([^\n]+)", re.IGNORECASE)
+
+
+def _title_of(text: str) -> str:
+    """The product's name in a post: its title line, or else how the post starts."""
+    named = _NAMED_RE.search(text or "")
+    return (named[1] if named else (text or "").strip().split("\n")[0][:300]).replace("’", "'")
+
+
 def is_backlog_junk(text: str) -> bool:
-    """Media, consumables and accessories rarely flip: don't spend a Claude valuation on them."""
-    t = text or ""
+    """Media, consumables and accessories rarely flip: don't spend a Claude valuation on them. Only the product's name counts: a Shark
+    CryoGlow mask is no serum because its blurb says "use with your serum", and a signed hardback is not any hardback."""
     from app.services.prefilter import is_bulky
-    if is_bulky(t[:300]):
+
+    title = _title_of(text)
+    if is_bulky(title) or never_worth(title):
         return True
-    return bool(_JUNK_RE.search(t)) and not _KEEP_RE.search(t)
+    return bool(_JUNK_RE.search(title)) and not (_KEEP_RE.search(title) or has_edge(title))
 
 
 def lead_priority(channel: str, text: str, buy_price: float | None, proven: bool = False) -> int:
     """Higher = valued first: proven/focus channel, a brand that resells, a deep discount, a sensible price."""
     score = 3 if proven else 0
-    if _BRAND_RE.search(text or ""):
+    if _BRAND_RE.search(text or "") or has_edge(_title_of(text)):
         score += 2
     m = _DISCOUNT_RE.search(text or "")
     if m and int(m.group(1) or m.group(2)) >= 50:
@@ -292,7 +306,19 @@ class ClaudeBacklog:
                 title=str(c.get("title") or "")[:300],
                 url=_url(c.get("url")),
             ))
+        from app.services.edition_guard import lanes_of, other_edition, undecided
         from app.services.postage import with_postage
+        from app.services.product_key import plain_title
+        from app.services.product_memory import post_title
+
+        # The signed copy's sales say nothing about the ordinary one, whoever found them. The shop's own title decides, not Claude's
+        shop_title = plain_title(post_title(row.raw_text or "")) or row.search_query or title
+        same = [c for c in comps if not other_edition(shop_title, c.title)]
+        needed = 2 if len(same) < len(comps) or lanes_of(shop_title) else 0  # in the resell lanes a stated average alone is no proof
+        if other_edition(shop_title, title) or len(same) < needed or undecided(shop_title, [c.title for c in same]):
+            logger.info("Claude's valuation of %s left out: it is about another edition (%d of %d sales fit)", shop_title[:80], len(same), len(comps))
+            return None
+        comps = same
 
         runtime = with_postage(runtime, title, buy)  # postage sized to the item
         real_median, _ = verified_median(comps)

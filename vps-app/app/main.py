@@ -143,7 +143,8 @@ def create_app(
             topic = (rt.ntfy_topic or "").strip() or (app_settings.ntfy_topic if is_admin else "")
         return await send_user_alert(
             app_settings, session_factory, user_id=hit.user_id, topic=topic, title=title, body=body,
-            click_url=hit.url or app_settings.normalized_base_url + "/watchlist", kind="watchlist",
+            click_url=hit.url or app_settings.normalized_base_url + "/watchlist",
+            kind="limited" if hit.source == "limited" else "watchlist",  # nobody knows what it is worth: not as loud as a hit
             codes=list(hit.codes),
             links=[("Checkout", hit.cart_url), ("Buy", hit.url), ("eBay sold", _sold_query_url(hit.term if not hit.term.lower().startswith("http") else hit.title)),
                    ("My watchlist", app_settings.normalized_base_url + "/watchlist")],
@@ -157,15 +158,19 @@ def create_app(
     async def _many_hits_alert(user_id: int, title: str, body: str) -> bool:
         return await _own_alert(user_id, title, body, "/watchlist#retiring" if "retiring LEGO" in title else "/watchlist", "My watchlist", "watchlist")
 
-    async def _own_alert(user_id: int, title: str, body: str, path: str, label: str, kind: str) -> bool:
-        """To one user's own phone, and the shared alert channels when it is the main admin."""
+    async def _drop_alert(user_id: int, title: str, body: str, url: str) -> bool:
+        """Something goes on sale at a set time (services/drop_calendar.py). ``url``: its page, or "" for several at once."""
+        return await _own_alert(user_id, title, body, "/raffles#drops", "Coming drops", "drop", url)
+
+    async def _own_alert(user_id: int, title: str, body: str, path: str, label: str, kind: str, url: str = "") -> bool:
+        """To one user's own phone, and the shared alert channels when it is the main admin. A tap opens ``url``, else our own page."""
         with session_factory() as db:
             rt = get_or_create_runtime_settings(db, app_settings, user_id)
             is_admin = user_id == get_admin_user_id(db)
             topic = (rt.ntfy_topic or "").strip() or (app_settings.ntfy_topic if is_admin else "")
         page = app_settings.normalized_base_url + path
-        return await send_user_alert(app_settings, session_factory, user_id=user_id, topic=topic, title=title, body=body, click_url=page,
-                                     kind=kind, links=[(label, page)], also_admin_channels=is_admin)
+        return await send_user_alert(app_settings, session_factory, user_id=user_id, topic=topic, title=title, body=body, click_url=url or page,
+                                     kind=kind, links=[("Shop page", url), (label, page)], also_admin_channels=is_admin)
 
     watchlist = Watchlist(session_factory, notify=_watch_alert, path=Path(app_settings.version_file_path).with_name("watchlist_alerts.json"))
     watchlist.tell = _many_hits_alert
@@ -272,7 +277,16 @@ def create_app(
     worker_pool.ask_estimator = worker_pool.fast_price.asks = AskEstimator(app_settings, price_history)
     shop_watch = ShopWatch(app_settings, _feed_handle, watchlist=watchlist, known_which=worker_pool.product_memory.knows_which,
                            guard=search_guard, history=price_history, forget=lambda payload: forget_shop_post(session_factory, payload))
-    link_checker.resting = shop_watch.resting_hosts
+    from app.services.drop_calendar import DropCalendar
+
+    drop_calendar = release_radar.drops = DropCalendar(app_settings, session_factory, _drop_alert)
+
+    def _muted_drop(user_id: int, title: str, url: str) -> bool:
+        with session_factory() as db:
+            return is_muted(db, user_id, title, url)
+
+    drop_calendar.muted = _muted_drop
+    link_checker.resting = lambda: shop_watch.resting_hosts() | drop_calendar.resting_hosts()
     worker_pool.shop_watch = shop_watch  # gets back a listing whose search was refused or failed
     from app.services.auto_watch import AutoWatch, WeeklySweep
 
@@ -397,6 +411,7 @@ def create_app(
         await deal_feeds.start()
         await topps_launches.start()
         await retiring_lego.start()
+        await drop_calendar.start()
         await merchant_feeds.start()
         await shop_watch.start()
         await reddit_feed.start()
@@ -418,6 +433,7 @@ def create_app(
             await deal_feeds.stop()
             await topps_launches.stop()
             await retiring_lego.stop()
+            await drop_calendar.stop()
             await merchant_feeds.stop()
             await shop_watch.stop()
             await reddit_feed.stop()
@@ -489,6 +505,7 @@ def create_app(
     application.state.deal_feeds = deal_feeds
     application.state.topps_launches = topps_launches
     application.state.retiring_lego = retiring_lego
+    application.state.drop_calendar = drop_calendar
     application.state.merchant_feeds = merchant_feeds
     application.state.free_screener = free_screener
     application.state.raffle_scanner = raffle_scanner
@@ -570,6 +587,7 @@ def create_app(
             "deal_feeds": deal_feeds.status(),
             "topps_launches": topps_launches.status(),
             "retiring_lego": retiring_lego.status(),
+            "drop_calendar": drop_calendar.status(),
             "merchant_feeds": merchant_feeds.status(),
             "watchlist": watchlist.status(),
             "auto_watch": {**dict(auto_watch.stats), "weekly_check": weekly_sweep.status()},

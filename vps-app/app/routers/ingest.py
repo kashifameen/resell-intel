@@ -32,9 +32,11 @@ logger = logging.getLogger("resell-intel.ingest")
 from app.services.alert_speed import parse_posted
 from app.services.card_box import is_release_box
 from app.services.claude_backlog import lead_priority
+from app.services.fast_price import read_plain_post
+from app.services.lanes import why_not_worth
 from app.services.lego import post_is_accessory
 from app.services.monitor_embed import read_monitor_post
-from app.services.prefilter import is_bulky, is_hyped_offer, is_sold_out, no_margin_at_rrp
+from app.services.prefilter import is_bulky, is_hyped_offer, is_sold_out, no_margin_at_rrp, old_price
 from app.services.product_memory import post_title
 
 router = APIRouter(prefix="/api", tags=["ingest"])
@@ -212,14 +214,30 @@ def _check_watchlist(app, payload: IngestPayload) -> None:
         logger.debug("Watchlist check failed: %s", exc)
 
 
-def _priced_twin(db, payload: IngestPayload):
-    """The same post as an ordinary lead, when it names a hyped product, its price and the shop's page: real eBay sales can
-    price that at once. None when it does not, or when that offer has been priced already today."""
+def _priced_twin(db, payload: IngestPayload, runtime):
+    """The same post as an ordinary lead, when it names a product, its price and the shop's page: real eBay sales can price that
+    at once, and nothing is lost if the raffle words were about something else. None when it does not, when an ordinary post of it
+    would be left out too, or when that offer has been priced already today."""
     lead, _ = normalize_ingest_payload(payload)
-    post = read_monitor_post(lead.unified_text, list(lead.urls or [])) if lead is not None else None
-    if post is None or not (post.title and post.price and post.product_url and is_hyped_offer(post.title, post.product_url, lead.unified_text)):
+    if lead is None:
+        return None
+    text, urls = lead.unified_text, list(lead.urls or [])
+    post = read_monitor_post(text, urls)
+    if post is None or not (post.title and post.price):
+        post = read_plain_post(text, urls)
+    if post is None or not (post.title and post.price and post.product_url):
+        return None
+    if not is_hyped_offer(post.title, post.product_url, text) and (is_bulky(post.title) or is_sold_out(text) or no_margin_at_rrp(text, urls, runtime, payload.channel_name)):
         return None
     return lead if claim_lead_if_new(db, lead) else None
+
+
+def _lane_room(worker_pool, channel: str, post) -> bool:
+    """A post of a resell lane that has an edge, while that lane may still search: it is priced on arrival, whatever the other
+    weak channels have used (services/search_guard.py)."""
+    guard = worker_pool.fast_price.guard
+    return guard is not None and post is not None and bool(post.title) and guard.lane_room(channel, post.title, post.product_url) \
+        and not why_not_worth(post.title, post.price, old_price(post), post.product_url)
 
 
 async def _handle_payload(app, payload: IngestPayload) -> dict:
@@ -252,7 +270,7 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             if not claim_lead_if_new(db, raffle):
                 worker_pool.stats["ingest_raffle_duplicate"] += 1
                 return {"status": "ignored", "reason": "duplicate_24h"}
-            raffle.twin = _priced_twin(db, payload)
+            raffle.twin = _priced_twin(db, payload, runtime_settings)
             queued = worker_pool.enqueue_nowait(raffle)
             worker_pool.channels.record(payload.channel_id, payload.channel_name, "raffles")
             worker_pool.stats["ingest_raffle_queued" if queued else "ingest_queue_full"] += 1
@@ -296,8 +314,8 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
         if not claim_lead_if_new(db, lead):
             worker_pool.stats["ingest_duplicate_24h"] += 1
             return {"status": "ignored", "reason": "duplicate_24h"}
-        account = getattr(app.state, "comps_api", None)
-        waits = account is not None and account.paid_plan and account.on_pace() <= 0 and not picker.is_proven(payload.channel_name) \
+        account, lane_room = getattr(app.state, "comps_api", None), _lane_room(worker_pool, payload.channel_name, post)
+        waits = account is not None and account.paid_plan and account.on_pace() <= 0 and not picker.is_proven(payload.channel_name) and not lane_room \
             and not is_release_box(post.title if post is not None else "")
         if not shop_post and (waits or worker_pool.fast_price.never(payload.channel_name)):
             leave_for_others(db, lead)  # no search here just now, and monitors post to several channels in the same second
@@ -336,11 +354,11 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
         if is_clothing_post(lead.unified_text, list(lead.urls or [])):
             worker_pool.stats["ingest_weak_channel_clothes"] += 1
             return {"status": "ignored", "reason": "clothes_in_weak_channel"}
-        if comps_api is not None and comps_api.paid_plan and not comps_api.has_spare() and post is not None and lead_priority(
+        if comps_api is not None and comps_api.paid_plan and not comps_api.has_spare() and not lane_room and post is not None and lead_priority(
                 payload.channel_name, lead.unified_text[:800], post.price) < settings.backlog_min_priority:
             free_only = free_only or "searches_kept_for_better_posts"  # most of the day's searches go to posts more likely to pay
     if free_only and not settings.deal_ai_enabled and comps_api is not None and (
-            comps_api.has_spare()
+            comps_api.has_spare() or lane_room
             or (post is not None and (is_hyped_offer(post.title, post.product_url or "", lead.unified_text) or is_release_box(post.title))
                 and comps_api.paid_plan)):
         # weaker channels are priced on arrival too, while the searches let out so far today allow it. A hyped post always goes

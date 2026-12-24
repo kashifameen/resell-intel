@@ -59,13 +59,17 @@ WATCH_TOKENS = {
     "releases", "restock", "restocks", "drop", "drops", "price", "error", "errors", "priceerror", "priceerrors",
     "glitch", "glitches", "clearance", "discount", "discounts", "sale", "sales", "offer", "offers", "off",
     "percent", "bargain", "bargains", "cheap", "steals", "steal", "profit", "profitable", "monitor",
-    "monitors", "alert", "alerts", "raffle", "raffles", "ballot", "ballots", "draws", "instore", "finds", "freebies", "lowest",
+    "monitors", "scraper", "scrapers", "alert", "alerts", "raffle", "raffles", "ballot", "ballots", "draws", "instore", "finds", "freebies", "lowest",
     # collectables
     "tcg", "pokemon", "pokémon", "cards", "card", "sealed", "bulk", "booster", "boosters", "etb", "etbs",
     "onepiece", "yugioh", "mtg", "magic", "lorcana", "topps", "panini", "lego",
     "preorder", "preorders", "inviteonly", "collectors", "steelbook", "steelbooks",
     "minifig", "minifigs", "minifigures", "funko", "toys", "toy", "collectibles", "collectables", "hotwheels",
     "squishmallows", "jellycat", "warhammer", "figures",
+    # the resell lanes (services/lanes.py): "pop-mart" and "games-workshop" are read as one word too
+    "popmart", "labubu", "skullpanda", "blindbox", "blindboxes", "gamesworkshop", "blacklibrary", "horusheresy", "40k",
+    "vinyl", "vinyls", "records", "rsd", "books", "waterstones", "foliosociety", "goldsboro", "illumicrate", "fairyloot", "brokenbinding",
+    "fragrance", "fragrances", "perfume", "perfumes", "aftershave", "giftset", "giftsets", "sharkninja", "shark", "oralb", "ghd",
     # clothing (not shoes)
     "ralph", "lauren", "polo", "outerwear", "jackets", "coats", "designer", "clothing", "clothes",
     "streetwear", "stussy", "carhartt", "patagonia", "northface", "tnf", "arcteryx", "barbour", "stoneisland",
@@ -78,6 +82,10 @@ WATCH_TOKENS = {
     "tech", "electronics", "iphone", "iphones", "apple", "ipad", "macbook", "samsung", "pixel", "console",
     "consoles", "ps5", "playstation", "xbox", "nintendo", "switch", "gpu", "gpus", "dyson", "ninja", "airpods",
 }
+
+CHAT_TOKENS = {"chat", "chats", "general", "offtopic", "lounge", "talk", "discussion", "discussions"}
+SCRAPER_TOKENS = {"scraper", "scrapers", "monitor", "monitors"}
+RECORD_TOKENS = {"vinyl", "vinyls", "records", "rsd"}
 
 HISTORY_DAYS = 30  # how far back a channel's results count (brand-new deals only)
 PRUNE_AFTER = 20  # analysed new-item deals before a channel can be judged on its win rate
@@ -127,11 +135,30 @@ def channel_tokens(*parts: str) -> set[str]:
     return tokens
 
 
+def skip_words(name: str, category: str = "") -> list[str]:
+    """The words that rule a channel out, whatever it has produced."""
+    name_tokens, cat_tokens = channel_tokens(name), channel_tokens(category)
+    if name_tokens & SCRAPER_TOKENS:
+        cat_tokens -= CHAT_TOKENS  # a shop scraper that stands among the chat channels posts goods, not talk
+    skip = (name_tokens | cat_tokens) & SKIP_TOKENS
+    if name_tokens & RECORD_TOKENS:
+        skip.discard("music")  # "music-vinyl" sells records, "music" is where people talk about it
+    return sorted(skip)
+
+
+_HIDDEN_RE = re.compile(r"\s*_+hidden_+\s*", re.IGNORECASE)
+
+
+def is_hidden(name: str) -> bool:
+    """Discord's stand-in for the name of a channel the account may not open: nothing is ever posted from it."""
+    return bool(_HIDDEN_RE.fullmatch(name or ""))
+
+
 def score_channel(name: str, category: str = "", *, produced_deals: bool = False) -> tuple[bool, str]:
     """(watch?, short reason) from the channel's name and category alone."""
     name_tokens = channel_tokens(name)
     cat_tokens = channel_tokens(category)
-    skip = sorted((name_tokens | cat_tokens) & SKIP_TOKENS)
+    skip = skip_words(name, category)
     if skip == ["invites"] and "invites" in name_tokens and name_tokens & WATCH_TOKENS:
         skip = []  # "amazon-invites" is about buying by invitation, "server-invites" about joining the server
     if skip:
@@ -229,7 +256,7 @@ class ChannelPicker:
         """Earns the AI budget first: the online-flips channel, or 2+ new-item winners at a 5%+ win rate."""
         if is_focus_channel(name):
             return True
-        if channel_tokens(name) & SKIP_TOKENS:
+        if skip_words(name):
             return False  # a channel we skip by name (trackers, footwear...) never earns the AI budget
         shop = shop_bucket(name)
         analysed, winners = self._shop_stats.get(shop, (0, 0)) if shop else self.stats(name)
@@ -317,15 +344,22 @@ class ChannelPicker:
     def catalogue(self) -> list[dict[str, Any]]:
         with self.session_factory() as db:
             rows = db.execute(select(DiscordChannel).order_by(DiscordChannel.category, DiscordChannel.position)).scalars().all()
+            newest: dict[str, datetime] = {}  # when the forwarder last sent each server's channel list
+            for row in rows:
+                newest[row.guild] = max(newest.get(row.guild, row.last_seen), row.last_seen)
             out = []
             for row in rows:
                 watch, reason = self.decide(row.id, row.name, row.category)
+                hidden, gone = is_hidden(row.name), row.last_seen < newest[row.guild] - timedelta(days=1)
+                if hidden or gone:  # it cannot post, so it is not one of the channels being watched
+                    watch, reason = False, "hidden: the Discord account may not open it" if hidden else "gone: no longer in the server's channel list"
                 analysed, winners = self.stats(row.name)
                 out.append({"id": row.id, "name": row.name, "category": row.category, "watch": watch,
                             "reason": reason, "override": row.override, "analysed": analysed, "winners": winners,
                             "win_rate": round(winners / analysed, 3) if analysed else None,
                             "median_win_profit": self._winner_profit.get(row.name),
-                            "second_hand": self._second_hand.get(row.name, 0),
+                            "second_hand": self._second_hand.get(row.name, 0), "hidden": hidden, "gone": gone,
+                            "last_seen": row.last_seen.replace(tzinfo=timezone.utc).isoformat(timespec="minutes"),
                             "proven": self.is_proven(row.name) and watch})
             return out
 
@@ -348,7 +382,9 @@ class ChannelPicker:
             "enabled": self.enabled,
             "channels_known": len(cat),
             "watching": sum(1 for c in cat if c["watch"]),
-            "skipped": sum(1 for c in cat if not c["watch"]),
+            "skipped": sum(1 for c in cat if not c["watch"] and not c["hidden"] and not c["gone"]),
+            "hidden": sum(1 for c in cat if c["hidden"]),
+            "gone": sum(1 for c in cat if c["gone"] and not c["hidden"]),
             "proven": sum(1 for c in cat if c["proven"]),
             "with_winners": sum(1 for c in cat if c["winners"]),
             "free_watch_only": sum(1 for c in cat if c["reason"].startswith("no £")),

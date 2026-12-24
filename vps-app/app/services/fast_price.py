@@ -19,13 +19,15 @@ from statistics import quantiles
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
 from app.services import ebay_uk
 from app.services.ebay_uk import fetch_ebay_uk_sold_comps_checked
+from app.services.edition_guard import leaves_out
 from app.services.lego import may_be_accessory, names_lego_set, names_two_sets, number_in_post, post_is_accessory
+from app.services.lanes import NO_EDGE, UNSAID, why_not_worth
 from app.services.model_check import model_numbers
 from app.services.monitor_embed import (MonitorPost, brand_words, first_shop_url, is_unbranded, names_brand, post_brand, read_monitor_post,
                                         retailer_name, sold_as, without_brand)
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
-from app.services.prefilter import is_hype
+from app.services.prefilter import is_hype, old_price
 from app.services.price_basis import ASK_ESTIMATE, ASK_LABEL, VERIFIED, WIDE_SPREAD, classify_single, is_verified_url
 from app.services.product_key import plain_title
 from app.services.same_item import agreeing, is_multi, is_same_item, names_product, same_count, same_items, search_words, title_tokens  # noqa: F401
@@ -67,6 +69,12 @@ def read_plain_post(text: str, urls: list[str]) -> MonitorPost | None:
     if len(found) != 1 or not shop or not 3 <= len(title_tokens(title)) <= 16:
         return None
     return MonitorPost(title=title[:300], product_url=shop, retailer=retailer_name(shop), price=found.pop())
+
+
+def _usual_price(signal: str) -> float:
+    """"📉 35% under its usual £25.00 (3 earlier prices)" (services/price_history.py): what it cost before, when the post does not say."""
+    found = re.search(r"\d% (?:under|off)\D{0,20}£(\d+\.\d\d)", signal or "")
+    return float(found[1]) if found else 0.0
 
 
 class FastPrice:
@@ -133,6 +141,16 @@ class FastPrice:
                 post.title = f"{post.title} {number}"[:300]
         if maker and not names_brand(query, maker):  # its words are ones a search leaves out ("On", "A.P.C.", "Off White")
             query = " ".join(dict.fromkeys([*brand_words(maker).split(), *query.split()]))
+        # a Steam key, a tester, an ordinary £25 Jellycat: nobody pays more for it, so it is not searched for either (services/lanes.py)
+        if why := why_not_worth(shop_title, post.price, max(old_price(post) or 0, _usual_price(getattr(lead, "price_signal", ""))), shop):
+            if why != NO_EDGE or (paid and not ebay_uk.is_cached(query)):
+                lead.not_priced = why
+                self.stats[why] += 1
+                return None
+        if leaves_out(shop_title) and paid and not ebay_uk.is_cached(query):  # "Dior Sauvage" in 60ml or 200ml: its sales could not say (edition_guard.py)
+            lead.not_priced = UNSAID
+            self.stats[UNSAID] += 1
+            return None
         if self.guard is not None and self.never(lead.channel_name) and not ebay_uk.is_cached(query):
             lead.not_priced = OVER_CAP  # whatever the plan and whoever would answer
             self.stats[OVER_CAP] += 1
@@ -146,7 +164,7 @@ class FastPrice:
                 await asyncio.wait_for(ebay_uk.COMPSAPI.refresh_quota(), 3)
         if guard is not None:
             refused = DEAD_END if guard.is_dead_end(product, lambda best: self._could_profit(post, best, runtime)) else \
-                "" if known else guard.spend(lead.channel_name, post.title)
+                "" if known else guard.spend(lead.channel_name, post.title, url=shop)
             if refused:
                 lead.not_priced = refused
                 self.stats[refused] += 1
@@ -166,7 +184,7 @@ class FastPrice:
             speed.record_stage("ebay_lookup" if ok else "ebay_lookup_failed", time.monotonic() - started)
         if not ok:
             if guard is not None and not known and time.monotonic() - asked < ebay_uk.QUICK_SECONDS:
-                guard.refund(lead.channel_name, post.title)  # refused at once: nothing was charged. A slow one may have been
+                guard.refund(lead.channel_name, post.title, url=shop)  # refused at once: nothing was charged. A slow one may have been
                 lead.searches -= 1
             lead.not_priced = "not_priced_no_ebay"
             self.stats["not_priced_no_ebay"] += 1
@@ -189,7 +207,7 @@ class FastPrice:
         if set(query.split()) <= set(shorter.split()) and ebay_uk.was_all(query):
             shorter = query  # the same words and more can find nothing that was not in the first answer
         if len(matches) < 2 and paid and shorter != query:
-            thorough = ebay_uk.is_cached(shorter) or not guard.spend(lead.channel_name, post.title, second=True) \
+            thorough = ebay_uk.is_cached(shorter) or not guard.spend(lead.channel_name, post.title, second=True, url=shop) \
                 if guard is not None else ebay_uk.COMPSAPI.has_spare()
         if len(matches) < 2 and paid and shorter != query and thorough:
             # every searched word must be in a listing's title: ask again with fewer, and judge the titles just as strictly
@@ -203,7 +221,7 @@ class FastPrice:
                 more, answered = [], False
             thorough = answered  # no answer is no dead end
             if guard is not None and not answered and not known and time.monotonic() - asked < ebay_uk.QUICK_SECONDS:
-                guard.refund(lead.channel_name, post.title)
+                guard.refund(lead.channel_name, post.title, url=shop)
                 lead.searches -= 1
             wider = usable_of(more)
             found = agreeing(post.title, wider)[:30]

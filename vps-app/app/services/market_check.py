@@ -120,7 +120,7 @@ class MarketCheck:
         known = ebay_uk.is_cached(query)
         count_sales = self._count_missing(deal) and (known or self._room(deal) >= 3)
         if self.guard is not None:
-            self.guard.note(deal.channel_name or "", 2 + (count_sales and not known))
+            self.guard.note(deal.channel_name or "", 2 + (count_sales and not known), title=deal.title, url=deal.buy_url or "")
         if self.log is not None:
             self.log.add(deal.channel_name or "", deal.title, 2 + (count_sales and not known), "last_look", deal_id=deal.id)
 

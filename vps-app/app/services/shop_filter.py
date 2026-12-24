@@ -12,6 +12,7 @@ import re
 from datetime import datetime, timezone
 
 from app.services.card_box import is_release_box
+from app.services.lanes import BOOK, has_edge, held_lane, never_worth, why_not_worth
 from app.services.lego import _NOT_THE_SET_RE, names_lego_set, number_in_post
 from app.services.normalizer import is_second_hand, is_single_card
 from app.services.prefilter import is_bulky, is_hype
@@ -27,6 +28,7 @@ NEW_RELEASE_DAYS = 120
 
 _SKIP_TYPES = re.compile(r"\b(?:event|ticket|single|singles|gift\s*card|digital|sleeves?|playmats?|binders?|deck\s*box(?:es)?|"
                          r"t-?shirts?|clothing|hoodies?|books?|posters?|cd)\b", re.IGNORECASE)
+_BOOK_RE = re.compile(r"\bbooks?\b", re.IGNORECASE)
 _GRADED_RE = re.compile(r"\b(?:psa|bgs|cgc|ace|sgc|tag)\s*(?:grade\s*)?(?:10|[1-9](?:\.5)?)\b|\bgraded\b|\bslab(?:bed)?\b", re.IGNORECASE)
 _WORN_RE = re.compile(r"\b(?:b[\s-]?grade|damaged?|dented|ex[\s-]?display|bumped|creased|opened|open(?:ed)?\s+box|no\s+box|unboxed|imperfect|"
                       r"pre[\s-]?owned|refurbished|slight(?:ly)?\s+\w+\s+(?:box|sleeve))\b", re.IGNORECASE)
@@ -65,7 +67,9 @@ def why_skip(product: dict, kind: str) -> str:
     """The reason this listing can never use a search, or "" when it may."""
     title, price = product["title"], product.get("price") or 0
     lego, card_box = names_lego_set(title), is_release_box(title)
-    if _SKIP_TYPES.search(product.get("type") or "") and not lego:
+    url, sort = product.get("url") or "", product.get("type") or ""
+    book = held_lane(title, url) == BOOK and has_edge(title, url)  # signed, numbered, sprayed edges: not any book
+    if _SKIP_TYPES.search(_BOOK_RE.sub(" ", sort) if book else sort) and not lego:
         return "not a product we flip"
     if is_single_card(title) or _GRADED_RE.search(title):
         return "single or graded card"
@@ -78,8 +82,10 @@ def why_skip(product: dict, kind: str) -> str:
     if not card_box and (not_comparable(title) or is_multi(plain_title(title))):
         return "case, bundle or mystery lot"
     if (_LEGO_GOODS_RE.search(title) or _NOT_THE_SET_RE.search(title)) if lego else \
-            (_ACCESSORY_RE.search(title) and not _SEALED_RE.search(title)):
+            (_ACCESSORY_RE.search(_BOOK_RE.sub(" ", title) if book else title) and not _SEALED_RE.search(title)):
         return "accessory"
+    if never_worth(title, price, url):  # a digital code, a tester, brush heads, a Jellycat soother
+        return "nobody pays more for it"
     if is_bulky(title):
         return "bulky"
     if lego and not number_in_post(f"Title: {title}", [product.get("url") or ""]):
@@ -101,6 +107,9 @@ def score(product: dict, kind: str, event: str, *, usual: float | None = None, o
     discount = max(off_pct, (1 - price / usual) * 100 if usual else 0, (1 - price / was) * 100 if was > price else 0)
     if usual and price > usual * ABOVE_MARKET:
         return 0
+    before = max(was, usual or 0, price / (1 - off_pct / 100) if 0 < off_pct < 100 else 0)
+    if not product.get("pressing") and why_not_worth(title, price, before, product.get("url") or ""):
+        return 0  # an ordinary Jellycat, book or record back in stock at its usual price
     lego, points = names_lego_set(title), 0
     limited = bool(_LIMITED_RE.search(title))
     if off_pct >= 30:
