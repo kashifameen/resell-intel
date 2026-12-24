@@ -407,3 +407,51 @@ def test_hotukdeals_posts_that_name_no_shop_are_not_one_shop():
     old, new = (_post(ETB, f"https://www.hotukdeals.com/deals/etb-{n}", "HotUKDeals", price, hours, id=str(n)) for n, price, hours in ((1, 45, 8), (2, 60, 1)))
     (card,) = group([old, new])
     assert not card.over and card.head() == new and card.cheaper_than(new) == old
+
+
+# ---- the last look before it went live ----------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize(("status", "detail", "ids"), [("expired", "price is now £45.00", ["mon"]), ("sold", "sold out at the shop", []), ("expired", "HTTP 404", [])])
+def test_the_end_of_a_sale_brings_the_normal_price_back(app, status, detail, ids):
+    """£45, then £36 for two days, then £45 again: the link checker calls the £36 post dead, and the page still sells at £45."""
+    page = dict(title=ETB, url="https://thecardvault.co.uk/products/prismatic-etb", shop="The Card Vault", category="trading_cards")
+    _add(app, _deal("mon", 45, 60, link_status="live", **page), _deal("wed", 36, 6, link_status=status, link_status_detail=detail, **page))
+    assert _ids(TestClient(app).get("/").text) == ids
+
+
+def test_the_link_checker_says_so_in_these_words(app):
+    from app.services.link_checker import classify_product_json
+    page = dict(title=ETB, url="https://thecardvault.co.uk/products/prismatic-etb", shop="The Card Vault")
+    ended, still = (classify_product_json({"available": True, "price": 4500}, asked) for asked in (36.0, 45.0))
+    _add(app, _deal("mon", 45, 60, link_status=still.status, link_status_detail=still.detail, **page),
+         _deal("wed", 36, 6, link_status=ended.status, link_status_detail=ended.detail, **page))
+    assert ended.status == "expired" and _ids(TestClient(app).get("/").text) == ["mon"]
+
+
+@pytest.mark.parametrize(("price", "text", "dearer", "ids"), [
+    (63.70, "", 91.0, ["w"]), (63.70, "", 85.0, []),  # £63.70 is £91 with Argos' 30% code
+    (49.99, "Price: £49.99\nApply the 40% voucher on the page", 83.0, ["w"]), (49.99, "Price: £49.99\nProduct code: 123", 83.0, []),
+])
+def test_the_shelf_price_does_not_end_a_price_with_a_code(app, price, text, dearer, ids):
+    throw = dict(title="Dreamland Luxury Faux Fur Husky Heated Throw - Large", url="https://www.argos.co.uk/product/9522204", shop="Argos", category="retail_tech")
+    winner = _deal("w", price, 30, **throw)
+    winner.raw_text = text or throw["title"]
+    _add(app, winner, _deal("later", dearer, 2, ok=False, net=-5, **throw))
+    assert _ids(TestClient(app).get("/").text) == ids
+
+
+def test_bought_long_ago_is_still_said(app, client):
+    _add(app, _deal("new", 30, 1, title=BUNDLE, url="https://chaoscards.co.uk/p/1", shop="Chaos Cards"),
+         _deal("old", 32, 24 * 40, title=BUNDLE, url="https://magicmadhouse.co.uk/p/1", shop="Magic Madhouse", link_status="sold"))
+    client.post("/deals/old/status", data={"status": "bought"})
+    assert "data-bought-before" in _card(client.get("/").text, "new")
+
+
+def test_the_deals_of_years_do_not_slow_the_feed_down(app):
+    """Dead deals are never removed. Only those on a page that is on the feed are looked at, and no title of the others is worked out."""
+    with app.state.session_factory() as db:
+        db.add_all([_deal(f"d{i}", 20, 2 + i % 400, title=f"LEGO City {10000 + i} Set Number {i}", url=f"https://shop{i % 40}.co.uk/p/{i}", link_status="sold") for i in range(3000)])
+        db.add(_deal("live", 20, 500))
+        db.commit()
+        one_card._key.cache_clear()
+        assert [c.head().id for c in one_card.feed_cards(db, None)] == ["live"]
+        assert one_card._key.cache_info().currsize <= 2

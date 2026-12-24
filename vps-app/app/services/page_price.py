@@ -38,8 +38,8 @@ class PagePrices:
         self._pages: set[str] = set()
         self._looked = float("-inf")
 
-    def note(self, url: str, title: str, price: float | None, now: datetime | None = None) -> bool:
-        """A post says what this page asks. Kept only when the page is on the feed. Never raises."""
+    def note(self, url: str, title: str, price: float | None, when: datetime | None = None) -> bool:
+        """A post of that time says what this page asks. Kept only when the page is on the feed. Never raises."""
         page = one_card.page_of(url)
         if page is None or not price or price <= 0:
             return False
@@ -49,8 +49,11 @@ class PagePrices:
                     self._look(db)
                 if page.id not in self._pages:
                     return False
-                row = db.get(PagePrice, page.id) or PagePrice(key=page.id)
-                row.title, row.price_gbp, row.seen_at = (title or "")[:300], float(price), now or datetime.now(timezone.utc)
+                row, when = db.get(PagePrice, page.id), when or datetime.now(timezone.utc)
+                if row is not None and one_card.aware(row.seen_at) > when:
+                    return False  # after a lost connection the posts of the last hours come in late
+                row = row or PagePrice(key=page.id)
+                row.title, row.price_gbp, row.seen_at = (title or "")[:300], float(price), when
                 db.add(row)
                 db.commit()
         except Exception as exc:
@@ -69,7 +72,7 @@ class PagePrices:
 
 
 def attach(db: Session, deals: list[Deal]) -> None:
-    """``deal.page_now`` = {"price", "when", "net"} where its page has asked another price since the deal was posted."""
+    """``deal.page_now`` = {"price", "when", "net", "code"} where its page has asked another price since the deal was posted."""
     pages = {deal.id: page.id for deal in deals if deal.owner_user_id is None and (page := one_card.page_of(deal.buy_url or ""))}
     rows = {row.key: row for row in db.execute(select(PagePrice).where(PagePrice.key.in_(set(pages.values())))).scalars()} if pages else {}
     for deal in deals:
@@ -79,13 +82,9 @@ def attach(db: Session, deals: list[Deal]) -> None:
         price, when, post = row.price_gbp, one_card.aware(row.seen_at), one_card.as_post(deal)
         if when <= post.when or abs(price - asked) < max(SAME_GBP, asked * SAME_SHARE) or not asked / MISREAD <= price <= asked * MISREAD:
             continue
-        if price > asked and _before_the_code(deal, price):
+        if price > asked and one_card.before_the_code(post, price):
             continue
+        shelf = price_without_code(price)
+        code = one_card.needs_code(row.title) or bool(shelf) and abs(shelf[0] - asked) < 0.02
         if one_card.same_page_product(post.title, row.title):
-            deal.page_now = {"price": price, "when": when, "net": float(deal.net_profit_gbp or 0) - (price - asked)}
-
-
-def _before_the_code(deal: Deal, price: float) -> bool:
-    """The deal's price was with a code or voucher: the page itself always asks more."""
-    shelf = price_without_code(float(deal.buy_price_gbp))
-    return one_card.needs_code(f"{deal.title} {deal.raw_text or ''}") or bool(shelf) and abs(shelf[0] - price) < 0.02
+            deal.page_now = {"price": price, "when": when, "net": float(deal.net_profit_gbp or 0) - (price - asked), "code": code}

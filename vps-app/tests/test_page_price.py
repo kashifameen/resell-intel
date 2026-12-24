@@ -25,9 +25,9 @@ def _line(app, deal_id: str = "w") -> str:
     return found[1] if found else ""
 
 
-def _send(app, price: str, *, url: str = ETB_URL, title: str = ETB, channel: str = "pokemon-restocks") -> dict:
+def _send(app, price: str, *, url: str = ETB_URL, title: str = ETB, channel: str = "pokemon-restocks", hours: float = 0) -> dict:
     return TestClient(app).post("/api/ingest", headers={"X-API-Key": app.state.settings.ingest_secret}, json={
-        "guild_name": "g", "channel_id": channel, "channel_name": channel, "content": "", "timestamp": NOW.isoformat(),
+        "guild_name": "g", "channel_id": channel, "channel_name": channel, "content": "", "timestamp": (NOW - timedelta(hours=hours)).isoformat(),
         "embeds": [{"title": title, "url": url, "description": f"Price: £{price}"}]}).json()
 
 
@@ -98,7 +98,7 @@ def test_a_voucher_named_only_in_the_post_counts_too(app):
 
 def test_a_price_read_before_the_post_is_old_news(app):
     _winner(app)
-    PagePrices(app.state.session_factory).note(ETB_URL, ETB, 94.99, now=NOW - timedelta(hours=9))
+    PagePrices(app.state.session_factory).note(ETB_URL, ETB, 94.99, when=NOW - timedelta(hours=9))
     assert _line(app) == ""
 
 
@@ -120,3 +120,20 @@ def test_the_card_drawn_anew_after_a_click_says_it_too(app, client):
     _winner(app)
     PagePrices(app.state.session_factory).note(ETB_URL, ETB, 64.99)
     assert "Now £64.99 on this page" in client.post("/deals/w/status", data={"status": "watching"}).text
+
+
+def test_a_post_that_comes_in_late_does_not_overwrite_a_newer_price(app):
+    """After a lost connection the forwarder sends the posts of the last hours, channel by channel."""
+    _winner(app, hours=8)
+    _send(app, "49.99", hours=7)
+    _send(app, "59.99", hours=1)
+    assert "Now £59.99 on this page, seen 1h ago" in _line(app)
+    _send(app, "94.99", hours=5, channel="argos-deals")
+    assert "Now £59.99 on this page, seen 1h ago" in _line(app)
+
+
+@pytest.mark.parametrize(("title", "asked", "price"), [(ETB, 91.00, 63.70), (f"{ETB} - With Voucher", 91.00, 70.00)])
+def test_a_lower_price_that_needs_a_code_is_said_with_the_code(app, title, asked, price):
+    _winner(app, price=asked)
+    PagePrices(app.state.session_factory).note(ETB_URL, title, price)
+    assert f"Now £{price:.2f} on this page with a code, seen" in _line(app)

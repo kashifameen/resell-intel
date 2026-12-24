@@ -284,6 +284,19 @@ def create_app(
 
     sold_compare = SoldCompare(apify_sold)
 
+    async def _warm_feed() -> None:
+        """The first page after a start works every title out, a second or more: do that here, beside the server and not in its way."""
+        from app.services.one_card import feed_cards
+
+        def draw() -> None:
+            with session_factory() as db:
+                feed_cards(db, None)
+
+        try:
+            await asyncio.to_thread(draw)
+        except Exception as exc:
+            logging.getLogger("resell-intel").warning("Preparing the feed failed: %s", exc)
+
     async def _fill_in_price_keys() -> None:
         """Older price points get their product key a few at a time, so shops can be compared from the first day."""
         await asyncio.sleep(20)
@@ -361,11 +374,13 @@ def create_app(
         await backups.start()
         comps_api.start_trial()
         stockx_check.start()
+        feed_warmed = asyncio.create_task(_warm_feed())
         keys_filled = asyncio.create_task(_fill_in_price_keys())
         confidence_task = asyncio.create_task(_fill_in_confidence())
         try:
             yield
         finally:
+            feed_warmed.cancel()
             keys_filled.cancel()
             confidence_task.cancel()
             await freeze_watch.stop()

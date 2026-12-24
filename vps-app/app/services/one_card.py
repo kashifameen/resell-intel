@@ -23,11 +23,12 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from urllib.parse import parse_qsl
 
-from sqlalchemy import select
+from sqlalchemy import case, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import Deal, UserDealState
-from app.services.link_checker import DEAD_STATUSES, unwrap_affiliate
+from app.services.code_price import price_without_code
+from app.services.link_checker import DEAD_STATUSES, NOW_ASKS, unwrap_affiliate
 from app.services.price_history import page_key, shop_id
 from app.services.product_key import _PACKS_RE, comparable, plain_title, product_key
 from app.services.safe_web import split_url
@@ -35,7 +36,9 @@ from app.services.same_item import _other_colour, kind_conflict
 from app.services.user_state import not_dismissed, visible_to
 
 _COLUMNS = (Deal.id, Deal.title, Deal.buy_url, Deal.retailer, Deal.channel_name, Deal.buy_price_gbp, Deal.posted_at, Deal.ingested_at,
-            Deal.qualified, Deal.category, Deal.link_status, Deal.owner_user_id, Deal.bundle_items_json)
+            Deal.qualified, Deal.category, Deal.link_status, Deal.link_status_detail, Deal.owner_user_id, Deal.bundle_items_json)
+_RAW_TEXT = case((or_(*(Deal.raw_text.ilike(f"%{word}%") for word in ("voucher", "coupon", "code", "checkout"))), Deal.raw_text), else_="").label("raw_text")
+REMEMBER = 32768  # titles and addresses whose answers are kept: well over the number of deals, or each page works them all out again
 CHEAPER_FOR = timedelta(days=7)  # an older price at another shop has probably gone
 _SIZES = {"extra small": "xs", "small": "s", "medium": "m", "large": "l", "extra large": "xl", "xx large": "xxl", "2xl": "xxl", "3xl": "xxxl"}
 _SIZE_RE = re.compile(r"\b(?:extra\s+(?:small|large)|xx\s+large|small|medium|large|x{1,3}[sl]|[23]xl|(?:uk|eu|us|size|w|l|age)\s?\d{1,2}(?:\.5)?)\b"
@@ -73,6 +76,8 @@ class Post:
     mine: bool  # the user's own scan
     bundle: bool
     status: str = "new"  # what this user did with it
+    dearer_now: bool = False  # its link is "dead" because the page asks more now, not because it sold out
+    text: str = ""  # the post itself, where it may speak of a code
 
 
 @dataclass
@@ -122,11 +127,18 @@ def as_post(row, status: str = "new") -> Post:
     return Post(id=row.id, title=row.title or "", url=row.buy_url or "", shop=row.retailer or "", channel=row.channel_name or "",
                 price=float(row.buy_price_gbp or 0), when=min(aware(row.posted_at) or found, found), qualified=bool(row.qualified),
                 category=row.category or "other", dead=(row.link_status or "") in DEAD_STATUSES, mine=row.owner_user_id is not None,
-                bundle=(row.bundle_items_json or "[]") not in ("[]", ""), status=status)
+                bundle=(row.bundle_items_json or "[]") not in ("[]", ""), status=status, dearer_now=(row.link_status_detail or "").startswith(NOW_ASKS),
+                text=getattr(row, "raw_text", "") or "")
 
 
 def needs_code(text: str) -> bool:
     return bool(_CODE_RE.search(text))
+
+
+def before_the_code(post: Post, dearer: float) -> bool:
+    """The post's price was with a code or voucher, and this is what the page itself asks. That is no new price."""
+    shelf = price_without_code(post.price)
+    return needs_code(post.title) or needs_code(post.text) or bool(shelf) and abs(shelf[0] - dearer) < 0.02
 
 
 def _bare(title: str) -> str:
@@ -139,7 +151,7 @@ def _bare(title: str) -> str:
 
 
 # Working a title out takes about a millisecond, and the feed asks again for the same ones each time it is drawn
-@lru_cache(maxsize=8192)
+@lru_cache(maxsize=REMEMBER)
 def _key(title: str, url: str) -> str:
     return product_key(_bare(title), url)
 
@@ -165,7 +177,7 @@ class Page:
         return other is not None and self.key == other.key and all(theirs.get(k, v) == v for k, v in mine.items())
 
 
-@lru_cache(maxsize=8192)
+@lru_cache(maxsize=REMEMBER)
 def page_of(url: str) -> Page | None:
     url = unwrap_affiliate(url or "")
     parts, key = split_url(url), page_key(url)
@@ -180,12 +192,12 @@ def page_of(url: str) -> Page | None:
     return Page(key, host, tuple(sorted((k.lower(), v.lower()) for k, v in said if k.lower() in _WHICH_ONE)))
 
 
-@lru_cache(maxsize=8192)
+@lru_cache(maxsize=REMEMBER)
 def _plain(title: str) -> str:
     return " ".join(re.findall(r"[a-z0-9£.]+", plain_title(_bare(title)).lower()))
 
 
-@lru_cache(maxsize=8192)
+@lru_cache(maxsize=REMEMBER)
 def _says(title: str) -> tuple[frozenset, ...]:
     """What tells two of a kind apart: the sizes, the long numbers, how many packs, and which of two games with one name."""
     sizes = {re.sub(r"\s+", " ", (m[1] or m[0]).lower()).strip() for m in _SIZE_RE.finditer(title)}
@@ -193,20 +205,20 @@ def _says(title: str) -> tuple[frozenset, ...]:
             frozenset(m.lower() for m in _TWIN_RE.findall(title)))
 
 
-@lru_cache(maxsize=8192)
+@lru_cache(maxsize=REMEMBER)
 def _agree(title: str, other: str) -> bool:
     """Neither names another colour, size or number. One of them may leave it out."""
     return all(not a or not b or a <= b or b <= a for a, b in zip(_says(title), _says(other))) and not _other_colour(title.lower(), other.lower())
 
 
-@lru_cache(maxsize=8192)
+@lru_cache(maxsize=REMEMBER)
 def _one_thing(title: str, other: str) -> bool:
     """Titles with the same key: do they agree on the version, whichever way round it is asked?"""
     title, other = _bare(title), _bare(other)
     return comparable(title, other) and comparable(other, title)
 
 
-@lru_cache(maxsize=8192)
+@lru_cache(maxsize=REMEMBER)
 def same_page_product(title: str, other: str) -> bool:
     """Two titles read on one page: the same product? One may say less than the other. When each says something the other does not
     ("256GB" and "512GB", "Sylveon" and "Umbreon"), the page lists several."""
@@ -247,11 +259,13 @@ def _ends(later: Post, post: Post) -> bool:
     more, has sold out, or was worth buying again."""
     if later.mine or post.mine or later.when <= post.when or not (later.dead or later.qualified or later.price > post.price + 0.01):
         return False
+    if later.dead and later.dearer_now:  # a sale that is over: the post before it may hold the price the page asks now
+        return False
     page, other_page = page_of(later.url), page_of(post.url)
     if not page or not other_page:
         return False
-    if _CODE_RE.search(post.title) and not _CODE_RE.search(later.title) and not later.dead and later.price > post.price + 0.01:
-        return False  # what the page asks without the voucher
+    if not later.dead and later.price > post.price + 0.01 and before_the_code(post, later.price) and not needs_code(later.title) and not needs_code(later.text):
+        return False
     shop = shop_id(post.shop)
     here = page.is_same(other_page) or (page.passes_on or other_page.passes_on) and not later.dead and shop not in _NO_SHOP and shop == shop_id(later.shop)
     return here and same_product(later, post)
@@ -274,14 +288,18 @@ def group(posts: list[Post], gone: list[Post] = ()) -> list[Card]:
             if not any(c is card for c in known[name]):
                 known[name].append(card)
     later: dict[str, list[Post]] = defaultdict(list)
-    for post in [*posts, *gone]:
+    for post in posts:
         for name in _names(post):
+            later[name].append(post)
+    for post in gone:  # only its page counts, unless the user did something with it
+        page = page_of(post.url)
+        for name in (n for n in (_names(post) if post.status != "new" else {f"page:{page.key}"} if page else ()) if n in known):
             later[name].append(post)
     for card in cards:
         card.over = {post.id for post in card.posts if any(_ends(p, post) for name in _names(post) for p in later[name])}
     for post in gone:
         if post.status != "new" and not post.mine:
-            for card in {id(c): c for n in _names(post) for c in known[n]}.values():
+            for card in {id(c): c for n in _names(post) for c in known.get(n, ())}.values():
                 if all(same_product(p, post) for p in card.posts):
                     card.past.append(post)
     for card in cards:  # not by card: a later post can leave the dismissed one and those before it on two cards
@@ -292,10 +310,18 @@ def group(posts: list[Post], gone: list[Post] = ()) -> list[Card]:
 
 def feed_cards(db: Session, user_id: int | None) -> list[Card]:
     """Every product on the shared feed, with this user's own scans and what they did with each post."""
-    rows = db.execute(select(*_COLUMNS).where(visible_to(user_id), Deal.status != "passed")).all()
+    mine = (visible_to(user_id), Deal.status != "passed")
     states = dict(db.execute(select(UserDealState.deal_id, UserDealState.status).where(UserDealState.user_id == user_id)).all()) if user_id else {}
-    posts = [as_post(row, states.get(row.id, "new")) for row in rows]
-    return group([p for p in posts if not p.dead], [p for p in posts if p.dead])
+    live = db.execute(select(*_COLUMNS, _RAW_TEXT).where(*mine, Deal.link_status.notin_(DEAD_STATUSES))).all()
+    if not live:
+        return []
+    since = min(aware(row.posted_at or row.ingested_at) for row in live) - timedelta(days=1)  # only a later post can tell about an earlier one
+    # dead deals are never removed, so there are thousands: read only what is on a page of the feed, or what the user did something with
+    pages = {page.key for row in live if (page := page_of(row.buy_url or ""))}
+    dead = db.execute(select(Deal.id, Deal.buy_url).where(*mine, Deal.link_status.in_(DEAD_STATUSES), Deal.ingested_at >= since)).all()
+    ids = {i for i, url in dead if (page := page_of(url or "")) and page.key in pages} | {i for i, status in states.items() if status != "new"}
+    gone = db.execute(select(*_COLUMNS).where(*mine, Deal.link_status.in_(DEAD_STATUSES), Deal.id.in_(ids))).all() if ids else []
+    return group([as_post(row, states.get(row.id, "new")) for row in live], [as_post(row, states.get(row.id, "new")) for row in gone])
 
 
 def attach(db: Session, user_id: int | None, deal: Deal) -> None:

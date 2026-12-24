@@ -35,6 +35,7 @@ RECHECK_STRUCK = timedelta(minutes=20)
 RECHECK_DEAD = timedelta(hours=24)
 UNVERIFIED_MAX_AGE = timedelta(hours=48)  # the shop blocks the check: after this the deal is assumed gone
 WEAK_LIVE_MAX_AGE = timedelta(days=5)  # page loads but stock/price can't be confirmed
+NOW_ASKS = "price is now"  # how the detail of a link begins that is dead because its page asks more
 PRICE_RISE_TOLERANCE = 1.10
 _SHOPIFY_PRODUCT_RE = re.compile(r"^(/[a-z]{2}(?:-[a-z]{2})?)?/(?:collections/[^/]+/)?products/[^/]+/?$", re.IGNORECASE)
 RECHECK_WINNER = timedelta(minutes=30)  # deals that qualify are the ones people act on
@@ -170,7 +171,7 @@ def classify_product_json(data, buy_price: float | None) -> LinkCheck | None:
     except (TypeError, ValueError):
         return LinkCheck("live", "in stock")
     if buy_price and price > buy_price * PRICE_RISE_TOLERANCE + 0.5:
-        return LinkCheck("expired", f"price is now £{price:.2f}", certain=True)
+        return LinkCheck("expired", f"{NOW_ASKS} £{price:.2f}", certain=True)
     return LinkCheck("live", f"in stock at £{price:.2f}")
 
 

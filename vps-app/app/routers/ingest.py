@@ -29,6 +29,7 @@ from app.services.worker import get_or_create_runtime_settings
 
 logger = logging.getLogger("resell-intel.ingest")
 
+from app.services.alert_speed import parse_posted
 from app.services.card_box import is_release_box
 from app.services.claude_backlog import lead_priority
 from app.services.lego import post_is_accessory
@@ -291,7 +292,7 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             _price_in_hash(payload, lead, post)
         page_prices = getattr(app.state, "page_prices", None)
         if page_prices is not None and post is not None:  # before the claim: a repeat at another price is news for the card
-            page_prices.note(post.product_url, post.title, post.price)
+            page_prices.note(post.product_url, post.title, post.price, parse_posted(payload.timestamp))
         if not claim_lead_if_new(db, lead):
             worker_pool.stats["ingest_duplicate_24h"] += 1
             return {"status": "ignored", "reason": "duplicate_24h"}
