@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -15,7 +16,7 @@ from app.services.monitor_embed import read_monitor_post
 from app.services.normalizer import normalize_ingest_payload
 from app.services.prefilter import is_hype, is_hyped_offer, no_margin_at_rrp
 from app.services.raffles import invite_lead, is_invite_text, raffle_alert_text, raffle_lead
-from test_hobby_boxes import launch, sale  # noqa: F401  (the fixture that lets the worker price a draw)
+from test_hobby_boxes import Guess, launch, sale  # noqa: F401  (the fixture that lets the worker price a draw)
 
 AMAZON = "https://www.amazon.co.uk/dp/B0DXYZ1234"
 BOX = "Pokemon TCG: Prismatic Evolutions Super Premium Collection"
@@ -27,12 +28,16 @@ def post(title, url=AMAZON, about="", channel="amazon-uk", **fields):
 
 
 @pytest.mark.parametrize("text", ["Request an invitation", "Request invite", "Status: Invite Only", "Invitation-only", "Available by invitation", "Amazon have opened invites for this",
-                                  "Invites are now open", "Register your interest", "Request your invite here"])
+                                  "Invites are now open", "Register your interest", "Request your invite here",
+                                  "Sign up for an invitation", "Invitation required", "INVITES 🟢 LIVE", "Request to be invited", "Requesting invites now", "Amazon Invite", "High demand: invitation needed to buy",
+                                  "Invites open to Prime members", "Invites open for Super Mario Party, price not known yet"])
 def test_the_words_of_an_invitation(text):
     assert is_invite_text(text)
 
 
-@pytest.mark.parametrize("text", ["We are an invite-only cook group", "Invite only Discord", "Invite 3 friends to win", "discord invite link", "In stock now", "Interest free credit", "inviting colours"])
+@pytest.mark.parametrize("text", ["We are an invite-only cook group", "Invite only Discord", "Invite 3 friends to win", "discord invite link", "In stock now", "Interest free credit", "inviting colours",
+                                  "Footer: ResellPro UK | Invite Only", "Author: Invites Open", "No longer invite only - in stock for everyone now", "In stock, no invitation required", "Previously invite only",
+                                  "Invitation requests are now closed", "Open invite to our Discord, tell your friends", "Party chat and open invites to friends", "Request an invite to Prime", "Discord invites now open for 24h!"])
 def test_words_that_are_no_invitation_to_buy(text):
     assert not is_invite_text(text)
 
@@ -45,6 +50,9 @@ def test_words_that_are_no_invitation_to_buy(text):
     post("The Legend of Zelda Collector’s Edition", "https://store.nintendo.co.uk/en/zelda-000001", "Invitations open", Price="£99.99"),
     IngestPayload(guild_name="G", channel_name="amazon-invites", channel_id="9", message_id="1", timestamp="",
                   content=f"Amazon UK opened invites for the {BOX}, request your invite here https://amzn.to/3abcXYZ"),
+    post("ZOTAC GeForce RTX 5090 Graphics Card", about="Request an invitation", Price="£1,799.99"),
+    post(BOX, "https://a.co/d/3abcXYZ", "Request an invitation"),
+    post("Nintendo Switch 2", "https://www.awin1.com/cread.php?awinmid=1&ued=https%3A%2F%2Fwww.argos.co.uk%2Fproduct%2F123", "Invites open"),
 ])
 def test_a_hyped_invitation_is_handled_as_a_draw(payload):
     lead = raffle_lead(payload) or invite_lead(payload)
@@ -58,6 +66,10 @@ def test_a_hyped_invitation_is_handled_as_a_draw(payload):
     post("Pikachu ex 238/191 PSA 10 Pokemon card", about="Request an invitation", Price="£79.99"),
     post("Nike Air Jordan 1 Limited Edition trainers", about="Request an invitation", Price="£179.99"),
     post(BOX, Price="£79.99"),  # simply on sale
+    post("Pokemon Birthday Party Invitations 16 Pack", about="Invitations available now at Amazon", Price="£5.99"),
+    post("Pokemon TCG Championships ticket", about="Request an invitation", Price="£79.99"),
+    post(BOX, "https://www.amazon.com/dp/B0DXYZ1234", "Request an invitation", Price="$79.99"),  # not for a UK address
+    IngestPayload(guild_name="G", channel_name="chat", channel_id="9", message_id="1", timestamp="", content=f"GIVEAWAY! Win a Pokemon ETB, register your interest and react to enter {AMAZON}"),
 ])
 def test_what_stays_an_ordinary_post_or_out(payload):
     assert invite_lead(payload) is None
@@ -66,7 +78,7 @@ def test_what_stays_an_ordinary_post_or_out(payload):
 def test_channels_about_invitations_and_pre_orders_are_read():
     for name in ("amazon-invites", "amazon-invite-only", "invite-only", "pokemon-invites", "nintendo-store-uk", "pre-orders", "collectors-editions"):
         assert score_channel(name)[0], name
-    for name in ("invites", "server-invites", "pokemon-invites-chat", "sneaker-invites"):
+    for name in ("invites", "invitations", "server-invitations", "discord-invitations", "server-invites", "pokemon-invites-chat", "sneaker-invites"):
         assert not score_channel(name)[0], name
 
 
@@ -78,7 +90,7 @@ def test_nintendos_pre_orders_pass_the_free_checks():
         found = read_monitor_post(lead.unified_text, lead.urls)
         assert why is None and raffle_lead(payload) is None and not no_margin_at_rrp(lead.unified_text, lead.urls, runtime, "restock-monitor")
         assert is_hyped_offer(found.title, found.product_url, lead.unified_text)
-    assert is_hype("Zelda Collector’s Edition") and not is_hyped_offer("Super Mario T-Shirt", "https://store.nintendo.co.uk/en/shirt", "In stock")
+    assert is_hype("Zelda Collector’s Edition") and is_hype("Pre orders open") and is_hype("Metroid Prime 4 Steelbook") and not is_hype("Dyson Dust Collector") and not is_hyped_offer("Super Mario T-Shirt", "https://store.nintendo.co.uk/en/shirt", "In stock")
     assert not is_hyped_offer("Kettle", AMAZON, "pre-order")
 
 
@@ -100,3 +112,53 @@ def test_an_invitation_with_no_sales_yet_is_judged_like_a_launch(launch):  # noq
     body = raffle_alert_text(Raffle(title=BOX, retailer="Amazon UK", raw_text="Request an invitation", retail_price_gbp=79.99, est_profit_gbp=40, est_resale_low_gbp=150))[1]
     assert body.startswith("Amazon UK: ask for an invitation") and "Retail £79.99" in body
     assert raffle_alert_text(Raffle(title=BOX, retailer="Smyths", raw_text="Raffle", retail_price_gbp=79.99, est_profit_gbp=40))[1].startswith("Smyths raffle, retail £79.99")
+
+
+INVITES_OPEN = IngestPayload(guild_name="G", channel_name="amazon-invites", channel_id="9", message_id="1", timestamp="",
+                             content=f"Amazon UK opened invites for the {BOX}, request your invite here https://amzn.to/3abcXYZ")
+READ = {"is_raffle": True, "title": BOX, "retailer": "Amazon UK", "retail_price_gbp": None, "entry_url": "https://amzn.to/3abcXYZ", "closes": "", "search_query": BOX}
+
+
+def answer(monkeypatch, value):
+    """What the two AI calls say, and the words they were asked with."""
+    asked = []
+
+    async def read(self, **kw):
+        asked.append(kw["contents"])
+        return SimpleNamespace(text=json.dumps(READ))
+
+    async def ground(self, **kw):
+        asked.append(kw["prompt"])
+        return json.dumps(value), []
+
+    monkeypatch.setattr(Guess, "_call_model", read, raising=False)
+    monkeypatch.setattr(Guess, "_generate_grounded", ground)
+    return asked
+
+
+def test_an_invitation_without_a_price_is_told_too(app, launch, monkeypatch):  # noqa: F811
+    """Found in review: such a post was read, valued at "profit unknown" and then never told. Most of these posts give no price."""
+    asked = answer(monkeypatch, {"est_resale_low_gbp": 150, "est_resale_high_gbp": 190, "hype": "high", "uk_retail_price_gbp": None, "reasons": ["Demand: sold out in minutes"]})
+    alerts, raffle_alerts, _ = launch([], INVITES_OPEN)
+    title, = raffle_alerts
+    assert alerts == [] and "profit unknown, asking is free" in title and "£0" not in title
+    assert "invitation" in asked[0].split("Post:")[0].lower() and "£0.00" not in asked[1]
+    with app.state.session_factory() as db:
+        row = db.execute(select(Raffle)).scalar_one()
+        assert row.recommendation == "maybe" and row.notified_at and row.retail_price_gbp is None
+        body = raffle_alert_text(row)[1]
+    assert "No price was given" in body and "£0.00" not in body and "£150–£190" in body
+
+
+def test_the_uk_price_is_looked_up_with_the_rest(app, launch, monkeypatch):  # noqa: F811
+    answer(monkeypatch, {"est_resale_low_gbp": 150, "est_resale_high_gbp": 190, "hype": "high", "uk_retail_price_gbp": 79.99, "reasons": ["Demand: high"]})
+    _, raffle_alerts, _ = launch([], INVITES_OPEN)
+    assert len(raffle_alerts) == 1 and "profit unknown" not in raffle_alerts[0]
+    with app.state.session_factory() as db:
+        row = db.execute(select(Raffle)).scalar_one()
+        assert row.retail_price_gbp == 79.99 and row.est_profit_gbp > 30 and "The post gave no price: £79.99" in row.verdict_note
+
+
+def test_one_with_little_hype_stays_quiet(launch, monkeypatch):  # noqa: F811
+    answer(monkeypatch, {"hype": "medium", "reasons": []})
+    assert launch([], INVITES_OPEN)[1] == []

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -233,3 +234,25 @@ def test_the_page_shows_them_in_their_own_list(app, client, world):
     page = login(client).get("/watchlist").text
     assert "Retiring LEGO sets" in page and "Auto · retiring soon" in page and "UK retail price £559.99" in page and "at or under £391.99" in page
     assert client.get("/health").json()["retiring_lego"]["enabled"] is True
+
+
+def test_a_shops_clearance_of_many_sets_is_one_message(app, world):
+    """Found in review: an hourly shop read that found 20 retiring sets at 30% off sent 20 alerts one after the other."""
+    from app.services.shop_watch import ShopWatch, ShopifyProducts
+
+    poll(world, lego_page(*[((str(75400 + n), "Republic Gunship", "Star Wars"), 100.0, 100.0) for n in range(8)]))
+    world.told.clear()
+
+    async def handle(payload):
+        return {"status": "queued"}
+
+    async def read():
+        watch = ShopWatch(world.settings, handle, known=lambda text: False)
+        watch.watchlist = world.watchlist
+        sets = [{"id": str(n), "handle": f"s{n}", "title": f"LEGO Star Wars {75400 + n} Republic Gunship", "variants": [{"id": 51449454788706 + n, "price": "64.99", "available": True}]} for n in range(8)]
+        shop = ShopifyProducts("BargainMax", "https://www.bargainmax.co.uk", "shop_watch_bargainmax")
+        await watch._take_in(shop, shop.read_page(json.dumps({"products": sets}))[0], {}, True, True, Counter())
+
+    asyncio.run(read())
+    (title, body), = world.told
+    assert title == "8 retiring LEGO sets at your price at BargainMax" and "and 3 more" in body and "(RRP £100.00)" in body

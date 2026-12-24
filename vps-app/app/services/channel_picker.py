@@ -63,7 +63,7 @@ WATCH_TOKENS = {
     # collectables
     "tcg", "pokemon", "pokémon", "cards", "card", "sealed", "bulk", "booster", "boosters", "etb", "etbs",
     "onepiece", "yugioh", "mtg", "magic", "lorcana", "topps", "panini", "lego",
-    "preorder", "preorders", "inviteonly", "invitation", "invitations", "collectors", "steelbook", "steelbooks",
+    "preorder", "preorders", "inviteonly", "collectors", "steelbook", "steelbooks",
     "minifig", "minifigs", "minifigures", "funko", "toys", "toy", "collectibles", "collectables", "hotwheels",
     "squishmallows", "jellycat", "warhammer", "figures",
     # clothing (not shoes)
