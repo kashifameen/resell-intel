@@ -6,7 +6,9 @@ import os
 from pathlib import Path
 import sys
 
+import fastapi.dependencies.models
 import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
@@ -25,16 +27,27 @@ security._SCRYPT_N, security._SCRYPT_P = 2**8, 1  # nearly every test signs in; 
 
 @pytest.fixture(autouse=True)
 def no_real_network(monkeypatch):
-    """A test that forgets to stub a sender or a reader must not reach the internet."""
+    """A test that forgets to stub a sender or a reader must not reach the internet. Google's library brings a web client of its
+    own (httpx2): with only httpx refused, a worker still asked Gemini with a made-up key."""
+    for web in (httpx, httpx2):
+        def refuse(request, web=web):
+            raise web.ConnectError(f"tests may not reach {request.url.host}", request=request)
 
-    def refuse(request):
-        raise httpx.ConnectError(f"tests may not reach {request.url.host}", request=request)
+        async def refuse_async(self, request, refuse=refuse):
+            refuse(request)
 
-    async def refuse_async(self, request):
-        refuse(request)
+        monkeypatch.setattr(web.AsyncHTTPTransport, "handle_async_request", refuse_async)
+        monkeypatch.setattr(web.HTTPTransport, "handle_request", lambda self, request, refuse=refuse: refuse(request))
 
-    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", refuse_async)
-    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda self, request: refuse(request))
+
+@pytest.fixture(autouse=True)
+def _let_old_apps_go():
+    """FastAPI remembers every function an app is built from, and with it the whole app. The live server has one; the tests make
+    hundreds, and going through them all took Python up to 3 seconds at a time, in whatever test was running."""
+    yield
+    for remembered in vars(fastapi.dependencies.models).values():
+        if hasattr(remembered, "cache_clear"):
+            remembered.cache_clear()
 
 
 @pytest.fixture()
