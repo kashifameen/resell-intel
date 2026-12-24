@@ -166,6 +166,14 @@ Login is now always required (the old passwordless mode is gone). The Android AP
 - **Shop watchers**: 24 UK shops' own public product lists (LEGO, sealed cards, hobby boxes, collectibles, vinyl, games), read once an hour with an honest User-Agent. Free checks drop singles, used stock, accessories and poor margins before any eBay search is spent, and new shops are held to a few searches an hour. Each shop has its own switch and daily search count in `/settings`. Shops that refuse automated readers are left out.
 - **Cross-shop price drops**: every price seen is stored under the product (LEGO set number, model number or name), so a listing 30% or more under the other shops, or under an RRP two shops agree on, is flagged even on a page never seen before. Listed on `/watchlist`.
 - **Auto-watchlist**: High Priority deals that sell 10+ in 30 days, and strong finds from a weekly check of about 18 current releases, are watched at the price that still leaves your minimum profit. Marked "Auto", and gone after 30 days without a fresh win.
+- **Price range and confidence**: every deal shows a careful, a market and a high price, and High / Medium / Low confidence with the reason. With too few eBay sales the other shops' prices stand in, clearly labelled and never High Priority.
+- **Prep eBay Listing**: a title within 80 characters, a description, three prices with the profit at each, the Simple Delivery band and copy buttons.
+- **Holdings** `/holdings`: what your unsold stock is worth after fees, a target price or ROI for each line, a chart, and one alert when a target is reached.
+- **Gift cards and cashback**: a table in `/settings`; deals show the profit with and without them.
+- **Tax accounts**: first in, first out, part sales with undo, other costs and mileage, and a CSV and PDF for an accountant by tax year or month. Estimates, not tax advice.
+- **Analytics** (admin): wins per 100 searches by channel, when profitable drops land, and a "What if" that replays the stored deals under other rules.
+- **Phone app from the browser**: install the site from the browser's menu. Swipe right to log a purchase, left to dismiss.
+- **Encrypted nightly backups**: `./restore.sh` in `vps-app/` puts one back (see `HANDOFF.md` for the set-up).
 - **Whole-word channel exclusions**: `#boots-deals` (Boots the retailer) is no longer dropped by a `boots` substring. The default list now uses `football-boots`. If your live `/settings` list still contains `boots`, consider replacing it.
 
 ### Android APK v2.2.0 (versionCode 3)

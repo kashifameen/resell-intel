@@ -13,7 +13,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
-from app.models import IntegrationSecret
+from app.models import IntegrationSecret, OAuthMailAccount
+from app.protect import made_secret_file
 from app.security import TokenCipher
 
 logger = logging.getLogger("resell-intel.integrations")
@@ -45,6 +46,27 @@ FIELD_KEYS = {f.key for f in INTEGRATION_FIELDS}
 
 def _cipher(settings: Settings) -> TokenCipher:
     return TokenCipher(settings.token_encryption_key, settings.session_secret)
+
+
+def reseal(session_factory: sessionmaker[Session], settings: Settings) -> int:
+    """Keys and mailbox tokens that were saved under an earlier secret, saved again under today's. Without this, giving .env a
+    real SESSION_SECRET (or having one made) would switch off everything set on the Settings page."""
+    file = made_secret_file(settings)
+    earlier = [settings.session_secret, settings.session_secret_was, file.read_text().strip() if file and file.is_file() else "",
+               Settings.model_fields["session_secret"].default, "replace_with_generated_session_secret"]
+    now, old, done = _cipher(settings), [TokenCipher("", secret) for secret in dict.fromkeys(filter(None, earlier))], 0
+    with session_factory() as db:
+        for table, columns in ((IntegrationSecret, ("value_encrypted",)), (OAuthMailAccount, ("encrypted_access_token", "encrypted_refresh_token"))):
+            for row in db.execute(select(table)).scalars():
+                for column in columns:
+                    sealed = getattr(row, column)
+                    if sealed and not now.decrypt(sealed) and (value := next(filter(None, (cipher.decrypt(sealed) for cipher in old)), "")):
+                        setattr(row, column, now.encrypt(value))
+                        done += 1
+        db.commit()
+    if done:
+        logger.warning("%d saved keys were still under an earlier SESSION_SECRET. They are now under today's.", done)
+    return done
 
 
 def capture_env_defaults(settings: Settings) -> dict[str, str]:

@@ -20,7 +20,7 @@ from app.schemas import SoldCompItem
 from app.services import ebay_uk
 from app.services.compsapi import ACTIVE_URL, SOLD_URL, CompsApi
 from app.services.payouts import FeeConfig, compute_payout_matrix, net_profit_for_platform, EBAY_PRIVATE
-from app.services.price_basis import realistic_of
+from app.services.price_basis import ASK_ESTIMATE, realistic_of
 from app.services.sales_speed import sold_in_30_days
 from app.services.same_item import agreeing, is_same_item, search_words
 
@@ -80,6 +80,8 @@ class MarketCheck:
         self.stats: Counter = Counter()
 
     def _due(self, deal: Deal) -> bool:
+        if deal.price_basis == ASK_ESTIMATE:  # that price is free because eBay had just been asked and could not say
+            return False
         if not (deal.qualified and self.api.paid_plan and self._room(deal) >= 2) or getattr(self.api, "paused", False) \
                 or deal.bundle_items or deal.owner_user_id is not None:
             return False

@@ -3,7 +3,7 @@
 Every price in the app comes from here. It works on the sold prices a check already paid for, so it costs no searches.
 
 1. Recent sales count for more: full weight for 14 days, then half as much for every 14 days after that. A sale of last week
-   says more about next week than one from two months ago.
+   says more about next week than one from two months ago. But no single sale counts for more than a third of the price.
 2. Oddities are left out: prices far from the rest by the median absolute deviation or outside the interquartile fences
    (job lots, empty boxes, damaged stock, one inflated sale). A low price that two recent sales share is a price cut, not an
    oddity, and stays.
@@ -70,6 +70,18 @@ def weight_of(age: float | None, units: int = 1) -> float:
     age = UNDATED_AGE if age is None else age
     recency = 1.0 if age <= FULL_WEIGHT_DAYS else max(MIN_WEIGHT, 0.5 ** ((age - FULL_WEIGHT_DAYS) / HALF_LIFE_DAYS))
     return recency * min(MAX_UNITS_WEIGHT, max(1, int(units or 1)) ** 0.5)
+
+
+def no_one_decides(weights: Sequence[float], units: Sequence[int]) -> list[float]:
+    """The weights with none above a third of the total, so that the newest sale alone never sets the price. A listing that
+    sold several is several sales and keeps its weight."""
+    single = sorted((w for w, u in zip(weights, units) if u < FEW), reverse=True)
+    if len(weights) < FEW or not single:
+        return list(weights)
+    cap = (sum(weights) - single[0]) / 2
+    if len(single) > 1 and single[1] > cap:
+        cap = sum(weights) - single[0] - single[1]
+    return [min(w, cap) if u < FEW else w for w, u in zip(weights, units)]
 
 
 def quantile(prices: Sequence[float], weights: Sequence[float], q: float) -> float:
@@ -156,7 +168,7 @@ def value_prices(prices: Iterable[float], ages: Iterable[float | None] | None = 
     units_ = [int(all_units[i] or 1) for i in place]
     if not prices_:
         return Valuation(reasons=["no sold prices"])
-    weights = [weight_of(a, u) for a, u in zip(ages_, units_)]
+    weights = no_one_decides([weight_of(a, u) for a, u in zip(ages_, units_)], units_)
     kept, high, low = _split(prices_, ages_, weights)
     notes: list[str] = []
     if high:
@@ -176,7 +188,8 @@ def value_prices(prices: Iterable[float], ages: Iterable[float | None] | None = 
     else:
         v.low, v.market, v.high = (quantile(sold, heavy, q) for q in (0.25, 0.5, 0.75))
         now = [p for p, a in zip(sold, when) if a is not None and a <= FULL_WEIGHT_DAYS]
-        if len(now) >= FEW and median(now) < v.market:  # a price that is falling is worth what it fetches now
+        falling = len(now) >= FEW or len(now) == 2 and max(now) <= min(now) * 1.15 and max(now) < v.market * 0.8
+        if falling and median(now) < v.market:  # a price that is falling is worth what it fetches now
             v.market = median(now)
             v.low = min(v.low, quantile(now, [1.0] * len(now), 0.25))
         v.wide = max(sold) >= min(sold) * WIDE_SPREAD or (v.high - v.low) > WIDE_BAND * v.market

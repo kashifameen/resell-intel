@@ -18,6 +18,7 @@ from app.models import Deal, LedgerEntry
 from app.services.payouts import EBAY_BUSINESS, KNOWN_PLATFORMS, PLATFORMS, STOCKX, FeeConfig, platform_fees
 from app.services.postage import with_postage
 from app.services.product_key import comparable, product_key
+from app.services.tax import uk_day
 
 _COPIED = ("user_id", "deal_id", "title", "retailer", "sku", "actual_buy_gbp", "target_exit_platform", "order_number", "bought_at", "source",
            "target_sell_gbp", "target_roi_pct", "value_gbp", "value_low_gbp", "value_market_gbp", "value_high_gbp", "value_comps", "value_sold_30d",
@@ -46,8 +47,7 @@ def _aware(dt: datetime) -> datetime:
 
 
 def _same_product(a: LedgerEntry, b: LedgerEntry) -> bool:
-    if a.deal_id and a.deal_id == b.deal_id:
-        return True
+    """By name and code only. The deal says nothing: an order e-mail is matched to one loosely, and a post can list several things."""
     if " ".join(a.title.lower().split()) == " ".join(b.title.lower().split()):
         return True
     one, other = product_key(f"{a.title} {a.sku}" if a.sku else a.title), product_key(f"{b.title} {b.sku}" if b.sku else b.title)
@@ -57,11 +57,11 @@ def _same_product(a: LedgerEntry, b: LedgerEntry) -> bool:
 def lots(db, entry: LedgerEntry, when: datetime | None = None) -> list[LedgerEntry]:
     """Every unsold line of the same product, oldest purchase first. One logged as bought after the sale's day comes last: it can
     only be that sale's if nothing else is left (a purchase is often logged a few days late)."""
-    day = _aware(when).date() if when else None
+    day = uk_day(when) if when else None
     held = db.execute(select(LedgerEntry).where(
         LedgerEntry.user_id == entry.user_id, (LedgerEntry.sold_at.is_(None)) | (LedgerEntry.actual_sell_gbp.is_(None)))).scalars()
     return sorted((e for e in held if not e.is_sold and (e.id == entry.id or _same_product(e, entry))),
-                  key=lambda e: (day is not None and _aware(e.bought_at).date() > day, _aware(e.bought_at), e.id))
+                  key=lambda e: (day is not None and uk_day(e.bought_at) > day, _aware(e.bought_at), e.id))
 
 
 def held_together(entries: list[LedgerEntry]) -> dict[int, int]:
@@ -70,7 +70,7 @@ def held_together(entries: list[LedgerEntry]) -> dict[int, int]:
     groups: list[list[LedgerEntry]] = []
     index: dict[str, list[LedgerEntry]] = {}
     for e in held:
-        names = [" ".join(e.title.lower().split()), product_key(f"{e.title} {e.sku}" if e.sku else e.title), f"deal {e.deal_id}" if e.deal_id else ""]
+        names = [" ".join(e.title.lower().split()), product_key(f"{e.title} {e.sku}" if e.sku else e.title)]
         group = next((index[n] for n in names if n and n in index and _same_product(e, index[n][0])), None)
         if group is None:
             groups.append(group := [])
@@ -153,6 +153,14 @@ def set_profit(rows: list[LedgerEntry], profit: float) -> None:
     """The user's own figure for what was left. What the sale cost then follows from it (sale_costs)."""
     for e, share in zip(rows, _shares(profit, [e.quantity_bought for e in rows])):
         e.realized_profit_gbp, e.sale_fees_gbp, e.sale_postage_gbp, e.sale_packaging_gbp = share, None, None, None
+
+
+def correct_profit(rows: list[LedgerEntry], total: float) -> None:
+    """The user's own figure for what several sales made in all: the difference is shared out, so each sale keeps its place."""
+    difference = round(total - sum(e.realized_profit_gbp or 0.0 for e in rows), 2)
+    if difference:
+        for e, share in zip(rows, _shares(difference, [e.quantity_bought for e in rows])):
+            set_profit([e], round((e.realized_profit_gbp or 0.0) + share, 2))
 
 
 def undo(db, entry: LedgerEntry) -> int:

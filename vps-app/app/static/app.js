@@ -60,7 +60,7 @@
     const box = openBoxes().pop();
     if (!box) return false;
     box.classList.remove('is-open');
-    if (box.id === 'pageWindow') document.getElementById('pageWindowBody').textContent = '';
+    if (box.id === 'pageWindow') { windowNo += 1; document.getElementById('pageWindowBody').textContent = ''; }
     if (box.hasAttribute('data-first-visit')) {
       try { localStorage.setItem('resell_intel_welcome_seen_v1', '1'); } catch (e) { /* private browsing */ }
     }
@@ -89,23 +89,26 @@
   }, true);
 
   // Opens a page of ours in the window. When that cannot be done it opens as a page of its own.
+  let windowNo = 0;  // goes up when the window is opened or closed: an answer that was asked for before that is too late
   window.openInWindow = async function (href, title, from) {
     const body = document.getElementById('pageWindowBody');
     if (!body) { location.href = href; return; }
     document.getElementById('pageWindowTitle').textContent = title;
     body.textContent = 'Loading…';
     window.openBox('pageWindow', from);
+    const mine = ++windowNo;
     try {
       const reply = await fetch(href, { headers: { 'HX-Request': 'true', 'HX-Current-URL': location.href }, credentials: 'same-origin' });
-      const elsewhere = reply.headers.get('HX-Redirect');
+      const elsewhere = reply.headers.get('HX-Redirect'), text = await reply.text();
+      if (mine !== windowNo) return;
       if (elsewhere) { location.href = elsewhere; return; }
       if (!reply.ok) throw new Error(String(reply.status));
-      body.innerHTML = await reply.text();
+      body.innerHTML = text;
       if (window.htmx) window.htmx.process(body);
       const start = body.querySelector('[data-start-here]');
       if (start) start.focus({ preventScroll: true });
     } catch (e) {
-      location.href = href;
+      if (mine === windowNo) location.href = href;
     }
   };
   document.addEventListener('click', function (event) {
@@ -162,9 +165,10 @@
   // ---- sending a form without leaving the page ----------------------------------------------------------------------------------
   window.sendForm = async function (url, fields) {
     const reply = await fetch(url, { method: 'POST', body: fields instanceof FormData ? new URLSearchParams(fields) : new URLSearchParams(fields || {}),
-      headers: { 'HX-Request': 'true', 'HX-Current-URL': location.href }, credentials: 'same-origin' });
+      headers: { 'HX-Request': 'true', 'HX-Current-URL': location.href }, credentials: 'same-origin', redirect: 'manual' });
+    if (reply.type === 'opaqueredirect') return '';  // saved, and sent on to a page: a script is not told which
     const elsewhere = reply.headers.get('HX-Redirect');
-    if (elsewhere) { location.href = elsewhere; throw new Error('signed out'); }
+    if (elsewhere) { location.href = elsewhere; throw new Error('Please sign in again.'); }
     const text = await reply.text();
     if (!reply.ok) {
       let why = 'That did not work (' + reply.status + ').';
@@ -174,28 +178,51 @@
     return text;
   };
 
+  // aria-busy marks a form that is on its way: a second tap does not send it again. It is free again when the answer is no,
+  // when the page comes back, and after a while, in case the answer never came.
+  function take(form) {
+    if (form.getAttribute('aria-busy') === 'true') return false;
+    form.setAttribute('aria-busy', 'true');
+    form._late = setTimeout(free, 20000, form);
+    return true;
+  }
+  function free(form) { clearTimeout(form._late); form.removeAttribute('aria-busy'); }
+
+  // What went wrong, said inside the form
+  function complain(form, words) {
+    let line = form.querySelector('[data-form-error]');
+    if (!line && !words) return;
+    if (!line) {
+      line = add(form, 'p', 'col-span-full w-full rounded-lg border border-rose-500/50 bg-rose-500/10 px-3 py-2 text-[13px] text-rose-100');
+      line.dataset.formError = '';
+      line.setAttribute('role', 'alert');
+    }
+    line.textContent = words;
+    line.hidden = !words;
+    if (words) line.scrollIntoView({ block: 'center' });
+  }
+
   // ---- logging a purchase: open, check, save ------------------------------------------------------------------------------------
   document.addEventListener('submit', async function (event) {
     const form = event.target;
     if (!form.matches('[data-log-purchase]')) return;
     event.preventDefault();
-    const save = form.querySelector('[type=submit]'), wrong = form.querySelector('[data-form-error]');
-    if (save.disabled) return;  // a double tap must not log it twice
-    save.disabled = true;
-    wrong.hidden = true;
+    if (!take(form)) return;
+    const inWindow = form.closest('[data-window]');
+    complain(form, '');
     try {
       const card = await window.sendForm(form.action, new FormData(form));
       const id = form.dataset.logPurchase, title = form.elements.title.value;
       const onPage = document.getElementById('deal-' + id);
-      if (!form.closest('[data-window]')) { location.href = '/holdings'; return; }
-      window.closeBox();
+      if (!inWindow) { location.href = '/holdings'; return; }
+      if (form.isConnected) window.closeBox();  // not when it was closed, or another opened, while this was being saved
       if (onPage) window.swapCard(onPage, card);
       document.querySelectorAll('[data-logged-for="' + CSS.escape(id) + '"]').forEach(function (n) { n.hidden = false; });
       window.showToast('Purchase logged', [{ label: 'Open Holdings', href: '/holdings' }], 7000, title);
     } catch (e) {
-      save.disabled = false;
-      wrong.textContent = e instanceof TypeError ? 'No connection. Nothing was saved: try again.' : e.message;
-      wrong.hidden = false;
+      const words = e instanceof TypeError ? 'No connection. Nothing was saved: try again.' : e.message;
+      free(form);
+      if (form.isConnected) complain(form, words); else window.showToast('The purchase was not logged', [], 9000, words);
     }
   });
   document.addEventListener('input', function (event) {
@@ -203,9 +230,10 @@
     if (form && form.matches('[data-log-purchase]')) logSums(form);
   });
   function logSums(form) {
-    const out = form.querySelector('[data-log-sum]');
+    const out = form.querySelector('[data-log-sum]'), cashback = form.elements.cashback_earned_gbp;
     const each = Number(form.elements.actual_buy_gbp.value), units = Number(form.elements.quantity_bought.value) || 1;
-    if (out) out.textContent = each >= 0 ? '£' + (each * units - (Number(form.elements.cashback_earned_gbp.value) || 0)).toFixed(2) : '';
+    if (out) out.textContent = each >= 0 ? '£' + (each * units - (Number(cashback.value) || 0)).toFixed(2) : '';
+    if (cashback.dataset.each) cashback.placeholder = (cashback.dataset.each * units).toFixed(2) + ' expected';
   }
 
   // A deal's card as the server drew it again, in place of the one on the page
@@ -317,19 +345,49 @@
   // ---- logging a cost: a journey has miles, everything else an amount -----------------------------------------------------------
   function costFields(form) {
     const driven = form.querySelector('[data-cost-kind]').value === 'mileage';
-    form.querySelector('[data-cost-miles]').hidden = !driven;
-    form.querySelector('[data-cost-amount]').hidden = driven;
+    [['[data-cost-miles]', driven], ['[data-cost-amount]', !driven]].forEach(function (pair) {
+      const label = form.querySelector(pair[0]), box = label.querySelector('input');
+      label.hidden = !pair[1];
+      box.disabled = !pair[1];  // the browser would ask for a box that cannot be seen
+      box.required = pair[1];
+    });
   }
   document.addEventListener('change', function (event) {
     if (event.target.matches('[data-cost-kind]')) costFields(event.target.form);
   });
-  document.addEventListener('DOMContentLoaded', function () { document.querySelectorAll('[data-cost-form]').forEach(costFields); });
   document.querySelectorAll('[data-cost-form]').forEach(costFields);
 
   // ---- confirm before a form is sent ----------------------------------------------------------------------------------------
   document.addEventListener('submit', function (event) {
     const ask = event.target.dataset ? event.target.dataset.confirm : '';
     if (ask && !window.confirm(ask)) event.preventDefault();
+  });
+
+  // ---- every other form that changes something ---------------------------------------------------------------------------------
+  // <form data-stay> is sent without leaving the page, so a mistake is told inside it and nothing typed is lost. Once it is
+  // saved the page is drawn again, or data-stay="/page" is opened. The discount table in Settings is sent this way too.
+  document.addEventListener('submit', async function (event) {
+    const form = event.target, button = event.submitter;
+    if (event.defaultPrevented || form.method !== 'post') return;  // sent some other way, or they said no
+    if (!take(form)) { event.preventDefault(); return; }
+    if (button === undefined || !form.matches('[data-stay], [action^="/settings/discounts"]')) return;  // an old Safari does not say which button
+    event.preventDefault();
+    complain(form, '');
+    try {
+      await window.sendForm(button && button.hasAttribute('formaction') ? button.formAction : form.action, new FormData(form));
+      form.reset();
+      if (form.dataset.stay) location.href = form.dataset.stay; else location.reload();
+    } catch (e) {
+      free(form);
+      complain(form, e instanceof TypeError ? 'No connection. Please try again.' : e.message);
+    }
+  });
+  window.addEventListener('pageshow', function (event) {
+    document.querySelectorAll('[data-cost-form]').forEach(costFields);  // Back puts the old kind of cost into the box again
+    if (!event.persisted) return;
+    // the page as it was left: forms still marked as on their way, and tokens that may have been used. What is sent now is new.
+    document.querySelectorAll('form[aria-busy]').forEach(free);
+    document.querySelectorAll('input[name="once"]').forEach(function (field) { field.value = String(Math.random()).slice(2); });
   });
 
   // ---- sliders (Analytics): the number beside each one, and "Back to my rules" -------------------------------------------

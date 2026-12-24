@@ -14,6 +14,7 @@ from sqlalchemy.orm import selectinload
 
 from app.auth import get_current_user, guest_user, login_redirect
 from app.models import Deal, LedgerEntry, User, UserDealState, web_link
+from app.routers.holdings import once
 from app.services.links import uk_deep_links
 from app.services.normalizer import CATEGORY_LABELS
 from app.services import mutes, stock
@@ -346,6 +347,7 @@ async def _retire_deal(deal_id: str, request: Request, detail: str, status: str)
 
 
 @router.post("/deals/{deal_id}/bought", response_class=HTMLResponse)
+@once
 async def log_deal_bought(
     deal_id: str,
     request: Request,
@@ -376,25 +378,27 @@ async def log_deal_bought(
     with request.app.state.session_factory() as db:
         deal = get_visible_deal(db, user, deal_id)
         buy = _money(actual_buy_gbp, "buy price")
-        db.add(
-            LedgerEntry(
-                user_id=user.id,
-                deal_id=deal.id,
-                title=" ".join(title.split())[:300] or deal.title,
-                retailer=" ".join(retailer.split())[:160] or deal.retailer,
-                sku=deal.sku if deal.sku != "N/A" else "",
-                quantity_bought=qty,
-                target_sell_gbp=_money(target_sell_gbp, "target price") or None,
-                actual_buy_gbp=buy if buy is not None else deal.buy_price_gbp,
-                cashback_earned_gbp=_money(cashback_earned_gbp, "cashback") or 0.0,
-                target_exit_platform=platform or (deal.best_exit_platform or ""),
-                order_number=order_number.strip()[:120],
-                source="scan" if deal.owner_user_id == user.id else "manual",
-            )
+        name = " ".join(title.split())[:300] or deal.title
+        entry = LedgerEntry(
+            user_id=user.id,
+            deal_id=deal.id,
+            title=name,
+            retailer=" ".join(retailer.split())[:160] or deal.retailer,
+            sku=deal.sku if deal.sku != "N/A" and name == deal.title else "",
+            quantity_bought=qty,
+            target_sell_gbp=_money(target_sell_gbp, "target price") or None,
+            actual_buy_gbp=buy if buy is not None else deal.buy_price_gbp,
+            cashback_earned_gbp=_money(cashback_earned_gbp, "cashback") or 0.0,
+            target_exit_platform=platform or (deal.best_exit_platform or ""),
+            order_number=order_number.strip()[:120],
+            source="scan" if deal.owner_user_id == user.id else "manual",
         )
+        db.add(entry)
         state = get_state(db, user.id, deal.id, create=True)
         state.status = "bought"
         db.commit()
+        entry_id = entry.id
+    await request.app.state.holdings_check.first_look(entry_id)  # the filled-in target is today's price: no alert about that
     if next_url == "/holdings" and not request.headers.get("hx-request"):  # the form sent without scripts
         return RedirectResponse("/holdings", status_code=303)
     return _render_card(request, user, deal_id)
@@ -408,7 +412,8 @@ async def update_deal_profit(
     actual_sell_gbp: str = Form(default=""),
     realized_profit_gbp: str = Form(default=""),
 ):
-    """Quick-log realized profit (or buy/sell) onto the user's latest ledger entry for this deal."""
+    """Log what the deal sold for, or put right what its sales made in all. A profit without a sale would leave the item in
+    stock and the sale out of the tax figures, so that is not taken."""
     user = get_current_user(request)
     if user is None:
         return login_redirect(request, signup=True)
@@ -421,12 +426,11 @@ async def update_deal_profit(
 
     with request.app.state.session_factory() as db:
         deal = get_visible_deal(db, user, deal_id)
-        entry = db.execute(
-            select(LedgerEntry)
-            .where(LedgerEntry.user_id == user.id, LedgerEntry.deal_id == deal.id)
-            .order_by(LedgerEntry.id.desc())
-            .limit(1)
-        ).scalar_one_or_none()
+        entries = list(db.execute(select(LedgerEntry).where(LedgerEntry.user_id == user.id, LedgerEntry.deal_id == deal.id)
+                                  .order_by(LedgerEntry.id.desc())).scalars())
+        entry, rows = entries[0] if entries else None, [e for e in entries if e.is_sold]
+        if profit_val is not None and sell_val is None and not rows:
+            raise HTTPException(status_code=400, detail="Please give the price it sold for. The profit, your stock and the tax figures follow from it.")
         if entry is None:
             entry = LedgerEntry(
                 user_id=user.id,
@@ -442,7 +446,6 @@ async def update_deal_profit(
         elif buy_val is not None:
             entry.actual_buy_gbp = buy_val
 
-        rows = [entry]
         if sell_val is not None:
             runtime = get_or_create_runtime_settings(db, request.app.state.settings, user.id)
             if entry.is_sold:  # the same sale, with its price put right
@@ -451,7 +454,7 @@ async def update_deal_profit(
             else:
                 rows = stock.sell(db, entry, runtime, price=sell_val, when=utcnow()).rows
         if profit_val is not None:
-            stock.set_profit(rows, profit_val)
+            stock.correct_profit(rows, profit_val)
 
         state = get_state(db, user.id, deal.id, create=True)
         if state.status in ("new", "watching"):

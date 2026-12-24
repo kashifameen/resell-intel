@@ -34,6 +34,7 @@ from pathlib import Path
 from sqlalchemy import delete
 
 from app.models import SearchMiss
+from app.schemas import SoldCompItem
 from app.services import ebay_uk
 from app.services.card_box import is_release_box
 from app.services.channel_picker import plain_channel_name
@@ -264,8 +265,14 @@ class SearchGuard:
         self.stats[DEAD_END] += 1
         return True
 
+    def few_sales(self, product: str) -> list[SoldCompItem] | None:
+        """The clean sales of a dead end that had only too few of them. None for any other: its sales showed no profit, or disagreed."""
+        with self.session_factory() as db:
+            row = db.get(SearchMiss, self._key(product))
+            return None if row is None or row.few_json is None else [SoldCompItem(**sale) for sale in json.loads(row.few_json)]
+
     def remember_dead_end(self, product: str, channel: str, title: str, *, thorough: bool = True,
-                          best: float | None = None) -> None:
+                          best: float | None = None, few: list[SoldCompItem] | None = None) -> None:
         """``thorough``: every search was tried. If one was held back, the product gets another go tomorrow. So does a hyped
         one, whoever looked: a shop that saw it on release day must not close it to every other channel for a week."""
         days = 7 if thorough and not is_hype(title) and not self._favoured(channel, title) else 1
@@ -273,7 +280,7 @@ class SearchGuard:
         with self.session_factory() as db:
             db.execute(delete(SearchMiss).where(SearchMiss.until < now))
             db.merge(SearchMiss(key=self._key(product), title=title[:200], until=now + timedelta(days=days),
-                                best_gbp=best))
+                                best_gbp=best, few_json=None if few is None else json.dumps([sale.model_dump() for sale in few])))
             db.commit()
         self.stats["dead_ends_noted"] += 1
 

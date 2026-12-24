@@ -22,7 +22,7 @@ _RULES = tuple((re.compile(rx), ours) for rx, ours in (
     (r"\b(?:first|1st)\s+off\s+the\s+line\b", "fotl"), (r"\bseries\s+one\b", "series 1"), (r"\bseries\s+two\b", "series 2"),
     (r"\bdisney\s?100\b", "disney 100"), (r"\bfull\s+box\b(?=\W*(?:of\s+)?\d+\s*(?:x\s*)?pack)", "booster box"), (r"\bpackets?\b", "packs"),
     # card games
-    (r"\bswsh\b", "sword shield"), (r"\bffvii\b", "vii"), (r"\b(?:japan(?:ese)?|jpn?|jdm)\b", "japanese"), (r"\bk[\s-]?pop\b", "kpop"),
+    (r"\bswsh\b", "sword shield"), (r"\b(?:japan(?:ese)?|jpn?|jdm)\b", "japanese"), (r"\bk[\s-]?pop\b", "kpop"),
     (r"\b(\d{4})\s?(?:mhz|mt/s|mts)\b", r"\1"),
     (r"\b30th\s+(?:anniversary\s+celebrations?|celebrations?\s+anniversary)\b", "30th celebration"),
     (r"\banniversary\s+edition\b", "anniversary"), (r"\b(sapphire|logofractor)\s+edition\b", r"\1"), (r"\bfestival\b", "fest"),
@@ -36,7 +36,7 @@ _RULES = tuple((re.compile(rx), ours) for rx, ours in (
     # games
     (r"\b(?:gta|grand\s+theft\s+auto)\s+v\b", "gta 5"), (r"\bffvii\b", "final fantasy 7"), (r"\bbrothers\b", "bros"),
     # electronics
-    (r"\b(?:nvidia\s+|amd\s+)?(?:geforce\s+|radeon\s+)?(rtx|rx)\s*(\d{4})\s*(ti\s+super|xtx|xt|ti|super|gre)?\b", r"\1\2\3"),  # "RTX 5070 Ti" is one word: never its little sister
+    (r"\b(?:nvidia\s+|amd\s+)?(?:geforce\s+|radeon\s+)?(rtx|rx)\s*(\d{4})(?:\s*(ti\s+super|xtx|xt|ti|super|gre))?\b", r"\1\2\3"),  # "RTX 5070 Ti" is one word: never its little sister
     (r"\b(?:graphics?|video)\s+card\b|\bgpu\b", " "), (r"\b(8|12|16|24)g\b(?=.*\b(?:ventus|oc|gddr\d|rtx|rx))|(?<=rtx)\s+(8|12|16|24)g\b", r"\1\2gb"),
     (r"\b(\d+(?:\.\d+)?)[\s-]*(?:litres?|liters?|ltrs?)\b", r"\1l"), (r"\btilt[\s-]+head\b", " "), (r"\bsds[\s-]*(?:\+|plus\b)", "sdsplus"),
     (r"\b(?:true|truly)\s+wireless\b|\btws\b", "wireless"), (r"\balpha\s+(\d{1,4})\b(?=.*\b(?:camera|sony|mirrorless)\b)|(?<=sony )alpha\s+(\d{1,4})\b", r"a\1\2"),
@@ -47,7 +47,10 @@ _RULES = tuple((re.compile(rx), ours) for rx, ours in (
     (r"\b(?:in|with|inc|including)\s+(?:a\s+|its\s+)?(?:carry(?:ing)?|storage)\s+case\b(?=.*)", " carrycase "),
     (r"\bwi-fi\b", "wifi"), (r"\b(pro|platinum|[a-z]\d{1,2})\+(?!\w)", r"\1 plus"), (r"\bgo\s?pro\s+hero\s?(\d+)", r"gopro hero \1"), (r"\bgo\s+pro\b", "gopro"),
     (r"\b(buds|fold|flip|watch|pixel|mini)(\d{1,2})\b", r"\1 \2"), (r"\bcam\b", "camera"), (r"\bvac\b|\bvacuum\s+cleaner\b", "vacuum"),
+    (r"\bhero\s+(?:\d+k?\s+)?sensor\b|\bworld[\s-]+class\b|\b(?:pc|windows)\s*(?:[/,&+]|and\b)?\s*mac\b", " "),
+    (r"\blightspeed\b(?=.*\bsuperlight\b)|(?<=superlight)(.*?)\blightspeed\b", r"\1"),  # every one of these mice is
     # makers and names that sellers leave out or run together
+    (r"\bgames\s+workshop\b|\bdays\s+of\s+wonder\b", " "),
     (r"\bjoy-?\s?cons?\b(?=.*\bconsole\b)|(?<=console)(.*?)\bjoy-?\s?cons?\b", r"\1"), (r"\bplay\s?sta\w{2,6}\b", "playstation"),
     (r"(?<!apple )\b(macbook|ipad|iphone|airpods?|airtags?)(?=\b|\d)", r"apple \1"), (r"\bfuji\b(?:\s+film\b(?!\s+camera))?", "fujifilm"), (r"\binstant\s+film\s+camera\b", "instant camera"),
     (r"\bsamsung\s+(?=(?:tab|s\d{2}|a\d{2}|z\s?(?:fold|flip)|watch|buds)\b)", "samsung galaxy "), (r"\b(s\d{1,2})(fe)\b", r"\1 \2"), (r"\bwith\s+s[\s-]?pen\b", " "),
@@ -69,8 +72,14 @@ _RULES = tuple((re.compile(rx), ours) for rx, ours in (
 ))
 
 
+_MAGIC_RE = re.compile(r"\b(?:magic|mtg)\b")
+_FINAL_FANTASY_RE = re.compile(r"\b(?:ff\s?|final\s+fantasy\s+)(?:x{0,2}(?:iv|vi{0,3}|i{1,3})|x{1,2}|\d{1,2})\b")
+
+
 def one_spelling(text: str) -> str:
     """A title in lower case with one spelling for what sellers write in several ways."""
+    if _MAGIC_RE.search(text):  # "Limit Break (FFVII)": a Magic deck's own name says it, and half the sellers leave the number out
+        text = _FINAL_FANTASY_RE.sub("final fantasy", text)
     for words, ours in _RULES:
         text = words.sub(ours, text)
     return _NUMBER_WORDS_RE.sub(lambda m: str(_NUMBER_WORDS[m[0]]), text)
@@ -101,6 +110,7 @@ NOISE = frozenset("""
     mattel hasbro funko bandai namco sega capcom konami ubisoft activision atlus bethesda rockstar warner bros square enix ea sport disney marvel
     nvidia amd high performance professional sensor dial paper opened used top wallet
     men women lady ladie boy girl unisex size awaits die cast fast great new
+    pcie nand esim spatial immersive auracast dustproof lightweight esports ergonomic multisport cooperative teddy nrfb
     ravensburger asmodee spin master vtech playmobil sylvanian tomy topp panini valve steam deck
     """.split())
 # ... but these change what it is, short as they are: "RX 9070" and "RX 9070 XT"

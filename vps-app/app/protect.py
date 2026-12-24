@@ -36,6 +36,12 @@ CSP = "; ".join((
 ))
 
 
+def made_secret_file(settings: Settings) -> Path | None:
+    """Where a session secret made by the app itself is kept: beside the database."""
+    url = settings.database_url
+    return Path(url.replace("sqlite:///", "", 1)).with_name("session_secret") if url.startswith("sqlite:///") and not url.endswith(":memory:") else None
+
+
 def use_no_published_secret(settings: Settings) -> None:
     """The defaults and the examples in .env.example can be read by anyone, so none of them may open anything.
 
@@ -48,9 +54,8 @@ def use_no_published_secret(settings: Settings) -> None:
         if len(settings.session_secret) < 24:
             logger.warning("SESSION_SECRET in .env is short. Use 32 random characters or more.")
         return
-    url, made = settings.database_url, secrets.token_urlsafe(48)
-    if url.startswith("sqlite:///") and not url.endswith(":memory:"):
-        path = Path(url.replace("sqlite:///", "", 1)).with_name("session_secret")
+    made, path = secrets.token_urlsafe(48), made_secret_file(settings)
+    if path is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
             with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
@@ -58,7 +63,7 @@ def use_no_published_secret(settings: Settings) -> None:
         except FileExistsError:
             made = path.read_text().strip() or made
     logger.error("SESSION_SECRET is not set in .env (or is the public example). One made here is used; set your own in .env.")
-    settings.session_secret, settings.session_secret_made_here = made, True
+    settings.session_secret_was, settings.session_secret, settings.session_secret_made_here = settings.session_secret, made, True
 
 
 class Pace:
@@ -69,7 +74,9 @@ class Pace:
         self._seen: OrderedDict[object, deque[float]] = OrderedDict()
 
     def wait(self, key: object) -> int:
-        """Seconds until the next one is allowed; 0: now."""
+        """Seconds until the next one is allowed; 0: now. A limit of 0 allows none."""
+        if self.limit <= 0:
+            return int(self.seconds)
         times, now = self._seen.get(key), self._clock()
         while times and now - times[0] >= self.seconds:
             times.popleft()

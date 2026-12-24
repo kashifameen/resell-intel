@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 from app.backup import archive
@@ -34,10 +35,13 @@ def find(which: str, folder: Path, place) -> Path:
                 if not here:
                     raise
                 print(f"Offsite could not be read ({exc}); using what is on this server.")
-        names = sorted({*here, *there})
+        now = datetime.now(timezone.utc)
+        names = archive.newest_first({*here, *there}, now)
         if not names:
             raise BackupError("There is no backup, here or offsite.")
-        which = names[-1]
+        which = names[0]
+        if (last := max(names)) != which:
+            print(f"Not using {last}: its date is in the future. If this server's clock is wrong, set it right first. To use that one all the same, give its name.")
     if which in here:
         return here[which]
     if archive.made_at(which) is None or place is None:
@@ -89,7 +93,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.todo == "list":
         here = {p.name for p in folder.iterdir() if archive.made_at(p.name)} if folder.is_dir() else set()
         there = set(place.names()) if place is not None else set()
-        for name in sorted(here | there, reverse=True):
+        for name in archive.newest_first(here | there, datetime.now(timezone.utc)):
             print(f"{name}  {'here' if name in here else '    '}  {'offsite' if name in there else ''}".rstrip())
         if not here | there:
             print("No backups yet.")

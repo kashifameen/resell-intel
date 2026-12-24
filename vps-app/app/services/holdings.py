@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 
 from app.models import Deal, LedgerEntry, PortfolioPoint, User
+from app.schemas import SoldCompItem
 from app.services import ebay_uk
 from app.services.lego import names_lego_set, number_in, number_in_post, post_is_accessory
 from app.services.payouts import EBAY_BUSINESS, EBAY_PRIVATE, FeeConfig, net_profit_for_platform
@@ -31,8 +32,9 @@ from app.services.postage import with_postage
 from app.services.price_basis import AI_ESTIMATE, is_verified_url
 from app.services.product_key import comparable, plain_title, product_key
 from app.services.sales_speed import LABELS, count_text, rating, sold_in_30_days
-from app.services.same_item import agreeing, is_multi, is_same_item, name_length, same_count, search_words
+from app.services.same_item import agreeing, is_multi, is_same_item, names_product, same_count, search_words
 from app.services.search_guard import HOLDINGS
+from app.services.tax import uk_day
 from app.services.valuation import CONFIDENCE_LABELS, LOW, Valuation, value_sales
 
 logger = logging.getLogger("resell-intel.holdings")
@@ -233,7 +235,7 @@ def query_for(entry: LedgerEntry, buy_url: str = "") -> tuple[str, str, str]:
         if not number:
             return "", title, "its LEGO set number is missing: add it to the name"
         return f"lego {number}", title if number in title else f"{title} {number}", ""
-    if name_length(title) < 3:
+    if not names_product(title):
         return "", title, "the name is too short to be sure which product it is: add the model or set"
     return search_words(title), title, ""
 
@@ -261,6 +263,7 @@ class HoldingsCheck:
         self.waiting = 0  # products due for a search
         self._keys: dict[tuple[str, str], str] = {}
         self._silent_until: datetime | None = None
+        self._unanswered: Counter = Counter()  # searches that got no answer: next time the other products go first
         self._task: asyncio.Task | None = None
         self._busy = asyncio.Lock()
 
@@ -300,7 +303,7 @@ class HoldingsCheck:
             if not entries:
                 return 0
             for e in entries:
-                if e.deal_id and (own := db.get(Deal, e.deal_id)) is not None:
+                if e.deal_id and (own := db.get(Deal, e.deal_id)) is not None and self._is(e, own):
                     done += value_from_deal(e, own)
             keys = defaultdict(list)
             for e in entries:
@@ -320,6 +323,27 @@ class HoldingsCheck:
             self._mark_targets(db, entries, first_look=only is not None)
             db.commit()
         return done
+
+    def _is(self, entry: LedgerEntry, deal: Deal) -> bool:
+        """The line may be linked to a deal of something like it (order e-mails), or have been renamed since."""
+        if " ".join(entry.title.lower().split()) == " ".join((deal.title or "").lower().split()):
+            return True
+        key = product_key(entry.title)
+        return bool(key and key == self._key(deal.title, deal.buy_url) and comparable(entry.title, deal.title)) \
+            or is_same_item(entry.title, SoldCompItem(title=deal.title or "", price_gbp=1))
+
+    async def first_look(self, entry_id: int, *, target: bool = True) -> None:
+        """Price a line that was just added or changed from the app's own deals, off the event loop. A target that is met already
+        is on the user's screen, so only a later crossing is an alert."""
+        def work() -> None:
+            self.value_free(only=entry_id)
+            if target:
+                with self.session_factory() as db:
+                    if (entry := db.get(LedgerEntry, entry_id)) is not None:
+                        self.target_changed(db, entry)
+                        db.commit()
+
+        await asyncio.to_thread(work)
 
     def _key(self, title: str, url: str) -> str:
         if len(self._keys) > 6000:
@@ -367,7 +391,7 @@ class HoldingsCheck:
     async def _search(self) -> None:
         due = await asyncio.to_thread(self.due)
         self.waiting = len(due)
-        for query, wanted in due.items():
+        for query, wanted in sorted(due.items(), key=lambda item: self._unanswered[item[0]]):
             known = ebay_uk.is_cached(query)
             if not known and self.allowance() <= 0:
                 break
@@ -378,9 +402,11 @@ class HoldingsCheck:
             sales = await ebay_uk.sold_from_compsapi(query)
             if sales is None:  # it may have been charged, so it stays counted
                 self.stats["no_answer"] += 1
+                self._unanswered[query] += 1
                 self._silent_until = self._now() + timedelta(hours=SILENT_HOURS)
                 break
             self.stats["searched"] += not known
+            self._unanswered.pop(query, None)
             self.waiting -= 1
             await asyncio.to_thread(self._store, wanted, sales)
 
@@ -465,7 +491,7 @@ class HoldingsCheck:
 
     def draw(self) -> int:
         """Today's point for everyone who holds stock, and a last one at zero for who has just sold everything."""
-        day, done = self._now().date().isoformat(), 0
+        day, done = uk_day(self._now()).isoformat(), 0
         with self.session_factory() as db:
             by_user = defaultdict(list)
             for e in held_entries(db):

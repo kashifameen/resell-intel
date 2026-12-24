@@ -11,11 +11,12 @@
 {% endmacro %}
 
 {% macro slider(name, label, value, top, unit_before="", unit_after="", step=1, hint="") %}
-<label class="block">
+{% set shown = "%.2f"|format(value)|replace(".00", "") %}
+<label class="block" for="slide_{{ name }}">
   <span class="flex items-baseline justify-between gap-2 text-xs"><span class="font-semibold text-slate-200">{{ label }}</span>
-    <output data-slider-value class="font-mono text-sm font-bold text-white" data-before="{{ unit_before }}" data-after="{{ unit_after }}">{{ unit_before }}{{ value }}{{ unit_after }}</output></span>
-  <input type="range" name="{{ name }}" min="0" max="{{ [top, value]|max }}" step="{{ step }}" value="{{ value }}" data-start="{{ value }}" class="mt-2 h-6 w-full cursor-pointer accent-emerald-400" />
-  {% if hint %}<span class="block text-[11px] text-slate-400">{{ hint }}</span>{% endif %}
+    <span data-slider-value aria-hidden="true" class="font-mono text-sm font-bold text-white" data-before="{{ unit_before }}" data-after="{{ unit_after }}">{{ unit_before }}{{ shown }}{{ unit_after }}</span></span>
+  <input type="range" id="slide_{{ name }}" name="{{ name }}" aria-label="{{ label }}"{% if hint %} aria-describedby="slide_{{ name }}_hint"{% endif %} min="0" max="{{ [top, value]|max }}" step="{{ step }}" value="{{ shown }}" data-start="{{ shown }}" class="mt-2 h-6 w-full cursor-pointer accent-emerald-400" />
+  {% if hint %}<span id="slide_{{ name }}_hint" class="block text-[11px] text-slate-400">{{ hint }}</span>{% endif %}
 </label>
 {% endmacro %}
 
@@ -55,11 +56,11 @@
     <h2 class="text-sm font-bold text-white">What if the rules had been different?</h2>
     <button type="button" data-what-if-reset class="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:border-emerald-500/50 hover:text-white">Back to my rules</button>
   </div>
-  <p class="mt-1 text-xs text-slate-400">Runs the last {{ days }} days through other rules. Your real settings do not change.{% if not history.complete %} It covers every deal of the period, but only from {{ history.counted_from.strftime('%-d %b') if history.counted_from else 'now' }} on does it know the searches that found nothing.{% endif %}</p>
-  <form id="what-if-form" action="/analytics/what-if" method="get" hx-get="/analytics/what-if" hx-trigger="input delay:150ms, submit" hx-target="#what-if" hx-sync="this:replace" class="mt-4 grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
+  <p class="mt-1 text-xs text-slate-400">Runs the last {{ days }} days through other rules. Your real settings do not change.{% if not history.complete %} It covers every deal the app priced, but only from {{ history.counted_from.strftime('%-d %b') if history.counted_from else 'now' }} on does it know the searches that found nothing.{% endif %}</p>
+  <form id="what-if-form" action="/analytics/what-if" method="get" hx-get="/analytics/what-if" hx-trigger="input delay:500ms, submit" hx-target="#what-if" hx-sync="this:replace" class="mt-4 grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
     <input type="hidden" name="days" value="{{ days }}" />
-    {{ slider("min_profit", "Minimum net profit", rules.min_profit|round|int, 100, "£") }}
-    {{ slider("min_roi", "Minimum ROI", rules.min_roi|round|int, 100, "", "%", 1, ("New sealed hobby boxes keep their own " ~ "%g"|format(rules.box_roi) ~ "%.") if rules.box_roi is not none and rules.box_roi < rules.min_roi else "") }}
+    {{ slider("min_profit", "Minimum net profit", rules.min_profit, 100, "£", "", 0.5 if rules.min_profit * 2 == (rules.min_profit * 2)|round else 0.01) }}
+    {{ slider("min_roi", "Minimum ROI", rules.min_roi, 100, "", "%", 0.5 if rules.min_roi * 2 == (rules.min_roi * 2)|round else 0.1, ("New sealed hobby boxes keep their own " ~ "%g"|format(rules.box_roi) ~ "%.") if rules.box_roi is not none and rules.box_roi < rules.min_roi else "") }}
     {{ slider("min_speed", "Minimum sales in 30 days", 0, 40, "", "", 1, "Leaves out deals nobody counted the sales of.") }}
     {{ slider("min_confidence", "Minimum price confidence", 0, 100, "", "/100", 5) }}
     {{ slider("cap_proven", "Searches an hour, proven channels", rules.cap_proven, 60, "", "", 1, "Each channel, and hyped products anywhere.") }}
@@ -75,6 +76,7 @@
     </div>
     <noscript><button class="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950">Work it out</button></noscript>
   </form>
+  <p id="what-if-problem" role="status" hidden class="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200"></p>
   <div id="what-if" class="mt-4 border-t border-slate-800 pt-4" aria-live="polite">{% include "partials/what_if.html" %}</div>
 </section>
 

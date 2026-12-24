@@ -3,24 +3,32 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 
-# Trading Allowance by tax year start: £1,000 through 2026/27 (ends 5 April 2027), £3,000 from 2027/28.
+UK = ZoneInfo("Europe/London")
+# Trading Allowance by tax year start: £1,000 through 2026/27 (ends 5 April 2027), £3,000 from 2027/28. The allowance itself rises, not
+# only the limit for a tax return. Announced on 28 October 2026, for the Finance Bill 2026-27:
+# https://www.gov.uk/government/publications/income-tax-increasing-the-trading-allowance/increasing-the-trading-allowance
 TRADING_ALLOWANCE_INCREASE_START_YEAR = 2027
 TRADING_ALLOWANCE_LEGACY_GBP = 1000.0
 TRADING_ALLOWANCE_NEW_GBP = 3000.0
 
 
-def _as_date(value: date | datetime) -> date:
+def uk_day(value: date | datetime) -> date:
+    """The day it was in the UK: half past midnight on 6 April is the new tax year, though it is still 5 April in UTC.
+    (A date typed into a form is kept as midnight UTC, which is the same day here all year.)"""
     if isinstance(value, datetime):
-        if value.tzinfo is not None:
-            value = value.astimezone(timezone.utc)
-        return value.date()
+        return (value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value).astimezone(UK).date()
     return value
+
+
+def uk_today() -> date:
+    return datetime.now(UK).date()
 
 
 def tax_year_start_year(value: date | datetime) -> int:
     """Return the calendar year in which the UK tax year containing `value` started (6 April)."""
-    d = _as_date(value)
+    d = uk_day(value)
     return d.year if (d.month, d.day) >= (4, 6) else d.year - 1
 
 

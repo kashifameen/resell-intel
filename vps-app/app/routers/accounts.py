@@ -13,9 +13,10 @@ from sqlalchemy import select
 
 from app.auth import get_current_user, login_redirect
 from app.models import LedgerEntry, LedgerExpense
-from app.routers.holdings import day, number
+from app.routers.holdings import day, number, once
 from app.services.accounts import CATEGORIES, CSV_COLUMNS, MILEAGE, REPEATS, costs, csv_text, read_period, transactions
 from app.services.accounts_pdf import accounts_pdf
+from app.services.tax import uk_today
 
 router = APIRouter(tags=["ledger"])
 MAX_EXPENSES = 5_000
@@ -32,6 +33,7 @@ def _own(db, user, expense_id: int) -> LedgerExpense:
 
 
 @router.post("/ledger/costs")
+@once
 async def add_cost(request: Request, category: str = Form(...), description: str = Form(default=""), amount_gbp: str = Form(default=""),
                    miles: str = Form(default=""), spent_on: str = Form(default=""), repeats: str = Form(default="")):
     user = get_current_user(request)
@@ -65,8 +67,8 @@ async def stop_cost(expense_id: int, request: Request):
         return login_redirect(request)
     with request.app.state.session_factory() as db:
         row = _own(db, user, expense_id)
-        if row.repeats and (row.ends_on is None or row.ends_on > date.today()):
-            row.ends_on = date.today()
+        if row.repeats and (row.ends_on is None or row.ends_on > uk_today()):
+            row.ends_on = uk_today()
             db.commit()
     return RedirectResponse(url=BACK, status_code=303)
 

@@ -97,12 +97,13 @@
 <section id="costs" class="glass-card mt-4 scroll-mt-32 rounded-2xl border border-slate-800/90 p-4 sm:p-5">
   <h2 class="text-sm font-bold text-white">Other costs</h2>
   <p class="mt-1 text-xs text-slate-400">Boxes and tape, postage that is not already on a sale, miles driven, subscriptions such as Discord groups and CompsAPI. Once you log packaging in a tax year, your real figure replaces the estimate on each sale.</p>
-  <form method="post" action="/ledger/costs" data-cost-form class="mt-3 grid grid-cols-2 gap-2 text-xs text-slate-300 sm:grid-cols-6 sm:items-end">
+  <form method="post" action="/ledger/costs" data-cost-form data-stay class="mt-3 grid grid-cols-2 gap-2 text-xs text-slate-300 sm:grid-cols-6 sm:items-end">
+    <input type="hidden" name="once" value="{{ range(10 ** 15)|random }}" autocomplete="off" />
     <label>Kind<select name="category" data-cost-kind class="{{ field }}">{% for key, name in cost_kinds.items() %}<option value="{{ key }}">{{ name }}</option>{% endfor %}</select></label>
-    <label data-cost-amount>Amount £<input name="amount_gbp" inputmode="decimal" class="{{ field }} font-mono" /></label>
-    <label data-cost-miles>Miles<input name="miles" inputmode="decimal" class="{{ field }} font-mono" /></label>
+    <label data-cost-amount>Amount £<input type="number" name="amount_gbp" inputmode="decimal" min="0.01" max="100000" step="0.01" class="{{ field }} font-mono" /></label>
+    <label data-cost-miles>Miles<input type="number" name="miles" inputmode="decimal" min="0.1" max="2000" step="any" class="{{ field }} font-mono" /></label>
     <label class="col-span-2">What for<input name="description" maxlength="200" class="{{ field }}" /></label>
-    <label>Date<input type="date" name="spent_on" value="{{ today }}" max="{{ today }}" class="{{ field }}" /></label>
+    <label>Date<input type="date" name="spent_on" value="{{ today }}" min="2000-01-01" max="{{ today }}" class="{{ field }}" /></label>
     <label>Paid<select name="repeats" class="{{ field }}">{% for key, name in repeats.items() %}<option value="{{ key }}">{{ name }}</option>{% endfor %}</select></label>
     <button class="col-span-2 min-h-[42px] rounded-lg bg-emerald-500 px-4 text-xs font-bold text-slate-950 hover:bg-emerald-400 sm:col-span-1">Add cost</button>
   </form>
@@ -165,28 +166,29 @@
     <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
       <div class="min-w-0 flex-1 basis-64">
         <h3 class="text-sm font-semibold leading-snug text-slate-100">{% if e.deal_id %}<a href="/reports/{{ e.deal_id }}" class="hover:text-emerald-300">{{ e.title }}</a>{% else %}{{ e.title }}{% endif %}</h3>
-        <p class="mt-0.5 text-xs text-slate-400">Bought {{ e.bought_at.strftime('%-d %b %Y') if e.bought_at else '' }}{% if e.retailer %} at {{ e.retailer }}{% endif %}{% if e.order_number %} · #{{ e.order_number }}{% endif %}{% if e.source and e.source != 'manual' %} · {{ {'email': 'from an order email', 'scan': 'scanned'}.get(e.source, e.source) }}{% endif %}{% if history_links and history_links.get(e.id) %} · <a href="/price-history?url={{ history_links[e.id]|urlencode }}" data-price-history class="text-sky-300 hover:underline">price history</a>{% endif %}</p>
+        <p class="mt-0.5 text-xs text-slate-400">Bought {{ uk_day(e.bought_at).strftime('%-d %b %Y') if e.bought_at else '' }}{% if e.retailer %} at {{ e.retailer }}{% endif %}{% if e.order_number %} · #{{ e.order_number }}{% endif %}{% if e.source and e.source != 'manual' %} · {{ {'email': 'from an order email', 'scan': 'scanned'}.get(e.source, e.source) }}{% endif %}{% if history_links and history_links.get(e.id) %} · <a href="/price-history?url={{ history_links[e.id]|urlencode }}" data-price-history class="text-sky-300 hover:underline">price history</a>{% endif %}</p>
       </div>
       <div class="text-right">
         {% if e.is_sold %}<div data-line-profit class="font-mono text-base font-bold {% if (e.realized_profit_gbp or 0) >= 0 %}text-emerald-300{% else %}text-rose-300{% endif %}">{{ gbp(e.realized_profit_gbp or 0) }}</div><div class="text-[11px] text-slate-400">profit</div>
         {% else %}<span class="rounded-md border border-slate-700 bg-slate-900/80 px-2 py-0.5 text-[11px] text-slate-300">In stock</span>{% endif %}
       </div>
     </div>
-    <p class="mt-2 text-xs text-slate-300"><span class="font-mono">{{ e.quantity_bought }} × {{ gbp(e.actual_buy_gbp) }}</span>{% if e.cashback_earned_gbp %} less <span class="font-mono">{{ gbp(e.cashback_earned_gbp) }}</span> cashback{% endif %}{% if e.is_sold %} · sold {{ e.sold_at.strftime('%-d %b %Y') }} for <span class="font-mono">{{ gbp(e.actual_sell_gbp) }}</span>{% if e.quantity_bought > 1 %} each{% endif %}{% if e.target_exit_platform %} on {{ e.target_exit_platform }}{% endif %}{% elif e.target_exit_platform %} · to sell on {{ e.target_exit_platform }}{% endif %}</p>
+    <p class="mt-2 text-xs text-slate-300"><span class="font-mono">{{ e.quantity_bought }} × {{ gbp(e.actual_buy_gbp) }}</span>{% if e.cashback_earned_gbp %} less <span class="font-mono">{{ gbp(e.cashback_earned_gbp) }}</span> cashback{% endif %}{% if e.is_sold %} · sold {{ uk_day(e.sold_at).strftime('%-d %b %Y') }} for <span class="font-mono">{{ gbp(e.actual_sell_gbp) }}</span>{% if e.quantity_bought > 1 %} each{% endif %}{% if e.target_exit_platform %} on {{ e.target_exit_platform }}{% endif %}{% elif e.target_exit_platform %} · to sell on {{ e.target_exit_platform }}{% endif %}</p>
     {% if e.split_from_id or e.sale_group %}<p class="mt-1 text-[11px] text-slate-400">{% if e.sale_group %}One sale, taken from more than one purchase: the oldest first.{% else %}Part of a bigger purchase.{% endif %}</p>{% endif %}
     <div class="mt-3 flex flex-wrap items-start gap-2">
       {% if not e.is_sold %}
       <details class="w-full sm:w-auto" data-sell>
         <summary class="flex min-h-[40px] cursor-pointer list-none items-center rounded-xl bg-emerald-500 px-3.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 sm:inline-flex">Mark as sold</summary>
-        <form method="post" action="/ledger/{{ e.id }}/sold" class="mt-2 grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs text-slate-300 sm:grid-cols-3">
-          <label>Sold for, each £<input name="actual_sell_gbp" required inputmode="decimal" class="{{ field }} font-mono" /></label>
-          <label>How many, of {{ held.get(e.id, e.quantity_bought) }}<input name="quantity_sold" inputmode="numeric" value="{{ e.quantity_bought }}" class="{{ field }} font-mono" /></label>
-          <label>Date<input type="date" name="sold_at" value="{{ today }}" class="{{ field }}" /></label>
+        <form method="post" action="/ledger/{{ e.id }}/sold" data-stay class="mt-2 grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs text-slate-300 sm:grid-cols-3">
+          <input type="hidden" name="once" value="{{ range(10 ** 15)|random }}" autocomplete="off" />
+          <label>Sold for, each £<input type="number" name="actual_sell_gbp" required inputmode="decimal" min="0" max="100000" step="0.01" class="{{ field }} font-mono" /></label>
+          <label>How many, of {{ held.get(e.id, e.quantity_bought) }}<input type="number" name="quantity_sold" required inputmode="numeric" min="1" max="{{ held.get(e.id, e.quantity_bought) }}" step="1" value="{{ e.quantity_bought }}" class="{{ field }} font-mono" /></label>
+          <label>Date<input type="date" name="sold_at" value="{{ today }}" min="2000-01-01" max="{{ today }}" class="{{ field }}" /></label>
           <label class="col-span-2 sm:col-span-1">Where<select name="target_exit_platform" class="{{ field }}">
             {% if e.target_exit_platform and e.target_exit_platform not in exit_platforms %}<option value="{{ e.target_exit_platform }}" selected>{{ e.target_exit_platform }}</option>{% endif %}{% for p in exit_platforms %}<option value="{{ p }}" {% if p == e.target_exit_platform %}selected{% endif %}>{{ p }}</option>{% endfor %}
           </select></label>
-          <label>Real postage, in all £<input name="sale_postage_gbp" inputmode="decimal" placeholder="estimated" class="{{ field }} font-mono" /></label>
-          <label>Real fees, in all £<input name="sale_fees_gbp" inputmode="decimal" placeholder="estimated" class="{{ field }} font-mono" /></label>
+          <label>Real postage, in all £<input type="number" name="sale_postage_gbp" inputmode="decimal" min="0" max="100000" step="0.01" placeholder="estimated" class="{{ field }} font-mono" /></label>
+          <label>Real fees, in all £<input type="number" name="sale_fees_gbp" inputmode="decimal" min="0" max="100000" step="0.01" placeholder="estimated" class="{{ field }} font-mono" /></label>
           <p class="col-span-2 text-[11px] text-slate-400 sm:col-span-2">{% if held.get(e.id, e.quantity_bought) > e.quantity_bought %}You bought this more than once, so the oldest ones are counted as sold first.{% else %}Leave postage and fees empty to use the usual ones.{% endif %}</p>
           <button type="submit" class="col-span-2 min-h-[40px] rounded-lg bg-emerald-500 px-3 text-xs font-bold text-slate-950 sm:col-span-1">Save sale</button>
         </form>

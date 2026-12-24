@@ -1,6 +1,63 @@
 # Handover: Resell Intel
 
-_Last updated: 23 Dec 2026 (afternoon). Update this file at the end of any session that changes things._
+_Last updated: 24 Dec 2026 (v2 branch). Update this file at the end of any session that changes things._
+
+## v2 upgrade: on branch `feat/v2-upgrade`, NOT merged, NOT live (24 Dec)
+
+Six phases, asked for on 23 Dec. **`main` stays at `8d2a46f` until the user says to merge** (it is in a clean 24-hour quota test). Everything below this section describes `main`.
+
+**The user's rules for it:** no change to the search gate, hourly caps, 60% reserve, honest User-Agent or `robots.txt` handling; no Vinted, second-hand, single cards or bot evasion; never push it to `main` unasked. While `main` is frozen, the daily triage (08:55 UK) is read-only and its fixes go on this branch.
+
+| Phase | What it is | Where |
+|---|---|---|
+| 1 Prices | Range (25th percentile, recency-weighted median, 75th), odd prices left out, High/Medium/Low confidence with reasons. HIGH PRIORITY needs more than Low. No single sale may carry over a third of the weight. Under 3 clean sales: other shops' stored prices, labelled "Retail Ask Estimate", never HIGH PRIORITY, never over 4× the post's price, and never for a product eBay showed to lose money | `services/valuation.py`, `same_item.py`, `seller_words.py`, `ask_estimate.py` |
+| 2 Listing and holdings | "Prep eBay Listing" (80-character title, three prices, Simple Delivery band, copy buttons). Holdings: value after fees, targets, chart, one alert at the target. Its price checks use only searches nobody else needs after 21:00 UTC, ten a day at most | `services/listing.py`, `holdings.py`, `routers/listing.py`, `routers/holdings.py` |
+| 3 Money | Gift-card and cashback table (Settings). Raw and stacked profit both shown; only raw counts for HIGH PRIORITY unless switched on. Ledger: first in, first out, part sales, undo, other costs, mileage, allowance against real costs, CSV and PDF for an accountant | `services/stacking.py`, `stock.py`, `accounts.py`, `accounts_pdf.py`, `tax.py` |
+| 4 Analytics | Admin page: wins per 100 searches and dead ends by channel, weekday-by-hour map, "What if" sliders that replay stored deals (reads the database only). `SearchEvent` records every paid search | `services/analytics.py`, `static/charts.js` |
+| 5 Screens | Dark feed, instant filters and search, keys (J K B L X W E D, ? for the list), swipes, two-tap "Log purchase" (`/log/{id}`), "Mute product" for 30 days, installable site with an offline page | `static/*.js`, `ui/`, `services/mutes.py`, `routers/pwa.py` |
+| 6 Security and backups | See below | `app/protect.py`, `security.py`, `auth.py`, `services/safe_web.py`, `shop_list.py`, `app/backup/`, `services/backups.py`, `restore.sh` |
+
+**Working on it**
+- After any change to a template, `app/static/*.js`, `ui/styles.css` or `ui/tailwind.config.js`, run `bash vps-app/ui/build.sh`. Scripts and styles are the app's own; tests refuse inline scripts and outside hosts.
+- Libraries are pinned with hashes in `requirements.lock`. Change `requirements.txt`, then run `vps-app/update_libraries.sh`.
+- Tests: `cd vps-app && .venv/bin/python -m pytest tests -n 4 -q`: **1,975 pass** (1,227 on `main`). GitHub runs them on every push (`tests.yml`).
+- Price benchmark: `.venv/bin/python tests/title_benchmark.py`: 985 labelled title pairs, **0 wrong matches**, 364 of 442 genuine sales kept, 92.1% right; prices in the right band for 67 of 70. On titles it had never seen, its first scores were 7 wrong in 180, then 5 wrong in 198; those were fixed and added. Expect a rare wrong match on new titles.
+- Pages from a stranger's link are only read through `services/safe_web.py` (1 MB, 15 s, no internal addresses). Only shops in `shop_list._KNOWN` count towards a price; an unknown one is shown by its address. Sales that Claude looked up are `ai_found`: Low confidence, never HIGH PRIORITY.
+- Trading allowance: £1,000, and £3,000 from 6 April 2027. The allowance itself rises, not only the reporting limit ([HMRC, 28 Oct 2026](https://www.gov.uk/government/publications/income-tax-increasing-the-trading-allowance/increasing-the-trading-allowance); needs the Finance Bill 2026-27, so check that it passed).
+
+**Backups**
+- Nightly at 03:10 UTC into `vps-app/data/backups`: SQLite's online backup, sealed with AES-256-GCM, read back before it counts. Kept: 7 daily, 4 weekly, 6 monthly. A failure alerts in the app, ntfy, Telegram and Discord. Status: Settings → Backups, `/health` → `backup`.
+- **Put one back (one command, on the VPS):** `cd /opt/resell-intel/vps-app && ./restore.sh`
+  - `./restore.sh --list` shows them, `./restore.sh --check` opens the newest and changes nothing, `./restore.sh <name or file>` takes that one.
+  - A file from anywhere may be named, in any form. It is only read: never changed, removed or added to `data/backups`. If the script says it was cut off near the end, run the same command again.
+  - It checks first, moves the old data to `data/before-restore-<time>`, and always starts the app again. This month's CompsAPI and AI counts are kept, so a restore cannot overspend. Delete `before-restore-*` when all is well: it is not encrypted.
+- **Set up after the merge (user):**
+  1. Put a `BACKUP_PASSPHRASE` in the VPS `.env`. **Keep a copy of `.env` and `firebase-service-account.json` somewhere else:** without the passphrase no backup opens, and neither file is in the backups.
+  2. An offsite place: `BACKUP_S3_*` (Cloudflare R2 or Backblaze B2, a key for that one bucket, versioning on), or `BACKUP_RSYNC_TARGET` for the home server. `docker compose exec vps-app python -m app.backup ssh-key` shows the key to allow there; limit it with `restrict,command="rrsync <folder>"`.
+
+**Security rules that are new**
+- No secret from the public repository is accepted (`INGEST_SECRET`, `SESSION_SECRET`, `ADMIN_PASSWORD`, invite code, mail secret). Keys saved under an older session secret are re-saved under the new one at start-up (`integrations.reseal`).
+- Microsoft sign-in only opens accounts linked from Settings. A password change, or "Sign out everywhere", ends every session.
+- 150 pages a minute for one address, sign-in and sign-up limits, daily photo limits (`SCANS_PER_DAY`, 0 = none).
+
+**Left for the user to decide**
+- `.claude/settings.json` lets a session push to `main` and merge pull requests without asking, while sessions read text written by strangers. Recommended: remove those lines and protect `main` on GitHub.
+- `OPEN_REGISTRATION=true` on the live server lets anyone sign up. Recommended: `false`, with the invite code.
+- `READER_KEY` would close `/api/blocked`, `/api/channels` and `/api/backlog` (private Discord posts) to strangers, but the scheduled tasks could then not read them, as no key may go in a task's prompt.
+- If the ntfy topic is still the example `resell-deals-private`, change it: whoever knows it can read along.
+- `services/listing_images.py`, `ebay_uk.py` and the home forwarder still call themselves Chrome when they read pages.
+- Ideas, not done: `SEARCH_RESERVE_SHARE` 0.6 → 0.75; blister packs as products of their own; the Topps UK release calendar in the radar.
+
+**To merge**
+1. Check the VPS `.env` has real values. This prints no secret:
+   ```bash
+   awk -F= '/^(INGEST_SECRET|SESSION_SECRET|ADMIN_PASSWORD|TOKEN_ENCRYPTION_KEY|NTFY_TOPIC)=/ {v=substr($0,length($1)+2); gsub(/["\r ]/,"",v); print $1, (v=="" || v ~ /^(replace_with|dev-|resell-deals-private$)/) ? "NOT REAL: set your own" : "ok"}' /opt/resell-intel/vps-app/.env
+   ```
+   An empty `TOKEN_ENCRYPTION_KEY` is fine when `SESSION_SECRET` is ok. A new `INGEST_SECRET` must also go into the forwarder's `.env`.
+2. Look through https://github.com/kashifameen/resell-intel/compare/main...feat/v2-upgrade
+3. Tell Claude "merge v2" (a fast-forward: `git push origin feat/v2-upgrade:main`), or open a pull request there and merge it. The VPS deploys by itself and goes back to the old version if `/health` fails; the forwarder at home follows within 5 minutes.
+4. After it: `/health` shows the new `git_sha`; sign in; Settings → Backups → "Back up now"; then `./restore.sh --check` on the VPS.
+5. The database changes only add things, so the old version still runs on it if you need to go back.
 
 ## Goals
 - UK retail-arbitrage deal finder: read Discord deal posts, price them against UK resale (eBay sold first), and alert only on real profit.
@@ -76,7 +133,7 @@ _Last updated: 23 Dec 2026 (afternoon). Update this file at the end of any sessi
   - no residential proxy rotation;
   - no use of the user's eBay login for scraping (it risks their seller account).
 - Don't work around permission denials. No foreground `sleep N; cmd` chains: use until-loops or background jobs.
-- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. Currently 665 pass.
+- Run tests with `cd vps-app && .venv/bin/python -m pytest tests -q`. The number that pass is in the newest section above.
 
 ## Fixed / built (all live on main)
 | Commit | What |

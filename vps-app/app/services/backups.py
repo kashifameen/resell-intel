@@ -22,6 +22,7 @@ TICK_SECONDS = 300
 FIRST_AFTER = timedelta(minutes=10)
 RETRY = (timedelta(minutes=30), timedelta(hours=1), timedelta(hours=3), timedelta(hours=6))
 ALERT_AGAIN = timedelta(hours=23)
+COPY_AGAIN = timedelta(hours=6)  # when only the offsite copy of a backup failed: how long that one is still good enough to copy
 
 Alert = Callable[[str, str], Awaitable[object]]
 
@@ -60,10 +61,13 @@ class Backups:
         self._busy = threading.Lock()
         self.running = False
         self._kept: dict = {}
+        self._unsaved = False
         self._read()
 
     def _read(self) -> None:
         """What is known about the last ones; one made from the command line counts too."""
+        if self._unsaved:  # the disk is full: the file is older than what is known here
+            return
         with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):
             self._kept = dict(json.loads(self._status_path.read_text(encoding="utf-8")))
 
@@ -72,15 +76,21 @@ class Backups:
         return bool(self.settings.backup_enabled and self.db_path)
 
     # ---- when ------------------------------------------------------------------------------------------------------------------
+    def _past(self, key: str) -> datetime | None:
+        """A time that was noted. One that is still to come was noted while the clock was wrong, and counts as unknown."""
+        when = _time(self._kept.get(key))
+        return when if when is not None and when <= self._now() else None
+
     def due(self) -> bool:
         now = self._now()
         self._read()
+        self._started = min(self._started, now)
         if not self.enabled or now - self._started < FIRST_AFTER:
             return False
-        failed_at, fails = _time(self._kept.get("failed_at")), int(self._kept.get("fails") or 0)
-        if failed_at is not None and fails:
-            return now >= failed_at + RETRY[min(fails, len(RETRY)) - 1]
-        last = _time(self._kept.get("ok_at"))
+        if fails := int(self._kept.get("fails") or 0):
+            failed_at = self._past("failed_at")
+            return failed_at is None or now >= failed_at + RETRY[min(fails, len(RETRY)) - 1]
+        last = self._past("ok_at")
         if last is None:
             return True
         slot = now.replace(hour=min(23, max(0, self.settings.backup_hour_utc)), minute=10, second=0, microsecond=0)
@@ -101,17 +111,19 @@ class Backups:
             await asyncio.sleep(TICK_SECONDS)
             with contextlib.suppress(Exception):
                 if self.due():
-                    await self.run_once()
+                    await self.run_once(by_itself=True)
 
     # ---- what ------------------------------------------------------------------------------------------------------------------
-    async def run_once(self) -> bool:
-        """One whole round. True when the backup was made and, if there is an offsite place, is there too."""
+    async def run_once(self, *, by_itself: bool = False) -> bool:
+        """One whole round. True when the backup was made and, if there is an offsite place, is there too.
+
+        Who asks for a backup always gets a new one. The nightly job (``by_itself``) may only have to finish an earlier one."""
         if not self._busy.acquire(blocking=False):
             return False  # one is being made
         self.running = True
         self._read()
         try:
-            error = await asyncio.to_thread(self._round)
+            error = await asyncio.to_thread(self._round, by_itself)
         finally:
             self.running = False
             self._busy.release()
@@ -122,29 +134,28 @@ class Backups:
         else:
             self._kept.update(fails=int(self._kept.get("fails") or 0) + 1, failed_at=now.isoformat(), error=error[:300])
         self._save()
-        told = _time(self._kept.get("told_at"))
+        told = self._past("told_at")
         if error is not None and (told is None or now - told >= ALERT_AGAIN):
             if await self._tell("Backup failed", f"{error} Last good backup: {self._age_text()}. It is tried again by itself."):
                 self._kept["told_at"] = now.isoformat()
-        elif error is None and was_failing and told is not None:
+        elif error is None and was_failing and self._kept.get("told_at"):
             await self._tell("Backups work again", "Tonight's backup was made and checked.")
         if error is None:
             self._kept["told_at"] = None
         self._save()
         return error is None
 
-    def _round(self) -> str | None:
+    def _round(self, by_itself: bool) -> str | None:
         """Runs in a thread. Returns what went wrong, or None."""
         now = self._now()
         error = None
         try:
-            newest = self._newest()
-            fresh = _time(self._kept.get("made_at"))
-            if newest is None or fresh is None or now - fresh > timedelta(hours=6) or not self._kept.get("fails"):
-                made = archive.make(self.db_path, self.folder, passphrase_of(self.settings), now=now, git_sha=self.settings.read_version_info()["git_sha"])
-                self._kept.update(made_at=now.isoformat(), name=made.name, bytes=made.stat().st_size)
-                logger.info("Backup made: %s (%d kB)", made.name, made.stat().st_size // 1024)
-                newest = made
+            newest = self._not_copied_yet(now) if by_itself else None
+            self._kept["copy_failed"] = False
+            if newest is None:
+                newest = archive.make(self.db_path, self.folder, passphrase_of(self.settings), now=now, git_sha=self.settings.read_version_info()["git_sha"])
+                self._kept.update(made_at=now.isoformat(), name=newest.name, bytes=newest.stat().st_size)
+                logger.info("Backup made: %s (%d kB)", newest.name, newest.stat().st_size // 1024)
             for name in keep.to_delete([p.name for p in self.folder.iterdir()], now, **self._limits()):
                 (self.folder / name).unlink(missing_ok=True)
         except BackupError as exc:
@@ -168,7 +179,16 @@ class Backups:
         except Exception as exc:
             logger.exception("The offsite copy failed")
             error = f"The backup is on this server, but the offsite copy failed ({type(exc).__name__})."
+        self._kept["copy_failed"] = error is not None
         return error
+
+    def _not_copied_yet(self, now: datetime) -> Path | None:
+        """The backup the last round made, when all that failed was its offsite copy."""
+        made, name = self._past("made_at"), self._kept.get("name")
+        if not self._kept.get("copy_failed") or made is None or now - made > COPY_AGAIN or not name:
+            return None
+        path = self.folder / name
+        return path if path.is_file() else None
 
     def _limits(self) -> dict[str, int]:
         s = self.settings
@@ -178,10 +198,7 @@ class Backups:
         """Newest first."""
         if self.folder is None or not self.folder.is_dir():
             return []
-        return sorted((p for p in self.folder.iterdir() if archive.made_at(p.name)), key=lambda p: p.name, reverse=True)
-
-    def _newest(self) -> Path | None:
-        return next(iter(self.files()), None)
+        return [self.folder / name for name in archive.newest_first([p.name for p in self.folder.iterdir()], self._now())]
 
     def _save(self) -> None:
         if self._status_path is None:
@@ -190,7 +207,9 @@ class Backups:
             part = self._status_path.with_suffix(".part")
             part.write_text(json.dumps(self._kept), encoding="utf-8")
             part.replace(self._status_path)
+            self._unsaved = False
         except OSError as exc:
+            self._unsaved = True
             logger.warning("The backup status could not be saved: %s", exc)
 
     async def _tell(self, title: str, body: str) -> bool:
@@ -205,9 +224,11 @@ class Backups:
 
     # ---- what is shown ---------------------------------------------------------------------------------------------------------
     def _age_text(self) -> str:
-        last = _time(self._kept.get("made_at"))
-        if last is None:
+        if _time(self._kept.get("made_at")) is None:
             return "none yet"
+        last = self._past("made_at")
+        if last is None:
+            return "made while the clock was wrong"
         hours = (self._now() - last).total_seconds() / 3600
         return f"{hours:.0f} hours ago" if hours < 48 else f"{hours / 24:.0f} days ago"
 
@@ -235,6 +256,6 @@ class Backups:
         """For /health, which anyone can read."""
         if not self.running:
             self._read()
-        last = _time(self._kept.get("made_at"))
+        last = self._past("made_at")
         return {"on": self.enabled, "ok": bool(self._kept.get("ok_at")) and not self._kept.get("fails"),
                 "hours_since": round((self._now() - last).total_seconds() / 3600, 1) if last else None, "offsite": bool(self._kept.get("offsite_at"))}

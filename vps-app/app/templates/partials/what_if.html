@@ -10,13 +10,16 @@
 </div>
 {% endif %}
 {% endmacro %}
+{% macro many(count, word) %}{{ "{:,}".format(count) }} {{ word }}{{ '' if count == 1 else 's' }}{% endmacro %}
 {% set n, now = result.new, result.now %}
+{% set alert = "HIGH PRIORITY alert" if rules.high_only else "alert" %}
 <p data-what-if-answer class="text-base font-semibold leading-relaxed text-white sm:text-lg">
-  Under these rules, you would have received <strong class="font-mono text-emerald-300">{{ n.alerts|length }}</strong> alert{{ '' if n.alerts|length == 1 else 's' }}, <strong class="font-mono text-emerald-300">{{ n.proven }}</strong> proven winner{{ '' if n.proven == 1 else 's' }}, and
+  Under these rules, you would have received <strong class="font-mono text-emerald-300">{{ n.alerts|length }}</strong> {{ alert }}{{ '' if n.alerts|length == 1 else 's' }}, <strong class="font-mono text-emerald-300">{{ n.proven }}</strong> proven winner{{ '' if n.proven == 1 else 's' }}, and
   {% if n.saved >= 0 %}saved <strong class="font-mono text-emerald-300">{{ n.saved }}</strong>{% else %}used <strong class="font-mono text-amber-300">{{ -n.saved }}</strong> more{% endif %} CompsAPI searches.
 </p>
 <p class="mt-1.5 text-xs text-slate-400">
-  {% if result.same %}These are your rules now, held against the whole period.{% else %}Your rules now would have given {{ now.alerts|length }} alerts, {{ now.proven }} proven winners and {% if now.saved >= 0 %}saved {{ now.saved }}{% else %}used {{ -now.saved }} more{% endif %}.{% endif %}
+  {% if result.same %}These are your rules now, held against the whole period.{% else %}Your rules now would have given {{ many(now.alerts|length, alert) }}, {{ many(now.proven, "proven winner") }} and {% if now.saved >= 0 %}saved {{ now.saved }}{% else %}used {{ -now.saved }} more{% endif %}.{% endif %}
+  In this time the app really sent alerts for {{ many(history.sent, "deal") }}.
   A proven winner has real sales behind its price, sells steadily and still makes money at the cautious price, or you sold it at a profit yourself.
 </p>
 <dl class="mt-3 grid grid-cols-2 gap-x-6 gap-y-2 text-xs text-slate-300 sm:grid-cols-4">
@@ -25,6 +28,12 @@
   <div><dt class="text-slate-400">Posts over the limits</dt><dd class="font-mono text-sm text-white">{{ n.not_searched }}{% if n.missed_wins %} <span class="text-amber-300">⚠ {{ n.missed_wins }} worth an alert</span>{% endif %}</dd></div>
   <div><dt class="text-slate-400">Most searches in a day</dt><dd class="font-mono text-sm text-white">{{ n.busiest_day }}{% if a_day and n.busiest_day > a_day * 1.1 and n.busiest_day > now.busiest_day %} <span class="text-amber-300">⚠ plan gives about {{ a_day }}</span>{% endif %}</dd></div>
 </dl>
+{% if n.quiet %}
+<p class="mt-2 text-xs text-slate-400">{{ many(n.quiet, "more deal") }} cleared the bar without an alert: your Alerts page leaves {{ "it" if n.quiet == 1 else "them" }} out, you muted the product, or the shop had already sold out.</p>
+{% endif %}
+{% if result.dropped %}
+<p class="mt-2 text-xs text-amber-300">At least {{ many(result.dropped, "post") }} {{ "was" if result.dropped == 1 else "were" }} thrown away on arrival, because {{ "it" if result.dropped == 1 else "they" }} could not reach your profit bar. {{ "It is" if result.dropped == 1 else "They are" }} not counted here. What {{ "it was" if result.dropped == 1 else "they were" }} worth is not known, so a lower bar may bring more than this.</p>
+{% endif %}
 {% if n.more_searched or n.no_count %}
 <p class="mt-2 text-xs text-slate-400">{% if n.more_searched %}{{ n.more_searched }} posts that were refused would have been searched. What they were worth is not known, so they add searches here but no alerts. {% endif %}{% if n.no_count %}{{ n.no_count }} deals are left out only because nobody counted their sales.{% endif %}</p>
 {% endif %}

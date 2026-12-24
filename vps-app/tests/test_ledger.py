@@ -17,7 +17,8 @@ def test_uk_tax_year_boundaries_and_allowance():
     assert uk_tax_year_label(date(2026, 4, 6)) == "2026/27"
     assert uk_tax_year_label(date(2027, 4, 5)) == "2026/27"
     assert uk_tax_year_label(date(2027, 4, 6)) == "2027/28"
-    assert uk_tax_year_label(datetime(2027, 4, 5, 23, 30, tzinfo=timezone.utc)) == "2026/27"
+    assert uk_tax_year_label(datetime(2027, 4, 5, 22, 30, tzinfo=timezone.utc)) == "2026/27"  # 23:30 in the UK
+    assert uk_tax_year_label(datetime(2027, 4, 5, 23, 30, tzinfo=timezone.utc)) == "2027/28"  # half past midnight on the 6th
     assert trading_allowance_gbp(tax_year_start_year(date(2027, 4, 5))) == 1000.0
     assert trading_allowance_gbp(tax_year_start_year(date(2027, 4, 6))) == 3000.0
     assert trading_allowance_gbp(2030) == 3000.0

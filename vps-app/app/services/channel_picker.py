@@ -17,6 +17,7 @@ from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models import Deal, DiscordChannel
+from app.services.price_basis import ASK_ESTIMATE
 from app.services.shop_list import shop_bucket
 
 TOKEN_RE = re.compile(r"[a-z0-9]+")
@@ -169,9 +170,11 @@ class ChannelPicker:
                     for row in db.execute(select(DiscordChannel).where(DiscordChannel.override != "")).scalars()
                 }
                 winner = (Deal.qualified.is_(True)) & (Deal.net_profit_gbp >= floor)
+                # what other shops ask proves nothing: only a price from sales makes a channel or shop proven
+                paid_for = Deal.price_basis != ASK_ESTIMATE
                 # deals taken off the feed (tracker posts, listing-only links...) are not a record of anything buyable
                 new_only = (Deal.source_platform != "vinted") & ~Deal.buy_url.ilike("%vinted.%") & \
-                    ~Deal.buy_url.ilike("%depop.com%") & (Deal.status != "passed")
+                    ~Deal.buy_url.ilike("%depop.com%") & (Deal.status != "passed") & paid_for
                 rows = db.execute(
                     select(Deal.channel_name, func.count(Deal.id), func.sum(case((winner, 1), else_=0)))
                     .where(Deal.ingested_at >= cutoff, Deal.owner_user_id.is_(None), new_only)
@@ -208,7 +211,7 @@ class ChannelPicker:
         for name, title, won in db.execute(
                 select(Deal.channel_name, Deal.title, winner)
                 .where(Deal.ingested_at >= cutoff, Deal.owner_user_id.is_(None), Deal.status != "passed",
-                       Deal.channel_name.like("shop-%"), ~Deal.model_used.like("Saved price%"), Deal.stock_urgency != "Hot list")):
+                       Deal.price_basis != ASK_ESTIMATE, Deal.channel_name.like("shop-%"), ~Deal.model_used.like("Saved price%"), Deal.stock_urgency != "Hot list")):
             if shop := shop_bucket(name):
                 products, winners = seen.setdefault(shop, (set(), set()))
                 products.add(title.lower())

@@ -226,4 +226,19 @@
     });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+
+  // ---- the what-if sliders: say so when an answer did not come, because the old one stays on the page
+  document.addEventListener('DOMContentLoaded', function () {
+    const form = document.getElementById('what-if-form'), note = document.getElementById('what-if-problem');
+    if (!form || !note) return;
+    function failed(event) {
+      const status = event.detail.xhr ? event.detail.xhr.status : 0;
+      note.textContent = status === 429 ? 'That was a lot of changes in one minute, so the answer below is out of date. Wait a minute, then move a slider again.'
+        : 'That did not work, so the answer below is out of date. Please move a slider again.';
+      note.hidden = false;
+    }
+    form.addEventListener('htmx:responseError', failed);
+    form.addEventListener('htmx:sendError', failed);
+    document.getElementById('what-if').addEventListener('htmx:afterSwap', function () { note.hidden = true; });
+  });
 })();

@@ -7,8 +7,9 @@
   const narrows = Array.from(tools.querySelectorAll('[data-narrow]')), kinds = Array.from(tools.querySelectorAll('[data-kind]'));
   const clear = document.getElementById('feedClear'), count = document.getElementById('feedCount'), empty = document.getElementById('feedEmpty');
   const more = document.getElementById('feedMore'), filters = document.getElementById('feedFilters');
-  const loaded = { kind: tools.dataset.category, sort: tools.dataset.sort, view: tools.dataset.view, q: search.value.trim().toLowerCase(), all: feed.dataset.more !== '1' };
+  const loaded = { kind: tools.dataset.category, sort: tools.dataset.sort, view: tools.dataset.view, q: search.defaultValue.trim().toLowerCase(), all: feed.dataset.more !== '1' };
   const KEEP = 'feed:' + loaded.view;
+  const stays = ['bought', 'watching', 'scans'].indexOf(loaded.view) >= 0;  // a card stays in these lists whatever is done with it
   let kind = loaded.kind, picked = null;
 
   const cards = function () { return Array.from(feed.querySelectorAll('[data-deal]')); };
@@ -49,20 +50,26 @@
     if (sorted.some(function (card, i) { return card !== all[i]; })) feed.append.apply(feed, sorted);
     kinds.forEach(function (chip) {
       chip.setAttribute('aria-pressed', String(chip.dataset.kind === kind));
-      if (loaded.kind === 'all') chip.querySelector('small').textContent = per[chip.dataset.kind] || 0;
+      // the server counted all of them; this page can only do that when it holds them all
+      if (loaded.kind === 'all' && loaded.all) chip.querySelector('small').textContent = per[chip.dataset.kind] || 0;
     });
     const used = narrows.filter(function (s) { return s.value; }).length;
-    clear.disabled = !used && !search.value && kind === loaded.kind;
+    clear.disabled = !used && !search.value && !loaded.q && kind === loaded.kind;
     clear.textContent = used ? 'Clear filters (' + used + ')' : 'Clear filters';
     more.classList.toggle('btn-on', used > 0);
-    count.textContent = n === all.length ? n + (n === 1 ? ' deal' : ' deals') : n + ' of ' + all.length;
+    count.textContent = (n === all.length ? n + (n === 1 ? ' deal' : ' deals') : n + ' of ' + all.length) + (loaded.q && !search.value ? ' for "' + loaded.q + '"' : '');
     empty.hidden = n > 0;
     try {
       sessionStorage.setItem(KEEP, JSON.stringify({ kind: kind, sort: order.value, narrow: narrows.map(function (s) { return s.value; }) }));
     } catch (e) { /* private browsing: not remembered */ }
   }
 
-  narrows.concat(order).forEach(function (field) { field.addEventListener('change', draw); });
+  narrows.forEach(function (field) { field.addEventListener('change', draw); });
+  order.addEventListener('change', function () {
+    if (loaded.all) { draw(); return; }
+    tools.elements.category.value = kind;  // the best ones may not be on this page: the server puts all of them in order
+    tools.submit();
+  });
   search.addEventListener('input', draw);
   tools.addEventListener('submit', function (event) {  // Enter: look on the server too, when not every deal is on the page
     if (loaded.all && search.value.toLowerCase().indexOf(loaded.q) === 0) { event.preventDefault(); search.blur(); return; }
@@ -83,22 +90,43 @@
     search.value = '';
     kind = loaded.kind;
     draw();
+    if (loaded.q) leaveSearch();
   });
+  function leaveSearch() {  // this page holds only what the search found
+    const at = new URL(location.href);
+    at.searchParams.delete('q');
+    location.href = at.href;
+  }
+  search.addEventListener('search', function () { if (loaded.q && !search.value) leaveSearch(); });  // its own ✕
   more.addEventListener('click', function () {
     const open = filters.classList.toggle('hidden');
     filters.classList.toggle('grid', !open);
     more.setAttribute('aria-expanded', String(!open));
   });
 
-  try {  // what was chosen a moment ago, unless the address asks for something else
+  // What was chosen a moment ago comes back. A link's own category and order count more than that, but not when the page is only
+  // shown again (a reload, Back): then they were chosen after the link was followed.
+  const visit = performance.getEntriesByType('navigation')[0], again = Boolean(visit) && visit.type !== 'navigate';
+  const asked = function (name) { return !again && new URLSearchParams(location.search).has(name); };
+  try {
     const kept = JSON.parse(sessionStorage.getItem(KEEP) || 'null');
-    if (kept && !/[?&](sort|q)=/.test(location.search)) {
-      narrows.forEach(function (s, i) { if (Array.from(s.options).some(function (o) { return o.value === kept.narrow[i]; })) s.value = kept.narrow[i]; });
-      if (loaded.kind === 'all' && loaded.all && kinds.some(function (k) { return k.dataset.kind === kept.kind; })) kind = kept.kind;
-      if (VALUE[kept.sort]) order.value = kept.sort;
+    if (kept) {
+      narrows.forEach(function (field, i) {
+        const value = kept.narrow[i] || '';
+        field.value = value;
+        if (field.selectedIndex < 0 && field.dataset.narrow === 'shop') field.add(new Option(value + ' (0)', value, false, true));
+        if (field.selectedIndex < 0) field.value = '';
+      });
+      if (loaded.all && loaded.kind === 'all' && !asked('category') && kinds.some(function (k) { return k.dataset.kind === kept.kind; })) kind = kept.kind;
+      if (loaded.all && !asked('sort') && VALUE[kept.sort]) order.value = kept.sort;
     }
   } catch (e) { /* nothing kept */ }
   draw();
+  window.addEventListener('pageshow', function (event) {  // after Back the browser fills the boxes in once more, later than this script
+    if (!again && !event.persisted) return;
+    if (!loaded.all) order.value = loaded.sort;
+    draw();
+  });
 
   // ---- one-tap actions -------------------------------------------------------------------------------------------------------
   function setStatus(id, status) { return window.sendForm('/deals/' + encodeURIComponent(id) + '/status', { status: status }); }
@@ -108,37 +136,30 @@
     if (card.dataset.busy) return;
     card.dataset.busy = '1';
     const id = card.dataset.deal, was = card.dataset.status, title = card.dataset.title, back = was === 'passed';
-    const stays = ['bought', 'watching', 'scans'].indexOf(loaded.view) >= 0;
     const next = stays ? null : neighbour(card);
     try {
-      const html = await setStatus(id, back ? 'new' : 'passed');
-      if (stays) { window.swapCard(card, html); draw(); }
-      else {
-        if (picked === card) pick(next, false);
-        const place = card.nextElementSibling;
-        card.remove();
-        draw();
-        window.showToast(back ? 'Back on the feed' : 'Dismissed', back ? [] : [
-          { label: 'Undo', run: async function () {
-            try {
-              const again = await setStatus(id, was === 'passed' ? 'new' : was);
-              const spot = document.createElement('article');
-              feed.insertBefore(spot, place && place.isConnected ? place : null);
-              window.swapCard(spot, again);
-              draw();
-            } catch (e) { failed(e); }
-          } },
-          { label: 'Mute product', run: function () { mute(id, title, null); } },
-        ], 7000, title);
-      }
+      const html = await setStatus(id, back ? card.dataset.was || 'new' : 'passed'), place = card.nextElementSibling;
+      if (stays) window.swapCard(card, html).dataset.was = was;  // bought or watched before: a second press puts that back
+      else { if (picked === card) pick(next, false); card.remove(); }
+      draw();
+      window.showToast(!back ? 'Dismissed' : stays ? 'Put back' : 'Back on the feed', back ? [] : [
+        { label: 'Undo', run: async function () {
+          try {
+            const old = await setStatus(id, was);
+            window.swapCard(document.getElementById('deal-' + id) || feed.insertBefore(document.createElement('article'), place && place.isConnected ? place : null), old);
+            draw();
+          } catch (e) { failed(e); }
+        } },
+        { label: 'Mute product', run: function () { mute(id, title); } },
+      ], 7000, title);
     } catch (e) { delete card.dataset.busy; slide(card, 0); failed(e); }
   }
 
-  async function mute(id, title, card) {
+  async function mute(id, title) {
     try {
       const said = JSON.parse(await window.sendForm('/deals/' + encodeURIComponent(id) + '/mute'));
-      if (card) card.remove();
-      said.dismissed.forEach(function (other) { const twin = document.getElementById('deal-' + other); if (twin && loaded.view === 'all') twin.remove(); });
+      // what the server dismissed; a deal that is watched or bought is not in there and keeps its card
+      if (!stays && loaded.view !== 'passed') said.dismissed.forEach(function (other) { const card = document.getElementById('deal-' + other); if (card) card.remove(); });
       draw();
       window.showToast('Muted until ' + said.until, [{ label: 'Undo', run: async function () {
         try { await window.sendForm('/mutes/' + said.id + '/delete'); location.reload(); } catch (e) { failed(e); }
@@ -150,7 +171,7 @@
     const button = event.target.closest('[data-act]'), card = event.target.closest('[data-deal]');
     if (!button || !card) return;
     if (button.dataset.act === 'dismiss') dismiss(card);
-    if (button.dataset.act === 'mute') mute(card.dataset.deal, card.dataset.title, loaded.view === 'all' ? card : null);
+    if (button.dataset.act === 'mute') mute(card.dataset.deal, card.dataset.title);
   });
   // a card drawn anew (watched, bought, moved to another shop) keeps the marker
   function redrawn() {
@@ -237,6 +258,7 @@
     const typing = event.target.closest && event.target.closest('input, select, textarea, [contenteditable]');
     if (typing) { if (event.key === 'Escape') { if (typing === search && search.value) { search.value = ''; draw(); } typing.blur(); } return; }
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+    if (event.repeat && ['j', 'k', 'ArrowDown', 'ArrowUp'].indexOf(key) < 0) return;  // a key held down does one deal, not a run of them
     const card = picked && picked.isConnected && !picked.hidden ? picked : null;
     const onButton = event.target.closest && event.target.closest('a, button, summary');
     if (key === 'j' || (key === 'ArrowDown' && card)) step(1);

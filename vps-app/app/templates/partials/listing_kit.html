@@ -11,7 +11,8 @@
       <span data-kit-count class="font-mono text-[11px] text-slate-400">{{ kit.title_length }} / {{ title_max }}</span>
     </div>
     <textarea id="kit-title" data-kit-title maxlength="{{ title_max }}" rows="2" class="mt-1.5 w-full resize-none rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none">{{ kit.title }}</textarea>
-    {% if 'Sealed' in kit.title %}<p class="mt-1 text-[11px] text-slate-400">Take "Sealed" out if the seal is broken or it never had one.</p>{% endif %}
+    {% if 'Sealed' in kit.title %}<p class="mt-1 text-[11px] text-slate-400">Take "Sealed" out if the seal is broken or it never had one.</p>
+    {% elif kit.condition == 'Brand New' %}<p class="mt-1 text-[11px] text-slate-400">Add "Sealed" if the maker's seal is still on it.</p>{% endif %}
     <button type="button" data-copy-from="#kit-title" class="mt-1.5 min-h-[44px] w-full rounded-xl bg-emerald-500 px-4 text-sm font-bold text-slate-950 hover:bg-emerald-400">Copy title</button>
   </section>
 
@@ -48,6 +49,7 @@
   <section>
     <label for="kit-description" class="text-xs font-bold text-slate-300">3. Description</label>
     <textarea id="kit-description" rows="9" class="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-xs leading-relaxed text-slate-100 focus:border-emerald-500 focus:outline-none">{{ kit.description }}</textarea>
+    {% if 'sealed' in kit.description %}<p class="mt-1 text-[11px] text-slate-400">It says "factory sealed". Take that out too if the seal is broken or it never had one.</p>{% endif %}
     <button type="button" data-copy-from="#kit-description" class="mt-1.5 min-h-[44px] w-full rounded-xl bg-emerald-500 px-4 text-sm font-bold text-slate-950 hover:bg-emerald-400">Copy description</button>
   </section>
 

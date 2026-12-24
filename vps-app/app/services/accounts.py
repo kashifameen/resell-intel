@@ -14,12 +14,12 @@ from __future__ import annotations
 import calendar
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from typing import Iterable
 
 from app.models import LedgerEntry, LedgerExpense
 from app.services.stock import sale_costs
-from app.services.tax import parse_tax_year_label, tax_year_bounds, tax_year_start_year, trading_allowance_gbp
+from app.services.tax import parse_tax_year_label, tax_year_bounds, tax_year_start_year, trading_allowance_gbp, uk_day, uk_today
 
 PACKAGING, POSTAGE, MILEAGE, SUBSCRIPTION, OTHER = "packaging", "postage", "mileage", "subscription", "other"
 CATEGORIES = {PACKAGING: "Packaging", POSTAGE: "Postage", MILEAGE: "Mileage", SUBSCRIPTION: "Subscriptions", OTHER: "Other costs"}
@@ -31,9 +31,7 @@ MILE_RATE_AFTER = 0.25
 
 
 def day_of(value: datetime | date | None) -> date | None:
-    if isinstance(value, datetime):
-        return (value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)).date()
-    return value
+    return None if value is None else uk_day(value)
 
 
 @dataclass(frozen=True)
@@ -61,7 +59,7 @@ def month_period(year: int, month: int) -> Period:
 
 def months_of(start_year: int, today: date | None = None) -> list[Period]:
     """The calendar months a tax year touches, newest first, up to this one."""
-    today = today or date.today()
+    today = today or uk_today()
     months = [month_period(start_year + n // 12, n % 12 + 1) for n in range(3, 16)]  # April to the next April
     return [m for m in reversed(months) if m.start <= today] or months[:1]
 
@@ -77,7 +75,7 @@ def read_period(tax_year: str = "", month: str = "", today: date | None = None) 
             pass
         raise ValueError("Please pick a month.")
     year = parse_tax_year_label(tax_year) if tax_year else None
-    return tax_year_period(year if year is not None and 2000 <= year <= 2100 else tax_year_start_year(today or date.today()))
+    return tax_year_period(year if year is not None and 2000 <= year <= 2100 else tax_year_start_year(today or uk_today()))
 
 
 # ---- costs that belong to no single sale -----------------------------------------------------------------------------------
@@ -118,7 +116,7 @@ def mile_rate(day: date, before: float) -> float:
 
 def costs(expenses: Iterable[LedgerExpense], today: date | None = None) -> list[Cost]:
     """Every payment and journey up to today, oldest first, with the miles turned into pounds."""
-    today, out = today or date.today(), []
+    today, out = today or uk_today(), []
     for e in expenses:
         out += [Cost(day, e.category, e.description, e.amount_gbp, e.miles, e.id) for day in payments(e, today)]
     out.sort(key=lambda c: (c.day, c.expense_id or 0))
@@ -290,7 +288,7 @@ def transactions(entries: list[LedgerEntry], paid: list[Cost], period: Period, t
             rows.append({"date": c.day, "tax_year": _label(c.day), "type": CATEGORIES.get(c.category, "Other costs"), "description": c.description,
                          "reference": f"E{c.expense_id}", "other_costs_gbp": c.amount, "profit_gbp": -c.amount, "miles": c.miles})
     rows.sort(key=lambda r: (r["date"], r["reference"]))
-    held, held_on = [], min(period.end, today or date.today())
+    held, held_on = [], min(period.end, today or uk_today())
     for e in entries:
         bought, sold = _bought(e), day_of(e.sold_at) if e.is_sold else None
         if bought and bought <= period.end and (sold is None or sold > period.end):

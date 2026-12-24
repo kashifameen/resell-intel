@@ -4,6 +4,7 @@ import asyncio
 import gzip
 import io
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -211,6 +212,105 @@ def test_two_backups_never_run_into_each_other(data):
     assert make(data).exists()
 
 
+def whole(folder: Path, scratch: Path) -> list:
+    """What the app would find if it were started this very moment."""
+    shutil.rmtree(scratch, ignore_errors=True)
+    scratch.mkdir()
+    for path in folder.glob(archive.DB_NAME + "*"):
+        shutil.copyfile(path, scratch / path.name)
+    assert (scratch / archive.DB_NAME).is_file(), "there is no database"
+    return rows(scratch)
+
+
+@pytest.mark.parametrize("journal_left", [False, True])
+def test_there_is_a_whole_database_at_every_step_of_a_restore(data, tmp_path, monkeypatch, journal_left):
+    made = make(data)
+    crashed = tmp_path / "crashed"
+    with closing(sqlite3.connect(data / archive.DB_NAME)) as app:
+        app.execute("DELETE FROM ledger_entries WHERE id = 1")
+        app.commit()  # still in the -wal file, as after a power cut
+        shutil.copytree(data, crashed)
+    (crashed / "later.done").write_text("")
+    if journal_left:  # as with a database too damaged to open
+        monkeypatch.setattr(archive, "_nobody_else", lambda _: None)
+        monkeypatch.setattr(archive, "_keep_ai_spend", lambda *_: None)
+    old, new, found, looking = ["Pokemon ETB"], ["LEGO 10311", "Pokemon ETB"], [], False
+
+    def watched(real):
+        def step(*args, **kw):
+            nonlocal looking
+            if not looking:
+                looking = True
+                found.append((whole(crashed, tmp_path / "scratch"), (crashed / "later.done").exists(), (crashed / (archive.DB_NAME + "-wal")).exists()))
+                looking = False
+            return real(*args, **kw)
+        return step
+
+    for name in ("replace", "rename", "link", "unlink", "remove", "mkdir", "chmod", "fsync"):
+        monkeypatch.setattr(os, name, watched(getattr(os, name)))
+    _, aside = archive.restore(made, crashed / archive.DB_NAME, WORDS)
+    monkeypatch.undo()
+    titles = [t for t, _, _ in found]
+    if journal_left:  # for a moment the old database is without its journal, which is safe in the folder aside. The new one is never seen with it
+        titles = [t if wal else new for t, _, wal in found]
+        assert (aside / (archive.DB_NAME + "-wal")).exists()
+    swap = titles.index(new)
+    assert titles == [old] * swap + [new] * (len(titles) - swap) and 10 < swap < len(titles) - 1
+    assert all(mark for _, mark, _ in found[:swap])  # the old database never without its marks: a job would run on it twice
+    assert rows(crashed) == new and not (crashed / "later.done").exists()
+    assert whole(aside, tmp_path / "scratch") == old and (aside / "later.done").exists()
+
+
+def test_what_cannot_be_kept_aside_is_not_replaced(data, monkeypatch):
+    def refuse(*_):
+        raise OSError(18, "Invalid cross-device link")
+
+    made = make(data)
+    change(data, "DELETE FROM ledger_entries")
+    monkeypatch.setattr(os, "link", refuse)
+    full = lambda *_: (_ for _ in ()).throw(OSError(28, "No space left on device"))  # noqa: E731
+    with monkeypatch.context() as disk, pytest.raises(BackupError, match="left as it is: .*No space left"):
+        disk.setattr(shutil, "copy2", full)
+        archive.restore(made, data / archive.DB_NAME, WORDS)
+    assert rows(data) == [] and (data / "bar.done").exists() and not list(data.glob("before-restore-*")) and not list(data.glob(".restore-*"))
+    _, aside = archive.restore(made, data / archive.DB_NAME, WORDS)  # a disk without second names: copied instead
+    assert len(rows(data)) == 2 and rows(aside) == [] and (aside / "bar.done").exists()
+
+
+def test_two_restores_never_run_into_each_other_or_lose_what_was_kept(data):
+    made = make(data)
+    change(data, "DELETE FROM ledger_entries")
+    with archive._one_at_a_time(data / "backups"), pytest.raises(BackupError, match="being put back"):
+        archive.restore(made, data / archive.DB_NAME, WORDS)
+    assert rows(data) == []
+    _, first = archive.restore(made, data / archive.DB_NAME, WORDS, now=NIGHT)
+    _, second = archive.restore(made, data / archive.DB_NAME, WORDS, now=NIGHT)  # in the same second
+    assert first != second and rows(first) == [] and len(rows(second)) == len(rows(data)) == 2
+
+
+@pytest.mark.parametrize("next_one", ["backup", "restore"])
+def test_an_unpacked_copy_left_by_a_killed_restore_goes_with_the_next_run(data, next_one):
+    made = make(data)
+    left = data / ".restore-abc"
+    left.mkdir()
+    (left / archive.DB_NAME).write_bytes(b"not encrypted")
+    if next_one == "backup":
+        make(data, NIGHT + timedelta(days=1))
+    else:
+        archive.restore(made, data / archive.DB_NAME, WORDS)
+    assert not left.exists() and made.exists()
+
+
+def test_a_copy_made_by_hand_with_an_odd_name_does_not_stop_the_backup(data):
+    odd = ("compsapi_usage copy.json", "usage (old).json", "old marks.done")
+    for name in odd:
+        (data / name).write_text("{}")
+    made = make(data)
+    assert set(archive.inspect(made, WORDS)["files"]) == {archive.DB_NAME, "compsapi_usage.json", "bar.done"}
+    archive.restore(made, data / archive.DB_NAME, WORDS)
+    assert all((data / name).exists() for name in odd)
+
+
 # ---- which ones stay -----------------------------------------------------------------------------------------------------------
 def test_old_backups_thin_out_and_the_newest_always_stays():
     names = [archive.name_at(NIGHT - timedelta(days=n)) for n in range(400)] + ["notes.txt", "resell-intel-x.backup", ".lock"]
@@ -233,6 +333,13 @@ def test_night_after_night_the_same_number_is_left():
         gone = keep.to_delete(held, now)
         held = [h for h in held if h not in gone]
     assert len(held) in range(13, 18) and (now - archive.made_at(min(held))).days in range(120, 200)
+
+
+def test_a_date_in_the_future_neither_counts_as_the_newest_nor_pushes_real_ones_out():
+    real = [archive.name_at(NIGHT - timedelta(days=n)) for n in range(20)]
+    ahead = [archive.name_at(NIGHT + timedelta(days=700 + n)) for n in range(20)]
+    assert archive.newest_first([*ahead, *real, "notes.txt"], NIGHT) == [*real, *reversed(ahead)]
+    assert keep.to_delete([*real, *ahead], NIGHT) == keep.to_delete(real, NIGHT)
 
 
 # ---- S3 ------------------------------------------------------------------------------------------------------------------------
@@ -419,7 +526,7 @@ class Nights:
     def go(self, **step) -> bool | None:
         """Time passes, then the job looks at the clock. None when it is not time."""
         self.now += timedelta(**step)
-        return asyncio.run(self.backups.run_once()) if self.backups.due() else None
+        return asyncio.run(self.backups.run_once(by_itself=True)) if self.backups.due() else None
 
 
 @pytest.fixture()
@@ -470,6 +577,75 @@ def test_an_alert_that_did_not_get_through_is_sent_with_the_next_try(nights):
 def test_a_copy_that_did_not_arrive_counts_as_failed(nights):
     nights.bucket.lose = True
     assert nights.go(minutes=11) is False and "did not arrive" in nights.told[0][1]
+
+
+def test_no_all_clear_while_no_backup_can_be_made(data, nights):
+    nights.now = NIGHT.replace(hour=22) - timedelta(days=1)
+    nights.start()
+    assert nights.go(minutes=11) is True
+    good = (data / archive.DB_NAME).read_bytes()
+    (data / archive.DB_NAME).write_bytes(good[:4096] + b"\xff" * 4096 + good[8192:])
+    assert nights.go(hours=5) is False and nights.go(minutes=31) is False and nights.go(hours=1, minutes=1) is False
+    assert [t for t, _ in nights.told] == ["Backup failed"] and not nights.backups.health()["ok"]
+    (data / archive.DB_NAME).write_bytes(good)
+    made = len(nights.backups.files())
+    assert nights.go(hours=3, minutes=1) is True and len(nights.backups.files()) == made + 1
+    assert nights.told[-1][0] == "Backups work again"
+
+
+def test_who_asks_for_a_backup_gets_a_new_one(nights):
+    nights.bucket.refuse = 403
+    assert nights.go(minutes=11) is False and nights.go(minutes=31) is False and len(nights.backups.files()) == 1
+    nights.now += timedelta(minutes=1)
+    assert asyncio.run(nights.backups.run_once()) is False and len(nights.backups.files()) == 2  # the button, with only the offsite place still out of reach
+
+
+def test_a_disk_so_full_that_nothing_can_be_noted_is_told_once_a_day(nights, monkeypatch):
+    assert nights.go(minutes=11) is True
+    note = Path.write_text
+
+    def full(path, *args, **kw):
+        if path.name.startswith("backup_status"):
+            raise OSError(28, "No space left on device")
+        return note(path, *args, **kw)
+
+    monkeypatch.setattr(Path, "write_text", full)
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: shutil._ntuple_diskusage(10, 10, 0))
+    nights.now = NIGHT
+    tries = [nights.go(minutes=5) for _ in range(12 * 20)]
+    assert tries.count(False) == 6 and [t for t, _ in nights.told] == ["Backup failed"]
+    assert nights.backups.health()["ok"] is False and "too full" in nights.backups.status()["error"]
+    monkeypatch.undo()
+    monkeypatch.setattr("app.services.backups.offsite_for", lambda *_: nights.bucket.place())
+    assert nights.go(hours=6) is True and nights.told[-1][0] == "Backups work again"
+    nights.start()
+    assert nights.backups.health()["ok"] is True  # noted again
+
+
+@pytest.mark.parametrize("restarted", [True, False])
+def test_a_clock_that_was_ahead_for_an_hour_does_not_stop_the_backups(nights, restarted):
+    assert nights.go(minutes=11) is True
+    nights.now += timedelta(days=700)
+    nights.start()  # the server comes up with the wrong time
+    assert nights.go(minutes=11) is True and nights.go(minutes=30) is None
+    ahead = nights.backups.files()[0].name
+    nights.now -= timedelta(days=700)
+    if restarted:
+        nights.start()
+    assert nights.go(minutes=1) is None and nights.go(minutes=11) is True  # at once
+    assert nights.backups.health()["hours_since"] == 0 and nights.backups.files()[0].name < ahead
+    assert [nights.go(days=1) for _ in range(5)] == [True] * 5
+    assert nights.told == [] and ahead in [p.name for p in nights.backups.files()]
+
+
+def test_a_failure_noted_with_the_wrong_time_is_tried_and_told_again(nights):
+    nights.now += timedelta(days=700)
+    nights.start()
+    nights.bucket.refuse = 403
+    assert nights.go(minutes=11) is False and len(nights.told) == 1
+    nights.now -= timedelta(days=700)
+    assert nights.go(minutes=1) is None and nights.go(minutes=11) is False and len(nights.told) == 2
+    assert nights.backups.health()["hours_since"] == 0
 
 
 def test_nothing_offsite_is_cleared_away_unless_the_new_one_is_there(nights):
@@ -558,6 +734,17 @@ def test_the_commands_one_after_the_other(run, data):
     for wrong in ("resell-intel-20200101T000000Z.backup", "nonsense", "/no/such/file"):
         with pytest.raises(BackupError):
             run("check", wrong)
+
+
+def test_the_commands_do_not_take_a_date_in_the_future_for_the_newest(run, data):
+    run("now")
+    ahead = archive.name_at(datetime.now(timezone.utc) + timedelta(days=700))
+    real = next((data / "backups").glob("*.backup"))
+    shutil.copy(real, real.with_name(ahead))
+    said = run("check")
+    assert f"Not using {ahead}" in said and f"{real.name} is good" in said and f"{ahead} is good" in run("check", ahead)
+    assert run("list").splitlines()[0].startswith(real.name)
+    assert ahead not in run("now")
 
 
 def test_a_new_server_fetches_the_newest_from_offsite(run, data, monkeypatch):

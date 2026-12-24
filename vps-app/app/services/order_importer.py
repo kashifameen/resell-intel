@@ -21,6 +21,7 @@ from app.config import Settings
 from app.models import Deal, LedgerEntry, OAuthMailAccount, ProcessedEmail, User, UserDealState
 from app.security import TokenCipher
 from app.services import microsoft
+from app.services.product_key import comparable
 from app.services.research import extract_json_object
 
 logger = logging.getLogger("resell-intel.orders")
@@ -137,15 +138,16 @@ def _match_deal(db: Session, user_id: int, title: str, sku: str, retailer: str) 
         for deal in candidates:
             if deal.sku and deal.sku.strip().lower() == sku_clean:
                 return deal
-    best: tuple[float, Deal | None] = (0.0, None)
+    likely: list[tuple[float, int]] = []
     title_l = (title or "").lower()
-    for deal in candidates:
+    for i, deal in enumerate(candidates):
         ratio = difflib.SequenceMatcher(None, title_l, deal.title.lower()).ratio()
         if retailer and deal.retailer and retailer.lower() in deal.retailer.lower():
             ratio += 0.05
-        if ratio > best[0]:
-            best = (ratio, deal)
-    return best[1] if best[0] >= 0.7 else None
+        if ratio >= 0.7:
+            likely.append((-ratio, i))
+    # "... Booster Bundle" reads much like "... Elite Trainer Box" of the same set, but it is not that deal
+    return next((candidates[i] for _, i in sorted(likely) if comparable(title, candidates[i].title)), None)
 
 
 async def import_email(
@@ -225,6 +227,7 @@ async def import_email(
                 ).scalar_one_or_none()
                 if state is None:
                     db.add(UserDealState(user_id=user_id, deal_id=deal.id, status="bought"))
+                    db.flush()  # a second item of this order may be of the same deal
                 elif state.status in ("new", "watching", "passed"):
                     state.status = "bought"
             db.add(
@@ -371,8 +374,14 @@ async def sync_microsoft_account(
                 db.commit()
         raise
 
+    problem = ""
     for email in messages:
-        r = await import_email(session_factory, user_id, email, extractor)
+        try:
+            r = await import_email(session_factory, user_id, email, extractor)
+        except Exception:  # one e-mail must not keep the others out
+            logger.exception("An order email of user %s could not be imported", user_id)
+            problem = f"One order email could not be imported, so please log it by hand: {email.subject[:120]}"
+            continue
         total.processed += r.processed
         total.purchases += r.purchases
         total.ledger_rows += r.ledger_rows
@@ -383,7 +392,7 @@ async def sync_microsoft_account(
         account = db.get(OAuthMailAccount, account_id)
         if account is not None:
             account.last_synced_at = datetime.now(timezone.utc)
-            account.last_error = ""
+            account.last_error = problem
             db.commit()
     return total
 

@@ -120,9 +120,15 @@
             hx-confirm="Out of stock? This moves the deal to another shop that had it, or takes it off the feed until it's back in stock.">Out of stock</button>
           {% endif %}
           <form hx-post="/deals/{{ deal.id }}/profit" hx-target="#deal-{{ deal.id }}" hx-swap="outerHTML" class="flex items-center gap-2">
-            <label class="sr-only" for="made-{{ deal.id }}">What you made on it, in pounds</label>
-            <input id="made-{{ deal.id }}" type="number" step="0.01" name="realized_profit_gbp" value="{{ '%.2f'|format(deal.user_realized) if deal.user_realized is defined and deal.user_realized is not none else '' }}" placeholder="Made £" class="field w-28 font-mono" />
+            {% if deal.user_sold is defined and deal.user_sold %}
+            <label class="sr-only" for="made-{{ deal.id }}">What you made on it in all, in pounds</label>
+            <input id="made-{{ deal.id }}" type="number" step="0.01" name="realized_profit_gbp" value="{{ '%.2f'|format(deal.user_realized) if deal.user_realized is not none else '' }}" placeholder="Made £" title="What all your sales of it made" class="field w-28 font-mono" />
             <button type="submit" class="btn">Save</button>
+            {% else %}
+            <label class="sr-only" for="sold-{{ deal.id }}">The price it sold for, in pounds, for one</label>
+            <input id="sold-{{ deal.id }}" type="number" step="0.01" min="0.01" max="1000000" required name="actual_sell_gbp" placeholder="Sold for £" title="The price of one. To sell only some of them, use your ledger." class="field w-28 font-mono" />
+            <button type="submit" class="btn">Mark sold</button>
+            {% endif %}
           </form>
           {% if deal.user_ledger %}<a href="/ledger" class="btn">{{ deal.user_ledger|length }} in your ledger</a>{% endif %}
           {% endif %}

@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from app.auth import get_current_user, login_redirect
 from app.models import Deal, LedgerEntry, LedgerExpense, User
-from app.routers.holdings import number, units
+from app.routers.holdings import number, once, units
 from app.services import stock
 from app.services.accounts import CATEGORIES, REPEATS, by_month, costs, csv_text, months_of, statement, tax_year_period
 from app.services.payouts import PLATFORMS
@@ -21,7 +21,9 @@ from app.services.tax import (
     tax_year_bounds,
     tax_year_start_year,
     trading_allowance_gbp,
+    uk_day,
     uk_tax_year_label,
+    uk_today,
 )
 from app.services.worker import get_or_create_runtime_settings
 
@@ -47,7 +49,7 @@ def compute_ledger_summary(entries: list[LedgerEntry], tax_year_start: int) -> d
         if e.is_sold:
             sold_count += 1
             realized_all += e.realized_profit_gbp or 0.0
-            sold_on = _aware(e.sold_at).date()
+            sold_on = uk_day(e.sold_at)
             if start <= sold_on <= end:
                 gross_ty += e.gross_sales_gbp
                 realized_ty += e.realized_profit_gbp or 0.0
@@ -95,7 +97,7 @@ def _user_entries(request: Request, user: User) -> list[LedgerEntry]:
 
 def _selected_tax_year(raw: str) -> int:
     parsed = parse_tax_year_label(raw) if raw else None
-    return parsed if parsed is not None and 2000 <= parsed <= 2100 else tax_year_start_year(date.today())
+    return parsed if parsed is not None and 2000 <= parsed <= 2100 else tax_year_start_year(uk_today())
 
 
 def profit_by_channel(request: Request, entries: list[LedgerEntry]) -> list[dict]:
@@ -142,7 +144,7 @@ def ledger_page(request: Request, tax_year: str = ""):
     paid = costs(expenses)
     ty_start = _selected_tax_year(tax_year)
     years = sorted(
-        {tax_year_start_year(date.today())} | {tax_year_start_year(c.day) for c in paid}
+        {tax_year_start_year(uk_today())} | {tax_year_start_year(c.day) for c in paid}
         | {tax_year_start_year(_aware(e.sold_at)) for e in entries if e.sold_at}
         | {tax_year_start_year(_aware(e.bought_at)) for e in entries if e.bought_at},
         reverse=True,
@@ -167,7 +169,7 @@ def ledger_page(request: Request, tax_year: str = ""):
             "exit_platforms": PLATFORMS,
             "current_user": user,
             "active_nav": "ledger",
-            "today": date.today().isoformat(),
+            "today": uk_today().isoformat(),
         },
     )
 
@@ -180,6 +182,7 @@ def _own(db, user, entry_id: int) -> LedgerEntry:
 
 
 @router.post("/ledger/{entry_id}/sold")
+@once
 async def ledger_mark_sold(
     entry_id: int,
     request: Request,
@@ -264,8 +267,8 @@ async def ledger_export_csv(request: Request):
             e.id,
             ty_label,
             f"{trading_allowance_gbp(tax_year_start_year(sold)):.2f}" if sold else "",
-            _aware(e.bought_at).date().isoformat() if e.bought_at else "",
-            sold.date().isoformat() if sold else "",
+            uk_day(e.bought_at).isoformat() if e.bought_at else "",
+            uk_day(sold).isoformat() if sold else "",
             csv_text(e.title),
             csv_text(e.retailer),
             csv_text(e.sku),
@@ -281,7 +284,7 @@ async def ledger_export_csv(request: Request):
             e.source,
             e.deal_id or "",
         ])
-    filename = f"resell-intel-ledger-{date.today().isoformat()}.csv"
+    filename = f"resell-intel-ledger-{uk_today().isoformat()}.csv"
     return Response(
         content=buf.getvalue(),
         media_type="text/csv; charset=utf-8",

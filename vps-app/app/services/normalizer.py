@@ -410,8 +410,10 @@ _SECOND_HAND_RE = re.compile(  # (a new one "can be used as a mouse")
     r"\b(?:(?<!\bbe\s)used(?!\s+(?:code|codes|voucher|discount|promo|with|at|on|to|for|in|the|by)\b)|pre[-\s]?owned|"
     r"pre[-\s]?loved|second[-\s]?hand|worn(?:\s+(?:once|twice|a\s+few))?|refurb(?:ished)?|ex[-\s]?display|"
     r"box\s+opened|opened\s+(?:box|set|bags?|but)|open(?:ed)?\s+box|unsealed|played\s+with|"
-    r"spares\s+(?:or|and|&)\s+repairs?)\b",
-    re.IGNORECASE,
+    r"spares\s+(?:or|and|&)\s+repairs?|re-?conditioned|(?:amazon|certified)\s+renewed|amazon\s+(?:warehouse|resale)|"
+    r"(?:condition|used|grade)\s*[-:]?\s*(?:very\s+good|like\s+new)|customer\s+returns?(?=\s+(?:stock|unit|item|grade|pallet)))\b|"
+    r"[(\[-]\s*(?:renewed|like\s+new)\b|\brenewed\s*$",
+    re.IGNORECASE | re.MULTILINE,
 )
 
 

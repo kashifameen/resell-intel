@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from datetime import date
 from statistics import median
 from typing import Sequence
 
@@ -18,6 +19,7 @@ from app.services.lego import is_accessory
 from app.services.model_check import mentions, model_numbers
 from app.services.monitor_embed import fold
 from app.services.seller_words import NOISE, SUFFIXES, misspelt, one_spelling as seller_spelling
+from app.services.valuation import FULL_WEIGHT_DAYS, HARD_LOW, age_in_days
 
 _STOP = {"the", "a", "an", "and", "of", "for", "with", "in", "new", "sealed", "uk", "english", "pokemon", "pokémon",
          "tcg", "trading", "card", "game", "standard", "official", "brand", "pre", "order", "preorder", "restock"}
@@ -130,6 +132,7 @@ _SHOP_TALK_RE = re.compile(
     r"|\b(?:very\s+)?limited\s+stock\b(?:\s+available\b)?|\bpegi\s+\d+\b"
     r"|\b(?:one|two|max(?:imum)?\s+\d|limit(?:ed\s+to)?\s+\d|\d)\s+per\s+(?:person|customer|household)\b"
     r"|\bnow\s+(?:£\s*\d[\d.,]*|\d+\.\d\d)!*|£\s*\d[\d.,]*", re.IGNORECASE)
+_GRAPHICS_RE = re.compile(r"\br(?:t)?x\d{4}")  # as norm() writes it
 _FIGURE_RE = re.compile(r"\b(?:amiibo|funko|pop!)", re.IGNORECASE)  # always a figure, whether the title says so or not
 _MAKER_OF = {"ps": "sony", "xbox": "microsoft", "switch": "nintendo"}  # who makes the console a game is for: sellers leave it out
 _PUBLISHERS = {"sega", "capcom", "atlus", "ubisoft", "hasbro", "mattel", "activision", "warner", "microsoft", "sony"}
@@ -360,6 +363,12 @@ def name_length(title: str) -> int:
     return len(_tokens(norm(title)))
 
 
+def names_product(title: str) -> bool:
+    """Enough of a name to look it up: three words, or two when one is a model number ("Sony WH-1000XM5", "RTX 5080 16GB")."""
+    words = name_length(title)
+    return words >= 3 or words == 2 and bool(_models(title) or _GRAPHICS_RE.search(norm(title)))
+
+
 _PLUS_RE = re.compile(r"\w\W*\s\+\s*(?!free|fast|tracked|p\s?&\s?p|delivery|postage|next|gift\s+receipt)[a-z0-9]")
 _SERIES_RE = re.compile(r"\bseries\s+([xs])(?:\s*[/|&,]?\s*([xs]))?\b")
 
@@ -482,8 +491,10 @@ def _needed(want: frozenset[str] | set[str], got: frozenset[str], a: str, b: str
     return want
 
 
-def is_same_item(title: str, comp: SoldCompItem) -> bool:
-    """A brand-new sale of exactly the post's product, judged on the titles."""
+def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None) -> bool:
+    """A brand-new sale of exactly the post's product, judged on the titles.
+
+    A word that only the sale has and nothing explains rules it out, unless ``doubts`` is given: then it is put in there."""
     full, title = title, core(title)
     sold = without_pack_count(comp.title) if is_multi(comp.title) else comp.title  # "Sticker Box x100 Packs" is one box
     a, b, whole = norm(title), norm(sold), norm(full)
@@ -511,7 +522,7 @@ def is_same_item(title: str, comp: SoldCompItem) -> bool:
     if _models(full) and _same_model(full, sold) or _same_funko(whole, b):
         return True
     number = _set_number(a) if "lego" in _tokens(a) else ""
-    if len(_tokens(a)) < 3 or adds_something(title, sold, said=full) or (_kinds(a) - (_LEGO_DESCRIBES if number else set())) - _kinds(b):
+    if not names_product(title) or adds_something(title, sold, said=full) or (_kinds(a) - (_LEGO_DESCRIBES if number else set())) - _kinds(b):
         return False
     want = _tokens(a) - _FILLER - _DESCRIBES - {"card"}
     if number:
@@ -534,8 +545,12 @@ def is_same_item(title: str, comp: SoldCompItem) -> bool:
         want &= got  # the sale does not say how many records
     if not {t for t in want if any(c.isdigit() for c in t)} <= got or (want - got) & SUFFIXES:
         return False
-    if not boxed and not cards and (not card_games.is_card_game(a) or "structure deck" in a) and _unknown(a, whole, b) - _not_extra(a, b):
-        return False
+    if not boxed and not cards and (not card_games.is_card_game(a) or "structure deck" in a):
+        unknown = _unknown(a, whole, b) - _not_extra(a, b)
+        if unknown and (doubts is None or unknown & SUFFIXES):
+            return False
+        if doubts is not None:
+            doubts |= unknown
     want -= {w for w in want - got if misspelt(w, got - want)}
     if want <= got or boxed or cards:
         return want <= got  # "Marvel" for "Marvel Studios" is another set: nothing may be missing from a card box's name
@@ -546,9 +561,36 @@ def is_same_item(title: str, comp: SoldCompItem) -> bool:
     return len(want) >= 7 and len(want & got) / len(want) >= 0.85 and not swapped
 
 
-def agreeing(title: str, comps: Sequence[SoldCompItem]) -> list[SoldCompItem]:
+ENOUGH = 3
+
+
+def _same_items(title: str, comps: Sequence[SoldCompItem]) -> list[SoldCompItem]:
+    """The sales of this product. When too few are certain, those with a word nobody can explain ("Nickel", "for Gamers") count
+    too if their price says it is the same thing: near the certain ones, or near each other with a different word in each."""
+    sure, unsure = [], []
+    for c in comps:
+        doubts: set[str] = set()
+        if is_same_item(title, c, doubts):
+            (unsure if doubts else sure).append((c, doubts))
+    certain = [c.price_gbp for c, _ in sure]
+    if len(sure) >= ENOUGH or not unsure:
+        unsure = []
+    elif len(sure) == 2:
+        middle = median(certain)
+        unsure = [(c, d) for c, d in unsure if max(certain) <= min(certain) * 1.25 and middle * 0.85 <= c.price_gbp <= middle * 1.18]
+    else:
+        said = Counter(w for _, doubts in unsure for w in doubts)
+        unsure = [(c, d) for c, d in unsure if all(said[w] == 1 for w in d)]  # a word that several use names a version ("T7 Shield")
+        prices = [*certain, *(c.price_gbp for c, _ in unsure)]
+        if len(prices) < ENOUGH or max(prices) > min(prices) * 1.3:
+            unsure = []
+    ours = {id(c) for c, _ in [*sure, *unsure]}
+    return [c for c in comps if id(c) in ours]
+
+
+def agreeing(title: str, comps: Sequence[SoldCompItem], today: date | None = None) -> list[SoldCompItem]:
     """The matches that also agree with each other: hidden variants, oddities and odd prices left out."""
-    kept = [c for c in comps if is_same_item(title, c)]
+    kept = _same_items(title, comps)
     if kind_of_box(title) and not years(title) and len({frozenset(years(c.title)) for c in kept if years(c.title)}) > 1:
         return []  # sales of several years' boxes, and the post does not say which one it is
     if len(kept) < 3:
@@ -568,4 +610,7 @@ def agreeing(title: str, comps: Sequence[SoldCompItem]) -> list[SoldCompItem]:
     if len(kept) < 3:
         return kept
     middle = median(c.price_gbp for c in kept)
-    return [c for c in kept if middle * 0.6 <= c.price_gbp <= middle * 1.67]
+    cut = [c for c in kept if middle * HARD_LOW <= c.price_gbp < middle * 0.6 and (age := age_in_days(c.sold_date, today)) is not None and age <= FULL_WEIGHT_DAYS]
+    if len(cut) < 2 or max(c.price_gbp for c in cut) > min(c.price_gbp for c in cut) * 1.25:
+        cut = []  # (two or more that agree are this week's price, not an oddity: valuation.py decides what they mean)
+    return [c for c in kept if middle * 0.6 <= c.price_gbp <= middle * 1.67 or any(c is x for x in cut)]

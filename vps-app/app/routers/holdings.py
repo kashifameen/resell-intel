@@ -3,19 +3,24 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date, datetime, timedelta, timezone
+import time
+from collections import OrderedDict
+from datetime import datetime, timedelta, timezone
+from functools import wraps
 
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.auth import get_current_user, login_redirect
 from app.models import Deal, LedgerEntry
-from app.services.holdings import aware, points, portfolio
+from app.services.holdings import points, portfolio
+from app.services.tax import uk_day, uk_today
 from app.services.worker import get_or_create_runtime_settings
 
 router = APIRouter(tags=["holdings"])
 MAX_GBP, MAX_UNITS = 100_000, 10_000
+SENT_SECONDS, SENT_FORMS = 3600, 50  # how long, and how many of one user's forms, are remembered
 
 
 def number(raw: str, field: str, *, top: float = MAX_GBP, low: float = 0.0) -> float | None:
@@ -55,6 +60,35 @@ def day(raw: str, field: str = "date") -> datetime:
     return when
 
 
+def once(handler):
+    """For a form that adds something. The page puts a one-time token ("once") in it: sent again with the same one, by a double
+    tap or after a lost connection, it gets the first answer again and adds nothing. Without a token it works as it always did."""
+
+    @wraps(handler)
+    async def carry_out(**given):
+        request = given["request"]
+        user, form = get_current_user(request), await request.form()
+        token, state = form.get("once"), request.app.state
+        if user is None or not isinstance(token, str) or not 0 < len(token) <= 64:
+            return await handler(**given)
+        if not hasattr(state, "sent_forms"):
+            state.sent_forms = {}
+        lock, sent = state.sent_forms.setdefault(user.id, (asyncio.Lock(), OrderedDict()))
+        key, fields = (request.url.path, token), sorted((name, str(value)) for name, value in form.multi_items())
+        async with lock:  # the second tap waits here until the first one is saved
+            if key in sent and time.monotonic() - sent[key][0] < SENT_SECONDS:
+                if sent[key][1] != fields:
+                    raise HTTPException(status_code=409, detail="This was saved a moment ago. Reload the page to see it before you send it again.")
+                return sent[key][2]
+            answer = await handler(**given)  # one that is refused raises, and is not remembered
+            sent[key] = (time.monotonic(), fields, answer)
+            while len(sent) > SENT_FORMS:
+                sent.popitem(last=False)
+            return answer
+
+    return carry_out
+
+
 def _own(db, user, entry_id: int) -> LedgerEntry:
     entry = db.get(LedgerEntry, entry_id)
     if entry is None or entry.user_id != user.id:
@@ -73,7 +107,7 @@ async def holdings_page(request: Request):
         chart = points(db, user.id)
         ids = [h.entry.deal_id for h in stock.rows if h.entry.deal_id][:400]
         images = {i: url for i, url in db.execute(select(Deal.id, Deal.image_url).where(Deal.id.in_(ids))) if url} if ids else {}
-        today = {"day": date.today().isoformat(), "cost": stock.cost, "value": stock.value, "profit": stock.profit, "units": stock.units,
+        today = {"day": uk_today().isoformat(), "cost": stock.cost, "value": stock.value, "profit": stock.profit, "units": stock.units,
                  "unpriced": stock.unpriced_units}  # always up to date, whatever the last stored point says
     chart = [p for p in chart if p["day"] != today["day"]] + ([today] if stock.rows or chart else [])
     stock.rows.sort(key=lambda h: (not h.at_target, -(h.profit if h.profit is not None else -1e9)))
@@ -82,6 +116,17 @@ async def holdings_page(request: Request):
         context={"stock": stock, "chart": chart, "images": images, "today": today["day"], "current_user": user, "active_nav": "holdings",
                  "paid_checks": settings.holdings_refresh_enabled and check.comps is not None and check.comps.enabled and check.comps.paid_plan
                  and (user.is_admin or not settings.holdings_admins_only), "refresh_days": settings.holdings_refresh_days})
+
+
+@router.get("/holdings/latest")
+async def latest_holding(request: Request):
+    """To the line added last: where app.js goes when "Add something you already hold" is saved."""
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    with request.app.state.session_factory() as db:
+        newest = db.execute(select(func.max(LedgerEntry.id)).where(LedgerEntry.user_id == user.id)).scalar()
+    return RedirectResponse(url=f"/holdings#holding-{newest}" if newest else "/holdings", status_code=303)
 
 
 async def _after(request: Request, entry_id: int, *, target: bool = True) -> None:
@@ -100,6 +145,7 @@ async def _after(request: Request, entry_id: int, *, target: bool = True) -> Non
 
 
 @router.post("/holdings")
+@once
 async def add_holding(request: Request, title: str = Form(...), actual_buy_gbp: str = Form(...), quantity_bought: str = Form(default="1"),
                       bought_at: str = Form(default=""), retailer: str = Form(default=""), cashback_earned_gbp: str = Form(default=""),
                       target_sell_gbp: str = Form(default=""), target_roi_pct: str = Form(default="")):
@@ -144,7 +190,7 @@ async def edit_holding(entry_id: int, request: Request, title: str = Form(defaul
             entry.actual_buy_gbp = buy
         if quantity_bought.strip():
             entry.quantity_bought = units(quantity_bought)
-        if bought_at.strip() and bought_at[:10] != aware(entry.bought_at).date().isoformat():
+        if bought_at.strip() and bought_at[:10] != uk_day(entry.bought_at).isoformat():
             entry.bought_at = day(bought_at, "purchase date")
         entry.target_sell_gbp = number(target_sell_gbp, "target price") or None
         entry.target_roi_pct = number(target_roi_pct, "target ROI", low=-100) if entry.target_sell_gbp is None else None

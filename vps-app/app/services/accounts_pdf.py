@@ -6,6 +6,7 @@ from datetime import date
 
 from app.models import LedgerEntry
 from app.services.accounts import CATEGORIES, Cost, Period, statement, transactions
+from app.services.tax import uk_today
 from app.services.pdf import HEIGHT, WIDTH, Pdf, fit, plain, wrap
 
 LEFT, RIGHT, BOTTOM = 42.0, WIDTH - 42.0, HEIGHT - 52.0
@@ -75,7 +76,7 @@ class _Report:
 
 
 def accounts_pdf(entries: list[LedgerEntry], paid: list[Cost], period: Period, today: date | None = None) -> bytes:
-    today = today or date.today()
+    today = today or uk_today()
     s, rows = statement(entries, paid, period), transactions(entries, paid, period, today)
     r = _Report(f"Reselling accounts, {period.label}")
     r.pdf.text(LEFT, r.y, "Reselling accounts", 18, bold=True)

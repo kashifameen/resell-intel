@@ -21,7 +21,7 @@ from app.services.inbound_mail import InboundSMTPServer
 from app.services.code_price import code_note
 from app.services.model_check import model_note
 from app.services.links import ebay_sold_query_url, ebay_sold_url, marketplace_from_url
-from app.services.integrations import apply_overrides, capture_env_defaults
+from app.services.integrations import apply_overrides, capture_env_defaults, reseal
 from app.services.forwarder_status import ForwarderMonitor
 from app.services.freeze_watch import FreezeWatch
 from app.services.link_checker import LinkCheckScheduler, link_badge, time_ago
@@ -37,6 +37,7 @@ from app.services.apify_sold import ApifySold
 from app.services.free_screen import FreeScreener
 from app.services.raffles import RaffleScanner, raffle_alert_text, users_to_alert
 from app.services.release_radar import ReleaseRadar
+from app.services.tax import uk_day
 from app.services.research import MarketResearchEngine
 from app.services.order_importer import MailSyncScheduler, OrderEmailExtractor
 from app.services.worker import pipeline_status, DealWorkerPool, get_admin_user_id, get_or_create_runtime_settings, raise_profit_bar_once, snapshot_settings
@@ -67,6 +68,7 @@ def create_app(
     init_db(engine, app_settings)  # additive migrations + admin bootstrap; existing deals preserved
     with session_factory() as db:
         raise_profit_bar_once(db, app_settings)
+    reseal(session_factory, app_settings)
     env_integration_defaults = capture_env_defaults(app_settings)
     apply_overrides(session_factory, app_settings, env_integration_defaults)  # admin-set keys beat .env
 
@@ -394,7 +396,7 @@ def create_app(
     application.add_middleware(Protect, settings=app_settings)
     application.state.sign_in_guard = SignInGuard(alert=_forwarder_alert)
     application.state.scan_pace = {True: Pace(app_settings.scans_per_day_admin, 86400), False: Pace(app_settings.scans_per_day, 86400),
-                                   "members": Pace(max(1, 3 * app_settings.scans_per_day), 86400)}
+                                   "members": Pace(3 * app_settings.scans_per_day, 86400)}
 
     application.state.settings = app_settings
     application.state.engine = engine
@@ -448,6 +450,7 @@ def create_app(
     application.state.templates.env.globals["price_basis"] = price_basis
     application.state.templates.env.globals["link_badge"] = link_badge
     application.state.templates.env.globals["time_ago"] = time_ago
+    application.state.templates.env.globals["uk_day"] = uk_day
     from app.services import alert_tier as _alert_tier
     from app.services.channel_picker import is_priority_channel as _is_priority
 

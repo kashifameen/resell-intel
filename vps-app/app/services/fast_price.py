@@ -28,7 +28,7 @@ from app.services.postage import with_postage
 from app.services.prefilter import is_hype
 from app.services.price_basis import ASK_ESTIMATE, ASK_LABEL, VERIFIED, WIDE_SPREAD, classify_single, is_verified_url
 from app.services.product_key import plain_title
-from app.services.same_item import agreeing, is_multi, is_same_item, name_length, same_count, search_words, title_tokens  # noqa: F401
+from app.services.same_item import agreeing, is_multi, is_same_item, names_product, same_count, search_words, title_tokens  # noqa: F401
 from app.services.research import LeadAnalysis, SaturationResult, calculate_uk_roi
 from app.services.sales_speed import LABELS as SPEED_LABELS
 from app.services.sales_speed import count_text, rating, sold_in_30_days
@@ -104,7 +104,7 @@ class FastPrice:
         # the maker, when only its own sales can price the item: no model number or well-known product name says it
         maker = post_brand(text) if post is not None and not is_hype(post.title) and not model_numbers(post.title) else ""
         if post is None or not (post.price and post.title and shop) or is_multi(post.title) \
-                or name_length(without_brand(post.title, maker)) < 3:  # "Ribbed Scarf" names nothing, whoever makes it
+                or not names_product(without_brand(post.title, maker)):  # "Ribbed Scarf" names nothing, whoever makes it
             lead.not_priced = "not_priced_unclear_post"
             self.stats["not_priced_unclear_post"] += 1
             return None
@@ -150,6 +150,8 @@ class FastPrice:
             if refused:
                 lead.not_priced = refused
                 self.stats[refused] += 1
+                if refused == DEAD_END and (few := guard.few_sales(product)) is not None:
+                    lead.too_few_sales, lead.few_sales = True, few
                 return None
             lead.searches += int(not known)
         lead.searched, asked = query, time.monotonic()
@@ -219,11 +221,12 @@ class FastPrice:
             unsettled(reason)
             if guard is not None and (thorough or lead.no_profit):  # a second look that had to wait is no answer yet
                 guard.remember_dead_end(product, lead.channel_name, post.title, thorough=thorough,
-                                        best=max(same) if lead.no_profit else None)
+                                        best=max(same) if lead.no_profit else None,
+                                        few=lead.few_sales if lead.too_few_sales and not lead.no_profit else None)
 
         two_agree = len(matches) == 2 and max(c.price_gbp for c in matches) <= min(c.price_gbp for c in matches) * 1.25
         if len(matches) < MIN_MATCHES and not two_agree:
-            lead.few_sales = matches
+            lead.too_few_sales, lead.few_sales = True, matches
             dead_end("not_priced_few_matches")
             return None
         if len(matches) < AGREE_SHARE * min(len(same), 30):

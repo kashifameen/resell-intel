@@ -6,27 +6,36 @@ other limits costs nothing.
 The app keeps every deal it priced. What each paid search was for is only kept since services/search_log.py exists. Before
 that it is worked out: one search for a deal priced from eBay sales, two for a winner's last look, and one for a post in the
 fortnight's log of posts that found no usable sales. The page says from which day on the counts are complete.
+
+An alert here is one the admin's own Alerts page lets out: a deal over the bar is not enough.
 """
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any, Callable, Iterable
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 
-from app.models import BlockedPost, Deal, LedgerEntry, SearchEvent, SoldComp
+from app.models import BlockedPost, Deal, LedgerEntry, MutedProduct, SearchEvent, SoldComp
+from app.services.alert_tier import HIGH, alert_tier
 from app.services.card_box import is_release_box, newly_out
+from app.services.dead_links import FIGURES
+from app.services.gems import is_gem
+from app.services.mutes import key_of
 from app.services.price_basis import VERIFIED
 from app.services.sales_speed import STEADY_FROM
 from app.services.search_guard import HOLDINGS, OVER_CAP, RESERVED, WEEKLY_CHECK, bucket, is_strict
 from app.services.search_log import HOLDING, LAST_LOOK, NO_PRICE, PRICED, REFUSED, WON
 from app.services.valuation import LOW, floor_net, sale_day
+from app.services.worker import get_admin_user_id
 
 UK = ZoneInfo("Europe/London")
 PERIODS = (7, 14, 30, 90)
@@ -34,6 +43,8 @@ DAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 LOOK = 2  # searches in a winner's last look (services/market_check.py)
 FAST_CHECK, REUSED = "eBay UK sold listings (fast", "Saved price"
 BY_NUMBERS = ("Net profit £", "Net ROI ", "Net loss of £")  # not a win only because of its profit; anything else is not for sale again
+NO_ANSWER, TOO_THIN = "not_priced_no_ebay", "no_margin_at_rrp"  # eBay never answered, so nothing was paid; dropped on arrival
+STOCK_CHECK = timedelta(minutes=15)  # sold out this soon after it came in: the check before the alert found it
 MAX_DEALS = 40_000
 CACHE_SECONDS = 60
 NAMES = {HOLDINGS: "Your own stock, priced again", WEEKLY_CHECK: "Weekly release check"}
@@ -59,6 +70,10 @@ class Priced:
     won: bool
     solid: bool  # a proven winner
     drop_at: datetime  # when it was posted, UK time
+    high: bool = True  # HIGH PRIORITY, once it is over the bar
+    gem: bool = False
+    category: str = ""
+    held: bool = False  # muted by the admin, or already sold out: no alert under any rules
 
 
 @dataclass(slots=True)
@@ -84,6 +99,8 @@ class History:
     counted_from: datetime | None = None  # searches and dead ends are complete from here on
     recorded_from: datetime | None = None  # and written down one by one from here on
     unproven_shops: set[str] = field(default_factory=set)
+    sent: int = 0  # deals an alert really went out for
+    dropped: int = 0  # posts that could not reach the profit bar of that day, so they never became a deal
 
     @property
     def wins(self) -> list[Check]:
@@ -111,6 +128,32 @@ def _just_released(db, rows: Iterable[Any]) -> set[str]:
     return {i for i, r in few.items() if newly_out(r.title, days[i], utc(r.ingested_at).date())}
 
 
+def _as_alerted(row: Any) -> SimpleNamespace:
+    """The deal with the figures it had when it came in, where a move to a dearer shop has written over them."""
+    deal = SimpleNamespace(**row._mapping)
+    before = json.loads(deal.before_move_json or "{}")
+    vars(deal).update({k: before[k] for k in FIGURES if k in before})
+    return deal
+
+
+def _alert_facts(deal: SimpleNamespace, fresh: bool, muted: Callable[[Any], bool]) -> dict:
+    """What decides on an alert besides the bars: its tier, whether it is a gem, and whether it was held back anyway."""
+    sold_out = deal.qualified and deal.notified_at is None and deal.link_status in ("sold", "expired") and deal.link_dead_since is not None \
+        and utc(deal.link_dead_since) - utc(deal.ingested_at) <= STOCK_CHECK
+    over = SimpleNamespace(**{**vars(deal), "qualified": True, "link_status": "", "comps": [None] * deal.prices,
+                              **({"sold_30d_count": None, "stock_urgency": "Hot list"} if fresh else {})})  # new today, whatever the date is now
+    over.is_gem = bool(deal.is_gem or not deal.qualified and is_gem(over))  # only a winner is ever marked as one
+    return {"high": alert_tier(over).name == HIGH, "gem": over.is_gem, "category": deal.category or "", "held": bool(sold_out or muted(deal))}
+
+
+def _muted(db) -> Callable[[Any], bool]:
+    rows = db.execute(select(MutedProduct.product_key, MutedProduct.created_at, MutedProduct.until).where(MutedProduct.user_id == get_admin_user_id(db))).all()
+    if not rows:
+        return lambda deal: False
+    keys = {key: (utc(start), utc(end)) for key, start, end in rows}
+    return lambda deal: (span := keys.get(key_of(deal.title, deal.buy_url))) is not None and span[0] <= utc(deal.ingested_at) < span[1]
+
+
 def load(session_factory, days: int, *, is_favoured: Callable[[str, str], bool] = lambda channel, title: False,
          is_held: Callable[[str], bool] = is_strict, now: datetime | None = None) -> History:
     now = now or datetime.now(timezone.utc)
@@ -119,13 +162,16 @@ def load(session_factory, days: int, *, is_favoured: Callable[[str, str], bool] 
     with session_factory() as db:
         first = db.execute(select(func.min(SearchEvent.at))).scalar_one()
         recorded = history.recorded_from = utc(first) if first is not None else None
-        rows = db.execute(
+        rows = [_as_alerted(r) for r in db.execute(
             select(Deal.id, Deal.title, Deal.channel_name, Deal.posted_at, Deal.ingested_at, Deal.net_profit_gbp, Deal.net_roi_pct,
                    Deal.best_exit_net_gbp, Deal.best_exit_roi_pct, Deal.avg_sold_price_gbp, Deal.value_low_gbp, Deal.sold_30d_count,
                    Deal.confidence_score, Deal.price_confidence, Deal.price_basis, Deal.model_used, Deal.qualified, Deal.disqualification_reason,
-                   func.instr(Deal.live_market_json, '"checked_at"').label("looked"))
+                   func.instr(Deal.live_market_json, '"checked_at"').label("looked"), Deal.owner_user_id, Deal.confidence_note, Deal.buy_price_gbp, Deal.cashback_gbp,
+                   Deal.stock_urgency, Deal.link_status, Deal.link_dead_since, Deal.also_at_json, Deal.seen_in, Deal.is_gem, Deal.price_signal, Deal.retailer,
+                   Deal.buy_url, Deal.category, Deal.saturation_label, Deal.notified_at, Deal.before_move_json,
+                   select(func.count()).where(SoldComp.deal_id == Deal.id).scalar_subquery().label("prices"))
             .where(Deal.ingested_at >= since, Deal.owner_user_id.is_(None), Deal.status != "passed", Deal.source_platform != "vinted")
-            .order_by(Deal.ingested_at.desc()).limit(MAX_DEALS)).all()
+            .order_by(Deal.ingested_at.desc()).limit(MAX_DEALS))]
         events = db.execute(select(SearchEvent.at, SearchEvent.channel, SearchEvent.title, SearchEvent.searches, SearchEvent.outcome, SearchEvent.reason,
                                    SearchEvent.deal_id, SearchEvent.favoured).where(SearchEvent.at >= since)).all()
         before = min(recorded, now) if recorded is not None else now
@@ -134,8 +180,10 @@ def load(session_factory, days: int, *, is_favoured: Callable[[str, str], bool] 
             oldest = db.execute(select(func.min(BlockedPost.day))).scalar_one()
             blocked = db.execute(select(BlockedPost.last_at, BlockedPost.channel, BlockedPost.title, BlockedPost.reason, BlockedPost.why)
                                  .where(BlockedPost.last_at >= since, BlockedPost.last_at < before,
-                                        BlockedPost.why.startswith("searched:") | BlockedPost.reason.in_((OVER_CAP, RESERVED)))).all()
-        new = _just_released(db, rows)
+                                        (BlockedPost.why.startswith("searched:") & (BlockedPost.reason != NO_ANSWER)) | BlockedPost.reason.in_((OVER_CAP, RESERVED)))).all()
+        history.dropped = db.execute(select(func.count()).where(BlockedPost.reason == TOO_THIN, BlockedPost.last_at >= since)).scalar_one()
+        history.sent = sum(r.notified_at is not None for r in rows)
+        new, muted = _just_released(db, rows), _muted(db)
         sold_well = {i for (i,) in db.execute(select(LedgerEntry.deal_id).where(LedgerEntry.realized_profit_gbp > 0, LedgerEntry.deal_id.is_not(None)))}
 
     searched: dict[str, tuple[int, bool]] = {}
@@ -154,9 +202,10 @@ def load(session_factory, days: int, *, is_favoured: Callable[[str, str], bool] 
         net = min(r.net_profit_gbp, r.best_exit_net_gbp if r.best_exit_net_gbp is not None else r.net_profit_gbp)
         roi = min(r.net_roi_pct, r.best_exit_roi_pct if r.best_exit_roi_pct is not None else r.net_roi_pct)
         real = r.price_basis == VERIFIED and (r.price_confidence or LOW) != LOW and floor_net(r) > 0
+        replayable = bool(r.qualified) or (r.disqualification_reason or "").startswith(BY_NUMBERS)
         deal = Priced(r.id, r.title, float(net or 0), float(roi or 0), speed, fresh, int(r.confidence_score or 0), is_release_box(r.title or ""),
-                      bool(r.qualified) or (r.disqualification_reason or "").startswith(BY_NUMBERS), bool(r.qualified),
-                      r.id in sold_well or (real and (fresh or speed is None or speed >= STEADY_FROM)), _dropped(r.posted_at, r.ingested_at))
+                      replayable, bool(r.qualified), r.id in sold_well or (real and (fresh or speed is None or speed >= STEADY_FROM)),
+                      _dropped(r.posted_at, r.ingested_at), **(_alert_facts(r, fresh, muted) if replayable else {}))
         used, favoured = searched.get(r.id, (0, False))
         look = looks.get(r.id, 0)
         if not counted and r.id not in searched:
@@ -261,6 +310,10 @@ class Rules:
     box_roi: float | None = None  # the lower minimum for new sealed hobby boxes
     shop_cap: int = 5
     fixed: tuple[tuple[str, int], ...] = ()  # channels with a limit of their own
+    # the admin's Alerts page
+    high_only: bool = False
+    every_flip: bool = True  # "Instant alerts for high ROI flips"
+    categories: frozenset[str] = frozenset()
 
     def cap_for(self, check: Check, unproven_shops: set[str]) -> int:
         for name, own in self.fixed:
@@ -275,6 +328,10 @@ class Rules:
         return deal.replayable and deal.net >= self.min_profit and deal.roi >= need and deal.score >= self.min_confidence and (
             self.min_speed <= 0 or deal.is_new or (deal.sold_30d or 0) >= self.min_speed)
 
+    def tells(self, deal: Priced) -> bool:
+        """Whether a deal over the bar is also an alert (worker.should_notify_deal and dispatch_user_notifications)."""
+        return not deal.held and (deal.high or not self.high_only) and (self.every_flip or deal.gem or deal.category in self.categories)
+
 
 @dataclass
 class Outcome:
@@ -286,6 +343,7 @@ class Outcome:
     missed_wins: int = 0  # of those, how many were wins
     more_searched: int = 0  # posts that were refused, and would have had their search
     no_count: int = 0  # left out only because nobody counted their sales
+    quiet: int = 0  # over the bar, but the Alerts page, a mute or an empty shelf holds the alert back
     busiest_day: int = 0
 
     @property
@@ -335,7 +393,7 @@ def replay(history: History, rules: Rules, today: Rules | None = None) -> Outcom
             needs = 1  # its price was known from a check these rules would not have made
         if needs and not room(c):
             out.not_searched += 1
-            out.missed_wins += c.deal is not None and rules.lets_through(c.deal)
+            out.missed_wins += c.deal is not None and rules.lets_through(c.deal) and rules.tells(c.deal)
             never_seen.add(name)
             continue
         never_seen.discard(name)
@@ -344,9 +402,12 @@ def replay(history: History, rules: Rules, today: Rules | None = None) -> Outcom
             continue
         if rules.lets_through(c.deal):
             use(c, c.look or (LOOK if not c.deal.won and c.searches else 0), counts=False)
+            if not rules.tells(c.deal):
+                out.quiet += 1
+                continue
             out.alerts.append(c)
             out.proven += c.deal.solid
-        elif rules.min_speed > 0 and c.deal.sold_30d is None and replace(rules, min_speed=0).lets_through(c.deal):
+        elif rules.min_speed > 0 and c.deal.sold_30d is None and rules.tells(c.deal) and replace(rules, min_speed=0).lets_through(c.deal):
             out.no_count += 1
     out.busiest_day = max(a_day.values(), default=0)
     return out
@@ -363,7 +424,8 @@ def compare(history: History, rules: Rules, today: Rules, show: int = 6) -> dict
 
     lost, lost_count = best(now.alerts, mine)
     gained, gained_count = best(new.alerts, theirs)
-    return {"new": new, "now": now, "lost": lost, "lost_count": lost_count, "gained": gained, "gained_count": gained_count, "same": rules == today}
+    return {"new": new, "now": now, "lost": lost, "lost_count": lost_count, "gained": gained, "gained_count": gained_count, "same": rules == today,
+            "dropped": history.dropped if rules.min_profit < today.min_profit else 0}
 
 
 class Analytics:
@@ -393,7 +455,8 @@ class Analytics:
     def todays_rules(self, runtime) -> Rules:
         s = self.guard.settings
         return Rules(min_profit=float(runtime.min_net_profit_gbp or 0), min_roi=float(runtime.min_roi_pct or 0), box_roi=getattr(runtime, "min_roi_box_pct", None),
-                     cap_proven=s.search_cap_favoured, cap_other=s.search_cap_other, shop_cap=s.shop_search_cap, fixed=tuple(sorted(self.guard.caps.items())))
+                     cap_proven=s.search_cap_favoured, cap_other=s.search_cap_other, shop_cap=s.shop_search_cap, fixed=tuple(sorted(self.guard.caps.items())),
+                     high_only=(runtime.notify_min_tier or "") == HIGH, every_flip=bool(runtime.notify_high_roi), categories=frozenset(runtime.notify_category_set))
 
     def table(self, history: History) -> tuple[ChannelRow, list[ChannelRow]]:
         total, rows = channels(history)

@@ -1,6 +1,7 @@
 """What each paid search bought, the channel table, when drops land, and the what-if replay (user, 23 Dec: phase 4)."""
 
 import asyncio
+import json
 import re
 import threading
 from datetime import datetime, timedelta, timezone
@@ -9,11 +10,12 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
-from app.models import AppSettings, BlockedPost, Deal, LedgerEntry, SearchEvent, SoldComp
+from app.models import AppSettings, BlockedPost, Deal, LedgerEntry, MutedProduct, SearchEvent, SoldComp
 from app.schemas import NormalizedLead, SoldCompItem
 from app.services import analytics as an
 from app.services import ebay_uk, fast_price
 from app.services.analytics import Check, History, Priced, Rules, channels, compare, heatmap, load, replay
+from app.services.mutes import key_of
 from app.services.search_guard import OVER_CAP, RESERVED, SearchGuard, bucket
 from app.services.search_log import REFUSED_A_DAY, SearchLog
 from app.services.shop_list import _BUCKETS, SHOP_KINDS
@@ -397,6 +399,180 @@ def test_the_page_answers_from_the_database_and_changes_nothing(app, client, mon
     with app.state.session_factory() as db:
         assert db.query(AppSettings).first().min_net_profit_gbp == before
     assert app.state.search_guard.caps.get(STRONG) is None and app.state.search_guard.today(STRONG) == 0
+
+
+def rules_of(app, **k):
+    """The admin's saved settings, changed."""
+    with app.state.session_factory() as db:
+        from app.services.worker import get_admin_user_id, get_or_create_runtime_settings
+
+        row = get_or_create_runtime_settings(db, app.state.settings, get_admin_user_id(db))
+        for name, value in k.items():
+            setattr(row, name, value)
+        db.commit()
+    app.state.analytics.forget()
+
+
+def test_only_what_the_alerts_page_lets_out_counts_as_an_alert(app, client, monkeypatch):
+    """The replay and worker.dispatch_user_notifications must agree on every deal."""
+    from app.services import worker
+
+    now = datetime.now(timezone.utc)
+    kinds = {"strong": {"sold": 6}, "slow": {"sold": 6, "sold_30d_count": 1}, "moderate": {"net_profit_gbp": 20, "net_roi_pct": 40, "sold": 6}, "unsure": {"price_confidence": "low", "sold": 6},
+             "one source": {}, "gem": {"is_gem": True, "saturation_label": "Low"}, "toy": {"category": "lego_toys", "sold": 6}, "restock": {"stock_urgency": "Restock", "net_profit_gbp": 20, "net_roi_pct": 40},
+             "back price": {"value_low_gbp": 60, "sold": 6}}
+    with app.state.session_factory() as db:
+        for n, (title, k) in enumerate(kinds.items()):
+            k = {"saturation_label": "High", **k}
+            sold = k.pop("sold", 0)
+            row = stored(db, title, now - timedelta(hours=n + 1), **k)
+            db.add_all([SoldComp(deal_id=row.id, price_gbp=100, title=title, url=f"u{n}-{i}", sold_date=(now - timedelta(days=i + 1)).date().isoformat()) for i in range(sold)])
+        db.commit()
+    told = []
+
+    async def send(deal, *a, **k):
+        told.append(deal.title)
+        return {"ntfy": True}
+
+    async def yes(*a, **k):
+        return True
+
+    monkeypatch.setattr(worker, "send_deal_notifications", send)
+    monkeypatch.setattr(worker, "still_buyable", yes)
+    sizes = set()
+    for choice in ({}, {"notify_min_tier": "high"}, {"notify_high_roi": False}, {"notify_high_roi": False, "notify_categories": "lego_toys"},
+                   {"notify_min_tier": "high", "notify_high_roi": False, "notify_categories": "lego_toys"}):
+        rules_of(app, **{"notify_min_tier": "watchlist", "notify_high_roi": True, "notify_categories": "", **choice})
+        told.clear()
+        with app.state.session_factory() as db:
+            deals = db.execute(select(Deal)).scalars().all()
+            for d in deals:
+                d.comps, d.also_at_json  # loaded while the session is open
+        for d in deals:
+            asyncio.run(worker.dispatch_user_notifications(d, app.state.settings, app.state.session_factory))
+        history = app.state.analytics.history(7)
+        with app.state.session_factory() as db:
+            today = app.state.analytics.todays_rules(db.query(AppSettings).first())
+        out = replay(history, today)
+        assert sorted(c.title for c in out.alerts) == sorted(told), choice
+        sizes.add(len(told))
+        words = text_of(client.get("/analytics?days=7").text)
+        kind = "HIGH PRIORITY alert" if today.high_only else "alert"
+        assert f"you would have received {len(told)} {kind}{'' if len(told) == 1 else 's'}, " in words
+        assert out.quiet == len(kinds) - len(told) and (f"{out.quiet} more deals cleared the bar without an alert" in words) == (out.quiet > 1)
+    assert len(sizes) >= 4 and {"strong"} <= {c.title for c in history.checks}
+
+
+def test_a_muted_product_and_an_empty_shelf_give_no_alert(app, client):
+    now = datetime.now(timezone.utc)
+    with app.state.session_factory() as db:
+        stored(db, "Dualit Classic Toaster Cream", now - timedelta(hours=2))
+        stored(db, "Dualit Classic Toaster Cream", now - timedelta(days=5))  # before it was muted
+        stored(db, "gone before the alert", now - timedelta(hours=3), link_status="sold", link_dead_since=now - timedelta(hours=3) + timedelta(seconds=4))
+        stored(db, "gone later", now - timedelta(hours=4), link_status="sold", link_dead_since=now - timedelta(hours=1), notified_at=now - timedelta(hours=4))
+        db.add(MutedProduct(user_id=1, product_key=key_of("Dualit Classic Toaster Cream"), title="x", until=now + timedelta(days=20), created_at=now - timedelta(days=1)))
+        db.commit()
+    app.state.analytics.forget()
+    words = text_of(client.get("/analytics?days=7").text)
+    assert "you would have received 2 alerts" in words and "2 more deals cleared the bar without an alert" in words
+    assert "In this time the app really sent alerts for 1 deal." in words
+
+
+def test_a_lower_bar_says_what_today_s_bar_threw_away(app, client):
+    now = datetime.now(timezone.utc)
+    rules_of(app, min_net_profit_gbp=30, min_roi_pct=25)
+    with app.state.session_factory() as db:
+        stored(db, "Kettle", now - timedelta(hours=1))
+        for n, days in enumerate((1, 2, 3, 20)):
+            db.add(BlockedPost(day=(now - timedelta(days=days)).strftime("%Y-%m-%d"), fingerprint=str(n), channel=WEAK, reason="no_margin_at_rrp", why="", title=f"t{n}", last_at=now - timedelta(days=days)))
+        db.commit()
+
+    def words(profit):
+        return text_of(client.get("/analytics/what-if", params={"days": 7, "min_profit": profit, "min_roi": 25}).text)
+
+    assert "At least 3 posts were thrown away on arrival, because they could not reach your profit bar. They are not counted here." in words(15)
+    assert "thrown away" not in words(30) and "thrown away" not in words(50)
+    assert "searches used 0" in words(15).lower() or "saved 0" in words(15)  # nothing is made up about what they were worth
+
+
+@pytest.mark.parametrize("profit, roi", [(12.5, 22.5), (15, 25), (17.35, 22.3), (0, 0), (120.5, 130)])
+def test_the_sliders_start_at_exactly_the_rules_of_today(app, client, profit, roi):
+    now = datetime.now(timezone.utc)
+    rules_of(app, min_net_profit_gbp=profit, min_roi_pct=roi)
+    with app.state.session_factory() as db:
+        for n, (net, r) in enumerate(((12.2, 40), (30, 22.2), (40, 60))):
+            stored(db, f"d{n}", now - timedelta(hours=n + 1), net_profit_gbp=net, net_roi_pct=r)
+        db.commit()
+    page = client.get("/analytics?days=7").text
+    start = {}
+    for tag in re.findall(r'<input type="range"[^>]*>', page):
+        at = dict(re.findall(r'([\w-]+)="([^"]*)"', tag))
+        assert at["value"] == at["data-start"] and float(at["value"]) <= float(at["max"])
+        steps = float(at["value"]) / float(at["step"])
+        assert abs(steps - round(steps)) < 1e-6, at  # a browser moves a value that is not on a step
+        start[at["name"]] = at["value"]
+    answer = text_of(client.get("/analytics/what-if", params={"days": 7, "channel": "", **start}).text)
+    assert "These are your rules now" in answer and "You would also get" not in answer
+    first = re.search(r"you would have received (\d+) alert", text_of(page)).group(1)
+    assert f"you would have received {first} alert" in answer
+
+
+def test_every_slider_has_its_own_name_for_a_screen_reader(app, client):
+    with app.state.session_factory() as db:
+        stored(db, "Kettle", datetime.now(timezone.utc) - timedelta(hours=1))
+        db.commit()
+    app.state.analytics.forget()
+    form = re.search(r'<form id="what-if-form".*?</form>', client.get("/analytics?days=7").text, re.S).group(0)
+    ranges = re.findall(r'<input type="range"[^>]*>', form)
+    names = [re.search(r'aria-label="([^"]+)"', tag).group(1) for tag in ranges]
+    assert len(names) == len(set(names)) == 7 and "<output" not in form  # a label names the first field in it, and an output is one
+    for tag in ranges:
+        own = re.search(r' id="([^"]+)"', tag).group(1)
+        hint = re.search(r'aria-describedby="([^"]+)"', tag)
+        assert f'for="{own}"' in form and (hint is None or f'id="{hint.group(1)}"' in form)
+
+
+def test_a_drag_sends_one_request_and_a_refused_one_is_said(app, client):
+    """The limit is 150 a minute for one address (app/protect.py), so a request goes out when the slider stops."""
+    with app.state.session_factory() as db:
+        stored(db, "Kettle", datetime.now(timezone.utc) - timedelta(hours=1))
+        db.commit()
+    app.state.analytics.forget()
+    page = client.get("/analytics?days=7").text
+    assert int(re.search(r'hx-trigger="input delay:(\d+)ms', page).group(1)) >= 400  # 60 s / 0.4 s is the limit
+    assert re.search(r'<p id="what-if-problem" role="status" hidden', page)
+    script = client.get("/static/charts.js").text
+    assert "htmx:responseError" in script and "status === 429" in script and "what-if-problem" in script
+
+
+def test_a_search_ebay_never_answered_is_not_counted_as_paid(app):
+    with app.state.session_factory() as db:
+        for n, reason in enumerate(("not_priced_no_ebay", "not_priced_few_matches")):
+            db.add(BlockedPost(day=ago(days=1).strftime("%Y-%m-%d"), fingerprint=str(n), channel=WEAK, reason=reason, why="searched: toaster", title=reason, last_at=ago(days=1)))
+        db.commit()
+    h = load(app.state.session_factory, 7, now=NOW)
+    assert [(c.title, c.searches) for c in h.checks] == [("not_priced_few_matches", 1)] and channels(h)[0].searches == 1
+
+
+def test_an_alert_keeps_the_figures_it_was_sent_with():
+    now = {"title": "Kettle", "net_profit_gbp": -3.0, "net_roi_pct": -4.0, "best_exit_net_gbp": -3.0, "qualified": False, "disqualification_reason": "Net loss of £3.00", "buy_price_gbp": 85.0}
+    before = {"net_profit_gbp": 45.0, "net_roi_pct": 90.0, "best_exit_net_gbp": 47.0, "qualified": True, "disqualification_reason": "", "buy_price_gbp": 50.0, "title": "not a figure"}
+    kept = an._as_alerted(SimpleNamespace(_mapping={**now, "before_move_json": json.dumps(before)}))
+    assert (kept.net_profit_gbp, kept.best_exit_net_gbp, kept.qualified, kept.buy_price_gbp, kept.title) == (45.0, 47.0, True, 50.0, "Kettle")
+    assert an._as_alerted(SimpleNamespace(_mapping={**now, "before_move_json": "{}"})).net_profit_gbp == -3.0
+
+
+def test_a_winner_that_moved_to_a_dearer_shop_is_still_a_winner(app):
+    from app.services.dead_links import retire
+    from app.services.worker import get_or_create_runtime_settings
+
+    with app.state.session_factory() as db:
+        d = stored(db, KETTLE, ago(days=2), buy_url="https://www.argos.co.uk/product/1", notified_at=ago(days=2),
+                   also_at_json=json.dumps([{"retailer": "Smyths", "price_gbp": 120, "url": "https://www.smythstoys.com/p/1"}]))
+        assert retire(d, "404", get_or_create_runtime_settings(db, app.state.settings, 1)) == "moved" and not d.qualified
+        db.commit()
+    h = load(app.state.session_factory, 7, now=NOW)
+    assert len(h.wins) == 1 and h.wins[0].deal.net == 45.0 and len(replay(h, TODAY).alerts) == 1 and h.sent == 1
 
 
 def test_odd_numbers_and_an_empty_database(client):

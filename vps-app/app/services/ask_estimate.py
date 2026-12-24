@@ -10,6 +10,8 @@ so it can never be HIGH PRIORITY.
   other collectables (LEGO, consoles, records) for about 10% less, ordinary goods for about 20% less.
 * Shops asking more than the RRP is a sign that it is wanted; all of them being well under it is a sign that it is not.
 * Ordinary goods without a single eBay sale get no price: no sales is an answer too.
+* It never says more than eBay sales could: no price over four times the post's (fast_price.py), none for a page that sells
+  both one pack and the box, and none for what may be only an accessory of a LEGO set.
 """
 
 from __future__ import annotations
@@ -24,11 +26,14 @@ from typing import Any
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
 from app.services import card_games
 from app.services.card_box import is_release_box
+from app.services.fast_price import DOUBT_MARKUP, MAX_MARKUP
+from app.services.lego import may_be_accessory, names_lego_set
 from app.services.monitor_embed import read_monitor_post, retailer_name
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
 from app.services.prefilter import is_hype
 from app.services.price_basis import ASK_ESTIMATE, ASK_LABEL
+from app.services.price_history import page_key
 from app.services.product_key import plain_title
 from app.services.valuation import judge, money, put_on
 
@@ -135,6 +140,10 @@ class AskEstimator:
         ask = self.estimate(title, shop, sales, was_price=post.was_price)
         if ask is None:
             self.stats["not_enough_shops"] += 1
+            return None
+        if ask.market > post.price * MAX_MARKUP or page_key(post.product_url) in self.history.mixed \
+                or names_lego_set(title) and ask.market > post.price * DOUBT_MARKUP and may_be_accessory(title, post.product_url):
+            self.stats["too_good_to_be_true"] += 1
             return None
         runtime = with_postage(runtime, title, post.price)
         cashback = getattr(runtime, "default_cashback_pct", 0.0) or 0.0

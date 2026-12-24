@@ -90,7 +90,18 @@ async def check_password(password: str, stored: str) -> bool:
         _NOBODY = _NOBODY or await _apart(hash_password, secrets.token_urlsafe(16))
         await _apart(verify_password_hash, password, _NOBODY)
         return False
-    return await _apart(verify_password_hash, password, stored)
+    if await _apart(verify_password_hash, password, stored):
+        return True
+    if outdated(stored):  # it was quicker to check: the rest of the time is made up
+        await _apart(_make_up_time, password, stored)
+    return False
+
+
+def _make_up_time(password: str, stored: str) -> None:
+    n, r, p = (int(x) if x.isdigit() else 0 for x in f"{stored}$$$$".split("$")[1:4])
+    left = _SCRYPT_P - p if (n, r) == (_SCRYPT_N, _SCRYPT_R) else _SCRYPT_P
+    if left > 0:
+        hashlib.scrypt(password.encode("utf-8"), salt=b"time", n=_SCRYPT_N, r=_SCRYPT_R, p=left, dklen=32)
 
 
 def outdated(stored: str) -> bool:

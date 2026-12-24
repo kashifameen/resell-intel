@@ -104,6 +104,8 @@ def test_dashboard_htmx_status_profit_and_live_settings(client, test_settings):
     assert r_status.status_code == 200
     assert "bought" in r_status.text.lower()
 
+    assert client.post(f"/deals/{report_id}/profit", data={"realized_profit_gbp": "91.50"}).status_code == 400  # not sold yet
+    assert client.post(f"/deals/{report_id}/profit", data={"actual_sell_gbp": "250"}).status_code == 200
     r_profit = client.post(f"/deals/{report_id}/profit", data={"realized_profit_gbp": "91.50"})
     assert r_profit.status_code == 200
     assert "£91.50" in r_profit.text

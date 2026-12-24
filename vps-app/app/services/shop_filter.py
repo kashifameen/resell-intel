@@ -16,7 +16,7 @@ from app.services.lego import _NOT_THE_SET_RE, names_lego_set, number_in_post
 from app.services.normalizer import is_second_hand, is_single_card
 from app.services.prefilter import is_bulky, is_hype
 from app.services.product_key import not_comparable, plain_title
-from app.services.same_item import is_multi, name_length
+from app.services.same_item import is_multi, names_product
 from app.services.shop_list import GAMES, TCG, TOYS, VINYL
 
 MIN_PRICE_GBP, MAX_PRICE_GBP = 10.0, 500.0
@@ -84,7 +84,7 @@ def why_skip(product: dict, kind: str) -> str:
         return "bulky"
     if lego and not number_in_post(f"Title: {title}", [product.get("url") or ""]):
         return "LEGO without a set number"
-    if name_length(title) < 3:
+    if not names_product(title):
         return "name too short to price"
     if kind == TCG and not card_box and not _SEALED_RE.search(title):
         return "not a sealed box"

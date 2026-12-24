@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     dashboard_password: str = ""
     session_secret: str = "dev-session-secret-change-me"
     session_secret_made_here: bool = False  # set by protect.use_no_published_secret, never in .env
+    session_secret_was: str = ""  # the same: the public example that .env had
     reader_key: str = ""  # when set, the read-only lists for the scheduled tasks (/api/blocked, /api/channels, …) ask for it in X-Reader-Key
     scans_per_day: int = 10  # shelf photos a member may have priced in a day; each can use a paid search and AI money
     scans_per_day_admin: int = 100

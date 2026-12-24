@@ -16,6 +16,10 @@ from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.research import calculate_uk_roi
 from app.services.safe_web import host_of
 
+# What a move to another shop writes over. Kept in Deal.before_move_json, for Analytics
+FIGURES = ("buy_price_gbp", "net_profit_gbp", "net_roi_pct", "best_exit_net_gbp", "best_exit_roi_pct", "cashback_gbp", "qualified",
+           "disqualification_reason")
+
 
 def _host(url: str) -> str:
     return host_of(url).removeprefix("www.")
@@ -58,6 +62,8 @@ def switch_to_other_shop(deal: Deal, runtime) -> bool:
         cashback_pct=cashback_pct,
     )
     old_shop = deal.retailer or dead_host
+    if (deal.before_move_json or "{}") == "{}":  # a second move keeps the first ones
+        deal.before_move_json = json.dumps({name: getattr(deal, name) for name in FIGURES})
     deal.buy_url, deal.retailer, deal.buy_price_gbp = url, retailer, roi.buy_price_gbp
     deal.fee_amount_gbp, deal.net_profit_gbp, deal.net_roi_pct = roi.fee_amount_gbp, roi.net_profit_gbp, roi.net_roi_pct
     deal.cashback_gbp, deal.qualified = roi.cashback_gbp, roi.qualified

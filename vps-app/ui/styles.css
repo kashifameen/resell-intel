@@ -46,6 +46,9 @@
     .btn-icon { width: 44px; }
   }
 
+  /* a form that is on its way (app.js) */
+  form[aria-busy='true'] button { cursor: progress; opacity: 0.6; }
+
   /* ---- badges: always an icon or a word as well as the colour ---- */
   .badge { @apply inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-xs font-semibold leading-5; }
   .badge b { @apply font-mono font-bold; }

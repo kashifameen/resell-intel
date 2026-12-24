@@ -1,6 +1,7 @@
 {# One tap to open, one to save: everything is filled in from the deal #}
 <form method="post" action="/deals/{{ deal.id }}/bought" data-log-purchase="{{ deal.id }}" class="space-y-3 text-[13px] text-slate-400">
   <input type="hidden" name="next" value="/holdings" />
+  <input type="hidden" name="once" value="{{ range(10 ** 15)|random }}" autocomplete="off" />
   <label class="block">What you bought<input name="title" maxlength="300" required value="{{ deal.title }}" class="field mt-1 text-white" /></label>
   <div class="grid grid-cols-2 gap-3">
     <label>Shop<input name="retailer" maxlength="160" value="{{ deal.retailer }}" class="field mt-1 text-white" /></label>
@@ -12,7 +13,7 @@
   <details{% if stack and stack.saving %} open{% endif %}>
     <summary class="min-h-[32px] cursor-pointer select-none font-semibold text-slate-300 hover:text-white">Cashback, order number, where you will sell it</summary>
     <div class="mt-2 grid grid-cols-2 gap-3">
-      <label>Cashback £ (all units)<input type="number" inputmode="decimal" step="0.01" min="0" name="cashback_earned_gbp" placeholder="{{ '%.2f expected'|format(stack.saving) if stack and stack.saving else '0.00' }}" class="field mt-1 font-mono text-white" /></label>
+      <label>Cashback £ (all units)<input type="number" inputmode="decimal" step="0.01" min="0" name="cashback_earned_gbp" {% if stack and stack.saving %}data-each="{{ '%.2f'|format(stack.saving) }}" {% endif %}placeholder="{{ '%.2f expected'|format(stack.saving) if stack and stack.saving else '0.00' }}" class="field mt-1 font-mono text-white" /></label>
       <label>Order number<input name="order_number" maxlength="120" autocomplete="off" class="field mt-1 text-white" /></label>
       <label class="col-span-2">Sell on<select name="target_exit_platform" class="field mt-1 text-white">{% for p in exit_platforms %}<option value="{{ p }}" {% if p == deal.best_exit_platform %}selected{% endif %}>{{ p }}</option>{% endfor %}</select></label>
     </div>

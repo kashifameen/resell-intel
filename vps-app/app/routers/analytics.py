@@ -58,7 +58,7 @@ async def analytics_page(request: Request, days: int = Query(default=30)):
 
 
 @router.get("/analytics/what-if", response_class=HTMLResponse)
-async def what_if(request: Request, days: int = Query(default=30), min_profit: float = Query(default=0, ge=0, le=1000), min_roi: float = Query(default=0, ge=0, le=1000),
+async def what_if(request: Request, days: int = Query(default=30), min_profit: float = Query(default=0, ge=0, le=100_000), min_roi: float = Query(default=0, ge=0, le=100_000),
                   min_speed: int = Query(default=0, ge=0, le=1000), min_confidence: int = Query(default=0, ge=0, le=100),
                   cap_proven: int = Query(default=40, ge=0, le=1000), cap_other: int = Query(default=10, ge=0, le=1000),
                   channel: str = Query(default="", max_length=120), channel_cap: int = Query(default=0, ge=0, le=1000)):

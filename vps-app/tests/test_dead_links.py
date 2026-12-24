@@ -97,13 +97,14 @@ def test_admin_dead_button_retires_a_deal_and_members_cannot(app, client: TestCl
 
 def test_restock_of_a_winner_whose_link_died_becomes_a_new_deal(app):
     with app.state.session_factory() as db:
-        db.add(_deal(buy_url="https://www.argos.co.uk/product/9", link_status="expired",
+        db.add(_deal(buy_url="https://www.argos.co.uk/product/9", link_status="expired", before_move_json='{"net_profit_gbp": 99}',
                      ingested_at=datetime.now(timezone.utc) - timedelta(hours=2)))
         db.commit()
     post = f"[Embed 1]\nTitle: {TITLE}\nURL: https://www.argos.co.uk/product/9\nPrice: £169.99"
     lead = SimpleNamespace(unified_text=post, urls=[], guild_name="G", channel_name="argos-online", channel_id="1")
     result = ProductMemory(app.state.session_factory).handle(lead, RUNTIME)
     assert result.action == "deal" and result.deal.stock_urgency == "Restock"  # before: skipped as a repeat
+    assert result.deal.before_move_json in (None, "", "{}")  # what the old card earned before it moved shop says nothing about this one
 
 
 def test_card_labels_say_how_far_to_trust_the_link():

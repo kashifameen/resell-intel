@@ -20,12 +20,13 @@ import sqlite3
 import tarfile
 import tempfile
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from app.backup.sealed import BackupError, SealedReader, SealedWriter, sync_to_disk
 
 NAME_RE = re.compile(r"^resell-intel-(\d{8}T\d{6})Z\.backup$")
+PLAIN_NAME = re.compile(r"\.?[\w-][\w.-]*")  # what a file inside a backup may be called
 DB_NAME = "resell_intel.db"
 LEFT_OUT = {"version.json", "backup_status.json"}  # these belong to the running copy
 STATE_MAX = 20 * 1024 * 1024
@@ -42,6 +43,11 @@ def made_at(name: str) -> datetime | None:
         return datetime.strptime(m.group(1), "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc) if m else None
     except ValueError:
         return None
+
+
+def newest_first(names, now: datetime) -> list[str]:
+    """Only the names of backups. One dated later than now was made while a clock was wrong: those come last."""
+    return sorted((n for n in names if made_at(n)), key=lambda n: (made_at(n) <= now, n), reverse=True)
 
 
 def snapshot(db_path: Path, dest: Path) -> dict[str, int]:
@@ -72,7 +78,8 @@ def _sha256(path: Path) -> str:
 
 
 def _plain_files(data_dir: Path, *patterns: str) -> list[Path]:
-    return sorted(p for pattern in patterns for p in data_dir.glob(pattern) if p.is_file() and not p.is_symlink() and p.stat().st_size <= STATE_MAX)
+    """The app's own files. A copy somebody made by hand ("usage (old).json") is not one of them."""
+    return sorted(p for pattern in patterns for p in data_dir.glob(pattern) if PLAIN_NAME.fullmatch(p.name) and p.is_file() and not p.is_symlink() and p.stat().st_size <= STATE_MAX)
 
 
 def state_files(data_dir: Path) -> list[Path]:
@@ -107,18 +114,17 @@ def make(db_path: Path, folder: Path, passphrase: str, *, now: datetime | None =
 
 @contextlib.contextmanager
 def _one_at_a_time(folder: Path):
-    """The app's nightly backup and one made by hand are different programs: a lock file keeps them apart."""
+    """The app's nightly backup, one made by hand and a restore are different programs: a lock file keeps them apart."""
     with (folder / ".lock").open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            raise BackupError("Another backup is being made right now.") from None
+            raise BackupError("Another backup is being made right now, or one is being put back.") from None
         yield
 
 
 def _make(db_path: Path, folder: Path, passphrase: str, now: datetime, git_sha: str) -> Path:
-    for old in folder.glob(".work-*"):  # left by a run that was cut off
-        shutil.rmtree(old, ignore_errors=True)
+    _clear_unpacked(db_path.parent, folder)
     size = db_path.stat().st_size if db_path.is_file() else 0
     wal = db_path.with_name(db_path.name + "-wal")
     size += wal.stat().st_size if wal.is_file() else 0
@@ -155,6 +161,12 @@ def _make(db_path: Path, folder: Path, passphrase: str, now: datetime, git_sha: 
         shutil.rmtree(work, ignore_errors=True)
 
 
+def _clear_unpacked(data: Path, folder: Path) -> None:
+    """What a run that was cut off left behind. It is not encrypted. Only for who holds the lock."""
+    for old in (*folder.glob(".work-*"), *data.glob(".restore-*")):
+        shutil.rmtree(old, ignore_errors=True)
+
+
 def _plain(info: tarfile.TarInfo) -> tarfile.TarInfo:
     info.uid = info.gid = 0
     info.uname = info.gname = ""
@@ -181,7 +193,7 @@ def inspect(path: Path, passphrase: str, into: Path | None = None) -> dict:
                 with tarfile.open(fileobj=packed, mode="r|") as tar:
                     for info in tar:
                         source = tar.extractfile(info)
-                        if source is None or not re.fullmatch(r"\.?[\w-][\w.-]*", info.name):
+                        if source is None or not PLAIN_NAME.fullmatch(info.name):
                             raise BackupError("This backup holds something that does not belong in it.")
                         if manifest is None:
                             if info.name != "manifest.json" or info.size > 1024 * 1024:
@@ -217,14 +229,21 @@ def inspect(path: Path, passphrase: str, into: Path | None = None) -> dict:
 
 
 def restore(path: Path, db_path: Path, passphrase: str, *, now: datetime | None = None) -> tuple[dict, Path | None]:
-    """Puts a backup back. What was there is moved aside, never deleted. Returns (manifest, where the old files are).
+    """Puts a backup back. What was there is kept aside, never deleted. Returns (manifest, where the old files are).
 
-    Everything is unpacked and checked first; until the last step, which only renames files, nothing has changed.
+    Everything is unpacked, checked and set aside first. Then the new database takes the place of the old one in a single
+    step, so whenever this is cut off there is a whole database. If that was after the step, run it again: that clears up.
     Searches and AI money that were spent since the backup stay spent: the counts that are here now are kept, so an old
     backup never opens this month's caps again. The marks of one-off jobs go with the database they were made for."""
-    now = now or datetime.now(timezone.utc)
+    folder = db_path.parent / "backups"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with _one_at_a_time(folder):
+        return _restore(path, db_path, passphrase, now or datetime.now(timezone.utc))
+
+
+def _restore(path: Path, db_path: Path, passphrase: str, now: datetime) -> tuple[dict, Path | None]:
     data = db_path.parent
-    data.mkdir(parents=True, exist_ok=True)
+    _clear_unpacked(data, data / "backups")
     work = Path(tempfile.mkdtemp(prefix=".restore-", dir=data))
     try:
         manifest = inspect(path, passphrase, into=work)
@@ -234,21 +253,45 @@ def restore(path: Path, db_path: Path, passphrase: str, *, now: datetime | None 
         _nobody_else(db_path)
         _keep_ai_spend(db_path, work / DB_NAME)
         new = [n for n in manifest["files"] if n == DB_NAME or is_mark(n) or _readable_json(data / n) is None]
-        aside: Path | None = None
-        replaced = [db_path, *(db_path.with_name(db_path.name + end) for end in ("-wal", "-shm", "-journal")), *marks(data), *(data / n for n in new if n != DB_NAME and not is_mark(n))]
-        present = [p for p in replaced if p.exists()]
-        if present:
-            aside = data / f"before-restore-{now:%Y%m%dT%H%M%S}Z"
-            aside.mkdir(mode=0o700)
-            for old in present:
-                os.replace(old, aside / old.name)
+        journals = [db_path.with_name(db_path.name + end) for end in ("-wal", "-shm", "-journal")]
+        replaced = [db_path, *journals, *marks(data), *(data / n for n in new if n != DB_NAME and not is_mark(n))]
+        aside = _set_aside([p for p in replaced if p.exists()], data, now)
+        os.chmod(work / DB_NAME, 0o600)
+        for journal in journals:  # left only by a damaged database; SQLite would play them into the new one
+            journal.unlink(missing_ok=True)
+        os.replace(work / DB_NAME, db_path)
+        for mark in marks(data):
+            if mark.name not in new:
+                mark.unlink()
         for name in new:
-            os.replace(work / name, db_path if name == DB_NAME else data / name)
-        os.chmod(db_path, 0o600)
+            if name != DB_NAME:
+                os.replace(work / name, data / name)
         sync_to_disk(data)
         return manifest, aside
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def _set_aside(present: list[Path], data: Path, now: datetime) -> Path | None:
+    """Gives every file a second name, in a new folder. All of them also stay where they are."""
+    if not present:
+        return None
+    while (aside := data / f"before-restore-{now:%Y%m%dT%H%M%S}Z").exists():
+        now += timedelta(seconds=1)
+    aside.mkdir(mode=0o700)
+    try:
+        for old in present:
+            try:
+                os.link(old, aside / old.name)
+            except OSError:  # not on this kind of disk, or not our own file
+                shutil.copy2(old, aside / old.name)
+                sync_to_disk(aside / old.name)
+        sync_to_disk(aside)
+        sync_to_disk(data)
+    except OSError as exc:
+        shutil.rmtree(aside, ignore_errors=True)
+        raise BackupError(f"The data that is here now could not be kept aside, so it was left as it is: {exc}") from exc
+    return aside
 
 
 def _nobody_else(db_path: Path) -> None:

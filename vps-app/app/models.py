@@ -217,6 +217,8 @@ class Deal(Base):
     # services/market_check.py: usual new-condition price on Vinted UK, and what is for sale on eBay UK right now
     vinted_price_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
     live_market_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    # its figures at the shop it was found at, kept when it moves to another shop: Analytics counts what was alerted (JSON)
+    before_move_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
     sold_30d_count: Mapped[int | None] = mapped_column(Integer, nullable=True)  # eBay UK sales in the last 30 days
 
     # services/valuation.py: the range one unit will sell for, and how sure we are. avg_sold_price_gbp stays the price the profit
@@ -565,6 +567,7 @@ class SearchMiss(Base):
     title: Mapped[str] = mapped_column(String(200), default="", nullable=False)
     until: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
     best_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # dearest sale, when even that made no profit
+    few_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # its clean sales, when they were only too few (JSON list)
 
 
 class SearchEvent(Base):

@@ -65,11 +65,13 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("expires_at", "DATETIME"),
             ("dismissed", "BOOLEAN NOT NULL DEFAULT 0"),
         ],
+        "search_misses": [("few_json", "TEXT")],
         "deals": [
             ("posted_at", "DATETIME"),
             ("also_at_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("vinted_price_gbp", "FLOAT"),
             ("live_market_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("before_move_json", "TEXT NOT NULL DEFAULT '{}'"),
             ("sold_30d_count", "INTEGER"),
             ("price_signal", "VARCHAR(160) NOT NULL DEFAULT ''"),
             ("seen_in", "VARCHAR(300) NOT NULL DEFAULT ''"),
