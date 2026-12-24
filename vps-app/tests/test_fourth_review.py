@@ -119,12 +119,12 @@ def test_the_memory_still_knows_a_winner_under_a_shops_ending():
 
 
 def test_a_bracket_full_of_shop_words_costs_no_time():
-    started = time.perf_counter()
+    started = time.process_time()
     for n in (25, 100, 800):
         Name.of("Pokemon Prismatic Evolutions Elite Trainer Box (" + "new sealed " * n + "UK stockist)", "")
     for said in ("*live " * 1300, "- " * 4000, "| " * 4000, " " * 8000, "(" * 8000):
         Name.of("Dyson V15 " + said, "")
-    assert time.perf_counter() - started < 1
+    assert time.process_time() - started < 1
     assert remembered("Pokemon Prismatic Evolutions Elite Trainer Box (new, sealed)", "Pokemon Prismatic Evolutions Elite Trainer Box ( Factory Sealed )")
 
 

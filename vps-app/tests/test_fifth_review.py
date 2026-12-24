@@ -77,9 +77,9 @@ def test_a_card_number_next_to_a_year_is_no_date():
 
 def test_no_hostile_post_holds_up_the_checks():
     for text in ("trade in your " * 570, "no amazon " * 800, "carpets " * 1000 + "like new", "your " * 1600 + "like new condition", "1/1/" * 2000, "sold by " * 1000 + "amazon resale", "title: cleaner\n" + "your trainers " * 570):
-        start = time.perf_counter()
+        start = time.process_time()
         is_second_hand(text), is_single_card("pokemon " + text)
-        assert time.perf_counter() - start < 1, text[:30]
+        assert time.process_time() - start < 1, text[:30]
 
 
 # ---- one product and another -------------------------------------------------------------------------------------------------------

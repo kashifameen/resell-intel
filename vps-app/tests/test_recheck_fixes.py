@@ -136,9 +136,9 @@ def test_the_second_hand_check_stays_quick():
 
     for text in ("\n" * 8000, "(\n" * 4000, "title:" + " " * 8000, "title: a" + " -" * 4000, "sold by " * 1000, "amazon warehouse " * 500, "not amazon " * 800, "condition " * 800,
                  "amazon warehouse\n" * 480, "like new " * 900, "£ " * 4000, "(renewed" * 1000):
-        start = time.perf_counter()
+        start = time.process_time()
         is_second_hand(text)
-        assert time.perf_counter() - start < 0.5, text[:9]
+        assert time.process_time() - start < 0.5, text[:9]
 
 
 def test_a_price_error_on_a_known_dead_end_is_left_for_claude(app, monkeypatch, guard, shops):  # noqa: F811

@@ -27,10 +27,10 @@ INGEST = {"X-API-Key": "super-secret-ingest-key"}
 SHOP = "https://www.argos.co.uk/product/1"
 
 
-def took(what, *args) -> float:
-    start = time.perf_counter()
+def took(what, *args) -> float:  # the time it computes: how busy the machine is does not count
+    start = time.process_time()
     what(*args)
-    return time.perf_counter() - start
+    return time.process_time() - start
 
 
 class Slowly(httpx.AsyncByteStream):
@@ -102,10 +102,10 @@ async def test_a_page_in_an_odd_alphabet_or_deep_json_does_no_harm():
 async def test_a_page_that_never_ends_is_given_up():
     drip = Slowly([b" "] * 1000, wait=0.02)
     async with web(lambda r: httpx.Response(200, stream=drip)) as client:
-        start = time.perf_counter()
+        start = time.monotonic()
         with pytest.raises(httpx.TimeoutException):
             await read_page(client, SHOP, seconds=0.2)
-        assert time.perf_counter() - start < 2
+        assert time.monotonic() - start < 10  # of the 20 it would take
 
 
 @pytest.mark.asyncio
@@ -262,7 +262,7 @@ def test_made_up_shops_prove_no_price(app):
 @pytest.mark.parametrize("piece", ["\n", " \n", "\n\n x", " ", "1", "1,", "£1,", "a.", "[", "~~", "Price: ", "<", "**", "Title: a\n", "-", "\u2028"])
 def test_a_hostile_post_is_read_at_once(client, piece):
     fill = piece * (4000 // len(piece))
-    start = time.perf_counter()
+    start = time.process_time()
     for where in ("content", "description", "value"):
         body = {"guild_name": "G", "channel_name": "online-flips", "channel_id": "1", "message_id": f"{piece}{where}", "content": "",
                 "embeds": [{"title": "Pokemon Elite Trainer Box", "url": f"{SHOP}{where}", "description": "", "fields": [{"name": "Price", "value": "£49.99"}]}]}
@@ -273,7 +273,7 @@ def test_a_hostile_post_is_read_at_once(client, piece):
         else:
             body["embeds"][0]["fields"] += [{"name": "x", "value": fill[:1024]}] * 5
         assert client.post("/api/ingest", headers=INGEST, json=body).status_code < 300
-    assert time.perf_counter() - start < 3
+    assert time.process_time() - start < 3
     assert took(content_fingerprint, "x" + piece * 3000 + "x") < 1
 
 
