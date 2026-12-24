@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Initializes Git, creates the private GitHub repository kashifameen/resell-intel,
-# pushes main, and provisions read-only SSH deploy keys on both VPS and Proxmox LXC 104.
+# Puts this checkout on GitHub on a branch of its own, and gives the VPS and Proxmox LXC 104 read-only SSH deploy keys.
+#
+# It never pushes to main: the VPS installs whatever main holds within minutes. What this script pushes gets there through a pull
+# request that the owner merges, and at the end it says how to open one. BRANCH=my-branch picks the name.
 set -euo pipefail
 
 REPO_NAME="${1:-resell-intel}"
@@ -12,28 +14,38 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT_DIR}"
 
 if [[ ! -d .git ]]; then
-  git init -b main
+  git init
 fi
 
-git config user.name "${GIT_AUTHOR_NAME:-Kashif Ameen}"
-git config user.email "${GIT_AUTHOR_EMAIL:-kashif@kashjelly.vip}"
+CURRENT="$(git symbolic-ref --quiet --short HEAD || true)"  # empty when no branch is checked out
+case "${BRANCH:-${CURRENT}}" in
+  ""|main|master) BRANCH="setup/$(date -u +%Y%m%d-%H%M%S)" ;;
+  *) BRANCH="${BRANCH:-${CURRENT}}" ;;
+esac
+if [[ "${BRANCH}" != "${CURRENT}" ]]; then
+  git switch -c "${BRANCH}"
+fi
+
+# Commits carry the name and address your own git is set to, unless these two say otherwise
+if [[ -n "${GIT_AUTHOR_NAME:-}" ]]; then git config user.name "${GIT_AUTHOR_NAME}"; fi
+if [[ -n "${GIT_AUTHOR_EMAIL:-}" ]]; then git config user.email "${GIT_AUTHOR_EMAIL}"; fi
 
 git add -A
 if ! git diff --cached --quiet; then
-  git commit -m "feat: Resell Intel UK v2 (FCM Android APK, trading-terminal UI, auto-updaters)"
-fi
-
-if ! gh repo view "${REPO_NAME}" >/dev/null 2>&1; then
-  gh repo create "${REPO_NAME}" --private --source=. --remote=origin --push
-else
-  GH_USER="$(gh api user -q .login)"
-  git remote set-url origin "https://github.com/${GH_USER}/${REPO_NAME}.git" 2>/dev/null || \
-    git remote add origin "https://github.com/${GH_USER}/${REPO_NAME}.git"
-  git push -u origin main
+  git commit -m "chore: set up Resell Intel UK"
 fi
 
 GH_USER="$(gh api user -q .login)"
 FULL_REPO="${GH_USER}/${REPO_NAME}"
+NEW_REPO=""
+if ! gh repo view "${FULL_REPO}" >/dev/null 2>&1; then
+  gh repo create "${FULL_REPO}" --private
+  NEW_REPO=1
+fi
+git remote set-url origin "https://github.com/${FULL_REPO}.git" 2>/dev/null || \
+  git remote add origin "https://github.com/${FULL_REPO}.git"
+git push -u origin "HEAD:refs/heads/${BRANCH}"
+
 SSH_URL="git@github.com:${FULL_REPO}.git"
 
 echo "=== Configuring read-only deploy key on VPS (${VPS_HOST}) ==="
@@ -50,4 +62,14 @@ if ! gh repo deploy-key list -R "${FULL_REPO}" | grep -q "lxc-resell-intel-ro"; 
 fi
 ssh "${PVE_HOST}" "pct exec ${LXC_ID} -- bash -lc \"grep -q 'github-resell-intel' /root/.ssh/config 2>/dev/null || printf '\nHost github-resell-intel\n    HostName github.com\n    User git\n    IdentityFile /root/.ssh/resell_intel_deploy\n    StrictHostKeyChecking accept-new\n' >> /root/.ssh/config\""
 
-echo "Private repo ${FULL_REPO} and read-only deploy keys configured (${SSH_URL})."
+echo "Repo ${FULL_REPO} and read-only deploy keys configured (${SSH_URL})."
+echo
+echo "Pushed to the branch ${BRANCH}. main was not touched."
+if [[ -n "${NEW_REPO}" ]]; then
+  echo "The repository is new and has no main yet: make one from this branch on github.com (Branches > New branch, name it main) and"
+  echo "set it as the default under Settings > General. Later changes then go through pull requests."
+else
+  echo "To have it installed, open a pull request and merge it yourself:"
+  echo "  gh pr create --base main --head ${BRANCH}"
+  echo "  or https://github.com/${FULL_REPO}/compare/main...${BRANCH}?expand=1"
+fi

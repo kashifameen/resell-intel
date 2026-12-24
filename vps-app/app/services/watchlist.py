@@ -34,6 +34,7 @@ from app.services.monitor_embed import MonitorPost, is_shop_url, read_monitor_po
 from app.services.product_key import comparable, product_key
 from app.services.product_memory import post_title
 from app.services.safe_web import split_url
+from app.services.stacking import hit_line
 
 logger = logging.getLogger("resell-intel.watchlist")
 
@@ -100,6 +101,7 @@ class WatchHit:
     cart_url: str = ""  # services/checkout.py: straight to the shop's checkout
     codes: tuple[str, ...] = ()  # voucher codes the post names
     rrp_gbp: float | None = None  # LEGO's own UK price, on a set that retires soon
+    note: str = ""  # what is known about its value, on a limited edition (services/new_release.py)
 
 
 def _repeat_hours(source: str) -> int:
@@ -354,6 +356,10 @@ def hit_alert(hit: WatchHit) -> tuple[str, str]:
         return (f"NEW RELEASE, NO EBAY SALES YET: {hit.term[:60]} - {price}" + (f" at {hit.shop}" if hit.shop else ""),
                 "\n".join([hit.term, f"{hit.title}. These are asking prices, not sales: check before you buy", price,
                            f"Seen in #{hit.channel_name}"]))
+    if hit.source == "limited":  # services/new_release.py: no profit is named, because nobody knows it
+        return (f"LIMITED EDITION: {hit.term[:70]} - {price}" + (f" at {hit.shop}" if hit.shop else ""),
+                "\n".join(line for line in (hit.term, f"{hit.note}. A limited edition by its title: look at what it asks elsewhere before you buy", price, hit_line(hit),
+                                            f"Seen in #{hit.channel_name}") if line))
     if hit.source == "drop":  # services/vinyl_drops.py
         lines = [hit.term, f"{hit.title[:1].upper()}{hit.title[1:]}", "Made once and sold until it is gone. New, so there are no eBay sales to go by yet and "
                  "no profit is promised", price if hit.price_gbp is not None else "", f"Seen in #{hit.channel_name}"]
@@ -375,6 +381,8 @@ def hit_alert(hit: WatchHit) -> tuple[str, str]:
     if hit.was_price_gbp and hit.price_gbp and hit.was_price_gbp > hit.price_gbp:
         money += f" · RRP £{hit.was_price_gbp:.2f} ({(1 - hit.price_gbp / hit.was_price_gbp) * 100:.0f}% off)"
     lines.append(money)
+    if stacked := hit_line(hit):
+        lines.append(stacked)
     if hit.codes:
         lines.append(codes_line(list(hit.codes)))
     if hit.channel_name:

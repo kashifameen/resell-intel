@@ -127,9 +127,9 @@ Read the items with care:
 - One entry for each product line, every line of the order, none left out. Leave out delivery, gift wrap, vouchers and
   "you may also like" suggestions.
 - "quantity" is the number of units bought of that line: from "Qty 2", "Quantity: 2", "x 2", "× 2" or "2 x". Do not take a pack size
-  in the product's name ("36 booster packs", "Pack of 6") for it, and do not put the quantity in the title.
+  in the product's name ("36 booster packs", "Pack of 6", "10 x Intercessors") for it, and do not put the quantity in the title.
 - "unit_price_gbp" is the price of ONE unit. Many shops print the price of the whole line: "Hobby Box × 2 £629.98" is quantity 2 at
-  314.99 each.
+  314.99 each. When a list price (RRP, "was") is printed too, it is the price really paid.
 - "goods_total_gbp" is the subtotal of the goods as printed, "discount_gbp" the vouchers and promotions taken off the order,
   "delivery_gbp" the delivery charge, "order_total_gbp" the order's total. Gift cards, points and store credit are ways of paying,
   not a discount. Use 0 for what the e-mail does not say; never work one out yourself.
@@ -356,10 +356,14 @@ async def import_email(
                              sku=storable(str(item.get("sku") or "")).strip()[:120], order_number=_own_number(item, order_number, mail), at=at) for at, item in enumerate(items)]
     read = order_lines.beside(mail, [line for line in read if line.title])
     goods, delivery, total = (order_lines.money(data.get(f"{k}_gbp")) for k in ("goods_total", "delivery", "order_total"))
-    totals = order_lines.Totals(goods, order_lines.subtotals_in(mail), order_lines.off(data.get("discount_gbp")), delivery, total, mail)
+    subtotals = order_lines.subtotals_in(mail)
+    if subtotals and goods and abs(goods - sum(subtotals)) >= 0.01 and not order_lines.prints(mail, goods):
+        goods = 0.0  # worked out from the prices it read, so it proves nothing: £75.00 for three at the list price
+    totals = order_lines.Totals(goods, subtotals, order_lines.off(data.get("discount_gbp")), delivery, total, mail)
     read = order_lines.settle(read, totals)
     printed = {line.at: line.unit for line in read}  # without vouchers and delivery: so the next e-mail about this order may print it
     read = order_lines.paid(read, totals)
+    look = order_lines.does_not_add_up(read, totals)
 
     with session_factory() as db:
         try:
@@ -450,6 +454,8 @@ async def import_email(
             result.ledger_rows += 1
         if cashback_left and not result.ledger_rows and (held := next((r for r in in_the_ledger if not r.is_sold), None)):  # a later e-mail tells it
             held.cashback_earned_gbp = round((held.cashback_earned_gbp or 0.0) + cashback_left, 2)
+        if look and result.ledger_rows:  # a copy of an order that is held already changes nothing
+            mail_queue.ask_for_a_look(db, user_id, email, f"{order_number or email.subject[:120] or retailer}: {look}")
         db.commit()
     return result
 

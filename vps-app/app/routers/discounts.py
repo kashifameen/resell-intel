@@ -38,8 +38,11 @@ async def save_discount(request: Request, shop: str = Form(...), gift_pct: str =
     if gift + back <= 0:
         raise HTTPException(status_code=400, detail="Please give a gift-card or cashback percentage.")
     with request.app.state.session_factory() as db:
-        rows = {shop_key(r.shop) or r.shop_key: r for r in db.execute(select(RetailerDiscount).where(RetailerDiscount.user_id == user.id)).scalars()}
-        row = rows.get(key)
+        rows = list(db.execute(select(RetailerDiscount).where(RetailerDiscount.user_id == user.id).order_by(RetailerDiscount.id)).scalars())
+        row, *twice = [r for r in rows if (shop_key(r.shop) or r.shop_key) == key] or [None]
+        for other in twice:  # "The Perfume Shop" and "theperfumeshop.com" were two lines until 24 Dec
+            db.delete(other)
+        db.flush()
         if row is None:
             if len(rows) >= MAX_SHOPS:
                 raise HTTPException(status_code=400, detail=f"That is the most shops the table can hold ({MAX_SHOPS}).")
