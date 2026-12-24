@@ -112,6 +112,8 @@ def norm(text: str) -> str:
 def _stem(word: str) -> str:
     if word.endswith("oes") and len(word) > 5:
         return word[:-2]
+    if word[-1:] == "s" and word[-2:-1].isdigit() and not re.fullmatch(r"(?:1[89]|20)?\d0s", word):
+        return word  # a "V15s" is not a V15, but "80s" are the eighties
     return word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word
 
 
@@ -146,7 +148,9 @@ _CATEGORIES = {"earbud", "headphone", "earphone", "speaker", "tablet", "smartwat
 _FAMILY = {"mega", "evolution", "me", "scarlet", "violet", "sv", "sword", "shield", "sun", "moon"}  # Pokémon's eras: the set's own name says more
 _FORM_WORDS = {"booster", "bundle", "box", "elite", "trainer", "collection", "premium", "ultra", "tin", "pack", "blister", "deck", "case", "set", "japanese", "gift",
                "display", "starter", "special", "tcg", "base"}
-_ON_THE_FIRST_BOXES = {"lucario", "gardevoir", "koraidon", "miraidon", "zacian", "zamazenta", "solgaleo", "lunala", "ex", "english", "art", "cover"}
+_ON_THE_BOX = {"ex", "english", "art", "cover"}
+_ON_THE_FIRST_BOXES = {"lucario", "gardevoir", "koraidon", "miraidon", "zacian", "zamazenta", "solgaleo", "lunala"} | _ON_THE_BOX
+_FIRST_SETS = ({"scarlet", "violet"}, {"sword", "shield"}, {"sun", "moon"}, {"black", "white"})  # an era's first set has its name
 _CODE = r"(?:fb|op|st|eb|prb|bt)"  # "FB14": a card set's code
 _SET_NUMBER_RE = re.compile(r"\b\d{4,6}\b")
 # In a LEGO title these describe the set ("Nintendo Display Model Kit"); its number says which one it is
@@ -372,8 +376,9 @@ def name_length(title: str) -> int:
 def names_product(title: str) -> bool:
     """Enough of a name to look it up: three words, or two when one is a model number ("Sony WH-1000XM5", "RTX 5080 16GB")."""
     text, words = norm(title), name_length(title)
-    if card_games.is_card_game(text) and card_games.form(text) and not {
-            w for w in _tokens(text) - _FORM_WORDS - (_BENIGN - {"day"}) - _DESCRIBES - _ON_THE_FIRST_BOXES if len(w) > 1}:
+    said = _tokens(text)
+    if card_games.is_card_game(text) and card_games.form(text) and not any(both <= said for both in _FIRST_SETS) and not {
+            w for w in said - _FORM_WORDS - (_BENIGN - {"day"}) - _DESCRIBES - _ON_THE_BOX if len(w) > 1}:
         return False  # "Pokemon Elite Trainer Box": every set has one
     return words >= 3 or words == 2 and bool(_models(title) or _GRAPHICS_RE.search(norm(title)))
 

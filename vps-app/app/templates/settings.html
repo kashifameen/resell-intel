@@ -333,6 +333,16 @@
     {% elif mail_status == 'not_configured' %}
     <div class="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">One-click Outlook sync isn't set up on this server yet. Use your forwarding address below; it works for every provider.</div>
     {% endif %}
+    {% if unread_mail.given_up %}
+    <div class="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-100">
+      <strong>Could not be read. Please log {{ 'this order' if unread_mail.given_up|length == 1 else 'these orders' }} by hand:</strong>
+      {{ unread_mail.given_up[:5]|join('; ') }}{% if unread_mail.given_up|length > 5 %} and {{ unread_mail.given_up|length - 5 }} more{% endif %}
+      <form method="post" action="/settings/order-emails/done" class="mt-2"><button type="submit" class="btn">Done</button></form>
+    </div>
+    {% endif %}
+    {% if unread_mail.waiting %}
+    <p class="text-xs text-amber-200">Not read yet, the app keeps trying: {{ unread_mail.waiting[:5]|join('; ') }}{% if unread_mail.waiting|length > 5 %} and {{ unread_mail.waiting|length - 5 }} more{% endif %}</p>
+    {% endif %}
     {% if env_settings.microsoft_configured or mail_account %}
     <div class="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
       <div class="text-sm font-semibold text-white">Outlook / Hotmail / Live (Microsoft Graph)</div>

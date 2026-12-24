@@ -30,7 +30,7 @@ from app.services.payouts import EBAY_BUSINESS, EBAY_PRIVATE, FeeConfig, net_pro
 from app.services.postage import with_postage
 from app.services.price_basis import AI_ESTIMATE, is_verified_url
 from app.services.product_key import comparable, plain_title, product_key
-from app.services.purchase_match import still_of
+from app.services.purchase_match import is_of, still_of
 from app.services.sales_speed import LABELS, count_text, rating, sold_in_30_days
 from app.services.same_item import agreeing, is_multi, names_product, same_count, same_items, search_words
 from app.services.search_guard import HOLDINGS
@@ -326,6 +326,8 @@ class HoldingsCheck:
 
     def _is(self, entry: LedgerEntry, deal: Deal) -> bool:
         """The line may be linked to a deal of something like it (order e-mails), or have been renamed since."""
+        if entry.source == "email":  # nobody chose that link: older versions of the app made it on names that were only alike
+            return is_of(entry.title, deal, entry.sku)
         return still_of(entry.title, deal, entry.sku)
 
     async def first_look(self, entry_id: int, *, target: bool = True) -> None:

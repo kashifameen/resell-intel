@@ -37,6 +37,9 @@ _EMOJI_RE = re.compile(r"[^\w\s!-~£€×·–—’‘“”&]", re.UNICODE)
 _COLLECT = r"(?:in-?\s?store|c\s*[&+]\s*c|click\s*(?:&|and)\s*collect)"
 _CHILD = r"(?:kids?|child(?:ren)?|boys?|girls?|toddlers?|adults?|teens?)"
 _CHILDREN = rf"{_CHILD}(?:\s*(?:,|&|and|or|\s)\s*{_CHILD}){{0,4}}"
+_SOME = r"\d+(?:\.\d+)?\s*(?:\+|plus|(?:-|–|to)\s*\d+\s*\+?)"  # "3+", "4 to 8"
+_OLD = r"[\s-]*years?[\s-]olds?(?:\s*(?:&|and)\s*(?:up|older|over|above))?"
+_FOR_WHOM = rf"(?:(?:(?:{_CHILD}\s+)?(?:toys?|gifts?)\s+)(?:for\s+)?(?:{_CHILDREN}\s+)?|for\s+(?:{_CHILDREN}\s+)?|{_CHILDREN}\s+)(?:aged?\s+)?|aged\s+"
 _PROMO = (
     rf"(?:free\s+)?{_COLLECT}(?:[\s,/&-]+(?:{_COLLECT}|only|limited|(?:selected\s+)?stores?))+", r"in-?store", r"fba|fbm",
     r"(?:only\s+|now\s+|was\s+|rrp\s*:?\s*)?£\s*\d[\d,.]*(?:\s+(?:with|w/)\s*(?:the\s+)?code\b(?:\s+[A-Z0-9]{4,})?)?",
@@ -46,9 +49,10 @@ _PROMO = (
     r"(?:one|\d+)\s+per\s+(?:person|customer|household|order)", r"max(?:imum)?\s+\d+\s+per\s+\w+",
     r"(?:back\s+)?in\s+stock(?:\s+now)?", r"out\s+of\s+stock", r"re-?stock(?:ed)?", r"pre-?\s?orders?(?:\s+now)?", r"online\s+only",
     r"(?:sold|dispatched|fulfilled)\s+by\s+[^-|()]+", r"stock\s+near\s+[^-|()]+", r"clearance", r"sale\s+price",
-    rf"(?:(?:{_CHILD}\s+)?(?:toys?|gifts?)\s+)?(?:for\s+)?(?:{_CHILDREN}\s+)?(?:aged?\s+)?\d+\s*(?:\+|plus|-\s*\d+\+?)?\s*[\s-]years?[\s-]olds?(?:\s+{_CHILDREN})?",
+    # who it is for, never how old it is: a "12 Year Old" whisky keeps its age
+    rf"(?:{_FOR_WHOM})(?:{_SOME}|\d+(?:\.\d+)?){_OLD}(?:\s+{_CHILDREN})?", rf"{_SOME}{_OLD}(?:\s+{_CHILDREN})?", rf"\d+{_OLD}\s+{_CHILDREN}", r"\d+[\s-]*years?[\s-]olds?\s*(?:&|and)\s*(?:up|older|over|above)",
     rf"(?:(?:toys?|gifts?)\s+)?(?:for\s+)?\d+\s*(?:\+|plus)\s*years?\s+{_CHILDREN}",
-    r"(?:suitable\s+)?(?:for\s+)?ages?\s*\d+\s*(?:\+|plus|years?(?:\s+plus)?|yrs?|-\s*\d+)?\s*\+?", r"(?:(?:for\s+)?(?:kids|children|boys|girls)\s+)?\d+\s*(?:\+|plus)\s*years?(?:\s+old)?", r"rrp",
+    r"(?:suitable\s+)?(?:for\s+)?ages?\s*\d+\s*(?:\+|plus|years?(?:\s+plus)?|yrs?|(?:-|to)\s*\d+)?\s*\+?(?:\s*(?:&|and)\s*(?:up|older|over|above))?", r"(?:(?:for\s+)?(?:kids|children|boys|girls)\s+)?\d+\s*(?:\+|plus)\s*years?(?:\s+old)?", r"rrp",
     r"(?:with|w/)\s*voucher", r"voucher\s+off\s+[^-|()]+", r"discount\s+(?:applied\s+)?at\s+checkout\w*",
     r"pegi\s*\d+", r"price\s+(?:drop|error|glitch)", r"limited\s+stock(?:\s+available)?", r"new\s+release", r"with\s+prime|prime\s+(?:only|exclusive)",
 )
@@ -71,12 +75,16 @@ _KEEP_CAPS = {"LEGO", "OLED", "QLED", "HDMI", "UEFA", "FIFA", "NBA", "NFL", "WWE
               "VSTAR", "GX", "II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "XII", "XV", "ABBA", "AC/DC", "INXS", "ELO"}
 _NAMES = {"PLAYSTATION": "PlayStation", "DUALSENSE": "DualSense", "MACBOOK": "MacBook", "IPHONE": "iPhone", "IPAD": "iPad", "AIRPODS": "AirPods"}
 # Words that help nobody find it, dropped first when the title is too long
-_FILLER_RE = re.compile(r"\b(?:(?:with\s+|incl\w*\s+)?\d+\s+mini-?figures?(?:\s+(?:and|&)\s+(?:\w+\s+){1,2}toys?)?|building\s+(?:set|kit|toy|blocks|bricks)(?:\s+for\s+(?:adults|kids|boys|girls))?|for\s+(?:adults|kids|boys|girls|him|her)|"
+_FILLER_RE = re.compile(r"\b(?:up\s+to\s+[\d,]+\s*sq\.?\s*(?:ft|feet|m|metres)(?:\s+coverage)?|(?:with\s+|incl\w*\s+)?(?<!\bof\s)\d+\s+mini-?figures?(?:\s+(?:and|&)\s+(?:\w+\s+){1,2}toys?)?|building\s+(?:set|kit|toy|blocks|bricks)(?:\s+for\s+(?:adults|kids|boys|girls))?|for\s+(?:adults|kids|boys|girls|him|her)|"
                         r"(?:perfect|great|ideal)\s+gift(?:\s+\w+)?|gifts?(?!\s+(?:set|box|card))(?:\s+for\s+\w+)?|toy(?!\s+story)|playset|collectible|official|genuine|"
                         r"display\s+model(?:\s+kit)?|model\s+kit)\b", re.IGNORECASE)
 _SMALL_RE = re.compile(r"\b(?:the|with|and|a|an|by|your)\b", re.IGNORECASE)
 _LINK_RE = re.compile(r"the|with|and|an?|by|your|&|of|for|on|in|to", re.IGNORECASE)  # says nothing without the word after it
 _IN_THE_BOX_RE = re.compile(r"\b(?:includ\w+|contains?|\d+\s*x?\s+(?:[\w'-]+\s+){0,3}(?:packs?|packets|boosters|cards?|boxes|sleeves|dice|figures?|stickers))\b", re.IGNORECASE)
+# "(Japanese Version)", "(Batteries Not Included)": a buyer who is not told sends it back
+_NOT_WITH_IT_RE = re.compile(r"\bnot\s+included\b|\bwithout\b|\b(?:body|bare|tool)\s+only\b|\b(?:english|japan(?:ese)?|korean?|chinese|german|french|italian|spanish|import)\b", re.IGNORECASE)
+_NO_BATTERY_RE = re.compile(r"\(?\s*\b(?:batter(?:y|ies)|chargers?)(?:\s*(?:and|&|or|/|\s)\s*(?:batter(?:y|ies)|chargers?))?\s+(?:are\s+)?not\s+included\b\s*\)?", re.IGNORECASE)
+_HOW_MANY_RE = re.compile(r"\b\d+\s*-?\s*pack\b|\b(?:box|set|case|pack)\s+of\s+\d+\b", re.IGNORECASE)  # of the thing itself, not of what is in it
 _PIECES_RE = re.compile(r"\b[\d,]+\s*(?:pieces|pcs)\b", re.IGNORECASE)
 _OBVIOUS = {"wireless", "bluetooth", "cordless", "rechargeable", "portable"}
 # The kind of thing it is, which often stands at the end: "... Destined Rivals Elite Trainer Box"
@@ -88,7 +96,7 @@ _DETAIL_RE = re.compile(rf"\b(?:{_PLATFORM}(?:\s+(?:lite|oled))?|nintendo|ps\s?v
                         r"\w+\s+gen(?:eration)?|gen(?:eration)?\s+\w+|mk\s?\w+|(?:[\w']+\s+){0,3}(?:edition|version)|"
                         r"english|japan(?:ese)?|korean?|chinese|german|french|italian|spanish|import|uk|us|eu|qwerty|"
                         r"size\s+\w+|x*[sml]/x*[sml]|[\d.,]+\s*x?\s+(?:\w+\s+)?(?:litres?|inch(?:es)?|pieces|cards|figures|games|box(?:es)?|packs?|packets|boosters)|"
-                        r"(?:twin|double|triple)\s+pack|\w+\s+only|(?:set\s+)?not\s+included)\b", re.IGNORECASE)
+                        r"(?:twin|double|triple)\s+pack|(?:box|set|case|pack)\s+of\s+\d+|no\s+batteries|\w+\s+only|(?:set\s+)?not\s+included)\b", re.IGNORECASE)
 # Cards come sealed in all of these, and only sealed cards are bought
 _CARD_GAME_RE = re.compile(r"\b(?:tcg|ccg|trading\s+cards?|card\s+game|mtg|magic:?\s+the\s+gathering|yu-?gi-?oh|riftbound)\b", re.IGNORECASE)
 _PACKED_RE = re.compile(r"\b(?:box(?:es)?|packs?|packets|decks?|bundles?|tins?|collection|case|boosters?|etb|trove|starter\s+kit|calendar)\b", re.IGNORECASE)
@@ -210,7 +218,7 @@ def _shorten(parts: list[str], endings: list[str], keep: set[str]) -> tuple[str,
     room, short, least = _room(endings[0]), _room(endings[min(1, len(endings) - 1)]), _room(endings[-1])
 
     def name() -> str:
-        return " ".join(parts)
+        return " ".join(p for p in parts if p)
 
     def cut(pattern: re.Pattern, enough: int) -> None:
         for at in reversed(range(len(parts))):
@@ -225,12 +233,36 @@ def _shorten(parts: list[str], endings: list[str], keep: set[str]) -> tuple[str,
 
     def note(m: re.Match) -> str:
         inside = m[1]
-        if _NOT_NEW_RE.search(inside) or not _IN_THE_BOX_RE.search(inside) and (
-                len(inside.split()) <= 3 or _DETAIL_RE.search(inside) or _COLOURS_RE.search(inside.lower())):
+        if _NOT_NEW_RE.search(inside) or _NOT_WITH_IT_RE.search(inside) or _HOW_MANY_RE.search(inside):
+            return m[0]
+        contents = re.match(r"\s*(?:includ\w+|contains?|with)\b", inside, re.IGNORECASE) or len(re.findall(r"(?<![\w.])\d+\s*x?\s+[a-z]", inside, re.IGNORECASE)) > 1 \
+            or _IN_THE_BOX_RE.search(inside) and re.search(r"[&+]|\band\b", inside, re.IGNORECASE)
+        if not contents and not (last and _IN_THE_BOX_RE.search(inside)) and (len(inside.split()) <= 3 or _IN_THE_BOX_RE.search(inside) or _DETAIL_RE.search(inside) or _COLOURS_RE.search(inside.lower())):
             return m[0]
         noted.append(inside.strip())
         return " "
 
+    def fits_opened() -> bool:
+        """Without its brackets and words like "official" there is room for what the brackets say."""
+        nonlocal parts
+        if "(" not in name():
+            return False
+        whole, parts = parts, [_tidy(re.sub(r"[()]", " ", p)) for p in parts]
+        cut(_FILLER_RE, short)
+        if len(name()) <= least:
+            return True
+        parts = whole
+        return False
+
+    if fits_opened():
+        return name(), []
+    last = False
+    parts = [_tidy(re.sub(r"\(([^()]*)\)", note, _NO_BATTERY_RE.sub("No Batteries", p))) for p in parts]
+    if len(name()) <= room:
+        return name(), noted
+    if fits_opened():
+        return name(), noted
+    last = True
     parts = [_tidy(re.sub(r"\(([^()]*)\)", note, p)) for p in parts]
     if len(name()) <= room:
         return name(), noted
@@ -434,6 +466,11 @@ _KNOWN_MAKERS = ("LEGO", "Pokemon", "Topps", "Panini", "Sony", "Nintendo", "Micr
                  "GoPro", "DJI", "Meta", "Kobo", "Kindle", "Playmobil", "Hot Wheels", "Barbie", "Nerf", "Jellycat", "Upper Deck")
 
 
+# What it is made for is not who made it: "Trivet Compatible for Ninja Crispi" sold as Ninja's own gets a listing taken down
+_MADE_FOR_RE = re.compile(r"\b(?:for|fits?|fitting|compatible|suitable|works\s+with|designed)\b.*$", re.IGNORECASE)
+
+
 def brand_from_name(name: str) -> list[str]:
     """The maker written in the product's own name."""
+    name = re.sub(r"\belden\s+ring\b", " ", _MADE_FOR_RE.sub("", name), flags=re.IGNORECASE)
     return [m for m in _KNOWN_MAKERS if re.search(rf"\b{re.escape(m)}\b", name, re.IGNORECASE)][:1]

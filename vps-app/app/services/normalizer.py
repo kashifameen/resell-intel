@@ -414,12 +414,22 @@ _SECOND_HAND_RE = re.compile(  # (a new one "can be used as a mouse")
     re.IGNORECASE,
 )
 # Words that a brand-new product's description says too ("like new in minutes", "Amazon Warehouse £171"): only the lines that
-# say what is for sale, in what condition and by whom are read for them
-_RESOLD_LINE_RE = re.compile(r"^[^\w\n]{0,8}(?:title|condition|sold\s+(?:and\s+dispatched\s+)?by|seller|author|retailer|store|site)\b.*$", re.IGNORECASE | re.MULTILINE)
+# say what is for sale, in what condition and by whom are read for them, and every line for what no blurb says of a new one
+_RESOLD_LINE_RE = re.compile(r"^[^\w\n]{0,8}(?:title|(?:item\s+)?condition|sold\s+(?:and\s+dispatched\s+)?by|fulfilled\s+by|seller|author|retailer|merchant|vendor|shop|store|site)\b.*$", re.IGNORECASE | re.MULTILINE)
 _RESOLD_RE = re.compile(
     r"\bamazon\s+(?:warehouse|resale)\b|\b(?:condition|used|grade)\s*[-:]?\s*(?:very\s+good|like\s+new)\b|\bcustomer\s+returns?\s+(?:stock|unit|item|grade|pallet)|"
     r"(?:[(\[]|\s[-–]|[-–]\s)\s*(?:renewed|like\s+new(?!\s+in\b))\b|(?<!\bnot\s)(?<!-)\brenewed\s*$", re.IGNORECASE)
-_NOT_FROM_RE = re.compile(r"\b(?:not|dispatched\s+from|vs|versus|compare)\b.*$", re.IGNORECASE)
+_NOT_FROM_RE = re.compile(r"\b(?:not|dispatched\s+from(?!\s+(?:and|&)\s+sold\s+by)|vs|versus|compare)\b.*$", re.IGNORECASE)
+_LIKE_NEW_RE = re.compile(
+    r"[(\[]\s?(?:amazon\s)?(?:renewed|like[\s-]new)\s?[)\]]|\s[-–|]\s?(?:renewed|like[\s-]new)\s?(?:[-–|:]\s?)?£\s?\d|"
+    r"\bcondition\s?[-–:=*]{1,4}\s?(?:used\s?[-–,]\s?)?(?:like[\s-]new|very\s+good|renewed)\b|\blike[\s-]new\s+condition\b", re.IGNORECASE)
+_LOOKS_NEW_RE = re.compile(r"\b(?:to|keep\w*|restor\w*|return\w*|bring\w*|leav\w*|maintain\w*|clean\w*)\b[^.\n]{0,60}\blike[\s-]new\s+condition\b", re.IGNORECASE)  # what a cleaner does
+_AMAZON_USED_RE = re.compile(r"\bamazon\s+(?:warehouse|resale)\b", re.IGNORECASE)
+# ... not when it is only where a new one is sent from, what it is not, or one of several shops' prices
+_AMAZON_NEW_RE = re.compile(
+    r"\b(?:dispatche[ds]|shipped|ships|sent|delivered)\s+(?:from|by)\s+(?:an?\s+|the\s+)?amazon\s+warehouse\b|"
+    r"\b(?:not|no|never|isn'?t|vs|versus|compared?)\b[^.\n]{0,60}\bamazon\s+(?:warehouse|resale)\b", re.IGNORECASE)
+_OTHER_PRICES_RE = re.compile(r"\b(?:amazon(?!\s+(?:warehouse|resale))(?:\s+uk)?|argos|currys|john\s+lewis|very|smyths|boots|ao|ebay|costco|game|tesco|asda|selfridges)\s?[-–:(]?\s?£\s?\d", re.IGNORECASE)
 
 
 def is_second_hand(text: str, urls: list[str] | None = None) -> bool:
@@ -430,6 +440,12 @@ def is_second_hand(text: str, urls: list[str] | None = None) -> bool:
             return True
     if _SECOND_HAND_RE.search(text or ""):
         return True
+    if _LIKE_NEW_RE.search(_LOOKS_NEW_RE.sub(" ", text or "")):
+        return True
+    if _AMAZON_USED_RE.search(text or ""):
+        for line in text.split("\n"):
+            if _AMAZON_USED_RE.search(_AMAZON_NEW_RE.sub(" ", line)) and not _OTHER_PRICES_RE.search(line):
+                return True
     first = (text or "").strip().split("\n", 1)[0]
     return any(_RESOLD_RE.search(_NOT_FROM_RE.sub("", line)) for line in {first, *_RESOLD_LINE_RE.findall(text or "")})
 

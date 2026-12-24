@@ -10,13 +10,13 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app.models import Deal, LedgerEntry, LedgerExpense, MutedProduct, OAuthMailAccount
+from app.models import Deal, LedgerEntry, LedgerExpense, MutedProduct, OAuthMailAccount, User, WaitingEmail
 from app.security import TokenCipher
-from app.services import mutes, order_importer, stock
+from app.services import mail_queue, mutes, order_importer, stock
 from app.services.ai_budget import AIBudgetExceeded
 from app.services.inbound_mail import ForwardedReceiptHandler
 from app.services.integrations import reseal
-from app.services.listing import ending, fit_title, number_of, sold_sealed
+from app.services.listing import brand_from_name, ending, fit_title, number_of, sold_sealed
 from app.services.model_check import model_numbers
 from app.services.normalizer import is_second_hand
 from app.services.order_importer import InboundEmail, import_email, sync_microsoft_account
@@ -69,6 +69,11 @@ def test_esim_says_something_about_a_watch_and_nothing_about_a_phone():
     assert one("Apple iPhone 17 256GB Black", "Apple iPhone 17 256GB Black eSIM Unlocked")
     assert not one("Apple iPad Air 11 M3 128GB Blue", "Apple iPad Air 11 M3 128GB Blue eSIM") and not one("Google Pixel Watch 4 45mm Black", "Google Pixel Watch 4 45mm Black eSIM")
     assert one("Google Pixel Watch 4 45mm LTE Black", "Google Pixel Watch 4 45mm LTE eSIM Black")
+    for name in ("Samsung Galaxy Tab S10 FE 128GB Grey", "Samsung Galaxy Watch 8 44mm Graphite", "Samsung Galaxy Tab S11 Ultra 256GB", "Apple iPad Pro 11 M5 256GB"):
+        for word in ("5G", "4G", "LTE", "4G LTE", "Cellular"):
+            assert not one(name, f"{name} {word} New Sealed"), (name, word)
+        assert one(f"{name} 5G", f"{name} 5G New Sealed") and one(name, f"{name} New Sealed")
+    assert one("Samsung Galaxy S25 Ultra 256GB Black", "Samsung Galaxy S25 Ultra 5G 256GB Black")
 
 
 def test_a_computer_with_the_card_in_it_is_not_the_card():
@@ -82,6 +87,9 @@ def test_near_names_that_cost_more():
     assert not one("Apple iPad 11-inch 128GB Blue", "Apple iPad Air 11-inch M3 128GB Blue") and not one("Apple MacBook 13 256GB", "Apple MacBook Air 13 M4 256GB")
     assert one("Apple iPad Air 11-inch M3 128GB", "Apple iPad 11-inch M3 Air 128GB") and one("Ninja Air Fryer AF100UK", "Ninja AF100UK Air Fryer 3.8L")
     assert not one("Philips OneBlade replacement heads QP220", "Philips OneBlade QP220 shaver") and one("Philips OneBlade QP6551 with 2 replacement blades", "Philips OneBlade QP6551")
+    for box in ("Scarlet & Violet Booster Box", "Scarlet & Violet Elite Trainer Box - Koraidon", "TCG Miraidon ex Premium Collection Box", "TCG Koraidon ex Tin", "Black & White Booster Box"):
+        assert names_product(f"Pokemon {box}"), box
+    assert not names_product("Pokemon TCG English Booster Box") and not names_product("Pokemon ex Premium Collection")
     assert not names_product("Pokemon Elite Trainer Box") and names_product("Pokemon Phantasmal Flames Elite Trainer Box") and names_product("Pokemon Day 2026 Collection")
 
 
@@ -105,10 +113,29 @@ def test_a_new_product_is_not_second_hand_for_what_its_blurb_says():
         assert is_second_hand(text), text
 
 
+@pytest.mark.parametrize("text", [
+    "Title: Sony WH-1000XM6\nDescription: Sold by Amazon Resale. Condition: Like New", "Title: Sony WH-1000XM6\nDescription: £289 from Amazon Warehouse, condition: Like New",
+    "Title: Sony WH-1000XM6\nDescription: Dispatched from and sold by Amazon Resale", "Title: Sony WH-1000XM6\nMerchant: Amazon Warehouse", "Title: Sony WH-1000XM6\nItem condition: Like New",
+    "Dyson Airwrap i.d. £219\nAmazon Resale, like new condition\nhttps://www.amazon.co.uk/dp/B0D1234567", "@everyone\nSony WH-1000XM6 (Like New) £229",
+    "PRICE DROP\nApple iPad 11th Gen 128GB (Renewed) £219", "New deal\nApple iPhone 16 128GB Black - Renewed £419", "Title: Dyson V15\nDescription: **Condition:** Like New",
+    "Title: Dyson V15\nDescription: was £449, now £289 at Amazon Warehouse"])
+def test_second_hand_goods_are_seen_wherever_the_post_says_so(text):
+    assert is_second_hand(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Title: Crep Protect Cure Kit\nDescription: keeps your trainers in like new condition", "Title: Vax Platinum\nDescription: returns carpets to a like-new condition",
+    "Title: Dyson V15\nDescription: Sold by Dyson, dispatched from Amazon Warehouse", "Title: Dyson V15\nDescription: Argos £299, Amazon Warehouse £171",
+    "Title: Dyson V15\nDescription: This is not Amazon Warehouse stock", "Title: Dyson V15\nDescription: £299, compared to £251 at Amazon Warehouse"])
+def test_a_new_one_is_not_taken_for_second_hand(text):
+    assert not is_second_hand(text)
+
+
 def test_the_second_hand_check_stays_quick():
     import time
 
-    for text in ("\n" * 8000, "(\n" * 4000, "title:" + " " * 8000, "title: a" + " -" * 4000, "sold by " * 1000):
+    for text in ("\n" * 8000, "(\n" * 4000, "title:" + " " * 8000, "title: a" + " -" * 4000, "sold by " * 1000, "amazon warehouse " * 500, "not amazon " * 800, "condition " * 800,
+                 "amazon warehouse\n" * 480, "like new " * 900, "£ " * 4000, "(renewed" * 1000):
         start = time.perf_counter()
         is_second_hand(text)
         assert time.perf_counter() - start < 0.5, text[:9]
@@ -150,6 +177,20 @@ def test_what_the_memory_takes_for_the_same_product():
     assert same("Pokemon TCG Prismatic Evolutions Elite Trainer Box", "Pokemon Prismatic Evolutions Elite Trainer Box - In Stock")
 
 
+@pytest.mark.parametrize("said", [" | Argos", " *LIVE*", " - Clearance", " - Sale", " - New Release", " - Back In Stock", " - instore C&C only", " | John Lewis", " (New Release)", " | Argos *LIVE*"])
+def test_a_known_winner_is_known_whatever_the_shop_adds(said):
+    for name in ("Topps Chrome UEFA Club Competitions 2025/26 Hobby Box", "Sony WH-1000XM6 Wireless Headphones Black", "Samsung T7 Portable SSD 1TB Blue", "Ninja CREAMi Deluxe Ice Cream Maker NC501UK",
+                 "LEGO Icons Rivendell 10316"):
+        for a, b in ((name, name + said), (name + said, name)):
+            assert Name.of(a, "").is_same(Name.of(b, "")), (a, b)
+
+
+def test_a_version_at_the_end_of_a_name_is_no_shop_talk():
+    for a, b in (("Fleetwood Mac Rumours Vinyl LP", "Fleetwood Mac Rumours Vinyl LP - Live"), ("Nespresso Vertuo Coffee Machine White", "Nespresso Vertuo Coffee Machine White - Next"),
+                 ("Dyson V15 Detect Cordless Vacuum", "Dyson V15s Detect Cordless Vacuum"), ("Topps Chrome Premier League 2025/26 Box", "Topps Chrome Premier League 2025/26 Box - Exclusive Jumbo")):
+        assert not Name.of(a, "").is_same(Name.of(b, "")), (a, b)
+
+
 def test_sales_that_set_the_price_also_count_for_the_speed():
     from app.services.holdings import value_from_sales
 
@@ -173,6 +214,22 @@ def test_sales_that_set_the_price_also_count_for_the_speed():
     ("LEGO Star Wars Millennium Falcon Building Set", "LEGO Star Wars Millennium Falcon 75192", False),
     ("LEGO 75192 light kit", "LEGO Star Wars Millennium Falcon 75192", False),
     ("Sony WH-1000XM5 Wireless Headphones Black", "Sony WH-1000XM6 Wireless Headphones Black", False),
+    ("Pokemon TCG: Prismatic Evolutions Booster Pack", "Pokemon TCG: Prismatic Evolutions Booster Bundle", False),
+    ("Destined Rivals Booster Bundle", "Pokemon TCG Destined Rivals Booster Pack", False),
+    ("Magic: The Gathering Spider-Man Bundle", "Magic: The Gathering Spider-Man Play Booster Box", False),
+    ("Samsung 990 PRO 2TB NVMe SSD", "Samsung 990 PRO NVMe SSD 4TB", False),
+    ("Seagate Expansion 2TB Portable Hard Drive", "Seagate Expansion 4TB Portable Hard Drive", False),
+    ("Nintendo Switch 2 Pokemon Legends: Z-A", "Nintendo Switch 2 Pokemon Legends: Z-A Bundle", False),
+    ("PS5 EA Sports FC 26", "PS5 Console EA Sports FC 26 Bundle", False),
+    ("Apple Watch Series 11 GPS 42mm Jet Black Aluminium", "Apple Watch Series 11 GPS + Cellular 42mm Jet Black Aluminium", False),
+    ("Apple iPad Air 11 M3 128GB Wi-Fi", "Apple iPad Air 11 M3 128GB Wi-Fi + Cellular", False),
+    ("Samsung Galaxy Watch8 40mm Bluetooth Graphite", "Samsung Galaxy Watch8 40mm LTE Graphite", False),
+    ("Amazon Echo Dot 5th Gen", "Amazon Echo Dot 5th Gen with Clock", False),
+    ("Insta360 X5 Action Camera", "Insta360 X5 Action Camera Essentials Bundle", False),
+    ("Ninja Woodfire Outdoor Grill OG701UK", "Ninja Woodfire Outdoor Grill & Cover Bundle OG701UK", False),
+    ("Ninja Foodi Dual Zone Air Fryer AF300UK", "Ninja AF300UK Dual Zone Air Fryer Replacement Drawer & Crisper Plate", False),
+    ("PlayStation 5 Slim Console", "PlayStation 5 Slim Digital Edition Console", False),
+    ("Garmin Forerunner 265", "Garmin Forerunner 265S", False),
 ])
 def test_what_was_bought_and_the_deal_it_belongs_to(bought, deal, same):
     assert is_of(bought, SimpleNamespace(title=deal, buy_url="", sku="N/A")) is same
@@ -182,7 +239,9 @@ def test_a_shorter_name_keeps_its_deal():
     deal = lambda title: SimpleNamespace(title=title, buy_url="", sku="N/A")  # noqa: E731
     assert still_of("Ninja Creami", deal("Ninja CREAMi NC300UK Ice Cream Maker")) and still_of("AirPods Pro 3", deal("Apple AirPods Pro 3 Wireless Earbuds with ANC, USB-C"))
     for name, other in (("Ninja Creami Tubs", "Ninja CREAMi NC300UK Ice Cream Maker"), ("Apple iPhone 17", "Apple iPhone 17 Pro 256GB"), ("Falcon", "LEGO Star Wars Millennium Falcon 75192"),
-                        ("iPad 11 128GB", "Apple iPad Air 11 128GB M3")):
+                        ("iPad 11 128GB", "Apple iPad Air 11 128GB M3"), ("Xbox Series S Console", "Xbox Series X Console"), ("Apple AirPods 4", "Apple AirPods 4 with Active Noise Cancellation"),
+                        ("Dyson Supersonic Hair Dryer", "Dyson Supersonic Nural Hair Dryer"), ("Ninja Creami Ice Cream Maker", "Ninja Creami Deluxe Ice Cream Maker"),
+                        ("Sony DualSense Wireless Controller", "Sony DualSense Edge Wireless Controller"), ("Sage Barista Express", "Sage Barista Express Impress")):
         assert not still_of(name, deal(other)), name
 
 
@@ -239,57 +298,129 @@ def _mailbox(app, mails):
     return sync
 
 
-def test_an_email_that_could_not_be_read_is_asked_for_again(app, monkeypatch):
-    monkeypatch.setattr(order_importer, "_failed", {})
+def _due(app, **changes):
+    """Move the waiting e-mails on in time, and give them back."""
+    with app.state.session_factory() as db:
+        rows = list(db.scalars(select(WaitingEmail).order_by(WaitingEmail.id)))
+        for row in rows:
+            for name, value in {"next_try_at": datetime.now(timezone.utc) - timedelta(seconds=1), **changes}.items():
+                setattr(row, name, value)
+        db.commit()
+        return [(r.subject, r.tries) for r in rows]
+
+
+def _mail_note(app):
+    with app.state.session_factory() as db:
+        return mail_queue.subjects(db, 1)
+
+
+def test_an_email_that_could_not_be_read_is_kept_and_tried_again(app):
     now = datetime.now(timezone.utc)
     sync, reader = _mailbox(app, [("Smyths 5531", now - timedelta(days=3)), ("Argos 8812", now - timedelta(days=2))]), Order((OPTIMUS, "", 100))
+    queue = mail_queue.MailQueue(app.state.session_factory, reader)
     reader.fails["Smyths 5531"] = RuntimeError("busy")
     result, note = asyncio.run(sync(reader))
-    assert (result.failed, len(_rows(app)), reader.calls) == (1, 1, 2) and "Smyths 5531" in note and "log it by hand" in note
-    result, note = asyncio.run(sync(reader))
-    assert reader.calls == 2 and "Smyths 5531" in note  # not paid for again within minutes, and still said
-    key = (1, "<0>")
-    order_importer._failed[key] = (*order_importer._failed[key][:2], now)
+    assert (result.failed, len(_rows(app)), reader.calls, note) == (1, 1, 2, "") and _mail_note(app)["waiting"] == ["Smyths 5531"]
+    asyncio.run(sync(reader)), asyncio.run(queue.read_due())
+    assert reader.calls == 2  # not paid for again within minutes, by either way in
     reader.fails.clear()
-    result, note = asyncio.run(sync(reader))
-    assert len(_rows(app)) == 2 and note == "" and not order_importer._failed
-    asyncio.run(sync(reader))
+    assert _due(app) == [("Smyths 5531", 1)]
+    asyncio.run(queue.read_due())
+    first = next(r for r in _rows(app) if r.internet_message_id == "<0>")
+    assert first.bought_at.date() == (now - timedelta(days=3)).date() and _mail_note(app) == {"waiting": [], "given_up": []} and _due(app) == []
+    asyncio.run(sync(reader)), asyncio.run(queue.read_due())
     assert len(_rows(app)) == 2 and reader.calls == 3
 
 
-def test_an_email_that_never_works_is_given_up_after_three_days_but_not_when_only_the_money_is_out(app, monkeypatch):
-    monkeypatch.setattr(order_importer, "_failed", {})
+def test_a_busy_mailbox_does_not_push_a_failed_order_out(app):
     now = datetime.now(timezone.utc)
-    sync, reader = _mailbox(app, [("Smyths 5531", now - timedelta(days=5))]), Order((OPTIMUS, "", 100))
-    reader.fails["Smyths 5531"] = AIBudgetExceeded("all")
-    for _ in range(3):
-        result, note = asyncio.run(sync(reader))
-        assert note and not order_importer._failed
-    reader.fails["Smyths 5531"] = ValueError("nonsense")
+    mails = [("Argos 8812", now - timedelta(minutes=30))]
+    sync, reader = _mailbox(app, mails), Order((OPTIMUS, "", 100))
+    reader.fails["Argos 8812"] = RuntimeError("busy")
     asyncio.run(sync(reader))
-    order_importer._failed[(1, "<0>")] = (now - timedelta(days=4), 6, now)
-    result, note = asyncio.run(sync(reader))
-    assert note == "" and result.failed == 0
-    asked = reader.calls
+    mails[:] = []  # two hundred newer ones came in: it is not in the list any more
     asyncio.run(sync(reader))
-    assert reader.calls == asked
+    assert _mail_note(app)["waiting"] == ["Argos 8812"]
+    reader.fails.clear()
+    _due(app)
+    asyncio.run(mail_queue.MailQueue(app.state.session_factory, reader).read_due())
+    assert len(_rows(app)) == 1
 
 
-def test_a_forwarded_email_is_tried_again_and_the_relay_is_told(app, monkeypatch):
-    waits = []
-    handler = ForwardedReceiptHandler(app.state.session_factory, app.state.settings, reader := Order((OPTIMUS, "", 100)))
-    reader.fails["order"] = RuntimeError("busy")
+def test_an_email_that_never_works_is_given_up_and_said_but_not_while_only_the_money_is_out(app, client):
+    queue = mail_queue.MailQueue(app.state.session_factory, reader := Order((OPTIMUS, "", 100)))
+    mail_queue.keep(app.state.session_factory, 1, _mail(subject="Smyths <b>5531</b>", at=datetime.now(timezone.utc)))
+    reader.fails["Smyths <b>5531</b>"] = AIBudgetExceeded("all")
+    for _ in range(9):
+        _due(app)
+        asyncio.run(queue.read_due())
+    assert _due(app) == [("Smyths <b>5531</b>", 1)]
+    page = client.get("/settings").text
+    assert "Not read yet, the app keeps trying: Smyths &lt;b&gt;5531" in page and "by hand" not in page
+    reader.fails["Smyths <b>5531</b>"] = ValueError("nonsense")
+    for _ in range(5):
+        _due(app)
+        asyncio.run(queue.read_due())
+    assert _mail_note(app) == {"waiting": [], "given_up": ["Smyths <b>5531</b>"]}
+    page, asked = client.get("/settings").text, reader.calls
+    assert "Please log this order by hand" in page and "5531" in page
+    asyncio.run(queue.read_due())
+    with app.state.session_factory() as db:
+        assert reader.calls == asked and db.scalar(select(WaitingEmail)).body == ""
+    assert client.post("/settings/order-emails/done", follow_redirects=False).status_code == 303
+    assert _mail_note(app)["given_up"] == [] and "by hand:" not in client.get("/settings").text
 
-    async def go():
-        monkeypatch.setattr(asyncio.get_running_loop(), "call_later", lambda after, step: waits.append((after, step)))
-        await handler._process(1, "x@shop.example", "order", "text", "<9>")
-        assert len(waits) == 1 and not _rows(app)
-        reader.fails.clear()
-        waits.pop()[1]()
+
+def test_a_forwarded_order_survives_a_restart_and_keeps_its_date(app):
+    """The sender was told it had arrived, so it is ours to keep: it used to wait in the app's memory only."""
+    arrived = datetime.now(timezone.utc) - timedelta(days=2)
+
+    class Envelope:
+        original_content = b"From: x@shop.example\r\nSubject: order\r\nMessage-ID: <9>\r\n\r\nyour order"
+        content, mail_from = b"", "x@shop.example"
+
+    with app.state.session_factory() as db:
+        Envelope.rcpt_tos = [f"{db.get(User, 1).forwarding_token}@{app.state.settings.forwarding_email_domain}"]
+    reader = Order((OPTIMUS, "", 100))
+    reader.fails["order"] = AIBudgetExceeded("all")
+    queue = mail_queue.MailQueue(app.state.session_factory, reader)
+    handler = ForwardedReceiptHandler(app.state.session_factory, app.state.settings, queue)
+
+    async def deliver():
+        said = await handler.handle_DATA(None, None, Envelope)
         await handler.drain()
+        return said
 
-    asyncio.run(go())
-    assert len(_rows(app)) == 1 and handler._waiting == 0
+    assert asyncio.run(deliver()).startswith("250") and not _rows(app) and _mail_note(app)["waiting"] == ["order"]
+    assert asyncio.run(deliver()).startswith("250") and reader.calls == 1  # delivered twice, read once
+    reader.fails.clear()
+    _due(app, received_at=arrived)
+    asyncio.run(mail_queue.MailQueue(app.state.session_factory, reader).read_due())  # another start of the app
+    [line] = _rows(app)
+    assert line.bought_at.date() == arrived.date() and reader.calls == 2
+
+
+def test_the_sender_keeps_an_email_there_is_no_room_for(app, client, monkeypatch):
+    monkeypatch.setattr(mail_queue, "MOST", 2)
+    for n in (1, 2, 2):
+        assert mail_queue.keep(app.state.session_factory, 1, _mail(n))
+    assert mail_queue.keep(app.state.session_factory, 1, _mail(3)) is None
+    with app.state.session_factory() as db:
+        token = db.get(User, 1).forwarding_token
+    sent = {"message_id": "<4>", "from": "x@shop.example", "subject": "order", "text": "order"}
+    assert client.post(f"/api/inbound-email/{token}", json=sent, headers={"X-Webhook-Secret": "inbound-webhook-secret"}).status_code == 503
+
+
+def test_a_relay_that_sends_the_same_email_over_and_over_costs_one_look(app, client):
+    app.state.mail_queue.extractor = reader = Order((OPTIMUS, "", 100))
+    reader.fails["order"] = RuntimeError("busy")
+    with app.state.session_factory() as db:
+        token = db.get(User, 1).forwarding_token
+    sent = {"message_id": "<5>", "from": "x@shop.example", "subject": "order", "text": "order"}
+    for _ in range(5):
+        r = client.post(f"/api/inbound-email/{token}", json=sent, headers={"X-Webhook-Secret": "inbound-webhook-secret"})
+        assert (r.status_code, r.json()) == (202, {"status": "waiting"})
+    assert reader.calls == 1
 
 
 # ---- the books ---------------------------------------------------------------------------------------------------------------
@@ -424,10 +555,39 @@ def test_muting_again_after_the_first_one_ended_starts_a_new_mute(app):
     ("LEGO DUPLO Town Big Interactive Train Set With App Control 10428 Toddler Toy for 2+ Year Olds", "App Control 10428 New Sealed"),
     ("LEGO City Police Station with Van, Garbage Truck & Helicopter Toy 60316, Gifts for 6 Plus Year Old Kids, Boys & Girls with 5 Minifigures and Dog Toy", "Helicopter 60316 New Sealed"),
     ("Dyson Corrale Hair Straightener Bright Nickel/Rich Copper with 2 Year Guarantee", "Rich Copper Brand New"),
+    ("Hot Wheels City Ultimate Garage Playset, Toy for Kids 3 Years Old & Up", "Ultimate Garage Playset Brand New"),
+    ("Fisher-Price Little People Farm Playset, Toddler Toy for Kids 1 to 5 Years Old", "Little People Farm Playset Brand New"),
+    ("Hot Wheels Monster Trucks Arena Smashers Playset, Gift for Kids 4 to 8 Years Old", "Arena Smashers Playset Brand New"),
+    ("Monster High Skulltimate Secrets Doll, Gifts for Girls and Boys 4 Years Old and Up", "Skulltimate Secrets Doll Brand New"),
+    ("LEGO DUPLO My First Animal Train Toy for Toddlers 1.5+ Years Old 10955", "My First Animal Train 10955"),
 ])
 def test_a_long_name_keeps_what_buyers_search_for(name, words):
     title, _ = fit_title(name, ending(name), "", number_of(name, "", ""))
     assert words in title.replace("—", " ") and len(title) <= 80 and not re.search(r"\b(?:olds?|boys|girls|year)\b", title, re.IGNORECASE), title
+
+
+@pytest.mark.parametrize("name,words", [
+    ("Panini Premier League 2025/26 Official Sticker Collection Full Sealed Box (50 Packets)", ("50 Packets",)),
+    ("Panini Premier League 2025/26 Official Sticker Collection Full Sealed Box (100 Packets)", ("100 Packets",)),
+    ("Magic: The Gathering Final Fantasy Play Booster Box (30 Packs, Japanese Version)", ("30 Packs", "Japanese")),
+    ("TP-Link Deco X55 AX3000 Whole Home Mesh Wi-Fi 6 System, Up to 6,500 sq ft Coverage, Dual Band (3 Pack)", ("Deco X55", "3 Pack")),
+    ("DeWalt DCF887N 18V XR Brushless Compact Impact Driver 3-Speed 205Nm with LED Light (Batteries and Charger Not Included)", ("DCF887N", "No Batteries")),
+    ("LEGO Minifigures Series 27 71051 Collectible Figures for Kids 5+ (Box of 36 Minifigures)", ("71051", "Box of 36")),
+    ("Glenfiddich 18 Year Old Single Malt Scotch Whisky 70cl", ("18 Year Old",)),
+    ("Lagavulin 16 Year Old Islay Single Malt Scotch Whisky 70cl", ("16 Year Old",)),
+    ("Macallan 12 Year Old Double Cask Highland Single Malt Scotch Whisky 70cl Gift Boxed", ("12 Year Old",)),
+    ("Taylor's 20 Year Old Tawny Port 75cl", ("20 Year Old",)),
+])
+def test_a_title_keeps_what_a_buyer_would_send_it_back_over(name, words):
+    title, _ = fit_title(name, ending(name), "", number_of(name, "", ""))
+    assert all(w in title for w in words) and len(title) <= 80, title
+
+
+def test_what_it_fits_is_not_who_made_it():
+    for name in ("Air Fryer Silicone Trivet Compatible for Ninja Crispi", "Silicone Case for Apple AirPods Pro 3", "Filter Set Compatible with Dyson V11", "Elden Ring PS5"):
+        assert brand_from_name(name) == [], name
+    assert brand_from_name("Ninja Crispi Glass Container") == ["Ninja"] and brand_from_name("Ring Outdoor Camera Battery") == ["Ring"]
+    assert brand_from_name("Apple Silicone Case for iPhone 17 Pro") == ["Apple"]
 
 
 def test_a_hifi_is_not_a_sealed_disc():

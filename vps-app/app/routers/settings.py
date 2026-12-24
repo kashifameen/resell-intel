@@ -19,7 +19,7 @@ from app.auth import clear_session_cookie, get_current_user, login_redirect, req
 from app.models import DeviceToken, OAuthMailAccount, RetailerDiscount, User
 from app.routers.auth_routes import start_microsoft_flow
 from app.security import TooBusy, check_password, hash_password_async, weak_password
-from app.services import microsoft, mutes
+from app.services import mail_queue, microsoft, mutes
 from app.services.notifier import send_test_fcm, send_test_ntfy, topic_ok
 from app.services.sources import shops_paused, source_status
 from app.services.worker import get_or_create_runtime_settings
@@ -62,6 +62,7 @@ def _render_settings(
         shop_discounts = list(db.execute(select(RetailerDiscount).where(RetailerDiscount.user_id == user.id)
                                          .order_by(func.lower(RetailerDiscount.shop))).scalars())
         muted = mutes.current(db, user.id)
+        unread_mail = mail_queue.subjects(db, user.id)
     ntfy_topic = runtime_settings.ntfy_topic or (settings.ntfy_topic if user.is_admin else "")
     ntfy_subscribe_url = f"{settings.ntfy_public_url.rstrip('/')}/{ntfy_topic.lstrip('/')}" if ntfy_topic else ""
     mail_status = request.query_params.get("mail", "")
@@ -123,6 +124,7 @@ def _render_settings(
             ) if user.is_admin and hasattr(request.app.state, "channel_picker") else [],
             "channel_auto_select": settings.channel_auto_select,
             "muted": muted,
+            "unread_mail": unread_mail,
             "backup": request.app.state.backups.status() if user.is_admin else None,
         },
         status_code=status_code,
@@ -248,6 +250,17 @@ async def settings_update(
         error=error_msg,
         status_code=200 if error_msg is None else 400,
     )
+
+
+@router.post("/settings/order-emails/done")
+async def order_emails_done(request: Request):
+    """The orders whose e-mail could not be read have been logged by hand: take the note away."""
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    with request.app.state.session_factory() as db:
+        mail_queue.forget_given_up(db, user.id)
+    return RedirectResponse(url="/settings#mail", status_code=303)
 
 
 @router.post("/settings/backup")

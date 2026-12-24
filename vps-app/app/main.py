@@ -18,6 +18,7 @@ from app.routers import backlog as backlog_router
 from app.routers import pwa as pwa_router
 from app.routers import raffles as raffles_router
 from app.services.inbound_mail import InboundSMTPServer
+from app.services.mail_queue import MailQueue
 from app.services.code_price import code_note
 from app.services.model_check import model_note
 from app.services.links import ebay_sold_query_url, ebay_sold_url, marketplace_from_url
@@ -81,7 +82,8 @@ def create_app(
     )
     order_extractor = custom_order_extractor or OrderEmailExtractor(app_settings)
     mail_scheduler = MailSyncScheduler(session_factory, app_settings, order_extractor)
-    smtp_server = InboundSMTPServer(session_factory, app_settings, order_extractor)
+    mail_queue = MailQueue(session_factory, order_extractor)
+    smtp_server = InboundSMTPServer(session_factory, app_settings, mail_queue)
     link_checker = LinkCheckScheduler(session_factory, app_settings)
 
     async def _forwarder_alert(title: str, body: str) -> None:
@@ -343,6 +345,7 @@ def create_app(
         freeze_watch.start()
         await worker_pool.start()
         await mail_scheduler.start()
+        await mail_queue.start()
         await smtp_server.start()
         await link_checker.start()
         await raffle_scanner.start()
@@ -383,6 +386,7 @@ def create_app(
             await claude_backlog.stop()
             await forwarder_monitor.stop()
             await smtp_server.stop()
+            await mail_queue.stop()
             await mail_scheduler.stop()
             await worker_pool.stop()
             engine.dispose()
@@ -406,6 +410,7 @@ def create_app(
     application.state.order_extractor = order_extractor
     application.state.mail_scheduler = mail_scheduler
     application.state.smtp_server = smtp_server
+    application.state.mail_queue = mail_queue
     application.state.link_checker = link_checker
     application.state.forwarder_monitor = forwarder_monitor
     application.state.remote_fetch = remote_fetch

@@ -9,13 +9,18 @@ from __future__ import annotations
 import re
 
 from app.schemas import SoldCompItem
-from app.services.card_box import is_card_product
 from app.services.lego import is_accessory, is_lego_set, number_in, number_in_post
-from app.services.product_key import _GENERIC, comparable, not_comparable, product_key
-from app.services.same_item import _tokens, adds_something, is_same_item, norm, same_count
+from app.services.product_key import _GENERIC, _LONE_LETTER_RE, comparable, not_comparable, product_key
+from app.services.same_item import _anc, _tokens, _unknown, adds_something, core, is_same_item, norm
 
-# What one shop puts into a name and the next one leaves out, once everything else of it is the same
-_ALSO_SAID_RE = re.compile(r"\b(?:console|bundle|digital(?=\s+air\s+fryer)|(?:825\s?gb|2\s?tb)(?=.*\S))\b", re.IGNORECASE)
+_CONSOLE = r"(?:(?:sony\s+|microsoft\s+|nintendo\s+)?(?:playstation\s?5|ps\s?5|xbox\s+series\s+[xs]|switch\s?2|switch))"
+_CONSOLE_SAYS = r"(?:console|slim|pro|digital|disc|edition|oled|lite|825\s?gb|[12]\s?tb|512\s?gb|256\s?gb|black|white|carbon|[-–,()\s])"
+_JUST_A_CONSOLE_RE = re.compile(rf"\s*{_CONSOLE}\b{_CONSOLE_SAYS}{{0,40}}", re.IGNORECASE)
+# "Switch 2 + Mario Kart World", "Switch 2 Console Mario Kart World Bundle". Without either word it is the game: "Switch 2 Mario Kart World"
+_WITH_A_GAME_RE = re.compile(rf"\s*{_CONSOLE}\b{_CONSOLE_SAYS}{{0,40}}(?:(?:\+|&|\band\b|\bwith\b).{{3,120}}|\bbundle\b.{{0,120}}|[^+&]{{3,120}}\bbundle)\W*", re.IGNORECASE)
+_PS5_SIZE_RE = re.compile(r"\b(?:825\s?gb|[12]\s?tb)\b", re.IGNORECASE)
+# What kind of thing it is, which a short name leaves out: "Ninja Creami" for "Ninja CREAMi Ice Cream Maker"
+_WHAT_IT_IS = {"ice", "cream", "hair", "tooth", "door", "bell", "doorbell", "robot", "floor", "carpet", "stand", "multi", "styler", "zone", "dual", "digital"}
 
 
 def _same_words(title: str) -> str:
@@ -30,8 +35,20 @@ def _lego(title: str, sku: str, theirs: str, url: str, their_sku: str) -> bool:
 
 
 def _is_one(title: str, other: str) -> bool:
-    either_way = [is_same_item(a, SoldCompItem(title=b, price_gbp=1)) for a, b in ((title, other), (other, title))]
-    return all(either_way) if is_card_product(title) or is_card_product(other) else any(either_way)  # a card box's set must be in both
+    """Asked both ways round. One way only, "Watch GPS" would take the price of "Watch GPS + Cellular"."""
+    return all(is_same_item(a, SoldCompItem(title=b, price_gbp=1)) for a, b in ((title, other), (other, title)))
+
+
+def _said_alike(title: str, other: str) -> tuple[str, str]:
+    """The two names without what one shop says and the next one leaves out, where that changes nothing."""
+    both = (title, other)
+    if all(_JUST_A_CONSOLE_RE.fullmatch(t) for t in both):
+        both = tuple(re.sub(r"\bconsole\b", " ", t, flags=re.IGNORECASE) for t in both)
+        if sum(bool(_PS5_SIZE_RE.search(t)) for t in both) == 1:  # each PlayStation 5 comes in one size; two sizes are two products
+            both = tuple(_PS5_SIZE_RE.sub(" ", t) if re.search(r"\b(?:ps|playstation)\s?5\b", t, re.IGNORECASE) else t for t in both)
+    elif all(_WITH_A_GAME_RE.fullmatch(t) for t in both):
+        both = tuple(re.sub(r"\bconsole\b|\bbundle\b|[+&]|\b(?:and|with)\b", " ", t, flags=re.IGNORECASE) for t in both)
+    return tuple(re.sub(r"\bdigital(?=\s+air\s+fryer\b)", " ", t, flags=re.IGNORECASE) for t in both)
 
 
 def is_of(title: str, deal, sku: str = "") -> bool:
@@ -44,19 +61,25 @@ def is_of(title: str, deal, sku: str = "") -> bool:
     if _same_words(title) == _same_words(theirs):
         return True
     mine, key = product_key(title), product_key(theirs, url)
+    if mine.startswith("model:") and key.startswith("model:"):  # the number alone is also on the spare parts and the bundle
+        one, other = _said_alike(title, theirs)
+        return mine == key and (_is_one(one, other) or comparable(one, other) and is_same_item(one, SoldCompItem(title=other, price_gbp=1)))
     if mine and mine == key:
-        return mine.startswith("model:") and same_count(title, theirs) or comparable(title, theirs)
-    if mine.startswith("model:") and key.startswith("model:"):
-        return False
-    return _is_one(title, theirs) or _is_one(*(_ALSO_SAID_RE.sub(" ", t) for t in (title, theirs)))
+        return comparable(title, theirs)
+    return _is_one(title, theirs) or _is_one(*_said_alike(title, theirs))
 
 
 def still_of(title: str, deal, sku: str = "") -> bool:
-    """For a line that is linked to the deal already: the user may have given it a shorter name ("Ninja Creami")."""
+    """For a line that is linked to the deal already: the user may have given it a shorter name ("Ninja Creami"). What the deal says
+    more must be what kind of thing it is, its size or colour, never another version of it ("Ninja Creami Deluxe")."""
     if is_of(title, deal, sku):
         return True
     theirs = getattr(deal, "title", "") or ""
     if is_lego_set(title) or is_lego_set(theirs):
         return False
-    words, whole = _tokens(norm(title)), _tokens(norm(theirs))
-    return len(words) >= 2 and words <= whole and bool(words - _GENERIC) and not adds_something(title, theirs) and not not_comparable(title)
+    a, b = norm(title), norm(theirs)
+    words = _tokens(a)
+    if len(words) < 2 or not words <= _tokens(b) or not words - _GENERIC or adds_something(title, theirs) or not_comparable(title):
+        return False
+    letters, their_letters = ({w.lower() for w in _LONE_LETTER_RE.findall(re.sub(r"\b(?:usb|type)[\s-]?c\b", " ", t, flags=re.IGNORECASE))} for t in (title, theirs))
+    return letters == their_letters and {_anc(a), _anc(b)} != {"yes", "no"} and not _unknown(norm(core(title)), a, b) - _WHAT_IT_IS

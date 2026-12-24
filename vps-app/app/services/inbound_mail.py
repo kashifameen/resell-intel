@@ -14,6 +14,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from email import message_from_bytes, policy
 from email.message import EmailMessage
 from email.utils import parseaddr
@@ -23,7 +24,8 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
 from app.models import User
-from app.services.order_importer import ImportResult, InboundEmail, OrderEmailExtractor, html_to_text, import_email
+from app.services import mail_queue
+from app.services.order_importer import ImportResult, InboundEmail, already_read, html_to_text
 from app.services.user_state import utcnow
 
 logger = logging.getLogger("resell-intel.inbound-mail")
@@ -81,17 +83,17 @@ def fallback_message_id(sender: str, subject: str, body: str) -> str:
     return f"<fwd-{digest}@inbound>"
 
 
-async def handle_inbound_for_user(
+def take_in(
     session_factory: sessionmaker[Session],
-    extractor: OrderEmailExtractor,
     user_id: int,
     *,
     sender: str,
     subject: str,
     body: str,
     message_id: str = "",
-) -> ImportResult | ForwardingVerification:
-    """Record a forwarding-verification code, or import the receipt into the user's ledger."""
+) -> ImportResult | ForwardingVerification | int | None:
+    """Record a forwarding-verification code, or put the receipt in the queue: its number there, to be read straight away. None when
+    there is no room, so that the sender keeps it."""
     verification = detect_forwarding_verification(sender, subject, body)
     with session_factory() as db:
         user = db.get(User, user_id)
@@ -105,18 +107,11 @@ async def handle_inbound_for_user(
     if verification is not None:
         logger.info("Stored forwarding verification code for user %s (from %s)", user_id, verification.sender)
         return verification
-    return await import_email(
-        session_factory,
-        user_id,
-        InboundEmail(
-            internet_message_id=(message_id or "").strip() or fallback_message_id(sender, subject, body),
-            subject=subject,
-            sender=sender,
-            body_text=body,
-        ),
-        extractor,
-        source="email",
-    )
+    email = InboundEmail(internet_message_id=(message_id or "").strip()[:512] or fallback_message_id(sender, subject, body), subject=subject, sender=sender,
+                         body_text=body, received_at=datetime.now(timezone.utc))
+    if already_read(session_factory, user_id, email.internet_message_id):
+        return ImportResult(skipped_duplicates=1)
+    return mail_queue.keep(session_factory, user_id, email, tries=0, wait=mail_queue.BEING_READ)
 
 
 def _user_id_for_rcpt(session_factory: sessionmaker[Session], address: str, domain: str) -> int | None:
@@ -128,20 +123,16 @@ def _user_id_for_rcpt(session_factory: sessionmaker[Session], address: str, doma
         return db.execute(select(User.id).where(User.forwarding_token == local)).scalar_one_or_none()
 
 
-TRY_AGAIN_AFTER = (60, 900, 4 * 3600, 24 * 3600, 48 * 3600)  # seconds
-
-
 class ForwardedReceiptHandler:
     """aiosmtpd handler: accept mail only for existing users' forwarding addresses (never an open relay)."""
 
     MAX_RECIPIENTS = 5
 
-    def __init__(self, session_factory: sessionmaker[Session], settings: Settings, extractor: OrderEmailExtractor) -> None:
+    def __init__(self, session_factory: sessionmaker[Session], settings: Settings, queue: mail_queue.MailQueue) -> None:
         self.session_factory = session_factory
         self.settings = settings
-        self.extractor = extractor
+        self.queue = queue
         self._tasks: set[asyncio.Task] = set()
-        self._waiting = 0
         self.stats = {"accepted": 0, "unknown_address": 0}
 
     async def handle_RCPT(self, server, session, envelope, address, rcpt_options):  # noqa: N802 (aiosmtpd API)
@@ -163,48 +154,26 @@ class ForwardedReceiptHandler:
         subject = str(msg.get("Subject", "") or "")
         message_id = str(msg.get("Message-ID", "") or "")
         body = message_text(msg)
+        full = False
         for rcpt in envelope.rcpt_tos:
             user_id = _user_id_for_rcpt(self.session_factory, rcpt, self.settings.forwarding_email_domain)
             if user_id is None:
                 continue
-            # Reply 250 straight away; Gemini extraction runs in the background so the sending server isn't kept waiting
-            task = asyncio.create_task(self._process(user_id, sender, subject, body, message_id))
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
-        self.stats["accepted"] += 1
-        return "250 2.0.0 Message accepted"
-
-    def _again(self, tries: int, mail: tuple) -> None:
-        """The sender was told it has arrived, so a mail that could not be read is ours to try again."""
-        if tries < len(TRY_AGAIN_AFTER) and self._waiting < 50:
-            self._waiting += 1
-
-            def go() -> None:
-                self._waiting -= 1
-                task = asyncio.create_task(self._process(*mail, tries=tries + 1))
+            try:
+                kept = take_in(self.session_factory, user_id, sender=sender, subject=subject, body=body, message_id=message_id)
+            except Exception:
+                logger.exception("A forwarded email of user %s could not be stored", user_id)
+                return "451 4.3.0 Could not be stored just now, please try again later"
+            full = full or kept is None
+            if isinstance(kept, int):
+                # Stored, so reply 250 straight away; Gemini reads it in the background and the sending server isn't kept waiting
+                task = asyncio.create_task(self.queue.read(kept, first=True))
                 self._tasks.add(task)
                 task.add_done_callback(self._tasks.discard)
-
-            asyncio.get_running_loop().call_later(TRY_AGAIN_AFTER[tries], go)
-        else:
-            self.stats["given_up"] = self.stats.get("given_up", 0) + 1
-            logger.error("A forwarded email of user %s could not be read and is given up", mail[0])
-
-    async def _process(self, user_id: int, sender: str, subject: str, body: str, message_id: str, tries: int = 0) -> None:
-        mail = (user_id, sender, subject, body, message_id)
-        try:
-            result = await handle_inbound_for_user(
-                self.session_factory, self.extractor, user_id, sender=sender, subject=subject, body=body, message_id=message_id
-            )
-            if isinstance(result, ImportResult):
-                logger.info(
-                    "Inbound receipt for user %s: %s purchase(s), %s ledger row(s)", user_id, result.purchases, result.ledger_rows
-                )
-                if result.failed:
-                    self._again(tries, mail)
-        except Exception:
-            logger.exception("Failed to process inbound email for user %s", user_id)
-            self._again(tries, mail)
+        if full:
+            return "452 4.2.2 Too many emails waiting to be read, please try again later"
+        self.stats["accepted"] += 1
+        return "250 2.0.0 Message accepted"
 
     async def drain(self) -> None:
         if self._tasks:
@@ -212,11 +181,11 @@ class ForwardedReceiptHandler:
 
 
 class InboundSMTPServer:
-    """Runs aiosmtpd on the app's own event loop (shares the DB session factory and Gemini client)."""
+    """Runs aiosmtpd on the app's own event loop (shares the DB session factory and the queue)."""
 
-    def __init__(self, session_factory: sessionmaker[Session], settings: Settings, extractor: OrderEmailExtractor) -> None:
+    def __init__(self, session_factory: sessionmaker[Session], settings: Settings, queue: mail_queue.MailQueue) -> None:
         self.settings = settings
-        self.handler = ForwardedReceiptHandler(session_factory, settings, extractor)
+        self.handler = ForwardedReceiptHandler(session_factory, settings, queue)
         self._server: asyncio.base_events.Server | None = None
 
     def status(self) -> dict:

@@ -20,12 +20,14 @@ Six phases, asked for on 23 Dec. **`main` stays at `8d2a46f` until the user says
 **Working on it**
 - After any change to a template, `app/static/*.js`, `ui/styles.css` or `ui/tailwind.config.js`, run `bash vps-app/ui/build.sh`. Scripts and styles are the app's own; tests refuse inline scripts and outside hosts.
 - Libraries are pinned with hashes in `requirements.lock`. Change `requirements.txt`, then run `vps-app/update_libraries.sh`.
-- Tests: `cd vps-app && .venv/bin/python -m pytest tests -n 4 -q`: **2,028 pass** (1,227 on `main`). GitHub runs them on every push (`tests.yml`).
+- Tests: `cd vps-app && .venv/bin/python -m pytest tests -n 4 -q`: **2,091 pass** (1,227 on `main`). GitHub runs them on every push (`tests.yml`).
 - Price benchmark: `.venv/bin/python tests/title_benchmark.py`: 985 labelled title pairs, **0 wrong matches**, 364 of 442 genuine sales kept, 92.1% right; prices in the right band for 67 of 70. On titles it had never seen, its first scores were 7 wrong in 180, then 5 wrong in 198; those were fixed and added. Expect a rare wrong match on new titles.
 - Pages from a stranger's link are only read through `services/safe_web.py` (1 MB, 15 s, no internal addresses). Only shops in `shop_list._KNOWN` count towards a price; an unknown one is shown by its address. Sales that Claude looked up are `ai_found`: Low confidence, never HIGH PRIORITY.
 - Trading allowance: £1,000, and £3,000 from 6 April 2027. The allowance itself rises, not only the reporting limit ([HMRC, 28 Oct 2026](https://www.gov.uk/government/publications/income-tax-increasing-the-trading-allowance/increasing-the-trading-allowance); needs the Finance Bill 2026-27, so check that it passed).
 - "Same product" is asked in one place only, `same_item.is_same_item`: for sales, for a purchase and its deal (`services/purchase_match.py`) and for the product memory. LEGO only by set number. Sales with a word nothing explains never set a price without two certain ones that agree.
-- An order e-mail that could not be read is tried again for 3 days (`order_importer._failed`), a forwarded one five times over 2 days; the note stays in Settings until then.
+- An order e-mail that could not be read, forwarded or from Outlook, is kept in the table `waiting_emails` (`services/mail_queue.py`) and tried again after 1 min, 15 min, 4 h, 24 h and 48 h, across restarts. While only the AI allowance is used up, no try is counted (40 days at most). One that never works is named in Settings → mail until the user presses Done. The purchase date is the day the e-mail came. The sender is told to keep it only when 200 are waiting.
+- A purchase belongs to a deal only when both titles say the same in both directions (`purchase_match.is_of`); a line the user linked may be shorter than the deal's name, never another version (`still_of`).
+- Second-hand goods are refused wherever the post says so: "(Renewed)", "condition: like new", "Amazon Warehouse/Resale" (not when it only sends the parcel or is one of several shops' prices).
 - "Mark sold" on a card sells what is held first and says which one; it only adds a purchase when none is held. Forms carry a one-time token (`services/sent_forms.py` keeps a hash of the answer for an hour, never the text).
 
 **Backups**

@@ -14,7 +14,7 @@ from app.auth import get_current_user, login_redirect
 from app.models import OAuthMailAccount, User
 from app.routers.auth_routes import start_microsoft_flow
 from app.services import microsoft
-from app.services.inbound_mail import ForwardingVerification, handle_inbound_for_user
+from app.services.inbound_mail import ForwardingVerification, take_in
 from app.services.order_importer import html_to_text, sync_microsoft_account
 
 logger = logging.getLogger("resell-intel.mail")
@@ -109,19 +109,14 @@ async def inbound_forwarded_email(
         raise HTTPException(status_code=404, detail="Unknown forwarding address.")
 
     body = payload.text or html_to_text(payload.html)
-    result = await handle_inbound_for_user(
-        request.app.state.session_factory,
-        request.app.state.order_extractor,
-        user.id,
-        sender=payload.from_,
-        subject=payload.subject,
-        body=body,
-        message_id=payload.message_id,
-    )
-    if isinstance(result, ForwardingVerification):
+    kept = take_in(request.app.state.session_factory, user.id, sender=payload.from_, subject=payload.subject, body=body, message_id=payload.message_id)
+    if isinstance(kept, ForwardingVerification):
         return {"status": "forwarding_verification"}
+    if kept is None:  # no room, so the relay should send it again
+        raise HTTPException(status_code=503, detail="Too many emails are waiting to be read. Please send it again later.", headers={"Retry-After": "900"})
+    result = await request.app.state.mail_queue.read(kept, first=True) if isinstance(kept, int) else kept
+    if result is None or result.failed:
+        return {"status": "waiting"}  # kept here, and tried again
     if result.skipped_duplicates:
         return {"status": "duplicate"}
-    if result.failed:  # nothing was saved, so the relay should send it again
-        raise HTTPException(status_code=503, detail="The email could not be read just now. Please send it again later.", headers={"Retry-After": "900"})
     return {"status": "processed", "purchases": result.purchases, "ledger_rows": result.ledger_rows, "matched_deals": result.matched_deals}

@@ -16,7 +16,7 @@ from app.models import Deal, IntegrationSecret, LedgerEntry, LedgerExpense, OAut
 from app.protect import Pace
 from app.schemas import SoldCompItem
 from app.security import TokenCipher
-from app.services import stock
+from app.services import mail_queue, stock
 from app.services.accounts import statement, tax_year_period
 from app.services.channel_picker import ChannelPicker
 from app.services.market_check import MarketCheck
@@ -302,7 +302,8 @@ def test_one_unreadable_email_does_not_stop_the_mailbox(mail_app):  # noqa: F811
     asyncio.run(sync_microsoft_account(app.state.session_factory, app.state.settings, account, reader, http_client=app.state.oauth_http_client))
     with app.state.session_factory() as db:
         row = db.get(OAuthMailAccount, account)
-        assert row.last_synced_at is not None and "broken" in row.last_error and "log it by hand" in row.last_error
+        assert row.last_synced_at is not None and not row.last_error
+        assert mail_queue.subjects(db, 1) == {"waiting": ["broken"], "given_up": []}  # tried again later, and named in Settings
     assert [r.title for r in _rows(app)] == [BUNDLE]
 
 

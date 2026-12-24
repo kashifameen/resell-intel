@@ -505,6 +505,23 @@ class ProcessedEmail(Base):
     processed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class WaitingEmail(Base):
+    """An order e-mail that could not be read yet (services/mail_queue.py). ``next_try_at`` empty: given up, kept for its subject."""
+
+    __tablename__ = "waiting_emails"
+    __table_args__ = (UniqueConstraint("user_id", "internet_message_id", name="uq_waiting_email"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    internet_message_id: Mapped[str] = mapped_column(String(512), nullable=False)
+    sender: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    subject: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    body: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    tries: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    next_try_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class IntegrationSecret(Base):
     """Admin-set integration keys (Gemini, Microsoft OAuth, ...), Fernet-encrypted; override .env values."""
 

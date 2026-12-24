@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import Settings
 from app.models import Deal, LedgerEntry, OAuthMailAccount, ProcessedEmail, User, UserDealState
 from app.security import TokenCipher
-from app.services import microsoft
+from app.services import mail_queue, microsoft
 from app.services.ai_budget import AIBudgetExceeded
 from app.services.purchase_match import is_of
 from app.services.research import extract_json_object
@@ -49,21 +49,6 @@ class ImportResult:
     skipped_duplicates: int = 0
     failed: int = 0  # could not be read this time
     unpaid: bool = False  # ... because the AI allowance is used up, which is not the e-mail's fault
-
-
-# E-mails that could not be imported: {(user, message id): (first failure, tries, not again before)}. Reading one costs a little,
-# so the tries get further apart; after TRY_FOR the sync stops asking for it and the user has been told for that long.
-TRY_FOR = timedelta(days=3)
-_failed: dict[tuple[int, str], tuple[datetime, int, datetime]] = {}
-
-
-def _failed_again(key: tuple[int, str], now: datetime) -> bool:
-    """Note one more failure. False once it has been tried for long enough."""
-    first, tries, _ = _failed.get(key, (now, 0, now))
-    if len(_failed) > 500:
-        _failed.clear()
-    _failed[key] = (first, tries + 1, now + min(timedelta(hours=24), timedelta(minutes=15) * 4 ** min(tries, 5)))
-    return now - first < TRY_FOR
 
 
 def _without_code(raw: str) -> str:
@@ -168,6 +153,11 @@ def _match_deal(db: Session, user_id: int, title: str, sku: str, retailer: str) 
     return next((candidates[i] for _, i in sorted(likely) if is_of(title, candidates[i], sku)), None)
 
 
+def already_read(session_factory: sessionmaker[Session], user_id: int, message_id: str) -> bool:
+    with session_factory() as db:
+        return db.scalar(select(ProcessedEmail.id).where(ProcessedEmail.user_id == user_id, ProcessedEmail.internet_message_id == message_id)) is not None
+
+
 async def import_email(
     session_factory: sessionmaker[Session],
     user_id: int,
@@ -182,21 +172,15 @@ async def import_email(
     if not msg_id:
         return result
 
-    with session_factory() as db:
-        seen = db.execute(
-            select(ProcessedEmail.id).where(
-                ProcessedEmail.user_id == user_id, ProcessedEmail.internet_message_id == msg_id
-            )
-        ).scalar_one_or_none()
-        if seen is not None:
-            result.skipped_duplicates = 1
-            return result
+    if already_read(session_factory, user_id, msg_id):
+        result.skipped_duplicates = 1
+        return result
 
     try:
         data = await extractor.extract(email)
     except Exception as exc:
         logger.warning("Order extraction failed for user %s message %s: %s", user_id, msg_id[:40], exc)
-        result.failed, result.unpaid = 1, isinstance(exc, AIBudgetExceeded)  # not marked processed: the next sync tries it again
+        result.failed, result.unpaid = 1, isinstance(exc, AIBudgetExceeded)  # not marked processed: mail_queue tries it again
         return result
 
     is_purchase = bool(data.get("is_retail_purchase"))
@@ -396,21 +380,19 @@ async def sync_microsoft_account(
 
     missed, read_until = [], now
     for email in messages:
-        key = (user_id, (email.internet_message_id or "").strip())
-        waits = key in _failed and now < _failed[key][2]
-        r = ImportResult(failed=1)
-        if not waits:
-            try:
-                r = await import_email(session_factory, user_id, email, extractor)
-            except Exception:  # one e-mail must not keep the others out
-                logger.exception("An order email of user %s could not be imported", user_id)
-        if r.failed:
-            if r.unpaid or (now - _failed[key][0] < TRY_FOR if waits else _failed_again(key, now)):
-                read_until = min(read_until, email.received_at or now)  # so the next sync asks for it again
-                missed.append(email.subject[:120])
-                total.failed += 1
+        if mail_queue.is_kept(session_factory, user_id, (email.internet_message_id or "").strip()):
             continue
-        _failed.pop(key, None)
+        try:
+            r = await import_email(session_factory, user_id, email, extractor)
+        except Exception:  # one e-mail must not keep the others out
+            logger.exception("An order email of user %s could not be imported", user_id)
+            r = ImportResult(failed=1)
+        if r.failed:
+            total.failed += 1
+            if mail_queue.keep(session_factory, user_id, email) is None:  # far too many wait already: the mailbox keeps this one
+                read_until = min(read_until, email.received_at or now)
+                missed.append(email.subject[:120])
+            continue
         total.processed += r.processed
         total.purchases += r.purchases
         total.ledger_rows += r.ledger_rows
@@ -422,8 +404,7 @@ async def sync_microsoft_account(
         if account is not None:
             account.last_synced_at = read_until
             account.last_error = "" if not missed else (
-                f"{len(missed)} email{'s' if len(missed) > 1 else ''} could not be read yet. The app keeps trying for 3 days; if an order is "
-                f"still not in your ledger then, please log it by hand: {', '.join(missed[:5])}")
+                f"{len(missed)} more email{'s' if len(missed) > 1 else ''} could not be read yet: {', '.join(missed[:5])}")
             db.commit()
     return total
 

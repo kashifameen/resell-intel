@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.models import Deal, Raffle, SoldComp
 from app.schemas import SoldCompItem
+from app.services import shop_list
 from app.services.alert_speed import parse_posted
 from app.services.gems import is_gem
 from app.services.lego import may_be_accessory
@@ -31,7 +32,7 @@ from app.services.price_basis import ASK_ESTIMATE
 from app.services.product_key import plain_title
 from app.services.research import calculate_uk_roi
 from app.services.safe_web import host_of
-from app.services.same_item import adds_something, is_same_item, kind_conflict, title_tokens
+from app.services.same_item import _SHOP_TALK_RE, adds_something, is_same_item, kind_conflict, name_length, title_tokens
 
 WINNER_DAYS = 7  # a stored sold value is reused for this long
 LOSER_HOURS = 48
@@ -54,11 +55,29 @@ def same_product(a: frozenset[str], b: frozenset[str]) -> bool:
     return len(a & b) / len(a | b) >= 0.8
 
 
+# What a shop hangs on the end of a name: "| Argos", "*LIVE*", "- Clearance". Behind a dash, "Next" and "Game" are names of products
+_ALSO_WORDS = {"next", "game", "very", "boots", "the range", "ao", "apple", "samsung", "dyson", "lego", "nintendo", "xbox", "microsoft"}
+_SHOP_NAMES = sorted({name.lower() for name in shop_list._KNOWN.values()}, key=len, reverse=True)
+_ENDING_RE = re.compile(
+    r"\s*(?:\*\s*(?:now\s+)?live\s*\*|\b(?:now|queue|is)\s+live|\|\s*(?:now\s+)?live|[-–|(*]\s*(?:clearance|(?:on\s+)?sale|new\s+(?:release|in)|(?:price\s+)?drop|back|assortment)"
+    rf"|\|\s*(?:{'|'.join(map(re.escape, _SHOP_NAMES))})(?:\s+uk)?|[-–]\s*(?:{'|'.join(re.escape(n) for n in _SHOP_NAMES if n not in _ALSO_WORDS)})(?:\s+uk)?)[\s*)!.]*$", re.IGNORECASE)
+
+
+def _name_alone(title: str) -> str:
+    """The title without what the shop or the channel added to it, or whole when hardly anything would be left."""
+    name = plain_title(title)
+    for _ in range(3):
+        shorter = " ".join(_ENDING_RE.sub("", _SHOP_TALK_RE.sub(" ", name)).split()).strip(" -–|/!+")
+        if shorter == name or name_length(shorter) < 3:
+            break
+        name = shorter
+    return name
+
+
 def _says_the_same(a: str, b: str) -> bool:
     """Eight words in ten alike is also true of an RX 9070 and an RX 9070 XT: what is left over must say nothing either way."""
     if a.lower().split() == b.lower().split():
         return True
-    a, b = plain_title(a), plain_title(b)
     return all(is_same_item(ours, SoldCompItem(title=theirs, price_gbp=1)) for ours, theirs in ((a, b), (b, a)))
 
 
@@ -72,7 +91,8 @@ class Name:
 
     @classmethod
     def of(cls, title: str, brand: str) -> "Name":
-        return cls(title, brand, title_tokens(title), title_tokens(without_brand(title, brand)) if brand else title_tokens(title))
+        name = _name_alone(title)
+        return cls(title, brand, title_tokens(name), title_tokens(without_brand(name, brand)) if brand else title_tokens(name))
 
     def is_same(self, other: "Name") -> bool:
         """The same product by the same maker. The maker's words are left out of the count, or two of its bracelets look alike."""
@@ -81,8 +101,8 @@ class Name:
             return False
         if any(b and not names_brand(name, b) for b, name in ((self.brand, other.title), (other.brand, self.title))):
             return False
-        return not kind_conflict(self.title, other.title) and may_be_accessory(self.title) == may_be_accessory(other.title) \
-            and _says_the_same(self.title, other.title)
+        ours, theirs = _name_alone(self.title), _name_alone(other.title)
+        return not kind_conflict(ours, theirs) and may_be_accessory(ours) == may_be_accessory(theirs) and _says_the_same(ours, theirs)
 
 
 def post_title(text: str) -> str:
