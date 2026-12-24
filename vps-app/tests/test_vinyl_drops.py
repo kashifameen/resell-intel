@@ -1,0 +1,271 @@
+"""24 Dec 2026, phase 3 of the v2 upgrades: limited pressings from Bad World and Blood Records."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from datetime import datetime, timedelta, timezone
+
+import httpx
+import pytest
+
+from app.services.link_checker import classify_buy_link
+from app.services.shop_list import SHOPS, known_shop, product_data_allowed
+from app.services.shop_watch import USER_AGENT, LabelPages, ShopWatch, parse_shopify_products
+from app.services.sources import KEYS
+from app.services.vinyl_drops import VinylDrops, limited_pressing, pressing_title, record_page
+from app.services.watchlist import hit_alert
+
+BLOOD, WORLD = "https://blood-records.co.uk", "https://bad-world.co.uk"
+NUMBERED = "Everything Everything’s new album ‘Poison Pop’ comes exclusively pressed on a zoetrope picture disc LP, hand-numbered and limited to 500 copies."
+
+
+@pytest.mark.parametrize("title,about,label,want", [
+    ("Everything Everything - Poison Pop", NUMBERED, "Blood Records", "numbered, limited to 500 copies"),
+    ("Man's Best Friend", "<p>comes to carbonated &#39;pink champagne&#39; edition liquid LP, limited to 5,000 copies.</p>", "Bad World", "limited to 5,000 copies"),
+    ("Sabaton - Legends (Deluxe)", "a special deluxe edition pressed exclusively on transparent amber with black liquid vinyl", "Bad World", "pressed only for Bad World"),
+    ("Poppy - Negative Spaces", "this pink and white swirl edition with black liquid, via Bad World", "Bad World", "pressed only for Bad World"),
+    ("Clovis", "A limited edition LP. The fourth LP in just 16 months", "Bad World", "limited edition"),
+    # open editions, and things that are no record
+    ("Idols II", "The long-awaited second album on black vinyl features 6 new songs", "Bad World", ""),
+    ("Bass Persuades", "Out now on vinyl. Followed by a limited engagement at the Hollywood Bowl", "Bad World", ""),
+    ("Bicep T-Shirt", "Exclusive print, limited to 500 copies", "Blood Records", ""),
+    ("Bicep - Slug CD", "Hand-numbered, limited to 500 copies", "Blood Records", ""),
+    ("Gig at the Garage", "Exclusive show, limited to 500 people", "Blood Records", ""),
+])
+def test_what_counts_as_a_limited_pressing(title, about, label, want):
+    assert limited_pressing(title, about, label) == want
+
+
+def test_the_label_is_part_of_the_name():
+    """So that the ordinary edition's eBay sales can never price it."""
+    from app.schemas import SoldCompItem
+    from app.services.same_item import is_same_item
+
+    sold = lambda t: SoldCompItem(marketplace="eBay UK", sold_date="20 Dec 2026", condition="Brand New", price_gbp=90, title=t, url="https://www.ebay.co.uk/itm/223456780001")  # noqa: E731
+    title = pressing_title("Bicep - Slug", "Blood Records")
+    assert title == "Bicep - Slug - Blood Records Vinyl" and pressing_title(title, "Blood Records") == title
+    assert is_same_item(title, sold("Bicep Slug Blood Records Vinyl New")) and not is_same_item(title, sold("Bicep Slug Vinyl LP New Sealed"))
+
+
+def record(name="Bicep - Slug", about=NUMBERED, price="29.99", stock="InStock", variant="51449454788706", **kw):
+    offer = {"@type": "Offer", "availability": f"http://schema.org/{stock}", "price": price, "priceCurrency": "GBP", "url": f"{BLOOD}/products/x?variant={variant}"}
+    data = {"@context": "http://schema.org/", "@type": "Product", "name": name, "category": "Vinyl", "description": about, "image": f"{BLOOD}/a.png", "offers": offer, **kw}
+    return ('<script type="application/ld+json">{"@type": "Organization", "name": "Blood Records"}</script>'
+            f'<script type="application/ld+json">{json.dumps(data)}</script>')
+
+
+def test_a_record_is_read_from_its_own_page():
+    got = record_page(f"{BLOOD}/products/bicep", record(), "Blood Records")
+    assert got["title"] == "Bicep - Slug - Blood Records Vinyl" and got["price"] == 29.99 and got["available"] and got["id"] == "bicep"
+    assert got["cart"] == f"{BLOOD}/cart/51449454788706:1" and got["pressing"] == "numbered, limited to 500 copies"
+    assert record_page(f"{BLOOD}/products/bicep", record(stock="OutOfStock"), "Blood Records")["available"] is False
+    two = [{"priceCurrency": "GBP", "price": p, "availability": f"http://schema.org/{s}", "url": f"?variant={v}"} for p, s, v in (("24.99", "OutOfStock", 1), ("39.99", "InStock", 2))]
+    got = record_page(f"{BLOOD}/products/bicep", record(offers=two), "Blood Records")
+    assert got["price"] == 39.99 and got["cart"] == ""  # which of the two is the user's choice
+    for page in ("", "<html>Just a moment...</html>", record(price="x"), record().replace("GBP", "USD"), '<script type="application/ld+json">[1]</script>'):
+        assert record_page(f"{BLOOD}/products/bicep", page, "Blood Records") is None
+
+
+class Web:
+    """The two labels' shops, and a note of every address asked for."""
+
+    def __init__(self):
+        self.pages, self.world, self.asked, self.refuse = {}, [], [], {}
+
+    def __call__(self, request):
+        url = str(request.url)
+        self.asked.append(url)
+        assert request.headers["user-agent"] == USER_AGENT
+        assert not (request.url.host == "blood-records.co.uk" and ("json" in url or ".js" in url or "/cart" in url)), "their robots.txt says no"
+        if url in self.refuse:
+            return httpx.Response(self.refuse[url])
+        if url.startswith(f"{WORLD}/products.json"):
+            return httpx.Response(200, json={"products": self.world})
+        if url == f"{BLOOD}/sitemap.xml":
+            return httpx.Response(200, text=f"<sitemapindex><sitemap><loc>{BLOOD}/sitemap_agentic_discovery.xml</loc></sitemap><sitemap><loc>{BLOOD}/sitemap_products_1.xml?from=1&amp;to=9"
+                                            f"</loc></sitemap><sitemap><loc>{BLOOD}/sitemap_pages_1.xml</loc></sitemap></sitemapindex>")
+        if url.startswith(f"{BLOOD}/sitemap_products_1.xml"):
+            return httpx.Response(200, text="<urlset><url><loc>" + BLOOD + "/</loc></url>" + "".join(f"<url><loc>{BLOOD}/products/{h}</loc></url>" for h in self.pages) + "</urlset>")
+        handle = url.rsplit("/", 1)[-1]
+        return httpx.Response(200, text=self.pages[handle]) if handle in self.pages else httpx.Response(404)
+
+    def record_pages(self):
+        return [u.rsplit("/", 1)[-1] for u in self.asked if u.startswith(f"{BLOOD}/products/")]
+
+
+@pytest.fixture()
+def web():
+    return Web()
+
+
+@pytest.fixture()
+def labels(app, web, tmp_path):
+    """A shop watcher with only the two labels on. ``labels.told``: the alerts; ``labels.sent``: what went on to be searched."""
+    settings = app.state.settings
+    settings.version_file_path = str(tmp_path / "version.json")
+    for shop in SHOPS:
+        setattr(settings, shop.setting, bool(shop.label))
+    settings.shop_watch_magicmadhouse = False
+
+    def make():
+        sent, told = [], []
+
+        async def handle(payload):
+            sent.append(payload)
+            return {"status": "queued"}
+
+        async def notify(hit):
+            told.append(hit)
+            return True
+
+        watch = ShopWatch(settings, handle, http_client=httpx.AsyncClient(transport=httpx.MockTransport(web)), known=lambda text: False)
+        watch.drops, watch.sent_on, watch.told = VinylDrops(settings, app.state.session_factory, notify), sent, told
+        return watch
+
+    watch = make()
+    watch.again = make
+    return watch
+
+
+def world(handle, title="Poppy - Negative Spaces", price="45.00", available=True, about="black liquid vinyl via Bad World", days=0):
+    when = datetime.now(timezone.utc) - timedelta(days=days)
+    return {"id": handle, "handle": handle, "title": title, "body_html": f"<p>{about}</p>", "published_at": when.isoformat(),
+            "variants": [{"id": 51449454788706, "price": price, "available": available}]}
+
+
+def test_bad_worlds_new_record_is_told_at_once_and_uses_no_search(web, labels):
+    web.world = [world("old", "Sabaton - Legends")]
+    asyncio.run(labels.poll())
+    assert labels.told == []  # the first read only learns what is there
+    web.world += [world("poppy"), world("idols", "Idols II", about="on black vinyl, 6 new songs")]
+    asyncio.run(labels.poll())
+    hit, = labels.told
+    title, body = hit_alert(hit)
+    assert title == "LIMITED VINYL: Poppy - Negative Spaces - Bad World Vinyl - £45.00" and hit.cart_url == f"{WORLD}/cart/51449454788706:1"
+    assert "Pressed only for Bad World" in body and "no profit is promised" in body
+    assert not labels.waiting and not labels.sent_on and labels.shop_reads["Bad World"]["left_out"]["open edition"] == 1
+    web.world[1] = world("poppy", available=False)
+    asyncio.run(labels.poll())
+    web.world[1] = world("poppy")
+    asyncio.run(labels.poll())
+    assert len(labels.told) == 1  # it came and went
+    assert labels.again().told_drops.keys() == {f"{WORLD}/products/poppy"}  # and an update does not make it forget
+
+
+def test_a_record_listed_before_its_sale_is_told_when_the_sale_opens(web, labels):
+    web.world = [world("poppy", available=False)]
+    asyncio.run(labels.poll())
+    asyncio.run(labels.poll())
+    assert labels.told == []
+    web.world = [world("poppy")]
+    asyncio.run(labels.poll())
+    assert [h.term for h in labels.told] == ["Poppy - Negative Spaces - Bad World Vinyl"]
+
+
+def test_one_that_is_back_after_weeks_may_have_its_price_looked_up(web, labels):
+    web.world = [world("poppy", available=False, days=200)]
+    asyncio.run(labels.poll())
+    web.world = [world("poppy", days=200)]
+    asyncio.run(labels.poll())
+    assert len(labels.told) == 1 and list(labels.waiting) == [f"{WORLD}/products/poppy"]
+    assert labels.waiting[f"{WORLD}/products/poppy"].payload.embeds[0].title == "Poppy - Negative Spaces - Bad World Vinyl"
+
+
+def test_a_whole_wall_of_records_is_one_message(web, labels):
+    web.world = [world("old", "Sabaton - Legends")]
+    asyncio.run(labels.poll())
+    web.world += [world(f"r{n}", f"Artist {n} - Album") for n in range(18)]
+    asyncio.run(labels.poll())
+    hit, = labels.told
+    title, body = hit_alert(hit)
+    assert title == "LIMITED VINYL: 18 records at Bad World" and "Artist 0 - Album: £45.00" in body and "and 10 more" in body and hit.url == WORLD
+    assert len(labels.told_drops) == 18
+
+
+def test_blood_records_is_read_from_its_sitemap_and_pages_only(web, labels):
+    web.pages = {f"r{n}": record(f"Artist {n} - Album", stock="OutOfStock") for n in range(12)}
+    asyncio.run(labels.poll())
+    assert web.record_pages() == ["r7", "r8", "r9", "r10", "r11"] and labels.told == []  # the newest few, and nothing of the old ones
+    web.asked.clear()
+    web.pages["bicep"] = record()
+    asyncio.run(labels.poll())
+    assert web.record_pages()[0] == "bicep" and len(web.record_pages()) == 5
+    hit, = labels.told
+    assert hit.term == "Bicep - Slug - Blood Records Vinyl" and hit.title == "numbered, limited to 500 copies" and hit.shop == "Blood Records"
+    web.asked.clear()
+    web.pages["r11"] = record("Artist 11 - Album")  # its sale opens
+    asyncio.run(labels.poll())
+    assert "bicep" not in web.record_pages() and [h.term for h in labels.told][1:] == ["Artist 11 - Album - Blood Records Vinyl"]
+    assert not labels.waiting and not labels.sent_on
+
+
+def test_what_was_known_of_blood_records_survives_an_update(web, labels):
+    web.pages = {"r1": record("Artist 1 - Album", stock="OutOfStock")}
+    asyncio.run(labels.poll())
+    web.pages |= {"bicep": record(), "shirt": record("Bicep T-Shirt")}
+    after = labels.again()
+    asyncio.run(after.poll())
+    assert [h.term for h in after.told] == ["Bicep - Slug - Blood Records Vinyl"]
+    shop = next(s for s in after.shopify if isinstance(s, LabelPages))
+    assert set(shop.coming) == {f"{BLOOD}/products/r1"}
+
+
+def test_a_refusal_stops_the_round_and_loses_nothing(web, labels):
+    web.pages = {"r1": record("Artist 1 - Album")}
+    asyncio.run(labels.poll())
+    web.pages |= {"bicep": record(), "jacob": record("Jacob Alon - Rays")}
+    web.refuse[f"{BLOOD}/products/bicep"] = web.refuse[f"{BLOOD}/products/jacob"] = 429
+    web.asked.clear()
+    asyncio.run(labels.poll())
+    assert len(web.record_pages()) == 1 and "Blood Records" in labels.refused_until and labels.told == []
+    asyncio.run(labels.poll())
+    assert len(web.record_pages()) == 1  # left alone
+    web.refuse.clear()
+    labels.refused_until.clear()
+    asyncio.run(labels.poll())
+    assert len(labels.told) == 2
+
+
+def test_a_page_that_never_works_is_given_up(web, labels):
+    web.pages = {"r1": record("Artist 1 - Album")}
+    asyncio.run(labels.poll())
+    web.pages["broken"] = "<html>nothing here</html>"
+    for _ in range(8):
+        asyncio.run(labels.poll())
+    assert web.record_pages().count("broken") == 5
+    shop = next(s for s in labels.shopify if isinstance(s, LabelPages))
+    shop.coming[f"{BLOOD}/products/r1"] = [time.time() - 40 * 86400, 0]
+    asyncio.run(labels.poll())
+    assert shop.coming == {}
+
+
+def test_the_stock_check_reads_the_page_and_not_the_forbidden_data(web):
+    client = httpx.AsyncClient(transport=httpx.MockTransport(web))
+    web.pages = {"bicep": record(stock="OutOfStock")}
+    asked = []
+
+    async def look(url):
+        async def read(client, url, headers):
+            asked.append(url)
+            return type("P", (), {"status_code": 200, "text": record(stock="OutOfStock"), "url": url, "content_type": "text/html"})()
+
+        import app.services.link_checker as lc
+        old, lc.read_page = lc.read_page, read
+        try:
+            return await classify_buy_link(url, client)
+        finally:
+            lc.read_page = old
+
+    assert asyncio.run(look(f"{BLOOD}/products/bicep")).status in ("sold", "expired")
+    assert asked == [f"{BLOOD}/products/bicep"]
+    asyncio.run(look(f"{WORLD}/products/poppy"))
+    assert asked[1] == f"{WORLD}/products/poppy.js" and not product_data_allowed("https://www.blood-records.co.uk/products/x")
+
+
+def test_both_have_a_name_and_a_switch(app):
+    assert known_shop(f"{BLOOD}/products/x") == "Blood Records" and known_shop(f"{WORLD}/products/x") == "Bad World"
+    assert {"shop_watch_badworld", "shop_watch_bloodrecords"} <= set(KEYS)
+    assert {"Bad World", "Blood Records"} <= app.state.shop_watch.status()["shops"].keys() and app.state.shop_watch.drops is not None
+    assert "pressing" not in parse_shopify_products({"products": [world("x")]}, "https://assai.co.uk")[0]

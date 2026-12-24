@@ -274,6 +274,9 @@ def create_app(
     worker_pool.watchlist, worker_pool.auto_watch = watchlist, auto_watch
     claude_backlog.watchlist, claude_backlog.auto_watch = watchlist, auto_watch
     release_radar.auto_watch = topps_launches.auto_watch = auto_watch
+    from app.services.vinyl_drops import VinylDrops
+
+    shop_watch.drops = VinylDrops(app_settings, session_factory, _watch_alert)
     from app.services.retiring_lego import RetiringLego
 
     retiring_lego = release_radar.retiring = RetiringLego(app_settings, auto_watch, watchlist, tell=_retiring_alert)

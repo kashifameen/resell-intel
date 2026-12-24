@@ -26,6 +26,7 @@ from app.models import Deal
 from app.services.checkout import cart_url, clear_variant
 from app.services.ebay_uk import BOT_CHECK_MARKERS, DEAD_PAGE_MARKERS
 from app.services.safe_web import host_of as _host, public_name, read_page, safe_client, split_url
+from app.services.shop_list import product_data_allowed
 
 logger = logging.getLogger("resell-intel.link-checker")
 
@@ -189,7 +190,7 @@ def classify_product_json(data, buy_price: float | None) -> LinkCheck | None:
 async def _shop_product_check(url: str, client: httpx.AsyncClient, buy_price: float | None,
                               user_agent: str = USER_AGENT) -> LinkCheck | None:
     parts = split_url(url)
-    if not _SHOPIFY_PRODUCT_RE.match(parts.path or ""):
+    if not _SHOPIFY_PRODUCT_RE.match(parts.path or "") or not product_data_allowed(url):
         return None
     try:
         page = await read_page(client, f"{parts.scheme}://{parts.netloc}{parts.path.rstrip('/')}.js",

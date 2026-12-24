@@ -307,6 +307,10 @@ def hit_alert(hit: WatchHit) -> tuple[str, str]:
         return (f"NEW RELEASE, NO EBAY SALES YET: {hit.term[:60]} - {price}" + (f" at {hit.shop}" if hit.shop else ""),
                 "\n".join([hit.term, f"{hit.title}. These are asking prices, not sales: check before you buy", price,
                            f"Seen in #{hit.channel_name}"]))
+    if hit.source == "drop":  # services/vinyl_drops.py
+        lines = [hit.term, f"{hit.title[:1].upper()}{hit.title[1:]}", "Made once and sold until it is gone. New, so there are no eBay sales to go by yet and "
+                 "no profit is promised", price if hit.price_gbp is not None else "", f"Seen in #{hit.channel_name}"]
+        return f"LIMITED VINYL: {hit.term[:70]}" + (f" - {price}" if hit.price_gbp is not None else ""), "\n".join(line for line in lines if line)
     title = f"{'NEW RELEASE ' if hit.source == 'release' else 'RETIRING LEGO ' if hit.source == 'retiring' else 'AUTO ' if hit.source else ''}WATCHLIST HIT: {hit.term[:40]} - {price}" + (f" at {hit.shop}" if hit.shop else "")
     lines = [hit.title]
     if hit.profit_gbp is not None:

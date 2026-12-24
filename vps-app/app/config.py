@@ -283,6 +283,8 @@ class Settings(BaseSettings):
     shop_watch_recordstore: bool = True
     shop_watch_assai: bool = True
     shop_watch_crashrecords: bool = True
+    shop_watch_badworld: bool = True
+    shop_watch_bloodrecords: bool = True
     shop_watch_magicmadhouse: bool = True
     shop_watch_interval_minutes: int = 60
     # Reddit through its official API only (services/reddit_feed.py). Off until you add your own free keys.
