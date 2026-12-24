@@ -38,14 +38,14 @@ async def save_discount(request: Request, shop: str = Form(...), gift_pct: str =
     if gift + back <= 0:
         raise HTTPException(status_code=400, detail="Please give a gift-card or cashback percentage.")
     with request.app.state.session_factory() as db:
-        rows = {r.shop_key: r for r in db.execute(select(RetailerDiscount).where(RetailerDiscount.user_id == user.id)).scalars()}
+        rows = {shop_key(r.shop) or r.shop_key: r for r in db.execute(select(RetailerDiscount).where(RetailerDiscount.user_id == user.id)).scalars()}
         row = rows.get(key)
         if row is None:
             if len(rows) >= MAX_SHOPS:
                 raise HTTPException(status_code=400, detail=f"That is the most shops the table can hold ({MAX_SHOPS}).")
             row = RetailerDiscount(user_id=user.id, shop_key=key)
             db.add(row)
-        row.shop, row.gift_pct, row.gift_via = shop, gift, " ".join(gift_via.split())[:40] if gift else ""
+        row.shop_key, row.shop, row.gift_pct, row.gift_via = key, shop, gift, " ".join(gift_via.split())[:40] if gift else ""
         row.cashback_pct, row.cashback_via, row.checked_at = back, " ".join(cashback_via.split())[:40] if back else "", datetime.now(timezone.utc)
         db.commit()
     return _done(request)

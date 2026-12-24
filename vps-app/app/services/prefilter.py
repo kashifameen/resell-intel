@@ -10,18 +10,28 @@ from __future__ import annotations
 import re
 
 from app.services.monitor_embed import read_monitor_post
+from app.services.shop_list import known_shop
 
 _HYPE_RE = re.compile(
     r"\b(?:lego|pok[eé]mon|tcg|etb|elite\s+trainer|booster|ultra\s+premium|one\s+piece|lorcana|riftbound|"
     r"magic\s*:?\s*the\s+gathering|mtg|yu-?gi-?oh|topps|panini|upper\s+deck|bowman|prizm|donruss|nintendo|switch\s*2?|playstation|ps5|xbox|"
     r"steam\s+deck|meta\s+quest|pop\s+mart|labubu|jellycat|funko|hot\s+wheels|squishmallows?|warhammer|"
-    r"stanley|limited\s+edition|collector'?s|exclusive|pre-?order|numbered|sold\s+out|restock(?:ed)?\s+hype)\b",
+    r"stanley|limited\s+edition|collector'?s|collector\s+(?:edition|booster|box|tin|chest)|steelbook|exclusive|pre[-\s]?orders?|numbered|sold\s+out|restock(?:ed)?\s+hype)\b",
     re.IGNORECASE,
 )
 
 
 def is_hype(text: str) -> bool:
-    return bool(_HYPE_RE.search(text or ""))
+    return bool(_HYPE_RE.search((text or "").replace("’", "'")))  # shops write "Collector’s Edition"
+
+
+_WANTED_GPU_RE = re.compile(r"\brtx\s*-?50[789]0\b", re.IGNORECASE)  # sold by invitation at Amazon: not hyped otherwise
+_SPECIAL_RE = re.compile(r"\b(?:pre-?\s?orders?|editions?|steelbook|amiibo|bundle|console)\b", re.IGNORECASE)
+
+
+def is_hyped_offer(title: str, url: str, text: str = "") -> bool:
+    """A hyped product by its name, or a pre-order or special edition at Nintendo's own UK shop, whose titles leave "Nintendo" out."""
+    return is_hype(title) or bool(_WANTED_GPU_RE.search(title)) or (known_shop(url) == "Nintendo" and bool(_SPECIAL_RE.search(f"{title}\n{text}")))
 
 
 def best_case_profit(price: float, was_price: float | None, *, fee_pct: float, shipping: float) -> float:

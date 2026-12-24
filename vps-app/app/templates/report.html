@@ -6,6 +6,8 @@
 {% block content %}
 {% set stack = stack_of(deal, current_user.id) if current_user else none %}
 {% set net, roi = (stack.raw_net, stack.raw_roi) if stack else (deal.net_profit_gbp, deal.net_roi_pct) %}
+{% set cart = cart_link(deal) if cart_link is defined else '' %}
+{% set codes = codes_of(deal) if codes_of is defined else [] %}
 <div class="mb-4 flex items-center justify-between text-xs sm:text-sm">
   <a href="/" class="inline-flex items-center gap-1.5 text-slate-400 hover:text-emerald-400 font-medium transition">
     ← Back to Live Feed
@@ -74,7 +76,8 @@
       <div>
         <div class="text-[11px] font-semibold text-slate-400">Buy Price</div>
         <div class="font-mono text-3xl font-extrabold text-white">£{{ "%.2f"|format(deal.buy_price_gbp) }}</div>
-        {% if code_note is defined and code_note(deal) %}<div data-code-note class="mt-1 max-w-xs text-xs font-semibold text-amber-300">{{ code_note(deal) }}</div>{% endif %}
+        {% if codes %}<div data-voucher class="mt-1 max-w-xs text-xs font-semibold text-amber-300">🎟️ Voucher code{{ 's' if codes|length > 1 }} in the post: {% for code in codes %}<button type="button" data-copy-text="{{ code }}" title="Copy the voucher code" class="font-mono underline">{{ code }}</button>{% if not loop.last %}, {% endif %}{% endfor %}</div>
+        {% elif code_note is defined and code_note(deal) %}<div data-code-note class="mt-1 max-w-xs text-xs font-semibold text-amber-300">{{ code_note(deal) }}</div>{% endif %}
       </div>
       {% set pb = price_basis(deal) %}
       <div>
@@ -94,16 +97,21 @@
     {% set lb = link_badge(deal) %}
     {% set link_dead = lb and lb.tone == 'dead' %}
     <div class="flex flex-col items-stretch gap-2 sm:items-end">
+    {% if cart %}
+    <a href="{{ cart }}" target="_blank" rel="noopener noreferrer" data-act="checkout" title="Straight to the shop's checkout with one in the basket"
+      class="inline-flex items-center justify-center rounded-xl bg-emerald-500 px-6 py-3.5 text-sm font-bold text-slate-950 shadow-lg shadow-emerald-500/25 transition hover:bg-emerald-400">Checkout at {{ deal.retailer }} ↗</a>
+    {% endif %}
     {% if deal.buy_url %}
     <a
       href="{{ deal.buy_url }}"
       target="_blank"
       rel="noopener noreferrer"
-      class="inline-flex items-center justify-center rounded-xl px-6 py-3.5 text-sm font-bold transition {% if link_dead %}border border-slate-700 bg-slate-800 text-slate-400{% else %}bg-emerald-500 text-slate-950 hover:bg-emerald-400 shadow-lg shadow-emerald-500/25{% endif %}"
+      class="inline-flex items-center justify-center rounded-xl px-6 py-3.5 text-sm font-bold transition {% if link_dead %}border border-slate-700 bg-slate-800 text-slate-400{% elif cart %}border border-slate-600 bg-slate-800 text-white hover:border-emerald-500/50{% else %}bg-emerald-500 text-slate-950 hover:bg-emerald-400 shadow-lg shadow-emerald-500/25{% endif %}"
     >
       Buy Now at {{ deal.retailer }} ↗{% if link_dead %} (may be gone){% endif %}
     </a>
     {% endif %}
+    {% if codes %}<button type="button" data-copy-text="{{ codes[0] }}" class="btn btn-code min-h-[42px] font-mono">Copy {{ codes[0] }}</button>{% endif %}
     {% include "partials/link_badge.html" %}
     </div>
   </div>
@@ -469,9 +477,11 @@
 <div id="checkout-bar" class="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom,0px))] z-30 border-t border-emerald-500/30 bg-[#070b14]/95 backdrop-blur-xl px-3 py-2.5 sm:static sm:mt-6 sm:rounded-2xl sm:border sm:px-5 sm:py-4">
   <div class="mx-auto flex max-w-6xl flex-col gap-2">
     <div class="flex gap-2">
+      {% if cart %}<a href="{{ cart }}" target="_blank" rel="noopener noreferrer" class="btn btn-go min-h-[42px] flex-1">Checkout ↗</a>{% endif %}
       {% if deal.buy_url %}
-      <a href="{{ deal.buy_url }}" target="_blank" rel="noopener noreferrer" class="btn min-h-[42px] flex-1 {% if link_dead %}btn-gone{% else %}btn-go{% endif %}">Buy Now ↗{% if link_dead %} (gone?){% endif %}</a>
+      <a href="{{ deal.buy_url }}" target="_blank" rel="noopener noreferrer" class="btn min-h-[42px] flex-1 {% if link_dead %}btn-gone{% elif not cart %}btn-go{% endif %}">Buy Now ↗{% if link_dead %} (gone?){% endif %}</a>
       {% endif %}
+      {% if codes %}<button type="button" data-copy-text="{{ codes[0] }}" class="btn btn-code min-h-[42px] font-mono">Copy {{ codes[0] }}</button>{% endif %}
       {% if not is_guest %}<a href="/log/{{ deal.id }}" data-window-title="Log purchase" class="btn min-h-[42px]">{{ icon("plus", 16) }} Log</a>{% endif %}
       <button type="button" data-copy-text="{{ deal.sku if deal.sku and deal.sku != 'N/A' else deal.title }}" class="btn min-h-[42px]">Copy {{ "SKU" if deal.sku and deal.sku != 'N/A' else "name" }}</button>
     </div>

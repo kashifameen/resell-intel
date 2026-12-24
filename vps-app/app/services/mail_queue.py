@@ -25,7 +25,7 @@ KEPT_FOR = timedelta(days=40)  # the allowance starts again each month
 SHOWN_FOR = timedelta(days=30)  # how long the subject of one that is given up stays in Settings
 BEING_READ = timedelta(minutes=10)  # not taken twice; one that was being read when the app stopped is taken again after this
 MOST = 200  # for one user
-LONGEST = 20_000  # letters of the text; the reader looks at the first 6,000
+LONGEST = 20_000  # letters of the text; the reader looks at the first 14,000
 
 
 def _now() -> datetime:

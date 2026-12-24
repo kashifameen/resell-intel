@@ -23,8 +23,10 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
 from app.models import Deal
+from app.services.checkout import its_version_is_gone, learnt_link
 from app.services.ebay_uk import BOT_CHECK_MARKERS, DEAD_PAGE_MARKERS
 from app.services.safe_web import host_of as _host, public_name, read_page, safe_client, split_url
+from app.services.shop_list import product_data_allowed
 
 logger = logging.getLogger("resell-intel.link-checker")
 
@@ -85,6 +87,7 @@ class LinkCheck:
     status: str  # live | sold | expired | unknown | skip
     detail: str = ""
     certain: bool = False  # a definite answer: hide on the first result, no second strike needed
+    versions: tuple | None = None  # the versions of the product in the shop's own data, None when that was not read
 
 
 def _host_is(host: str, *domains: str) -> bool:
@@ -160,25 +163,41 @@ def classify_page(original_url: str, final_url: str, status_code: int, body: str
     return LinkCheck("live", "page reachable")
 
 
+def _amount(value) -> float | None:
+    try:
+        return float(value) if float(value) > 0 else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def classify_product_json(data, buy_price: float | None) -> LinkCheck | None:
     """A shop's own product data (the public /products/<name>.js that Shopify stores publish)."""
     if not isinstance(data, dict) or "available" not in data:
         return None
     if not data.get("available"):
         return LinkCheck("sold", "sold out", certain=True)
+    variants = data.get("variants")
+    versions = tuple(variants) if isinstance(variants, list) else None
     try:
         price = float(data.get("price")) / 100
-    except (TypeError, ValueError):
-        return LinkCheck("live", "in stock")
+    except (TypeError, ValueError, OverflowError):
+        return LinkCheck("live", "in stock", versions=versions)
     if buy_price and price > buy_price * PRICE_RISE_TOLERANCE + 0.5:
         return LinkCheck("expired", f"{NOW_ASKS} £{price:.2f}", certain=True)
-    return LinkCheck("live", f"in stock at £{price:.2f}")
+    return LinkCheck("live", f"in stock at £{price:.2f}", versions=versions)
+
+
+def for_deal(deal: Deal, result: LinkCheck) -> LinkCheck:
+    """The product may be in stock while the version this post is about is not: then the deal is gone."""
+    if result.status == "live" and result.versions and its_version_is_gone(deal, unwrap_affiliate(deal.buy_url or ""), result.versions):
+        return LinkCheck("sold", "this version is sold out", certain=True)
+    return result
 
 
 async def _shop_product_check(url: str, client: httpx.AsyncClient, buy_price: float | None,
                               user_agent: str = USER_AGENT) -> LinkCheck | None:
     parts = split_url(url)
-    if not _SHOPIFY_PRODUCT_RE.match(parts.path or ""):
+    if not _SHOPIFY_PRODUCT_RE.match(parts.path or "") or not product_data_allowed(url):
         return None
     try:
         page = await read_page(client, f"{parts.scheme}://{parts.netloc}{parts.path.rstrip('/')}.js",
@@ -240,6 +259,8 @@ def apply_check(deal: Deal, result: LinkCheck, now: datetime, fallback=None) -> 
         deal.link_dead_since = deal.link_dead_since or now
         return
     if result.status == "live":
+        if result.versions is not None:
+            deal.cart_url = learnt_link(deal, unwrap_affiliate(deal.buy_url), result.versions, _amount)
         deal.link_status = "live"
         deal.link_status_detail = result.detail
         deal.link_dead_strikes = 0
@@ -358,7 +379,7 @@ async def run_link_check(
                     deal = db.get(Deal, deal_id)
                     if deal is None:
                         continue
-                    before = deal.link_status
+                    before, result = deal.link_status, for_deal(deal, result)
                     if result.detail == RESTING:  # two days without an answer: as good as two failed checks
                         deal.link_unknown_streak = max(deal.link_unknown_streak or 0, 1)
                     apply_check(deal, result, now or datetime.now(timezone.utc), fallback=_fallback)

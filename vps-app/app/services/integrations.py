@@ -39,6 +39,8 @@ INTEGRATION_FIELDS: tuple[IntegrationField, ...] = (
     IntegrationField("discord_webhook_url", "Discord webhook for alerts", True, "Optional alerts in your own Discord server: channel → Edit → Integrations → Webhooks → New webhook → Copy URL."),
     IntegrationField("reddit_client_id", "Reddit app ID", False, "Optional Reddit deals: reddit.com/prefs/apps → create app → type 'script'. The ID is under the app's name."),
     IntegrationField("reddit_client_secret", "Reddit app secret", True, "The 'secret' shown on the same Reddit app. Reddit is only read once both are set."),
+    IntegrationField("affiliate_feed_urls", "Affiliate product feed addresses", True, "Optional: Awin → Toolbox → Create-a-Feed → pick the shop, CSV, gzip, and tick merchant_deep_link and "
+                     "rrp_price. Paste the address; for several, put a space between them. Then switch the feeds on under Deal sources."),
     IntegrationField("inbound_email_secret", "Inbound email webhook secret", True, "Only for an external email router (X-Webhook-Secret). Not needed for the built-in receiver."),
 )
 FIELD_KEYS = {f.key for f in INTEGRATION_FIELDS}

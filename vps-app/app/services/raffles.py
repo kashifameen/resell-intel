@@ -35,6 +35,7 @@ from app.schemas import IngestPayload, NormalizedLead
 from app.services.ai_budget import AIBudgetExceeded
 from app.services.blocked_log import tidy
 from app.services.ebay_uk import fetch_ebay_uk_active_asks
+from app.services.link_checker import unwrap_affiliate
 from app.services.monitor_embed import read_monitor_post
 from app.services.normalizer import (
     PRICE_REGEX,
@@ -44,8 +45,12 @@ from app.services.normalizer import (
     content_fingerprint,
     flatten_payload,
     is_excluded_category,
+    normalize_ingest_payload,
 )
+from app.services.prefilter import is_hyped_offer
 from app.services.product_key import plain_title
+from app.services.product_memory import post_title
+from app.services.shop_list import known_shop
 
 logger = logging.getLogger("resell-intel.raffles")
 LONDON = ZoneInfo("Europe/London")
@@ -55,8 +60,27 @@ RAFFLE_RE = re.compile(
     r"|enter\s+(?:now|here|via|the\s+draw)|in-?store\s+raffle|online\s+raffle|launch\s+draw)\b",
     re.IGNORECASE,
 )
+# Amazon UK and Nintendo let people ask for the chance to buy their most wanted things. Asking is free, as in a launch draw
+INVITE_RE = re.compile(
+    r"\b(?:request(?:ing)?|sign\s+up)(?:\s+for)?(?:\s+(?:an?|your))?\s+(?:invites?|invitations?)\b|\brequest\s+to\s+be\s+invited\b|\bby\s+invit(?:e|ation)\b"
+    r"|\binvit(?:e|ation)s?[\s-]+only\b(?!\s+(?:cook|group|server|discord|communit|club|member|chat|access))"
+    r"|\b(?:opened|open|live)\s+invit(?:e|ation)s?\b|\binvit(?:e|ation)s?[^\w\n]{1,6}(?:are\s+|is\s+)?(?:now\s+)?(?:open|live|opened|available|requests?|required|needed|drops?)\b"
+    r"|\binvitation\s+to\s+(?:buy|purchase)\b|\bregister\s+(?:your\s+|my\s+)?interest\b|\bamazon(?:\s+uk)?\s+invit(?:e|ation)s?\b",
+    re.IGNORECASE,
+)
+# "No longer invite only", "invitation requests are now closed", and invitations to other things than a purchase
+_BEFORE_NO_RE = re.compile(r"\b(?:no\s+longer|not|no|without|previously|discord|servers?|party|birthday|wedding|private|tickets?)\b(?:\W+\w+){0,2}\W*$|\b(?:was|were)\W*$", re.IGNORECASE)
+_AFTER_NO_RE = re.compile(r"^(?:\W+\w+){0,3}?\W+(?:closed|ended|expired|over|discord|servers?|friends|tickets?|events?|groups?|communit\w+)\b|^\s+to\s+(?:our|my|join|prime(?!\s+members))\b",
+                          re.IGNORECASE)
+_NO_PRODUCT_RE = re.compile(r"\b(?:tickets?|championships?|tournaments?|nintendo\s+direct|event)\b|\b(?:party|birthday|wedding|christening)\b.*\binvit|\bpack\s+of\b.*\binvit"
+                            r"|\binvit(?:e|ation)s?\s+(?:cards?|packs?|with\s+envelopes)\b", re.IGNORECASE)
+_FOREIGN_AMAZON_RE = re.compile(r"https?://(?:[\w-]+\.)*amazon\.(?!co\.uk\b)", re.IGNORECASE)
+_NOT_THE_POST_RE = re.compile(r"^(?:Footer|Author):", re.IGNORECASE)  # the group's own name: "ResellPro UK | Invite Only"
 PRODUCT_SIGNAL_RE = re.compile(r"\b(?:release|releases|launch|drop|retail|rrp|edition|limited|exclusive|collab)\b", re.IGNORECASE)
 COMMUNITY_GIVEAWAY_RE = re.compile(r"\b(?:giveaway|react\s+to\s+enter|server\s+boost|invite\s+\d+)\b", re.IGNORECASE)
+
+
+_AMAZON_SHORT_RE = re.compile(r"https?://(?:amzn\.(?:to|eu)|a\.co)/", re.IGNORECASE)
 
 
 def is_raffle_post(text: str, urls: list[str]) -> bool:
@@ -158,6 +182,42 @@ def raffle_lead(payload: IngestPayload) -> NormalizedLead | None:
     text, urls = flatten_payload(payload)
     if not is_raffle_post(text, urls) or is_excluded_category(text, urls):
         return None
+    lead = _as_draw(payload, text, urls)
+    lead.by_invitation = is_invite_text(text)
+    return lead
+
+
+def is_invite_text(text: str) -> bool:
+    """An invitation to buy, in words that do not say it is over and are about nothing else."""
+    for line in (text or "").splitlines():
+        if _NOT_THE_POST_RE.match(line.strip()):
+            continue
+        for part in re.split(r"(?<=[.!?;])\s+|\s[|•]\s", line):
+            for m in INVITE_RE.finditer(part):  # only the words around it: a post can be one long line
+                before, after = re.split(r"\s[-–—]\s", part[max(0, m.start() - 80):m.start()])[-1], re.split(r"\s[-–—]\s", part[m.end():m.end() + 80])[0]
+                if not _BEFORE_NO_RE.search(before) and not _AFTER_NO_RE.search(after):
+                    return True
+    return False
+
+
+def invite_lead(payload: IngestPayload) -> NormalizedLead | None:
+    """The same for a hyped product a known shop sells by invitation. Brand-new retail only, like any other post, but a missing
+    price is no reason to drop it: these posts often leave it out."""
+    text, urls = flatten_payload(payload)
+    shop_link = next((to for u in urls if not _FOREIGN_AMAZON_RE.match(to := unwrap_affiliate(u)) and (known_shop(to) or _AMAZON_SHORT_RE.match(to))), "")
+    title = post_title(text) or text[:300]
+    if not shop_link or not is_invite_text(text) or not is_hyped_offer(title, shop_link, text) or COMMUNITY_GIVEAWAY_RE.search(text) \
+            or _NO_PRODUCT_RE.search(title):
+        return None
+    lead, why = normalize_ingest_payload(payload)
+    if (lead is None and why != "no_price") or is_excluded_category(text, urls):
+        return None
+    out = _as_draw(payload, text, [shop_link, *(u for u in urls if u != shop_link)])
+    out.by_invitation = True
+    return out
+
+
+def _as_draw(payload: IngestPayload, text: str, urls: list[str]) -> NormalizedLead:
     fingerprint = content_fingerprint(text)
     key = f"raffle:{urls[0] if urls else fingerprint[:200]}"
     return NormalizedLead(
@@ -201,6 +261,12 @@ def expected_profit(raffle: Raffle) -> float | None:
     return round((low + high) / 2, 2)
 
 
+def free_to_ask(raffle: Raffle) -> bool:
+    """An invitation to buy something highly hyped whose price nobody gave. There is no profit to show, but asking costs nothing
+    and is over soon, so it is told all the same."""
+    return raffle.est_profit_gbp is None and raffle.hype == "high" and raffle.valuation_state == "valued" and is_invite_text(raffle.raw_text)
+
+
 def profit_range(raffle: Raffle) -> str:
     low, high = raffle.est_profit_gbp or 0, raffle.est_profit_high_gbp
     return f"£{low:.0f} to £{high:.0f}" if high is not None and high >= low + 5 and (raffle.source or "") != "radar" else f"£{low:.0f}"
@@ -214,6 +280,8 @@ def apply_verdict(raffle: Raffle, data: dict[str, Any], bar: float) -> None:
     profit = raffle.est_profit_gbp
     if profit is None:
         rec, money = "maybe", "Profit unknown: no retail price or resale estimate found."
+        if free_to_ask(raffle):
+            money += " Asking for an invitation is free."
     elif profit >= bar and raffle.hype != "low":
         rec, money = "enter", f"Profit if won: about £{profit:.0f} after fees and postage, above your £{bar:.0f} bar."
     elif profit > 0:
@@ -251,13 +319,15 @@ class RaffleScanner:
 
     # -- extraction (cheap model) ---------------------------------------------------------------------------
     async def extract(self, lead: NormalizedLead) -> dict[str, Any]:
-        prompt = f"""You read UK Discord posts about RAFFLES / BALLOTS / DRAWS for new product releases.
+        prompt = f"""You read UK Discord posts about RAFFLES / BALLOTS / DRAWS and INVITATION-ONLY SALES for new product releases.
 Return ONLY a raw JSON object:
 {{"is_raffle": true, "title": "exact product name incl. colourway/edition", "retailer": "shop running the raffle",
  "retail_price_gbp": 120.0, "entry_url": "raffle entry link if present else empty",
  "closes": "close time exactly as written, else empty", "release_date": "release date as written, else empty",
  "search_query": "short query to find this exact product on eBay UK"}}
-Set "is_raffle": false if it is not a shop raffle for a purchasable product (e.g. a Discord giveaway or chat).
+A sale by invitation counts as a raffle ("is_raffle": true): at Amazon UK, Nintendo and others you request an invitation to buy.
+Set "is_raffle": false if it is neither a shop raffle nor a shop's sale by invitation for a purchasable product (e.g. a Discord giveaway,
+an invitation to a server, or chat). "retail_price_gbp": null when the post gives no price.
 
 Post:
 {lead.unified_text[:3000]}"""
@@ -277,6 +347,8 @@ Post:
             "(asking prices for pre-orders/in-hand listings, not sales)."
             if raffle.ask_median_gbp else "No eBay UK asking prices found yet."
         )
+        unpriced = not raffle.retail_price_gbp
+        price_line = "not given: find the UK retail price (RRP) of this exact item" if unpriced else f"£{raffle.retail_price_gbp:.2f}"
         prompt = f"""You value UK RAFFLE wins for a reseller. This is a NEW RELEASE: it has not been sold before,
 so there are NO sold prices. Do NOT look for or quote sold prices. Use Google Search for:
 - pre-order / StockX-style / eBay UK asking prices for this exact item,
@@ -285,12 +357,12 @@ so there are NO sold prices. Do NOT look for or quote sold prices. Use Google Se
 Be conservative.
 
 Item: {raffle.title}
-Retailer: {raffle.retailer} | Retail price: £{raffle.retail_price_gbp or 0:.2f} | Release: {raffle.release_date or 'unknown'}
+Retailer: {raffle.retailer} | Retail price: {price_line} | Release: {raffle.release_date or 'unknown'}
 {asks_line}
 
 Return ONLY a raw JSON object:
-{{"est_resale_low_gbp": 140.0, "est_resale_high_gbp": 190.0, "hype": "high|medium|low",
- "reasons": {REASONS_SCHEMA}}}"""
+{{"est_resale_low_gbp": 140.0, "est_resale_high_gbp": 190.0, "hype": "high|medium|low",{' "uk_retail_price_gbp": null,' if unpriced else ''}
+ "reasons": {REASONS_SCHEMA}}}{' Give "uk_retail_price_gbp" only if a UK shop or the maker states it, else null.' if unpriced else ''}"""
         try:
             text, sources = await self.engine._generate_grounded(
                 model=self.settings.gemini_research_model, prompt=prompt, use_search=True
@@ -312,6 +384,10 @@ Return ONLY a raw JSON object:
             raffle.valuation_state = "failed"
             self._bump("valuation_failed")
             return
+        if unpriced and (found := _num(data.get("uk_retail_price_gbp"))):
+            raffle.retail_price_gbp = found
+            reasons = data.get("reasons")
+            data["reasons"] = [f"The post gave no price: £{found:.2f} is the UK retail price found online.", *(reasons if isinstance(reasons, list) else [reasons or ""])]
         low, high = _num(data.get("est_resale_low_gbp")), _num(data.get("est_resale_high_gbp"))
         if low and high and high < low:
             low, high = high, low
@@ -320,8 +396,8 @@ Return ONLY a raw JSON object:
         raffle.hype = hype if hype in ("high", "medium", "low") else ""
         raffle.sources_json = json.dumps(sources[:8])
         raffle.est_profit_gbp, raffle.est_profit_high_gbp = self.profit(raffle), self.profit(raffle, high=True)
-        apply_verdict(raffle, data, self.profit_bar())
         raffle.valuation_state = "valued"
+        apply_verdict(raffle, data, self.profit_bar())
         self._bump("valued")
 
     def profit_bar(self) -> float:
@@ -447,7 +523,7 @@ Return ONLY a raw JSON object:
         return n
 
     async def _maybe_notify(self, raffle: Raffle) -> None:
-        if self.notify is None or raffle.notified_at or (expected_profit(raffle) or 0) <= 0 or raffle.status != "open":
+        if self.notify is None or raffle.notified_at or raffle.status != "open" or not ((expected_profit(raffle) or 0) > 0 or free_to_ask(raffle)):
             return
         try:
             sent = await self.notify(raffle)
@@ -627,12 +703,19 @@ def raffle_alert_text(raffle: Raffle, kind: str = "") -> tuple[str, str]:
             f"{raffle.retailer or 'Check UK retailers'}.{_why(raffle)} Estimate only: not released yet."
         )
         return title, body
+    invite = is_invite_text(raffle.raw_text)
     closes = ""
     if raffle.closes_at:
         closes = " — closes " + _aware(raffle.closes_at).astimezone(LONDON).strftime("%a %H:%M")
-    title = f"🎟️ Raffle{_rec_label(raffle)}: {raffle.title[:70]}{closes}, ~{profit_range(raffle)} profit"
+    title = f"🎟️ {'Invite-only' if invite else 'Raffle'}{_rec_label(raffle)}: {raffle.title[:70]}{closes}, " + (
+        "profit unknown, asking is free" if free_to_ask(raffle) else f"~{profit_range(raffle)} profit")
+    if invite and not raffle.retail_price_gbp:
+        resale = f" Est. resale £{raffle.est_resale_low_gbp:.0f}–£{raffle.est_resale_high_gbp or raffle.est_resale_low_gbp:.0f}." if raffle.est_resale_low_gbp else ""
+        return title, (f"{raffle.retailer or 'UK retailer'}: ask for an invitation on its page. It is free, and you pay only if you are chosen. "
+                       f"No price was given: look at it first.{resale} {(raffle.hype or 'unknown').capitalize()} hype.{_why(raffle)}")
     body = (
-        f"{raffle.retailer or 'UK retailer'} raffle, retail £{raffle.retail_price_gbp or 0:.2f}. "
+        (f"{raffle.retailer or 'UK retailer'}: ask for an invitation on its page. It is free, and you pay only if you are chosen. Retail "
+           if invite else f"{raffle.retailer or 'UK retailer'} raffle, retail ") + f"£{raffle.retail_price_gbp or 0:.2f}. "
         f"New release, est. resale £{raffle.est_resale_low_gbp or 0:.0f}–£{raffle.est_resale_high_gbp or 0:.0f} "
         f"({raffle.hype or 'unknown'} hype).{_why(raffle)} Estimate only: no sales exist yet."
     )
@@ -658,6 +741,6 @@ def users_to_alert(db: Session, settings: Settings, raffle: Raffle) -> list[tupl
     out = []
     for user in db.execute(select(User)).scalars():
         rt = snapshot_settings(get_or_create_runtime_settings(db, settings, user.id))
-        if (expected_profit(raffle) or 0) >= (rt.min_net_profit_gbp or 0):
+        if (expected_profit(raffle) or 0) >= (rt.min_net_profit_gbp or 0) or free_to_ask(raffle):
             out.append((user, rt))
     return out

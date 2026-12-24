@@ -148,7 +148,7 @@ Add to the VPS `vps-app/.env` (see `.env.example`):
 | Variable | Purpose |
 |---|---|
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Primary admin, created on first V2 boot. All existing deals, statuses, realized profits, settings and FCM devices are moved onto this account (one-time, idempotent `schema_migrations` marker; no columns dropped). To recover access, change `ADMIN_PASSWORD` and restart; a password chosen in Settings stays until then. If blank, the legacy `DASHBOARD_PASSWORD` is used. |
-| `OPEN_REGISTRATION` | `true` (the default when it is not set): anyone can sign up with no invite code. `false`: invite-only (recommended). |
+| `OPEN_REGISTRATION` | `false` (the default when it is not set): only people with the invite code can sign up. `true`: anyone can. |
 | `REGISTRATION_INVITE_CODE` | Required on `/register` when `OPEN_REGISTRATION=false` (blank = registration closed). |
 | `MS_CLIENT_ID` / `MS_CLIENT_SECRET` / `MS_REDIRECT_URI` | Azure App Registration (personal + work accounts), Web redirect `https://deals.kashjelly.vip/auth/microsoft/callback`, delegated `Mail.Read`. Powers **Sign in with Microsoft** and Outlook/Hotmail/Live order sync (15-min Graph polling + "Sync Orders Now"). |
 | `TOKEN_ENCRYPTION_KEY` | Fernet key for OAuth tokens at rest (falls back to an HKDF of `SESSION_SECRET`). |
@@ -163,13 +163,20 @@ Login is now always required (the old passwordless mode is gone). The Android AP
 - **Best-exit push alerts**: FCM (non-collapsible) and ntfy include e.g. `Best on Vinted UK: +£28.50 / 63% ROI`. Alerts are routed per user, using each user's own ROI/profit gate, devices and ntfy topic.
 - **HMRC ledger** `/ledger`: shows Capital Tied Up, Realized Net Profit, and UK tax-year gross sales against the Trading Allowance (£1,000 through 2026/27, £3,000 from 6 April 2027). `/ledger/export.csv` exports your own entries only.
 - **Shelf Scanner** `/scan`: native camera in the APK (`@capacitor/camera`), with a `capture="environment"` file-input fallback on the web. It runs `POST /api/scan` and then redirects to the report.
-- **Shop watchers**: 24 UK shops' own public product lists (LEGO, sealed cards, hobby boxes, collectibles, vinyl, games), read once an hour with an honest User-Agent. Free checks drop singles, used stock, accessories and poor margins before any eBay search is spent, and new shops are held to a few searches an hour. Each shop has its own switch and daily search count in `/settings`. Shops that refuse automated readers are left out.
+- **Shop watchers**: 26 UK shops' own public product lists (LEGO, sealed cards, hobby boxes, collectibles, vinyl, games), read once an hour with an honest User-Agent. Free checks drop singles, used stock, accessories and poor margins before any eBay search is spent, and new shops are held to a few searches an hour. Each shop has its own switch and daily search count in `/settings`. Shops that refuse automated readers are left out.
 - **Cross-shop price drops**: every price seen is stored under the product (LEGO set number, model number or name), so a listing 30% or more under the other shops, or under an RRP two shops agree on, is flagged even on a page never seen before. Listed on `/watchlist`.
 - **Auto-watchlist**: High Priority deals that sell 10+ in 30 days, and strong finds from a weekly check of about 18 current releases, are watched at the price that still leaves your minimum profit. Marked "Auto", and gone after 30 days without a fresh win.
 - **Price range and confidence**: every deal shows a careful, a market and a high price, and High / Medium / Low confidence with the reason. With too few eBay sales the other shops' prices stand in, clearly labelled and never High Priority.
 - **Prep eBay Listing**: a title within 80 characters, a description, three prices with the profit at each, the Simple Delivery band and copy buttons.
 - **Holdings** `/holdings`: what your unsold stock is worth after fees, a target price or ROI for each line, a chart, and one alert when a target is reached.
-- **Gift cards and cashback**: a table in `/settings`; deals show the profit with and without them.
+- **Gift cards and cashback**: a table in `/settings`; cards, reports and alerts show raw and stacked profit side by side. High Priority goes by raw profit unless you switch that on.
+- **Straight to checkout**: for a Shopify shop whose exact variant is known, cards and alerts carry a cart link with one in the basket, beside the normal link. A product with several variants keeps the normal link only. The app never opens cart links itself.
+- **Voucher codes**: the code a post asks for is on the card and in the alert, with a button that copies it.
+- **Limited vinyl**: numbered and limited pressings at Bad World and Blood Records, read at most once an hour from what their `robots.txt` leaves open. Open editions are left out; no searches are spent.
+- **Retiring LEGO**: LEGO.com's own "last chance to buy" list is read once a week, and each set goes on the watchlist at 30% under its UK retail price (`RETIRING_LEGO_*`).
+- **Retailers' affiliate feeds** (off by default): official Awin product files (CSV or JSON, also gzipped) go through the same price-drop detector, free checks and search budget as the shop watchers. Switch on `AFFILIATE_FEEDS_ENABLED` and paste the addresses in Settings → Integrations.
+- **Invite-only drops**: Amazon UK invitations and the like are treated as launch draws: free to ask for, listed on `/raffles`, never dropped for having no price or profit yet.
+- **Order e-mails**: quantities and prices are checked with the receipt's own totals; vouchers and delivery count towards what a unit cost; copies of an order, and purchases already logged by hand, are not added twice.
 - **Tax accounts**: first in, first out, part sales with undo, other costs and mileage, and a CSV and PDF for an accountant by tax year or month. Estimates, not tax advice.
 - **Analytics** (admin): wins per 100 searches by channel, when profitable drops land, and a "What if" that replays the stored deals under other rules.
 - **Phone app from the browser**: install the site from the browser's menu. Swipe right to log a purchase, left to dismiss.
@@ -293,7 +300,9 @@ A vague search ("coat") returns trench coats and double-breasted overcoats that 
 - **Visual check.** Each eBay sold result's thumbnail is compared with the listing photo by the vision model. Results that aren't the same product (different brand, style, colour; lots vs single items) are dropped before the price is worked out, and the report says how many were left out. With no photo it judges from titles. If the check fails, nothing is dropped. Report rows show each sale's thumbnail.
 
 ### eBay sold searches run from the Proxmox LXC (home connection)
-eBay blocks or empties searches from the VPS's datacenter IP, which left every price as an AI estimate. The forwarder now long-polls `/api/forwarder/jobs` (outbound only, same API key), fetches the eBay sold/count pages from home and posts the HTML back gzip-compressed. The VPS parses it.
+**Off since 24 Dec 2026.** eBay's robots.txt closes its search pages (`/sch/`) to every robot, and the app now gives its own name instead of a browser's, so it leaves them alone: sold prices come from CompsAPI and Apify. `EBAY_PAGE_READS=true` in the VPS `.env` turns the reading back on. How it works then:
+
+eBay blocks or empties searches from the VPS's datacenter IP, which left every price as an AI estimate. The forwarder long-polls `/api/forwarder/jobs` (outbound only, same API key), fetches the eBay sold/count pages from home and posts the HTML back gzip-compressed. The VPS parses it.
 - Only `https://www.ebay.co.uk` URLs are ever handed out or fetched; both ends enforce it.
 - Home IP protection: one eBay request a minute at most, `EBAY_FETCH_PER_HOUR` (20) an hour. If eBay shows a captcha or refuses (403/429), it switches to a slow probe: one try after 1 h, then 6 h, then every 24 h, back to normal as soon as a page comes through. The VPS doesn't try eBay directly (eBay refuses datacenter IPs); `EBAY_DIRECT_FALLBACK=true` turns that back on. Turn it off with `EBAY_VIA_HOME=false` in the LXC `.env`.
 - If the LXC isn't polling, or a home fetch fails or times out (15 s), the VPS falls back to fetching directly.
@@ -317,7 +326,7 @@ Every `LINK_CHECK_MINUTES` (default 30) the app opens up to `LINK_CHECK_BATCH` d
 - Some retailers block datacenter IPs. Their links stay "unknown" (and visible); after 3 blocked tries the card shows a "Link check blocked" note.
 
 ### Public browsing and sign-up
-Anyone can open the live feed and `/reports/<id>` without an account. Guests see only the shared Discord feed (never other people's scans) and can try the cashback calculator. Nothing they do is saved. Watch/Bought/Pass, the ledger, `/scan`, alerts and settings send them to **Sign up**, and they return to the page they were on afterwards. Sign-up is open by default (`OPEN_REGISTRATION=true`) and has a hidden honeypot field to catch bots. Set `OPEN_REGISTRATION=false` to require `REGISTRATION_INVITE_CODE` again. `/health` reports `gemini_configured` (true/false only), so you can confirm the Gemini key is loaded without exposing it.
+Anyone can open the live feed and `/reports/<id>` without an account. Guests see only the shared Discord feed (never other people's scans) and can try the cashback calculator. Nothing they do is saved. Watch/Bought/Pass, the ledger, `/scan`, alerts and settings send them to **Sign up**, and they return to the page they were on afterwards. Sign-up needs `REGISTRATION_INVITE_CODE` (none set = closed) and has a hidden honeypot field to catch bots. `OPEN_REGISTRATION=true` lets anyone in without a code. `/health` reports `gemini_configured` (true/false only), so you can confirm the Gemini key is loaded without exposing it.
 
 ### Signed APK via GitHub Actions
 `.github/workflows/android-release.yml` builds and signs the APK on GitHub's runners on every push to `main` that touches `android-app/`, on manual **Run workflow**, and on `v*` tags. A tag push also attaches the APK to a GitHub Release. Add these repository secrets once (Settings → Secrets and variables → Actions), running the commands from the machine that holds the release keystore:

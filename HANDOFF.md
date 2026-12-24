@@ -1,12 +1,40 @@
 # Handover: Resell Intel
 
-_Last updated: 24 Dec 2026 (v2 merged). Update this file at the end of any session that changes things._
+_Last updated: 24 Dec 2026, late evening (money upgrades on a branch, not merged). Update this file at the end of any session that changes things._
+
+## Money upgrades: on `feat/v2-money-upgrades`, NOT on `main` (24 Dec 2026)
+
+**The user's rules, still in force:** never push, merge or deploy to `main`; work on a branch and open a pull request, and the user merges it. Brand-new or sealed retail only. `robots.txt` and honest names everywhere. The search gate, daily reserve and caps stay as they are. No keys, passwords or e-mail addresses in this public repository. Where a section below says otherwise ("fast-forward `main`"), it is out of date.
+
+| Part | What it is | Where |
+|---|---|---|
+| Lockdown | No stored permission to push to `main`. Sign-up needs the invite code unless `OPEN_REGISTRATION=true`. eBay reader, photo reader and home forwarder give the app's own name | `.claude/settings.json`, `config.py`, `services/user_agent.py`, `tests/test_v2_lockdown.py` |
+| Checkout | Cart link `https://shop/cart/<variant>:1` beside the Buy link, only when the variant is certain. Voucher code on card and alert with a copy button | `services/checkout.py`, `Deal.cart_url`, `notifier.py`, `static/native.js` |
+| Invites | Amazon UK "request an invite" and hyped pre-orders are treated like launch draws. They were lost at three places: channels named "invites" or "pre-orders" were not watched, posts without a price were dropped, and "Collector’s" with a curly apostrophe was not seen as hype. An invitation to something highly hyped is alerted without a price too ("profit unknown, asking is free") | `raffles.py`, `prefilter.is_hyped_offer`, `channel_picker.py`, `tests/test_invites.py` |
+| Retiring LEGO | LEGO.com's "last chance to buy" page, once a week, at most 12 pages 15 s apart. Target 30% under RRP, kept 120 days, at most 150 sets, never pushes a proven winner out. No searches | `retiring_lego.py`, `auto_watch.add_retiring`, `WatchItem.rrp_gbp` |
+| Vinyl | Bad World (open `/products.json`) and Blood Records (site map and at most 5 product pages an hour; its `robots.txt` closes the JSON lists and `/products/*.js`). Only limited or numbered pressings. No search, no AI, no profit promised | `vinyl_drops.py`, `shop_watch.LabelPages`, `shop_list.py` |
+| Affiliate feeds | Awin files, CSV or JSON, also gzipped. **Off until the user has an address.** Counted and capped as one small shop, behind the weekly check, at most a third of the shops' share of the day. More than three watchlist hits from one read are one message (`Watchlist.send_all`, every shop). The address holds a key: it is never logged or shown, and the state file knows a feed by a hash | `merchant_feeds.py`, Settings → Integrations |
+| Profit | Raw and stacked side by side on card, report and alert. High Priority by raw profit unless switched on | `stacking.py`, `deal_card.html`, `notifier.build_deal_alert` |
+| Order e-mails | The AI's answer is checked with the receipt's own totals (price of a whole line, a missed "Qty: 2", a count left in the name). Vouchers and delivery are shared out only when the order adds up to the penny. Copies are found unit by unit, and a purchase logged by hand gets the order number instead of a second line | `order_lines.py`, `order_importer.py`, `LedgerEntry.printed_unit_gbp`, `tests/test_order_receipts.py` |
+
+**Good to know**
+- **eBay page reading is off (`EBAY_PAGE_READS=false`).** eBay's `robots.txt` closes `/sch/` to every robot, and with an honest name that has to be kept. Nothing is lost in practice: eBay refused those reads before as well (403 from the VPS and from home). Sold prices come from CompsAPI and Apify, so the forwarder gets no eBay jobs.
+- The photo reader works under its honest name (Amazon, Currys, Argos, Shopify images answered). The forwarder could not be tried from a cloud session.
+- LEGO.com answered an honest name from a cloud session and its `robots.txt` allows the page, but it refused other readers before, so the VPS may be refused. Then it is left alone for a week (`/health` → `retiring_lego`), and a `"retiring"` list in the release radar's JSON (issue #3) does the same job. Brickset and Brick Fanatics close their sites to AI readers: not used.
+- The ntfy copy button needs ntfy server 2.17 and Android app 1.23 or newer. An older server refuses such a message (HTTP 400), and the alert is then sent again without the button.
+- Every receipt in the tests is invented and the AI's answers are made up. How well Gemini reads a real one has not been tried: **the first real order e-mails should be compared with the ledger.** A purchase in the shop logged by hand and a separate online one of the same product at the same price within three days look like one purchase: only one is kept.
+- A feed's `merchant_feed_<id>.seen` file (beside `version.json`) holds a short hash of every product it named last time. It is what makes a product "new": without it, a new watchlist entry or one cut file set off hundreds of alerts.
+- The labels' own words decide what a limited pressing is (`vinyl_drops.limited_pressing`). Try a change against Bad World's whole list and the examples in `tests/test_vinyl_drops.py`.
+- Tests: **3,011 pass**, 1 skipped (it needs the `discord` package, which only the bot has). Two independent reviews. The first read the whole branch, the second the fixes for the first. What they found is fixed, with tests, except the case below. The worst one: shop finds with a basket link were thrown away before their price check, because the queue read the shop's name from the last field of a post (`shop_watch.shop_of` now reads it by name).
+- Known and left: when the AI reads the same order twice with different quantities, and the e-mail prints no totals, the extra units are booked a second time.
+
+**Waiting for the user:** merge the pull request; set `OPEN_REGISTRATION=false` with a `REGISTRATION_INVITE_CODE`, `BACKUP_PASSPHRASE` and a new `NTFY_TOPIC` in the VPS `.env`; protect `main` on GitHub; say whether the daily triage task (`trig_013SCZd5PhmuGTkkSWNHsxEN`), whose instructions still say "fast-forward main", should open a pull request instead; optionally an Awin feed address.
 
 ## v2 upgrade: merged into `main` on 24 Dec 2026
 
 Six phases, asked for on 23 Dec. The user said yes to the merge on 24 Dec; the version before it is `8d2a46f`. The sections below this one were written before v2: where they differ, this section is right.
 
-**The user's rules for it:** no change to the search gate, hourly caps, 60% reserve, honest User-Agent or `robots.txt` handling; no Vinted, second-hand, single cards or bot evasion; `main` is no longer frozen, so the daily triage (08:55 UK) works as its own prompt says again.
+**The user's rules for it:** no change to the search gate, hourly caps, 60% reserve, honest User-Agent or `robots.txt` handling; no Vinted, second-hand, single cards or bot evasion; at that time `main` was open again for the daily triage (since the evening of 24 Dec nothing is pushed to `main` directly, see above).
 
 | Phase | What it is | Where |
 |---|---|---|
@@ -20,7 +48,7 @@ Six phases, asked for on 23 Dec. The user said yes to the merge on 24 Dec; the v
 **Working on it**
 - After any change to a template, `app/static/*.js`, `ui/styles.css` or `ui/tailwind.config.js`, run `bash vps-app/ui/build.sh`. Scripts and styles are the app's own; tests refuse inline scripts and outside hosts.
 - Libraries are pinned with hashes in `requirements.lock`. Change `requirements.txt`, then run `vps-app/update_libraries.sh`.
-- Tests: `cd vps-app && .venv/bin/python -m pytest tests -n 4 -q`: **2,478 pass** (1,227 on `main`). GitHub runs them on every push (`tests.yml`).
+- Tests: `cd vps-app && .venv/bin/python -m pytest tests -n 4 -q`: **2,478 passed at the v2 merge**, the number now is in the section above. GitHub runs them on every push (`tests.yml`).
 - Price benchmark: `.venv/bin/python tests/title_benchmark.py`: 985 labelled title pairs, **0 wrong matches**, 365 of 442 genuine sales kept, 92.2% right; prices in the right band for 67 of 70. On titles it had never seen, its first scores were 7 wrong in 180, then 5 wrong in 198; those were fixed and added. Expect a rare wrong match on new titles.
 - Pages from a stranger's link are only read through `services/safe_web.py` (1 MB, 15 s, no internal addresses). Only shops in `shop_list._KNOWN` count towards a price; an unknown one is shown by its address. Sales that Claude looked up are `ai_found`: Low confidence, never HIGH PRIORITY.
 - Trading allowance: £1,000, and £3,000 from 6 April 2027. The allowance itself rises, not only the reporting limit ([HMRC, 28 Oct 2026](https://www.gov.uk/government/publications/income-tax-increasing-the-trading-allowance/increasing-the-trading-allowance); needs the Finance Bill 2026-27, so check that it passed).
@@ -62,11 +90,11 @@ Six phases, asked for on 23 Dec. The user said yes to the merge on 24 Dec; the v
 - 150 pages a minute for one address, sign-in and sign-up limits, daily photo limits (`SCANS_PER_DAY`, 0 = none).
 
 **Left for the user to decide**
-- `.claude/settings.json` lets a session push to `main` and merge pull requests without asking, while sessions read text written by strangers. Recommended: remove those lines and protect `main` on GitHub.
-- `OPEN_REGISTRATION=true` on the live server lets anyone sign up. Recommended: `false`, with the invite code.
+- ~~`.claude/settings.json` lets a session push to `main`~~: removed on the branch above. Protecting `main` on GitHub is still the user's step.
+- `OPEN_REGISTRATION=true` in the live `.env` lets anyone sign up, whatever the new default is. Recommended: `false`, with the invite code.
 - `READER_KEY` would close `/api/blocked`, `/api/channels` and `/api/backlog` (private Discord posts) to strangers, but the scheduled tasks could then not read them, as no key may go in a task's prompt.
 - If the ntfy topic is still the example `resell-deals-private`, change it: whoever knows it can read along.
-- `services/listing_images.py`, `ebay_uk.py` and the home forwarder still call themselves Chrome when they read pages.
+- ~~The photo reader, eBay reader and home forwarder call themselves Chrome~~: done on the branch above.
 - Ideas, not done: `SEARCH_RESERVE_SHARE` 0.6 → 0.75; blister packs as products of their own; the Topps UK release calendar in the radar.
 - Ideas from the triage of 24 Dec, not done: **"Stock near you" posts (`#argos-instore`) never give a price, so a sealed Elite Trainer Box in stock at nine Argos shops is not shown.** The last price stored for the same page (`PriceHistory.recent`) could be used and named as such. A member's tip with a shop link, a price and "sells for £70+" but no product name could be shown as "member's tip, not checked". A record whose artist is only in the link ("Live at Third Man Records") could take it from there.
 
@@ -145,9 +173,7 @@ Six phases, asked for on 23 Dec. The user said yes to the merge on 24 Dec; the v
 - **The repo is public.** Never commit, paste or print secrets.
   - The user puts keys straight into the VPS `.env`: `APIFY_TOKEN`, `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`, `BRICKLINK_*`, `INGEST_SECRET`, and so on.
   - Never ask for keys in chat. Never put them in code, scheduled-task prompts or environment variables.
-- Work on branch `claude/adoring-turing-87ldcu`. Push the branch, then fast-forward `main` with exactly:
-  `git fetch -q origin main && git merge-base --is-ancestor origin/main HEAD && echo FF-OK && git push origin HEAD:main 2>&1 | tail -1`
-  The user wants changes shipped straight away.
+- **Never push to `main`** (user, 24 Dec: "Do NOT push, merge, or deploy to `main`"). A push to `main` deploys to the live server at once. Work on a branch, push the branch, open a pull request, and leave the merge to the user. This holds for scheduled tasks too.
 - Commits end with the Co-Authored-By and Claude-Session trailers. No model IDs in commits.
 - **No bot-protection evasion:**
   - no browser-fingerprint impersonation;
@@ -237,6 +263,7 @@ Checks that confirmed it works:
   - **No open product list:** GAME, ShopTo, Box, Ebuyer, Scan, Overclockers, Laptops Direct, Richer Sounds, John Lewis, Selfridges, Kapow Toys, Element Games, Wayland Games, Firestorm, Banquet Records, Base, SimplyGames, Panini, Pop Mart, Jellycat. So no big electronics shop can be watched this way.
   - **Open, but not in pounds:** Laced Records, uDiscover, Mattel Creations, Strictly Limited, Hairy T, Kanzen.
   - **Card shops (23 Dec, tested from a cloud session, not the VPS):** read now: Sports Cards Direct, Sports Trading Cards UK, Jake's Breaks, Mania Cards, Pcommando Cards, Kaboom Cards, Complete Your Collection. Open but little value: Sports Cards Worldwide, TFF Breaks, Get Sports Cards, King of Hoops. `uk.topps.com` refuses (403); `launchesuk.topps.com` is open. No open list or refused: Panini UK, Magic Madhouse, Breakout Cards, London Sports Cards.
+  - **Vinyl drop shops (24 Dec, robots.txt first):** read now: Bad World, Blood Records. The Vinyl Factory allows it, its list was not tried. No open list: Transgressive, Gearbox, Demon Music Group. No answer: Sound of Vinyl, Ninja Tune.
   - **Open and readable, left out as they add little** (add to `shop_list.py` if wanted): Monorail Music, Bear Tree Records, Japan2UK, Thirsty Meeples, Travelling Man, Leisure Games, Mighty Lancer, Poke TCG, Axion Now (singles), Zatu (30 products a read), BrightMinds, Babipur, Kidly, Diecast Model Centre, 365games, MyMemory, Keychron UK, EcoFlow UK, Numskull, Super Rare Games, Just Geek, Sister Ray, Vinyl Tap, Rarewaves, Proper Music, Drift, Asmodee UK, Fanattik, TJ Hughes, Fenwick.
 - **eBay blocks datacenter IPs:** the VPS and cloud sessions get 403 "Error Page".
 - **eBay blocks the home forwarder's automated requests too,** even at one an hour. The user's normal browser works.

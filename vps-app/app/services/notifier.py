@@ -6,7 +6,7 @@ import asyncio
 import html
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -19,6 +19,7 @@ from app.config import Settings
 from app.models import AppSettings, Deal, DeviceToken, User
 from app.services.stacking import stack_line, stack_of
 from app.services.alert_tier import HIGH, HOT_URGENCY, IGNORE, alert_tier, rrp_of
+from app.services.checkout import CODES_LABEL, cart_link, codes_line, codes_of
 from app.services.code_price import code_note
 from app.services.link_checker import link_badge
 from app.services.model_check import caution
@@ -153,6 +154,8 @@ async def _send_fcm(
         "report_url": report_url,
         "log_url": alert.log_url,
         "buy_url": str(deal.buy_url or ""),
+        "cart_url": alert.cart_url,
+        "voucher_code": alert.codes[0] if alert.codes else "",
         "retailer": str(deal.retailer),
         "net_profit_gbp": f"{deal.net_profit_gbp:.2f}",
         "net_roi_pct": f"{deal.net_roi_pct:.1f}",
@@ -315,11 +318,13 @@ class DealAlert:
     report_url: str
     urgent: bool = False
     stale: bool = False  # posted a while ago and the shop could not confirm stock
+    cart_url: str = ""  # straight to the shop's checkout (services/checkout.py)
+    codes: list[str] = field(default_factory=list)  # voucher codes the post names
 
     @property
     def links(self) -> list[tuple[str, str]]:
-        """Three at most, which is what ntfy shows as buttons. "Log purchase" opens the form already filled in."""
-        out = [("Buy", self.buy_url), ("eBay sold", self.sold_url), ("Log purchase", self.log_url)]
+        """The most useful first: ntfy shows three buttons. "Log purchase" opens the form already filled in."""
+        out = [("Checkout", self.cart_url), ("Buy", self.buy_url), ("eBay sold", self.sold_url), ("Log purchase", self.log_url)]
         return [(label, url) for label, url in out if url]
 
     @property
@@ -364,12 +369,10 @@ def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High R
     lines = [
         deal.title[:120],
         price_line,
-        f"{'Raw' if stack is not None and stack.saving > 0 else 'Est.'} profit £{net:.2f} ({roi:.0f}% ROI) · sells about £{sells:.2f}"
-        + (f" on {deal.best_exit_platform}" if deal.best_exit_platform else ""),
+        (f"Raw profit £{net:.2f} ({roi:.0f}% ROI) · {stacked}" if (stacked := stack_line(deal, user_id)) else f"Est. profit £{net:.2f} ({roi:.0f}% ROI)")
+        + f" · sells about £{sells:.2f}" + (f" on {deal.best_exit_platform}" if deal.best_exit_platform else ""),
         f"Stock: {_stock_line(deal)}" + (f" · posted {age_text(deal.posted_at)}" if deal.posted_at else "") + (f" · {tier.why}" if tier.why else ""),
     ]
-    if stacked := stack_line(deal, user_id):
-        lines.insert(3, stacked)
     if worth := range_line(deal):
         lines.append(worth)
     if deal.price_basis == ASK_ESTIMATE:
@@ -378,7 +381,8 @@ def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High R
         lines.append(sales)
     if deal.live_line:
         lines.append(deal.live_line)
-    if needs_code := code_note(deal):
+    codes = codes_of(deal)
+    if needs_code := codes_line(codes) or code_note(deal):
         lines.insert(2, needs_code)
     if model_warning:
         lines.append(model_warning)  # an unproven model is in the headline too
@@ -386,7 +390,7 @@ def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High R
         lines.append(deal.price_signal)
     return DealAlert(tier=tier.name, headline=headline, lines=lines, buy_url=deal.buy_url or "",
                      sold_url=ebay_sold_url(deal), report_url=report_url,
-                     urgent=urgent, stale=stale)
+                     urgent=urgent, stale=stale, cart_url=cart_link(deal), codes=codes)
 
 
 def _header_url(url: str, in_list: bool = False) -> str:
@@ -394,8 +398,21 @@ def _header_url(url: str, in_list: bool = False) -> str:
     return quote(url, safe="%/:=&?~#+!$'()*@[]" + ("" if in_list else ",;"))
 
 
-def _ntfy_actions(links: list[tuple[str, str]]) -> str:
-    return "; ".join(f"view, {label}, {_header_url(url, in_list=True)}" for label, url in links[:3])
+def _ntfy_actions(links: list[tuple[str, str]], codes: list[str] | None = None) -> str:
+    """ntfy's three buttons. A voucher code gets the second one, right after the link to buy, and copies itself when tapped."""
+    buttons = [f"view, {label}, {_header_url(url, in_list=True)}" for label, url in links]
+    if codes:
+        buttons.insert(1, f"copy, Copy {codes[0]}, {codes[0]}")  # letters, digits, "-" and "_" only: see checkout.voucher_codes
+    return "; ".join(buttons[:3])
+
+
+async def _post_ntfy(client: httpx.AsyncClient, url: str, body: str, headers: dict[str, str], links: list[tuple[str, str]]) -> httpx.Response:
+    """Send one ntfy alert. A server older than 2.17 does not know the copy button and refuses the whole message, so it then goes
+    again with the other buttons: the code is in the text too."""
+    resp = await client.post(url, content=body.encode("utf-8"), headers=headers)
+    if resp.status_code == 400 and "copy, " in headers.get("Actions", ""):
+        resp = await client.post(url, content=body.encode("utf-8"), headers={**headers, "Actions": _ntfy_actions(links)})
+    return resp
 
 
 def _ascii(text: str) -> str:
@@ -421,23 +438,32 @@ async def _send_ntfy(
         "Title": _ascii(alert.headline)[:200] or "Qualifying UK Flip",
         "Priority": "3" if alert.stale else "5" if alert.urgent or alert.tier == HIGH else "4",
         "Tags": "rotating_light,moneybag" if alert.tier == HIGH else "eyes",
-        "Click": _header_url((deal.buy_url or report_url) if alert.urgent else report_url),  # one tap to the shop when speed matters
-        "Actions": _ntfy_actions(alert.links),
+        # one tap to the checkout, or to the shop, when speed matters
+        "Click": _header_url((alert.cart_url or deal.buy_url or report_url) if alert.urgent else report_url),
+        "Actions": _ntfy_actions(alert.links, alert.codes),
     }
     if settings.ntfy_token:
         headers["Authorization"] = f"Bearer {settings.ntfy_token}"
     body = "\n".join(alert.lines[1:] + [f"Report: {report_url}"])
 
     try:
-        resp = await client.post(url, content=body.encode("utf-8"), headers=headers)
+        resp = await _post_ntfy(client, url, body, headers, alert.links)
         if 200 <= resp.status_code < 300:
             logger.info("ntfy alert sent for deal %s to topic %s", deal.id, topic)
             return True
         logger.error("ntfy returned HTTP %d: %s", resp.status_code, resp.text[:200])
         return False
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, UnicodeError) as exc:
         logger.error("ntfy request failed for deal %s: %s", deal.id, exc)
         return False
+
+
+def _tap_to_copy(line: str, codes: list[str]) -> str:
+    """Telegram copies what stands in <code> when it is tapped."""
+    if line.startswith(CODES_LABEL):
+        for code in codes:
+            line = re.sub(rf"(?<![\w>-]){re.escape(code)}(?![\w<-])", f"<code>{code}</code>", line, count=1)
+    return line
 
 
 async def _send_telegram(
@@ -451,7 +477,7 @@ async def _send_telegram(
     alert = build_deal_alert(deal, report_url, alert_reason=alert_reason)
     links = " · ".join(f'<a href="{html.escape(link, quote=True)}">{html.escape(label)}</a>'
                        for label, link in [*alert.links, ("Report", report_url)])
-    text = f"<b>{html.escape(alert.headline)}</b>\n" + "\n".join(html.escape(x) for x in alert.lines[1:]) + f"\n{links}"
+    text = f"<b>{html.escape(alert.headline)}</b>\n" + "\n".join(_tap_to_copy(html.escape(x), alert.codes) for x in alert.lines[1:]) + f"\n{links}"
     return await send_telegram_text(client, settings, text, what=f"deal {deal.id}")
 
 
@@ -587,10 +613,11 @@ async def send_user_alert(
     links: list[tuple[str, str]] | None = None,
     kind: str = "raffle",
     also_admin_channels: bool = False,
+    codes: list[str] | None = None,
 ) -> bool:
     """A non-deal alert (a raffle, a watchlist hit) to ONE user: their Android devices (FCM) and their ntfy topic.
 
-    ``links`` become buttons on the ntfy alert (at most three). ``also_admin_channels`` adds the admin's Telegram
+    ``links`` become buttons on the ntfy alert (at most three), with one that copies the first of ``codes``. ``also_admin_channels`` adds the admin's Telegram
     chat and Discord webhook when those are set up.
     """
     sent = False
@@ -608,7 +635,8 @@ async def send_user_alert(
                     messaging.send(messaging.Message(
                         token=token,
                         notification=messaging.Notification(title=title[:120], body=body[:240]),
-                        data={"type": kind, "report_url": click_url},
+                        data={"type": kind, "report_url": click_url, "cart_url": next((u for label, u in links if label == "Checkout"), ""),
+                              "voucher_code": codes[0] if codes else ""},
                         android=messaging.AndroidConfig(priority="high"),
                     ), app=app)
                     ok = True
@@ -621,16 +649,15 @@ async def send_user_alert(
         headers = {"Title": _ascii(title)[:120], "Priority": "5" if kind == "watchlist" else "4",
                    "Tags": "eyes" if kind == "watchlist" else "tickets", "Click": _header_url(click_url)}
         if links:
-            headers["Actions"] = _ntfy_actions(links)
+            headers["Actions"] = _ntfy_actions(links, codes)
         if settings.ntfy_token:
             headers["Authorization"] = f"Bearer {settings.ntfy_token}"
         owns = http_client is None
         client = http_client or httpx.AsyncClient(timeout=10.0)
         try:
-            resp = await client.post(f"{settings.ntfy_base_url.rstrip('/')}/{topic.lstrip('/')}",
-                                     content=body.encode("utf-8"), headers=headers)
+            resp = await _post_ntfy(client, f"{settings.ntfy_base_url.rstrip('/')}/{topic.lstrip('/')}", body, headers, links)
             sent = sent or 200 <= resp.status_code < 300
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, UnicodeError) as exc:
             logger.warning("User ntfy alert failed: %s", exc)
         finally:
             if owns:
@@ -641,7 +668,8 @@ async def send_user_alert(
         try:
             if settings.telegram_alerts_enabled:
                 link_html = " · ".join(f'<a href="{html.escape(u, quote=True)}">{html.escape(l)}</a>' for l, u in links)
-                text = f"<b>{html.escape(title)}</b>\n{html.escape(body)}" + (f"\n{link_html}" if link_html else "")
+                lines = "\n".join(_tap_to_copy(html.escape(line), codes or []) for line in body.split("\n"))
+                text = f"<b>{html.escape(title)}</b>\n{lines}" + (f"\n{link_html}" if link_html else "")
                 sent = await send_telegram_text(client, settings, text, what=kind) or sent
             if settings.discord_alerts_enabled:
                 sent = await send_discord_text(client, settings, title=title, body=body, links=links,

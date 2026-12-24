@@ -53,7 +53,7 @@ def test_settings(tmp_path: Path) -> Settings:
         backlog_feed_issue=0,
         lego_hunt_feed_issue=0,
         tcgdex_enabled=False,
-        ebay_direct_fallback=True,  # existing tests exercise the VPS fallback path  # no live TCGdex calls from tests
+        ebay_page_reads=True, ebay_direct_fallback=True,  # existing tests exercise the VPS fallback path  # no live TCGdex calls from tests
         dashboard_auth_enabled=False,
         dashboard_password="",
         session_secret="test-session-secret-value",
