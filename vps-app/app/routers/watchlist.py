@@ -28,9 +28,11 @@ def _page(request: Request, user, *, error: str = "", status_code: int = 200):
     now = datetime.now(timezone.utc)
     mine = [w for w in items if not w.source]
     auto = [w for w in items if w.source and (w.expires_at is None or w.expires_at.replace(tzinfo=timezone.utc) > now)]
+    retiring = sorted((w for w in auto if w.source == "retiring"), key=lambda w: (w.last_hit_at is None, -(w.rrp_gbp or 0)))
+    auto = [w for w in auto if w.source != "retiring"]
     return request.app.state.templates.TemplateResponse(
         request=request, name="watchlist.html", status_code=status_code,
-        context={"items": mine, "auto_items": auto, "drops": request.app.state.price_history.recent_drops(), "now": now,
+        context={"items": mine, "auto_items": auto, "retiring_items": retiring, "drops": request.app.state.price_history.recent_drops(), "now": now,
                  "auto_on": request.app.state.settings.auto_watch_enabled, "sold_text": count_text, "current_user": user, "active_nav": "watchlist", "error": error,
                  "max_items": MAX_ITEMS_PER_USER, "sold_url": ebay_sold_query_url},
     )

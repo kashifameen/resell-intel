@@ -249,6 +249,10 @@ class Settings(BaseSettings):
     auto_watch_days: int = 30  # without a fresh win, an entry removes itself after this long
     weekly_sweep_enabled: bool = True
     weekly_sweep_targets: int = 18  # products checked a week, one eBay search each
+    # LEGO's own list of sets about to retire, read once a week (services/retiring_lego.py). No paid searches
+    retiring_lego_enabled: bool = True
+    retiring_lego_off_pct: float = 30.0  # the target price is this far under the UK retail price
+    retiring_lego_min_rrp_gbp: float = 20.0  # below that, postage and fees eat what a retired set gains
     # New shops and the weekly release check are held tighter still, and never touch the reserve
     shop_search_cap: int = 5  # an hour, for each shop
     shop_search_cap_all: int = 10  # an hour, for all the unproven shops together

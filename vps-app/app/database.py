@@ -61,6 +61,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("value_gbp", "FLOAT"),
             ("payout_gbp", "FLOAT"),
             ("sold_30d", "INTEGER"),
+            ("rrp_gbp", "FLOAT"),
             ("last_win_at", "DATETIME"),
             ("expires_at", "DATETIME"),
             ("dismissed", "BOOLEAN NOT NULL DEFAULT 0"),

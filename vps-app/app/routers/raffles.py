@@ -11,7 +11,7 @@ from sqlalchemy import select
 from app.auth import get_current_user, login_redirect
 from app.models import Raffle
 from app.routers.ingest import _require_api_key
-from app.services.raffles import LONDON, preorder_label
+from app.services.raffles import is_invite_text, LONDON, preorder_label
 
 router = APIRouter(tags=["raffles"])
 
@@ -65,6 +65,7 @@ async def raffles_page(request: Request, radar: str = ""):
                     "entry_url": _safe_url(raffle.entry_url),
                     "image_url": _safe_url(raffle.image_url),
                     "closes_label": _closes_label(closes, now),
+                    "invite": is_invite_text(raffle.raw_text),
                     "closing_soon": closes is not None and (closes - now).total_seconds() < 6 * 3600,
                 }
             )

@@ -43,6 +43,7 @@ from app.config import Settings
 from app.schemas import EmbedFieldPayload, EmbedPayload, IngestPayload
 from app.services.card_box import is_card_product
 from app.services.checkout import SAME_PRICE, cart_url, clear_variant
+from app.services.lego import names_lego_set
 from app.services.price_history import page_key
 from app.services.product_key import product_key
 from app.services.shop_filter import score, weekly_target, why_skip
@@ -327,6 +328,7 @@ class Listing:
     points: int
     payload: IngestPayload
     text: str
+    wanted: bool = False  # a LEGO set the app's own watchlist entries wait for, at or under their price
 
 
 def _post_text(payload: IngestPayload) -> str:
@@ -568,12 +570,18 @@ class ShopWatch:
             if points and self._sent_lately(product):
                 points = 0  # it has just had its search
             old = self.waiting.get(product["url"])
-            if change is None and signal is None and (not points or (old is not None and points <= old.points)):
+            wanted = why not in _NOT_IT and self._waited_for(product)
+            if change is None and signal is None and not wanted and (not points or (old is not None and points <= old.points)):
                 continue  # nothing happened, and no real discount or already in the queue
             note = signal.text if signal else change.note if change else "On the shop's list at this price"
             payload = shop.payload(change.kind if change else "clearance", product, note, was)
-            out.append(Listing(product, why, change, signal, points, payload, _post_text(payload)))
+            out.append(Listing(product, why, change, signal, points, payload, _post_text(payload), wanted))
         return out, reasons
+
+    def _waited_for(self, product: dict[str, Any]) -> bool:
+        """A set the watchlist waits for may have stood at that price since before it was watched."""
+        return self.watchlist is not None and names_lego_set(product["title"]) and self.watchlist.waits_for(
+            product_key(product["title"], product["url"]), product["price"])
 
     async def _take_in(self, shop: ShopifyProducts, products: list[dict[str, Any]], changes: dict[str, Change], first: bool,
                        everything: bool, counts: Counter) -> None:
@@ -588,7 +596,7 @@ class ShopWatch:
         for x, is_known in zip(listings, known):
             url, price = x.product["url"], x.product["price"]
             old = self.waiting.get(url)
-            if x.change is not None or x.signal is not None or (old is None and not is_known):
+            if x.change is not None or x.signal is not None or x.wanted or (old is None and not is_known):
                 await self._watch_text(x.text, url, x.payload.channel_name, counts)
             if x.change is not None or x.signal is not None:
                 if (is_known or self.tracks_all) and x.why not in _NOT_IT:

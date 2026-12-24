@@ -63,6 +63,7 @@ WATCH_TOKENS = {
     # collectables
     "tcg", "pokemon", "pokémon", "cards", "card", "sealed", "bulk", "booster", "boosters", "etb", "etbs",
     "onepiece", "yugioh", "mtg", "magic", "lorcana", "topps", "panini", "lego",
+    "preorder", "preorders", "inviteonly", "invitation", "invitations", "collectors", "steelbook", "steelbooks",
     "minifig", "minifigs", "minifigures", "funko", "toys", "toy", "collectibles", "collectables", "hotwheels",
     "squishmallows", "jellycat", "warhammer", "figures",
     # clothing (not shoes)
@@ -85,7 +86,7 @@ PROVEN_WINNERS = 2  # proven = at least this many winners...
 PROVEN_WIN_RATE = 0.05  # ...and at least a 5% win rate: always watched, first in line for the AI budget
 # Raffles/releases don't become "deals", so these channels are never pruned on their win rate
 NEVER_PRUNE_TOKENS = {"raffle", "raffles", "ballot", "ballots", "draw", "draws", "release", "releases",
-                      "drops", "drop", "preorder", "preorders"}
+                      "drops", "drop", "preorder", "preorders", "invites", "inviteonly", "invitation", "invitations"}
 
 
 # Channels the user picked as priority: always watched and first for the AI budget, like the online-flips hub.
@@ -131,6 +132,8 @@ def score_channel(name: str, category: str = "", *, produced_deals: bool = False
     name_tokens = channel_tokens(name)
     cat_tokens = channel_tokens(category)
     skip = sorted((name_tokens | cat_tokens) & SKIP_TOKENS)
+    if skip == ["invites"] and "invites" in name_tokens and name_tokens & WATCH_TOKENS:
+        skip = []  # "amazon-invites" is about buying by invitation, "server-invites" about joining the server
     if skip:
         return False, f"skip: {', '.join(skip[:3])}"
     hits = sorted((name_tokens | cat_tokens) & WATCH_TOKENS)

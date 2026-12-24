@@ -44,8 +44,12 @@ from app.services.normalizer import (
     content_fingerprint,
     flatten_payload,
     is_excluded_category,
+    normalize_ingest_payload,
 )
+from app.services.prefilter import is_hyped_offer
 from app.services.product_key import plain_title
+from app.services.product_memory import post_title
+from app.services.shop_list import known_shop
 
 logger = logging.getLogger("resell-intel.raffles")
 LONDON = ZoneInfo("Europe/London")
@@ -55,8 +59,18 @@ RAFFLE_RE = re.compile(
     r"|enter\s+(?:now|here|via|the\s+draw)|in-?store\s+raffle|online\s+raffle|launch\s+draw)\b",
     re.IGNORECASE,
 )
+# Amazon UK and Nintendo let people ask for the chance to buy their most wanted things. Asking is free, as in a launch draw
+INVITE_RE = re.compile(
+    r"\brequest(?:\s+(?:an?|your))?\s+(?:invites?|invitations?)\b|\binvit(?:e|ation)s?[\s-]+only\b(?!\s+(?:cook|group|server|discord|communit|club|member|chat|access))|\bby\s+invit(?:e|ation)\b"
+    r"|\b(?:opened|open|live)\s+invit(?:e|ation)s?\b|\binvit(?:e|ation)s?\s+(?:are\s+|is\s+)?(?:now\s+)?(?:open|live|opened|available|requests?)\b"
+    r"|\binvitation\s+to\s+(?:buy|purchase)\b|\bregister\s+(?:your\s+|my\s+)?interest\b",
+    re.IGNORECASE,
+)
 PRODUCT_SIGNAL_RE = re.compile(r"\b(?:release|releases|launch|drop|retail|rrp|edition|limited|exclusive|collab)\b", re.IGNORECASE)
 COMMUNITY_GIVEAWAY_RE = re.compile(r"\b(?:giveaway|react\s+to\s+enter|server\s+boost|invite\s+\d+)\b", re.IGNORECASE)
+
+
+_AMAZON_SHORT_RE = re.compile(r"https?://amzn\.(?:to|eu)/", re.IGNORECASE)
 
 
 def is_raffle_post(text: str, urls: list[str]) -> bool:
@@ -158,6 +172,31 @@ def raffle_lead(payload: IngestPayload) -> NormalizedLead | None:
     text, urls = flatten_payload(payload)
     if not is_raffle_post(text, urls) or is_excluded_category(text, urls):
         return None
+    lead = _as_draw(payload, text, urls)
+    lead.by_invitation = is_invite_text(text)
+    return lead
+
+
+def is_invite_text(text: str) -> bool:
+    return bool(INVITE_RE.search(text or ""))
+
+
+def invite_lead(payload: IngestPayload) -> NormalizedLead | None:
+    """The same for a hyped product a known shop sells by invitation. Brand-new retail only, like any other post, but a missing
+    price is no reason to drop it: these posts often leave it out."""
+    text, urls = flatten_payload(payload)
+    shop_link = next((u for u in urls if known_shop(u) or _AMAZON_SHORT_RE.match(u)), "")
+    if not shop_link or not is_invite_text(text) or not is_hyped_offer(post_title(text) or text[:300], shop_link, text):
+        return None
+    lead, why = normalize_ingest_payload(payload)
+    if (lead is None and why != "no_price") or is_excluded_category(text, urls):
+        return None
+    out = _as_draw(payload, text, [shop_link, *(u for u in urls if u != shop_link)])
+    out.by_invitation = True
+    return out
+
+
+def _as_draw(payload: IngestPayload, text: str, urls: list[str]) -> NormalizedLead:
     fingerprint = content_fingerprint(text)
     key = f"raffle:{urls[0] if urls else fingerprint[:200]}"
     return NormalizedLead(
@@ -627,12 +666,14 @@ def raffle_alert_text(raffle: Raffle, kind: str = "") -> tuple[str, str]:
             f"{raffle.retailer or 'Check UK retailers'}.{_why(raffle)} Estimate only: not released yet."
         )
         return title, body
+    invite = is_invite_text(raffle.raw_text)
     closes = ""
     if raffle.closes_at:
         closes = " — closes " + _aware(raffle.closes_at).astimezone(LONDON).strftime("%a %H:%M")
-    title = f"🎟️ Raffle{_rec_label(raffle)}: {raffle.title[:70]}{closes}, ~{profit_range(raffle)} profit"
+    title = f"🎟️ {'Invite-only' if invite else 'Raffle'}{_rec_label(raffle)}: {raffle.title[:70]}{closes}, ~{profit_range(raffle)} profit"
     body = (
-        f"{raffle.retailer or 'UK retailer'} raffle, retail £{raffle.retail_price_gbp or 0:.2f}. "
+        (f"{raffle.retailer or 'UK retailer'}: ask for an invitation on its page. It is free, and you pay only if you are chosen. Retail "
+           if invite else f"{raffle.retailer or 'UK retailer'} raffle, retail ") + f"£{raffle.retail_price_gbp or 0:.2f}. "
         f"New release, est. resale £{raffle.est_resale_low_gbp or 0:.0f}–£{raffle.est_resale_high_gbp or 0:.0f} "
         f"({raffle.hype or 'unknown'} hype).{_why(raffle)} Estimate only: no sales exist yet."
     )

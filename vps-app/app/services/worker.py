@@ -827,8 +827,8 @@ class DealWorkerPool:
         scanner, deal = getattr(self, "raffle_scanner", None), None
         if lead.twin is not None:
             lead.twin.kind, closes = "draw", parse_closes_at(lead.unified_text)
-            lead.twin.price_signal = "🎟️ Launch draw: enter on the shop's page" + (
-                f" before {closes.astimezone(LONDON):%H:%M on %-d %b}" if closes else ". Winning is not certain")
+            lead.twin.price_signal = ("🎟️ By invitation: ask for one on the shop's page, it is free" if lead.by_invitation else "🎟️ Launch draw: enter on the shop's page") + (
+                f" before {closes.astimezone(LONDON):%H:%M on %-d %b}" if closes else ". You pay only if you are chosen" if lead.by_invitation else ". Winning is not certain")
             lead.twin.price_signal += preorder_note(lead.unified_text)
             deal = await self.process_lead(lead.twin)
             self.stats["raffle_priced_on_ebay" if deal else "raffle_no_ebay_price"] += 1

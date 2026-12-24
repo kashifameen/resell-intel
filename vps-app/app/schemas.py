@@ -114,6 +114,7 @@ class NormalizedLead(BaseModel):
     price_signal: str = ""  # "📉 35% under its usual £x" from services/price_history.py
     kind: str = "deal"  # "deal", "raffle" (raffle/ballot posts go to the raffle scanner) or "draw" (a raffle's twin)
     twin: NormalizedLead | None = None  # a raffle post that names its product and price: the same post as an ordinary lead
+    by_invitation: bool = False  # sold by invitation (Amazon UK): free to ask, and only the chosen ones may buy
 
 
 class SoldCompItem(BaseModel):

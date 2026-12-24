@@ -151,14 +151,21 @@ def create_app(
         )
 
     async def _holding_alert(user_id: int, title: str, body: str, sure: bool) -> bool:
-        """A holding reached the price its owner wants: to their own phone, and the shared alert channels when it is the main admin."""
+        """A holding reached the price its owner wants."""
+        return await _own_alert(user_id, title, body, "/holdings", "My holdings", "holding")
+
+    async def _retiring_alert(user_id: int, title: str, body: str) -> bool:
+        return await _own_alert(user_id, title, body, "/watchlist#retiring", "My watchlist", "watchlist")
+
+    async def _own_alert(user_id: int, title: str, body: str, path: str, label: str, kind: str) -> bool:
+        """To one user's own phone, and the shared alert channels when it is the main admin."""
         with session_factory() as db:
             rt = get_or_create_runtime_settings(db, app_settings, user_id)
             is_admin = user_id == get_admin_user_id(db)
             topic = (rt.ntfy_topic or "").strip() or (app_settings.ntfy_topic if is_admin else "")
-        page = app_settings.normalized_base_url + "/holdings"
+        page = app_settings.normalized_base_url + path
         return await send_user_alert(app_settings, session_factory, user_id=user_id, topic=topic, title=title, body=body, click_url=page,
-                                     kind="holding", links=[("My holdings", page)], also_admin_channels=is_admin)
+                                     kind=kind, links=[(label, page)], also_admin_channels=is_admin)
 
     watchlist = Watchlist(session_factory, notify=_watch_alert, path=Path(app_settings.version_file_path).with_name("watchlist_alerts.json"))
 
@@ -267,6 +274,10 @@ def create_app(
     worker_pool.watchlist, worker_pool.auto_watch = watchlist, auto_watch
     claude_backlog.watchlist, claude_backlog.auto_watch = watchlist, auto_watch
     release_radar.auto_watch = topps_launches.auto_watch = auto_watch
+    from app.services.retiring_lego import RetiringLego
+
+    retiring_lego = release_radar.retiring = RetiringLego(app_settings, auto_watch, watchlist, tell=_retiring_alert)
+    watchlist.retiring_on = lambda: app_settings.retiring_lego_enabled
     weekly_sweep = WeeklySweep(app_settings, session_factory, auto_watch, search_guard, worker_pool, lambda: shop_watch.weekly_targets(),
                                known_which=worker_pool.product_memory.knows_which)
 
@@ -369,6 +380,7 @@ def create_app(
         await forwarder_monitor.start()
         await deal_feeds.start()
         await topps_launches.start()
+        await retiring_lego.start()
         await shop_watch.start()
         await reddit_feed.start()
         await sold_compare.start()
@@ -388,6 +400,7 @@ def create_app(
             await freeze_watch.stop()
             await deal_feeds.stop()
             await topps_launches.stop()
+            await retiring_lego.stop()
             await shop_watch.stop()
             await reddit_feed.stop()
             await sold_compare.stop()
@@ -457,6 +470,7 @@ def create_app(
     application.state.analytics = Analytics(session_factory, search_guard, search_log)
     application.state.deal_feeds = deal_feeds
     application.state.topps_launches = topps_launches
+    application.state.retiring_lego = retiring_lego
     application.state.free_screener = free_screener
     application.state.raffle_scanner = raffle_scanner
     application.state.release_radar = release_radar
@@ -536,6 +550,7 @@ def create_app(
             "product_memory": dict(worker_pool.product_memory.stats),
             "deal_feeds": deal_feeds.status(),
             "topps_launches": topps_launches.status(),
+            "retiring_lego": retiring_lego.status(),
             "watchlist": watchlist.status(),
             "auto_watch": {**dict(auto_watch.stats), "weekly_check": weekly_sweep.status()},
             "holdings": holdings_check.status(),

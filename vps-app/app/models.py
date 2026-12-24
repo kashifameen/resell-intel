@@ -640,11 +640,12 @@ class WatchItem(Base):
     last_hit_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
     last_hit_shop: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     # filled in on entries the app added by itself (services/auto_watch.py)
-    source: Mapped[str] = mapped_column(String(8), default="", nullable=False)  # "" by hand / auto / radar / release
+    source: Mapped[str] = mapped_column(String(8), default="", nullable=False)  # "" by hand / auto / radar / release / retiring
     product_key: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     value_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # what it sells for on eBay UK
     payout_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # that, less fees, postage and packaging
     sold_30d: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rrp_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # LEGO's own UK price, on a set that retires soon
     last_win_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True, nullable=True)
     dismissed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # removed by the user until it expires

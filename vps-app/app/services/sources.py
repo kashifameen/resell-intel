@@ -59,6 +59,8 @@ SOURCES: tuple[Source, ...] = (
            "without a fresh win. Uses no extra searches.", group=WATCH),
     Source("weekly_sweep_enabled", "Weekly release check", "Prices up to 18 current LEGO, sealed card and collectible releases a week and watches "
            "the ones selling well above retail. Needs the auto-watchlist on.", group=WATCH, channel=WEEKLY_CHECK),
+    Source("retiring_lego_enabled", "Retiring LEGO sets", "LEGO's own list of sets it is about to stop making, read once a week. Each is watched at 30% off its UK "
+           "retail price, to hold until it has sold out. Uses no searches. Needs the auto-watchlist on.", group=WATCH),
     Source("telegram_alerts_enabled", "Telegram alerts", "Deal alerts in your Telegram chat.", "telegram_bot_token,telegram_chat_id", ALERTS),
     Source("discord_alerts_enabled", "Discord webhook alerts", "Deal alerts in your own Discord server.", "discord_webhook_url", ALERTS),
 )
