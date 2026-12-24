@@ -173,7 +173,7 @@ class AutoWatch:
                 for user in db.execute(select(User).where(User.is_admin.is_(True))).scalars().all():
                     mine = db.execute(select(WatchItem).where(WatchItem.user_id == user.id)).scalars().all()
                     by_key = {w.product_key: w for w in mine if w.source and w.product_key}
-                    by_hand = [w for w in mine if not w.source]
+                    by_hand = [w for w in mine if not w.source and (w.target_price_gbp is not None or w.product_key or w.kind != "keyword")]  # not just "lego"
                     count = sum(1 for w in mine if w.source == "retiring" and not w.dismissed)
                     for s in sorted(sets, key=lambda s: -s["rrp"]):
                         product, target = f"lego:{s['number']}", round(s["rrp"] * (1 - self.settings.retiring_lego_off_pct / 100), 2)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -162,3 +163,14 @@ def test_the_uk_price_is_looked_up_with_the_rest(app, launch, monkeypatch):  # n
 def test_one_with_little_hype_stays_quiet(launch, monkeypatch):  # noqa: F811
     answer(monkeypatch, {"hype": "medium", "reasons": []})
     assert launch([], INVITES_OPEN)[1] == []
+
+
+@pytest.mark.parametrize("text", ["Prime members can request an invite now", "Prime exclusive: request an invitation on the page", "No Prime needed - request an invite", "PS5 Pro Console Limited Edition - Prime Invite Only"])
+def test_an_invitation_for_prime_members_counts(text):
+    assert is_invite_text(text) and invite_lead(post(BOX, about=text)) is not None
+
+
+def test_one_very_long_line_is_read_quickly():
+    started = time.monotonic()
+    is_invite_text("request an invite no longer " * 4000)
+    assert time.monotonic() - started < 0.5

@@ -39,8 +39,9 @@ _RECORD_RE = re.compile(r"\b(?:vinyl|\d?x?lps?|picture\s+disc|pressed|pressing|s
 _NOT_A_RECORD_RE = re.compile(r"\b(?:t-?shirt|tee|hoodie|tote(?:\s+bag)?|slipmat|cassette|cd|poster|gift\s*card|tickets?|mystery\s+(?:box|record|bundle|vinyl|lp))s?\b", re.IGNORECASE)
 _WITH_IT_RE = re.compile(r"(?:\+|&|\bwith\b|\bincl\w*|\bplus\b).*$", re.IGNORECASE)
 _WORN_RE = re.compile(r"\b(?:b[\s-]?grade|ex[\s-]?display|pre[\s-]?owned|second[\s-]?hand|used|test\s+press(?:ing)?s?\s+\(used\)|(?:dented|bumped|creased|damaged)\s+(?:sleeve|corner|copy|copies|box|stock)|\((?:damaged|dented|bumped|creased)\))\b", re.IGNORECASE)
+_YEAR = r"(?:19[5-9]\d|20(?:0[1-9]|[1-3]\d))\b(?!\s+(?:numbered\s+|hand-?numbered\s+)?(?:copies|units))"  # "one of 2024's best", "a pressing of 1994's classic"
 _NUMBER = r"(\d{1,2},\d{3}|\d{2,5})\b(?!\s*(?:%|min|hour|day|track|song|year|gram|g\b|rpm|per\b|each\b|a\s+(?:person|customer)))"
-_COPIES_RE = re.compile(rf"\b(?:limited\s+to|limited:|edition\s+of|pressing\s+of|run\s+of|one\s+of)\s+(?:just\s+|only\s+)?{_NUMBER}"
+_COPIES_RE = re.compile(rf"\b(?:limited\s+to|limited:|(?:edition|pressing|run|one)\s+of(?!\s+(?:just\s+|only\s+)?{_YEAR}))\s+(?:just\s+|only\s+)?{_NUMBER}"
                         r"|\b(?:just|only)\s+(\d{1,2},\d{3}|\d{2,5})\s+(?:copies|units|made|pressed|worldwide|available)\b"
                         r"|\b(\d{1,2},\d{3}|\d{2,5})\s+(?:numbered\s+|hand-?numbered\s+)?(?:copies|units)\s+(?:only|worldwide|made|pressed)\b", re.IGNORECASE)
 _NUMBERED_RE = re.compile(r"\b(?:hand[\s-]?|individually\s+|foil[\s-]?)?numbered\b|\bstamped\s+with\s+its\s+(?:own\s+)?number\b", re.IGNORECASE)
@@ -51,16 +52,17 @@ _EXTRAS = r"(?:interview|poster|postcard|show|access|content|print|photo|booklet
 _FEW_WORDS = rf"(?:(?!{_EXTRAS})[^\s.;!?]+\s+){{0,7}}?"
 _ON = r"(?:\s+(?!(?:available|shipp\w+|sold|order\w*|delivered|out\s+now)\b)[^\s.;!?]+){0,9}?,?\s+"
 _PRESSED = r"(?:press(?:ing|ed)|reissued|edition|variant|vinyl|colou?r(?:way)?|splatter|zoetrope|liquid|lp2?|disc|sleeve)\b"
-_NOT_SO_RE = re.compile(r"\b(?:not|no|non|isn'?t|aren'?t|without|un|after|since|once|previous(?:ly)?|sold[\s-]out|original|repress\w*)\b(?:[\s-]+\w+){0,3}[\s-]*$", re.IGNORECASE)
+_NOT_SO_RE = re.compile(r"\b(?:not|no|non|isn'?t|aren'?t|without|un|after|since|once|previous(?:ly)?|sold[\s-]out)\b(?:[\s-]+\w+){0,3}[\s-]*$", re.IGNORECASE)
 _JSON_LD_RE = re.compile(r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>', re.IGNORECASE | re.DOTALL)
 _TAG_RE = re.compile(r"<[^>]+>")
+_ROW_RE = re.compile(r"</?(?:p|li|ul|ol|div|h\d|tr|td|table|br)\b[^>]*>", re.IGNORECASE)  # each ends what was said before it
 
 
 def _says(pattern: re.Pattern, text: str) -> re.Match | None:
     """The first match that the words before it do not deny: "this edition is not numbered", "after the limited edition sold out"."""
     m = pattern.search(text)
     for _ in range(20):
-        if m is None or not _NOT_SO_RE.search(re.split(r"[.!?;:•|]", text[max(0, m.start() - 60):m.start()])[-1]):
+        if m is None or not _NOT_SO_RE.search(re.split(r"[.!?;:•|]|\s[-–—]\s", text[max(0, m.start() - 60):m.start()])[-1]):
             return m
         m = pattern.search(text, m.start() + 1)
     return None
@@ -76,7 +78,7 @@ def is_new_record(title: str, kind: str = "") -> bool:
 
 def limited_pressing(title: str, about: str, label: str) -> str:
     """"numbered, limited to 500 copies" in the shop's own words, or "" for an open edition or something that is no record."""
-    text = " ".join(html.unescape(_TAG_RE.sub(" ", about[:60_000])).split())[:20_000]
+    text = " ".join(html.unescape(_TAG_RE.sub(" ", _ROW_RE.sub(" . ", about[:60_000]))).split())[:20_000]
     if not is_new_record(title) or not _RECORD_RE.search(f"{title} {text}"):
         return ""
     copies, both = _says(_COPIES_RE, text), f"{title}. {text}"
@@ -85,9 +87,10 @@ def limited_pressing(title: str, about: str, label: str) -> str:
         return ", ".join(said)
     if _says(_LIMITED_RE, both):
         return "limited edition"
-    plain = re.sub(r"[-\s]+", " ", re.sub(r"['‘’\"“”]", "", text))
+    plain = re.sub(r"[-\s]+", " ", re.sub(r"['‘’\"“”]", "", re.sub(r"\s[-–—]\s", ". ", text)))
     name = re.escape(label.replace("-", " "))
     alone = re.compile(rf"\bexclusiv(?:e|ely)\s+{_FEW_WORDS}{_PRESSED}|\b{_PRESSED}{_ON}(?:via|exclusive(?:ly)?\s+(?:to|for|at|from|via|on))\s+{name}\b"
+                       rf"|(?:^|[.!;:•|]\s{{0,3}})exclusive(?:ly)?\s+(?:to|for|at|from|via|on)\s+{name}\b"
                        rf"|\b{_PRESSED}\s+(?:only\s+)?(?:for|from|by)\s+{name}\b|\b{name}(?:s)?\s+(?:exclusive|{_FEW_WORDS}{_PRESSED})", re.IGNORECASE)
     return f"pressed only for {label}" if _says(alone, plain) else ""
 
@@ -136,23 +139,24 @@ class VinylDrops:
     def __init__(self, settings: Settings, session_factory: sessionmaker[Session], notify: Callable[[WatchHit], Awaitable[Any]]) -> None:
         self.settings, self.session_factory, self.notify = settings, session_factory, notify
 
-    async def __call__(self, shop: str, base_url: str, channel: str, products: list[dict[str, Any]]) -> bool:
-        """Whether anybody was told. Never raises."""
+    async def __call__(self, shop: str, base_url: str, channel: str, products: list[dict[str, Any]]) -> set[str]:
+        """The pages of the records that somebody was told about. Never raises."""
+        told: set[str] = set()
         try:
             hits = [{"term": p["title"], "title": p["pressing"], "price_gbp": p["price"], "url": p["url"], "cart_url": p.get("cart", "")} for p in products]
             if len(hits) > AT_ONCE:
                 names = "\n".join(f"{p['title'].removesuffix(' - ' + shop + ' Vinyl')}: £{p['price']:.2f}" for p in products[:8])
                 more = f"\nand {len(products) - 8} more" if len(products) > 8 else ""
                 hits = [{"term": f"{len(products)} records at {shop}", "title": names + more, "price_gbp": None, "url": base_url, "cart_url": ""}]
-            told = False
+            pages = [{p["url"]} for p in products] if len(hits) == len(products) else [{p["url"] for p in products}]
             for user_id in self._who():
-                for hit in hits:
-                    told = await self.notify(WatchHit(item_id=0, user_id=user_id, target_price_gbp=None, was_price_gbp=None, shop=shop, channel_name=channel,
-                                                      source="drop", **hit)) is not False or told
-            return told
+                for hit, about in zip(hits, pages):
+                    if await self.notify(WatchHit(item_id=0, user_id=user_id, target_price_gbp=None, was_price_gbp=None, shop=shop, channel_name=channel,
+                                                      source="drop", **hit)) is not False:
+                        told |= about
         except Exception as exc:
             logger.warning("Could not tell about new records at %s: %s", shop, exc)
-            return False
+        return told
 
     def _who(self) -> list[int]:
         from app.services.worker import get_or_create_runtime_settings

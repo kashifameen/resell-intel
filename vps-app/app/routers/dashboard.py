@@ -404,6 +404,10 @@ async def log_deal_bought(
             mailed.target_sell_gbp = _money(target_sell_gbp, "target price") or mailed.target_sell_gbp
             mailed.cashback_earned_gbp = _money(cashback_earned_gbp, "cashback") or mailed.cashback_earned_gbp
             mailed.deal_id = mailed.deal_id or deal.id
+            if buy is not None and abs(buy - deal.buy_price_gbp) > 0.005 and buy != mailed.actual_buy_gbp:  # the form starts with the deal's price: this one was typed
+                mailed.printed_unit_gbp = mailed.printed_unit_gbp or mailed.actual_buy_gbp  # another e-mail about this order is known by the shop's price
+                mailed.actual_buy_gbp = buy
+            booked = mailed.actual_buy_gbp
             get_state(db, user.id, deal.id, create=True).status = "bought"
             shop, entry_id = mailed.retailer or "the shop", mailed.id
             db.commit()
@@ -413,7 +417,7 @@ async def log_deal_bought(
         await request.app.state.holdings_check.first_look(entry_id)
         if next_url == "/holdings" and not request.headers.get("hx-request"):
             return RedirectResponse("/holdings", status_code=303)
-        return _render_card(request, user, deal_id, said=f"This was in your ledger already, from the e-mail of {shop}. Did you buy another one? Then press Bought again.")
+        return _render_card(request, user, deal_id, said=f"This was in your ledger already, from the e-mail of {shop}, at £{booked:.2f} each. Did you buy another one? Then press Bought again.")
 
     with request.app.state.session_factory() as db:
         deal = get_visible_deal(db, user, deal_id)

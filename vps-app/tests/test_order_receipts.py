@@ -7,7 +7,7 @@ price of a whole line given as the price of one, a missed "Qty: 2", or a shop na
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from email.message import EmailMessage
 
 import pytest
@@ -16,7 +16,7 @@ from app.models import LedgerEntry
 from app.services import order_lines
 from app.services.inbound_mail import message_text
 from app.services.order_importer import READER_SEES, InboundEmail, OrderEmailExtractor, html_to_text, import_email
-from app.services.order_lines import Line, Totals, beside, money, off, order_number, paid, settle, subtotals_in, units
+from app.services.order_lines import Line, Totals, beside, forwarded_date, money, off, order_number, paid, settle, subtotals_in, units
 from app.services.stacking import shop_key
 from tests.test_review_fixes import _deal, _rows
 
@@ -502,3 +502,38 @@ def test_a_big_order_and_a_senseless_one(app):
     assert _held(app)[0][1:] == (600, 1.5)
     with pytest.raises(ValueError):  # the queue keeps it and shows it as unreadable
         _read(app, Answer("Argos", "AB12345679", (CREAMI[0], 100_000, 1.5)), "order AB12345679", n=2)
+
+
+# ---- found in the second review --------------------------------------------------------------------------------------
+def test_the_price_of_two_beside_a_labelled_count(app):
+    body = "Order AB12345678\nLEGO Technic Bugatti Tourbillon 42172\nQty: 2 £359.98\nSubtotal £359.98\nDelivery £3.95\nTotal £363.93"
+    _read(app, Answer("Argos", "AB12345678", ("LEGO Technic Bugatti Tourbillon 42172", 1, 359.98), goods_total_gbp=359.98, delivery_gbp=3.95, order_total_gbp=363.93), body)
+    assert [(q, p) for _, q, p in _held(app)] == [(2, 181.97)]
+
+
+@pytest.mark.parametrize("price,off,row", [(220.0, 10.0, "Credit card ending 1234 £210.00"), (130.0, 5.0, "Paid by Visa ending 1234 £125.00"), (50.0, 5.0, "Credit card ending 1234 £45.00"),
+                                           (20.0, 10.0, "Credit card ending 1234 £10.00")])
+def test_a_voucher_is_not_taken_for_a_gift_card(app, price, off, row):
+    body = f"Order AB12345678\nLEGO Icons Rivendell 10316\nQty: 1\nSubtotal £{price:.2f}\nDiscount -£{off:.2f}\nTotal £{price - off:.2f}\n{row}"
+    _read(app, Answer("Argos", "AB12345678", ("LEGO Icons Rivendell 10316", 1, price), goods_total_gbp=price, discount_gbp=off, order_total_gbp=price - off), body)
+    assert [(q, p) for _, q, p in _held(app)] == [(1, price - off)]
+
+
+def test_forwarded_from_a_phone():
+    for signature in ("Sent from my iPhone", "Sent from Outlook for iOS"):
+        assert forwarded_date(f"{signature}\n\nBegin forwarded message:\n\nFrom: Argos <a@argos.co.uk>\nDate: 14 November 2026 at 10:15:00 GMT\nSubject: Your order") == date(2026, 11, 14)
+
+
+def test_the_price_typed_after_the_mail_is_kept(app, client):
+    _deal(app, title=CREAMI[0], price=199.0, buy=CREAMI[2])
+    _read(app, Answer("Argos", "AB12345678", CREAMI), "order AB12345678")
+    said = client.post("/deals/d/bought", data={"quantity_bought": "1", "actual_buy_gbp": "129.00"}).text
+    row, = _rows(app)
+    assert (row.actual_buy_gbp, row.printed_unit_gbp) == (129.0, CREAMI[2]) and "£129.00 each" in said
+
+
+@pytest.mark.parametrize("rows", ["Quantity: 2\n£149.00", "Qty: 2\n£149.00 each\n£298.00", "2 @ £149.00\n£298.00", "Qty: 2 £298.00"])
+def test_the_price_of_two_read_as_one_however_it_is_printed(app, rows):
+    body = f"Order AB12345678\nNinja CREAMi Ice Cream Maker NC300UK\n{rows}\nSubtotal £298.00\nOrder total £298.00"
+    _read(app, Answer("Argos", "AB12345678", ("Ninja CREAMi Ice Cream Maker NC300UK", 1, 298.0), goods_total_gbp=298.0, order_total_gbp=298.0), body)
+    assert [(q, p) for _, q, p in _held(app)] == [(2, 149.0)]

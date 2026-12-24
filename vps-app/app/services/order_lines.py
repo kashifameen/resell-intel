@@ -30,7 +30,8 @@ _TIMES_RE = re.compile(r"(?<!\d)(?<!\d\s)((?<![a-z])x|×)\s?(\d{1,2})(?=\s?$|\s?
 _TABLE_ROW_RE = re.compile(r"(?:^|\s)(\d{1,2})\s£\s?([\d,]+\.\d\d)\s£\s?([\d,]+\.\d\d)(?!\d)")
 _SUBTOTAL_RE = re.compile(r"\b(?:sub[\s-]?total|items?\s(?:sub\s?total|total)|goods\s+total|total\s+(?:for\s+)?items)\b([^£\d\n]{0,40})\n?\s?£\s?([\d,]+\.\d\d)\b", re.IGNORECASE)
 _WITHOUT_TAX_RE = re.compile(r"\bex(?:cl\w*)?\b|\bnet\b|\b(?:before|without)\b", re.IGNORECASE)
-_WAY_OF_PAYING_RE = re.compile(r"gift\s?-?card|\bpoints?\b|nectar|\bcredit\b|\bbalance\b|\be-?gift|\bpaid\s+(?:with|by)\b", re.IGNORECASE)
+_AT_RE = re.compile(r"(?<![\d.,£])(\d{1,2})\s?@\s?(£\s?[\d,]{1,7}\.\d\d)(?!\d)")  # a till's "2 @ £24.99"
+_WAY_OF_PAYING_RE = re.compile(r"gift\s?-?card|\bpoints?\b|nectar|\bcredit\b(?!\s*(?:card|/|or\s+debit))|\bbalance\b(?!\s+(?:due|to\s+pay))|\be-?gift", re.IGNORECASE)
 _ORDER_LABEL_RE = re.compile(r"\border\s*(?:number|no\.?|ref(?:erence)?\.?|id|#)?\s*(?:is|:|#|\s)\s*#?\s*([A-Z]{0,6}[\d-][A-Z\d-]{3,30})\b", re.IGNORECASE)
 _AMAZON_ORDER_RE = re.compile(r"\b\d{3}-\d{7}-\d{7}\b")
 _INVISIBLE_RE = re.compile("[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u206a-\u206f\ufeff\uffa0]")
@@ -182,11 +183,14 @@ def settle(lines: list[Line], totals: Totals = Totals()) -> list[Line]:
 
 
 def _whole_line(line: Line, lines: tuple[Line, ...], likely: list[float]) -> Line:
-    """"Hobby Box × 2 £629.98" read as one box at £629.98 is two at £314.99. Only when the e-mail itself prints that count and then this
-    very price beside this very product, and two at £629.98 is not what the order comes to."""
+    """"Hobby Box × 2 £629.98" read as one box at £629.98 is two at £314.99, and so is "Quantity: 2, £314.99" read as one at £629.98.
+    Only when the e-mail itself prints that count and then a price that says so beside this very product, and two at £629.98 is not what
+    the order comes to."""
     if line.quantity != 1:
         return line
     for count, one, whole in line.priced:
+        if not one and abs(whole * count - line.unit) < 0.01:
+            one, whole = whole, line.unit  # the price printed after the count is that of one
         if count > 1 and abs(whole - line.unit) < 0.01 and not any(abs(_sum(lines) + (count - 1) * line.unit - t) < 0.05 for t in likely):
             return replace(line, quantity=count, unit=one or whole / count)
     return line
@@ -228,14 +232,15 @@ def _with_count(line: Line, first_too: bool, rows: list[str]) -> Line:
     times = [m for row in rows for m in _TIMES_RE.finditer(row) if int(m[2]) not in named and (m[1] == "×" or int(m[2]) <= 10)]
     first = _COUNT_FIRST_RE.match(rows[0]) if first_too else None
     table = [(int(m[1]), money(m[2]), money(m[3])) for m in _TABLE_ROW_RE.finditer(text) if abs(int(m[1]) * money(m[2]) - money(m[3])) < 0.02]
+    table += [(int(m[1]), money(m[2]), round(int(m[1]) * money(m[2]), 2)) for m in _AT_RE.finditer(text)]
     counts = labelled or {n for n, _, _ in table} or {int(m[2]) for m in times} or ({int(first[1])} if first else set())
     if len(counts) != 1:
         return line
-    count = counts.pop()
+    count = next(iter(counts))  # not pop(): it may be the very set the labels are in
     priced = [t for t in table if t[0] == count]
     marks = [(int(m[1]), m) for m in _QTY_RE.finditer(text)] if labelled else [(int(m[2]), m) for m in times if m[1] == "×"]
     for n, m in marks:  # "Qty: 2 £359.98", or the price on the next row
-        after = m[m.lastindex] if m.lastindex and "£" in m[m.lastindex] else next(iter(re.findall(r"^\s*£\s?[\d,]+\.\d\d\s*$", _next_row(text, m, rows), re.MULTILINE)), "")
+        after = m[m.lastindex] if m.lastindex and "£" in m[m.lastindex] else next(iter(re.findall(r"^\s*(£\s?[\d,]+\.\d\d)(?:\s*(?:each|ea\.?))?\s*$", _next_row(text, m, rows), re.MULTILINE | re.IGNORECASE)), "")
         if after:
             priced.append((n, 0.0, money(after)))
     if first and not (labelled or table or times):  # "2 x LEGO 75367 £799.98"
@@ -264,8 +269,8 @@ def subtotals_in(text: str) -> tuple[float, ...]:
 
 def is_way_of_paying(text: str, amount: float) -> bool:
     """The amount stands on a row about a gift card, points or credit."""
-    said = f"{amount:.2f}"
-    return any(said in row.replace(",", "") and _WAY_OF_PAYING_RE.search(row) for row in text.split("\n"))
+    said = re.compile(rf"(?<![\d.]){re.escape(f'{amount:.2f}')}(?!\d)")  # "10.00", but not in "210.00"
+    return any(said.search(row.replace(",", "")) and _WAY_OF_PAYING_RE.search(row) for row in text.split("\n"))
 
 
 _MONTHS = {m: n for n, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
@@ -276,10 +281,12 @@ def forwarded_date(text: str) -> date | None:
     """The day the shop's own e-mail came, from the header a mail program puts above a forwarded one ("Sent: 03 December 2026 10:15").
     Forwarded weeks later, the order would else be bought on that later day, which can be another tax year."""
     top = text[:3000]
-    m = _HEADER_DATE_RE.search(top)
-    if m is None or not re.search(r"^[>\s*]{0,10}from\s?:?\*?\s?:", top, re.IGNORECASE | re.MULTILINE):
+    if not re.search(r"^[>\s*]{0,10}from\s?:?\*?\s?:", top, re.IGNORECASE | re.MULTILINE):
         return None
-    said = m[1]
+    return next((day for m in _HEADER_DATE_RE.finditer(top) if (day := _day_in(m[1]))), None)  # "Sent from my iPhone" may come first
+
+
+def _day_in(said: str) -> date | None:
     try:
         if d := re.search(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3})[a-z]*\.?,?\s+(\d{4})\b", said, re.IGNORECASE):
             return date(int(d[3]), _MONTHS[d[2].lower()], int(d[1]))

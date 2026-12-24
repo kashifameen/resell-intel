@@ -192,8 +192,8 @@ class RetiringLego:
             if not s.get("in_stock") or (before and s["price"] > before * CHEAPER):
                 continue
             text = f"[Embed 1]\nTitle: {s['title']}\nURL: {s['url']}\nPrice: £{s['price']:.2f}\nWas: £{s['rrp']:.2f}\nRetailer: LEGO"
-            if found := self.watchlist.check(text, [s["url"]], CHANNEL):
-                hits += [h for h in found if h.target_price_gbp is not None]  # "anything LEGO" does not get the whole list at its full price
+            if found := self.watchlist.check(text, [s["url"]], CHANNEL, only_targets=True):  # "anything LEGO" does not get the whole list at its full price
+                hits += found
                 told[s["number"]] = s["price"]
         for number in set(told) - {s["number"] for s in sets if s.get("in_stock") and s["price"] <= told.get(s["number"], 0) / CHEAPER}:
             del told[number]  # back at its full price, or gone: the next offer is news again

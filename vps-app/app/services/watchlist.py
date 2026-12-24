@@ -134,6 +134,7 @@ class Watchlist:
         self.session_factory = session_factory
         self.notify = notify
         self.tell: Callable[[int, str, str], Awaitable[Any]] | None = None  # (user, title, body): one message about several hits (set in main.py)
+        self.muted: Callable[[WatchHit], bool] | None = None  # whether the user muted this product (set in main.py)
         self._items: list[_Item] | None = None
         self._loaded_at = 0.0
         self.auto_on: Callable[[], bool] = lambda: True  # the auto-watchlist's switch (set in main.py)
@@ -168,7 +169,8 @@ class Watchlist:
         wanted: 40 alerts at once tell less than one."""
         by_user: dict[int, list[WatchHit]] = {}
         for hit in hits:
-            by_user.setdefault(hit.user_id, []).append(hit)
+            if not (hit.source and self.muted is not None and self.muted(hit)):
+                by_user.setdefault(hit.user_id, []).append(hit)
         for user_id, mine in by_user.items():
             if len(mine) <= AT_ONCE or self.tell is None:
                 for hit in mine:
@@ -252,8 +254,9 @@ class Watchlist:
                 return True
         return bool(self._by_key) and price <= self._by_key.get(product_key(title, url), 0.0) + 0.005
 
-    def check(self, text: str, urls: list[str], channel_name: str = "") -> list[WatchHit]:
-        """Hits for one post. Records each on its watch row; the caller sends the alerts."""
+    def check(self, text: str, urls: list[str], channel_name: str = "", *, only_targets: bool = False) -> list[WatchHit]:
+        """Hits for one post. Records each on its watch row; the caller sends the alerts. ``only_targets``: "tell me about anything
+        LEGO" says nothing about this one, and does not keep the app's own entry for it quiet either."""
         items = self._active()
         if not items:
             return []
@@ -277,6 +280,8 @@ class Watchlist:
         seen = title, price, was, url, shop
         for item in sorted(items, key=lambda i: bool(i.source)):  # the user's own first
             title, price, was, url, shop = seen
+            if only_targets and item.target is None:
+                continue
             if item.product_key:
                 if not product or item.product_key != product or not comparable(clear.title, item.title):
                     continue

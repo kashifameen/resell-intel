@@ -87,7 +87,7 @@ _POUNDS = {"GBP", "£", "POUND", "POUNDS", "STERLING", "GB POUNDS", "UK"}
 _FOREIGN_RE = re.compile(r"[€$¥]|ZŁ|(?<![A-Z])(?:EUR(?:OS?)?|USD|AUD|CAD|NZD|CHF|SEK|NOK|DKK|KR|PLN|CZK|HUF|RON|JPY|CNY|HKD|SGD|AED|INR|ZAR|TRY)(?![A-Z])")
 _NOT_IN_STOCK = {"no", "n", "false", "oos", "soldout", "discontinued", "unavailable", "notavailable", "notinstock", "nostock", "backorder"}
 # Shops' clearance stock, which is not brand-new: "(Grade A)", "Like New", or a whole category of it
-_USED_RE = re.compile(r"\blike[\s-]new\b|\bgrade\s+[a-d]\b|\b[a-d][\s-]grade\b|\brefurb\w*|\brenewed\b|\brecondition\w*|\bpre[\s-]?(?:owned|loved)\b"
+_USED_RE = re.compile(r"\blike[\s-]new\b|\bgrade\s+[a-d]\b|\b[a-d][\s-]grade\b|\b[ab][\s-]?stock\b|\bcustomer[\s-]returns?\b|[-–|(,]\s*(?:very\s+good|good|excellent|pristine|acceptable|fair)(?:\s+condition)?\s*\)?\s*$|\brefurb\w*|\brenewed\b|\brecondition\w*|\bpre[\s-]?(?:owned|loved)\b"
                       r"|\bex[\s-]?(?:display|demo)\b|\bopen[\s-]?box\b|\bused\b(?!\s+(?:with|for|by|in|as|to)\b)|\bsecond[\s-]?hand\b|\b(?:damaged|dented)\b", re.IGNORECASE)
 _TRACKING_RE = re.compile(r"^(?:utm_\w+|awc|awaid|aw_\w+|gclid|gclsrc|gad\w*|fbclid|cjevent|irclickid|clickid|cmpid|affiliate\w*)$", re.IGNORECASE)
 
@@ -386,6 +386,7 @@ class MerchantFeeds:
         """The products of a feed worth keeping. Runs in a thread, with pauses so that the website stays quick."""
         out, known, done = Reading(), self._known_products(), time.monotonic()
         asked: dict[bytes, float] = {}  # page -> its price in the first row about it
+        cheapest: dict[bytes, float] = {}  # page -> the lowest price in stock
         several: set[bytes] = set()  # pages with rows at different prices: 128 GB and 256 GB, one of them perhaps sold out
         pages: dict[bytes, dict[str, Any]] = {}
         for row in read_rows(file):
@@ -407,13 +408,16 @@ class MerchantFeeds:
                 out.left_out["out of stock"] += 1
                 out.sold_out.add(page)
                 continue
-            if page in out.named:  # sizes and colours of one page: the cheapest one in stock
-                if page in pages and product["price"] < pages[page]["price"]:
-                    pages[page].update(price=product["price"], was=product["was"], title=product["title"])
-                continue
+            if product["price"] >= cheapest.get(page, 1e9):
+                continue  # sizes and colours of one page: the cheapest one in stock counts
+            cheapest[page] = product["price"]
+            new = page not in out.named
             out.named.add(page)
             if why := self._left_out(product, known):
-                out.left_out[why] += 1
+                out.left_out[why] += new
+                continue
+            if page in pages:
+                pages[page].update(product)
                 continue
             pages[page] = product
             out.products.append(product)
@@ -521,7 +525,7 @@ class MerchantFeeds:
             if not news and not (p["aimed"] and p["id"] not in aimed_before):
                 continue
             text = f"[Embed 1]\nTitle: {p['title']}\nURL: {p['url']}\nPrice: £{p['price']:.2f}\n" + (f"Was: £{p['was']:.2f}\n" if p["was"] else "") + f"Retailer: {p['shop']}"
-            hits = [h for h in self.watchlist.check(text, [p["url"]], shop_channel(MERCHANT_FEEDS, "price-drop")) if news or h.target_price_gbp is not None]
+            hits = self.watchlist.check(text, [p["url"]], shop_channel(MERCHANT_FEEDS, "price-drop"), only_targets=not news)
             by_shop.setdefault(p["shop"], []).extend(hits)
             await asyncio.sleep(0)
         for shop, hits in by_shop.items():

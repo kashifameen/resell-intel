@@ -447,3 +447,23 @@ def comps_day(guard):  # noqa: F811
     from app.services import ebay_uk
 
     return ebay_uk.COMPSAPI.day_total()
+
+
+@pytest.mark.parametrize("dear_first", [True, False])
+def test_the_cheaper_colour_of_a_page_counts_in_any_order(app, feeds, dear_first):
+    watch(app, feeds, {"term": "sony wh 1000xm5", "target_price_gbp": 220.0})
+    rows = [row("Sony WH-1000XM5 Headphones Black", "299.00", number=5), row("Sony WH-1000XM5 Headphones Silver", "199.00", number=5)]
+    run(feeds, *(rows if dear_first else rows[::-1]))
+    assert [(h.title, h.price_gbp) for h in feeds.told] == [("Sony WH-1000XM5 Headphones Silver", 199.0)]
+
+
+def test_an_own_keyword_does_not_hide_the_apps_target(app, feeds):
+    watch(app, feeds, {"term": "lego"}, {"kind": "sku", "term": "LEGO 75367", "product_key": "lego:75367", "source": "retiring", "target_price_gbp": 391.99, "rrp_gbp": 559.99,
+                                         "note": "LEGO Star Wars 75367 Venator-Class Republic Attack Cruiser"})
+    run(feeds, row("LEGO Star Wars 75367 Venator-Class Republic Attack Cruiser", "349.99", number=5))
+    assert [h.source for h in feeds.told] == ["retiring"]
+
+
+@pytest.mark.parametrize("title", ["Dyson Airwrap B-Stock", "Dyson V8 Customer Return", "Apple iPhone 15 128GB Black Unlocked - Very Good", "Apple iPhone 15 128GB (Excellent)"])
+def test_other_words_for_not_new(title):
+    assert read_product(row(title)) == "not new"

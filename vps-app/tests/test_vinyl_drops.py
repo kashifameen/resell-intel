@@ -40,6 +40,11 @@ NUMBERED = "Everything Everything’s new album ‘Poison Pop’ comes exclusive
     ("Bicep - Slug", "Splatter LP. Only 500 worldwide.", "Blood Records", "limited to 500 copies"), ("Bicep - Slug", "Splatter LP. One of 500.", "Blood Records", "limited to 500 copies"),
     ("Bicep - Slug", "Splatter LP, strictly limited: 750 copies", "Blood Records", "limited to 750 copies"), ("Bicep - Slug", "Splatter LP limited pressing", "Blood Records", "limited edition"),
     ("Bicep - Slug (LP + CD)", NUMBERED, "Blood Records", "numbered, limited to 500 copies"), ("The Beatles - Magical Mystery Tour", NUMBERED, "Blood Records", "numbered, limited to 500 copies"),
+    ("Bicep - Slug", "<ul><li>180g red vinyl LP</li><li>Original artwork</li><li>Limited to 500 copies</li></ul>", "Blood Records", "limited to 500 copies"),
+    ("Bicep - Slug LP", "<p>No repress</p><p>Limited to 500 copies</p>", "Blood Records", "limited to 500 copies"), ("Bicep - Slug LP", "No repress - limited to 500 copies worldwide", "Blood Records", "limited to 500 copies"),
+    ("Bicep - Slug LP", "Not to be missed - limited to 1,000 copies", "Blood Records", "limited to 1,000 copies"), ("Bicep - Slug LP", "Original artwork and hand-numbered sleeve", "Blood Records", "numbered"),
+    ("Bicep - Slug LP", "<li>Red vinyl</li><li>Exclusive to Bad World</li>", "Bad World", "pressed only for Bad World"),
+    ("Bicep - Slug", "Black vinyl LP. One of 2024's best albums", "Blood Records", ""), ("Bicep - Slug", "Black vinyl LP. A new pressing of 1994's classic", "Blood Records", ""),
     ("Bicep - Slug", "About the band. " * 400 + NUMBERED, "Blood Records", "numbered, limited to 500 copies"),  # after a long story
     # words that say the opposite, or are about something else
     ("Bicep - Slug", "Open edition black vinyl LP. This edition is not numbered.", "Blood Records", ""), ("Bicep - Slug", "Unnumbered open edition on black vinyl", "Blood Records", ""),
@@ -308,6 +313,22 @@ def test_an_albums_name_or_price_does_not_hide_it(web, labels, title, price):
     web.world.append(world("new", title, price=price, about="limited edition LP"))
     asyncio.run(labels.poll())
     assert [h.term for h in labels.told] == [f"{title} - Bad World Vinyl"] and labels.waiting == {}
+
+
+def test_only_the_record_whose_message_failed_is_told_again(web, labels):
+    web.world = [world("idols", days=30)]
+    asyncio.run(labels.poll())
+    web.world += [world("poppy"), world("angel", "Lizzy McAlpine - Angel", about="limited edition LP")]
+    notify = labels.drops.notify
+
+    async def flaky(hit):
+        return False if "poppy" in hit.url else await notify(hit)
+
+    labels.drops.notify = flaky
+    asyncio.run(labels.poll())
+    labels.drops.notify = notify
+    asyncio.run(labels.poll())
+    assert [h.url.rsplit("/", 1)[-1] for h in labels.told] == ["angel", "poppy"]
 
 
 def test_the_stock_check_reads_the_page_and_not_the_forbidden_data(web):

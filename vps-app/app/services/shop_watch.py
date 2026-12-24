@@ -98,6 +98,11 @@ def shop_payload(shop: str, kind: str, *, title: str, url: str, price: float | N
     )
 
 
+def shop_of(payload: IngestPayload) -> str:
+    """The shop a post of ``shop_payload`` is about. Its field may be followed by the basket link."""
+    return next((f.value for f in payload.embeds[0].fields if f.name == "Retailer"), "")
+
+
 def parse_shopify_products(data: Any, base_url: str, label: str = "") -> list[dict[str, Any]]:
     """[{id, title, url, price, was, available, cart, image, type, published}] from a Shopify product list, and for a record
     label's own shop also what makes the pressing a limited one."""
@@ -727,10 +732,10 @@ class ShopWatch:
         records = list({p["url"]: p for p in [*late, *records]}.values())
         self.told_drops = {u: when for u, when in self.told_drops.items() if now - when < DROP_AGAIN_DAYS * 86400}
         records = [p for p in records if p["url"] not in self.told_drops]
-        if records and self.drops is not None and await self.drops(shop.name, shop.base_url, shop_channel(shop.name, "new"), records):
-            self.told_drops.update((p["url"], now) for p in records)
-            counts[f"{shop.name}: announced"] += len(records)
-            records = []
+        if records and self.drops is not None and (told := await self.drops(shop.name, shop.base_url, shop_channel(shop.name, "new"), records)):
+            self.told_drops.update((url, now) for url in told)
+            counts[f"{shop.name}: announced"] += len(told)
+            records = [p for p in records if p["url"] not in told]
         since = {u: late["since"] for u, late in self.untold.items()}
         self.untold = {u: late for u, late in self.untold.items() if late["shop"] != shop.name}
         self.untold |= {p["url"]: {"shop": shop.name, "since": since.get(p["url"], now), "record": p} for p in records[:MAX_UNTOLD]}
@@ -780,10 +785,10 @@ class ShopWatch:
         room: dict[str, int] = {}
         together, shops = self.guard.room_together(), {s.name: s for s in self.shopify}
         together -= self.guard.shops_first(self.weekly_wants())
-        under_way = Counter(item.payload.embeds[0].fields[-1].value for _, item in self.out.values())  # no answer yet: may still search
+        under_way = Counter(shop_of(item.payload) for _, item in self.out.values())  # no answer yet: may still search
         together -= sum(n for shop, n in under_way.items() if self.guard.is_held(shop_channel(shop, "new")))
         for url, item in best:
-            channel, shop = item.payload.channel_name, item.payload.embeds[0].fields[-1].value
+            channel, shop = item.payload.channel_name, shop_of(item.payload)
             if shop not in shops or not getattr(self.settings, shops[shop].setting, False):
                 del self.waiting[url]
                 continue

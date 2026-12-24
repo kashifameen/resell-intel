@@ -69,7 +69,7 @@ INVITE_RE = re.compile(
     re.IGNORECASE,
 )
 # "No longer invite only", "invitation requests are now closed", and invitations to other things than a purchase
-_BEFORE_NO_RE = re.compile(r"\b(?:no\s+longer|not|no|without|previously|discord|servers?|prime|party|birthday|wedding|private|tickets?)\b(?:\W+\w+){0,2}\W*$|\b(?:was|were)\W*$", re.IGNORECASE)
+_BEFORE_NO_RE = re.compile(r"\b(?:no\s+longer|not|no|without|previously|discord|servers?|party|birthday|wedding|private|tickets?)\b(?:\W+\w+){0,2}\W*$|\b(?:was|were)\W*$", re.IGNORECASE)
 _AFTER_NO_RE = re.compile(r"^(?:\W+\w+){0,3}?\W+(?:closed|ended|expired|over|discord|servers?|friends|tickets?|events?|groups?|communit\w+)\b|^\s+to\s+(?:our|my|join|prime(?!\s+members))\b",
                           re.IGNORECASE)
 _NO_PRODUCT_RE = re.compile(r"\b(?:tickets?|championships?|tournaments?|nintendo\s+direct|event)\b|\b(?:party|birthday|wedding|christening)\b.*\binvit|\bpack\s+of\b.*\binvit"
@@ -193,8 +193,10 @@ def is_invite_text(text: str) -> bool:
         if _NOT_THE_POST_RE.match(line.strip()):
             continue
         for part in re.split(r"(?<=[.!?;])\s+|\s[|•]\s", line):
-            if any(not _BEFORE_NO_RE.search(part[:m.start()]) and not _AFTER_NO_RE.search(part[m.end():]) for m in INVITE_RE.finditer(part)):
-                return True
+            for m in INVITE_RE.finditer(part):  # only the words around it: a post can be one long line
+                before, after = re.split(r"\s[-–—]\s", part[max(0, m.start() - 80):m.start()])[-1], re.split(r"\s[-–—]\s", part[m.end():m.end() + 80])[0]
+                if not _BEFORE_NO_RE.search(before) and not _AFTER_NO_RE.search(after):
+                    return True
     return False
 
 

@@ -256,3 +256,24 @@ def test_a_shops_clearance_of_many_sets_is_one_message(app, world):
     asyncio.run(read())
     (title, body), = world.told
     assert title == "8 retiring LEGO sets at your price at BargainMax" and "and 3 more" in body and "(RRP £100.00)" in body
+
+
+@pytest.mark.parametrize("term", ["lego", "lego star wars"])
+def test_anything_lego_does_not_keep_the_target_price_quiet(app, world, term):
+    """Found in review: with a keyword of their own the user was never told that a set had come down to its target price."""
+    with app.state.session_factory() as db:
+        db.add(WatchItem(user_id=1, kind="keyword", term=term))
+        db.commit()
+    poll(world, lego_page((VENATOR, 559.99, 559.99)))
+    assert world.told == [] and world.rows()["lego:75367"].target_price_gbp == 391.99
+    world.clock += timedelta(days=8)
+    poll(world, lego_page((VENATOR, 559.99, 349.99)))
+    hit, = world.told
+    assert hit.source == "retiring" and hit.price_gbp == 349.99
+
+
+def test_a_muted_set_is_not_in_the_one_message_either(world):
+    world.watchlist.muted = lambda hit: "75400" in hit.title
+    poll(world, lego_page(*[((str(75400 + n), "Republic Gunship", "Star Wars"), 50.0 + n, 30.0) for n in range(6)]))
+    (title, body), = world.told
+    assert title.startswith("5 retiring LEGO sets") and "75400" not in body

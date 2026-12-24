@@ -135,7 +135,7 @@ _AFTER_CODE_RE = re.compile(r"\W{0,3}(?:(?:has|is|now|already)[ \t]){0,2}expired
 _NOT_A_CODE = set("""HERE NEEDED REQUIRED NOT NONE APPLIED APPLIES CHECKOUT BASKET ONLY FREE SALE EXPIRED THE FOR AND WITH FROM LINK BELOW ABOVE CODE CODES VOUCHER
     DISCOUNT PROMO COUPON GBP LEGO RRP PRICE PRIME STUDENT APP AUTO AUTOMATIC AUTOMATICALLY AUTOAPPLIED TBC TBA YES SEE ADD GET USE ALL OFF NOW NEW POKEMON UNIDAYS TITLE URL
     HTTP HTTPS RETAILER STOCK VIA ONLINE STORE INSTORE IN-STORE CARD MEMBERS ACCOUNT EMAIL NEWSLETTER YOUR THIS THAT DELIVERY POSTAGE CLICK COLLECT BLUE LIGHT BNIB
-    WORKS WORKING STACKS STACK ENDS VALID UNTIL DESCRIPTION FOOTER EMBED AUTHOR PLUS EACH EXTRA INC WHEN WAS ANY AVAILABLE INCLUDED SENT SHOWN GLITCH MUST WILL SHOULD
+    DISPLAYED PRINTED REVEALED WORKS WORKING STACKS STACK ENDS VALID UNTIL DESCRIPTION FOOTER EMBED AUTHOR PLUS EACH EXTRA INC WHEN WAS ANY AVAILABLE INCLUDED SENT SHOWN GLITCH MUST WILL SHOULD
     WHILE DOES UNKNOWN NIL CLIP TICK APPLY SAVE POSTCODE GIFT THREE BOTH KLARNA PAYPAL CLEARPAY NECTAR AMEX APPLEPAY GOOGLEPAY VISA MASTERCARD NOT-NEEDED""".split())
 
 
@@ -152,7 +152,8 @@ def _is_code(text: str, start: int, token: str, how: str, sep: str = "", loud: b
     if (text[max(start - 1, 0):start] + rest[:1]).strip().isalnum() or not token.isascii():  # part of a longer word: "\u017fAVE10"
         return False
     if token.upper() in _NOT_A_CODE - ({"EXTRA", "SAVE"} if _quoted(text, start, token) else set()) or re.fullmatch(r"B0[A-Z0-9]{8}", token) \
-            or rest[:1] == "£" or re.match(r"[A-Za-z0-9_]|\.\w|-\w", rest) or (rest[:1] in tuple(":/") and not digit) or _AFTER_CODE_RE.match(rest):
+            or rest[:1] == "£" or re.match(r"[A-Za-z0-9_]|\.\w|-\w", rest) or (rest[:1] in tuple(":/") and not digit) or _AFTER_CODE_RE.match(rest) \
+            or re.match(r" \d{1,3} (?:at|in) (?:the )?(?:checkout|basket)\b", rest, re.IGNORECASE):  # "SUMMER 20 at checkout": SUMMER20, or 20% with SUMMER?
         return False
     colon, below = ":" in sep, "\n" in sep
     if not letter:  # "Voucher code: 12345678". Five digits are a set number, four a year
@@ -162,7 +163,7 @@ def _is_code(text: str, start: int, token: str, how: str, sep: str = "", loud: b
             return False
         return bool(_LIKE_A_CODE_RE.fullmatch(token)) or (how != "bare" and (colon or not below))
     if _quoted(text, start, token):
-        return how != "bare"
+        return how != "bare" or colon
     if token != token.upper() or len(token) < 4 or (below and not colon):
         return False
     return colon if loud or how == "bare" else True
@@ -196,7 +197,7 @@ def voucher_codes(text: str) -> list[str]:
             line = text[text.rfind("\n", 0, cue.start()) + 1:m.start(2)]
             loud = cue[0].isupper() and not re.search(r"[a-z]", line) and not re.match(r"[`\"'*”’]{0,2}[ \t]{1,3}(?:AT[ \t](?:THE[ \t])?(?:CHECKOUT|BASKET)|FOR)\b", text[m.end(2):][:30])
             take(m, 2, how="sure" if last in _KINDS else "told" if told else "bare", sep=m[1], loud=loud)
-    for m in itertools.islice(itertools.chain(_AT_CHECKOUT_RE.finditer(text), _VOUCHER_RE.finditer(text)), 50):
+    for m in itertools.islice(itertools.chain(_AT_CHECKOUT_RE.finditer(text), (m for m in _VOUCHER_RE.finditer(text) if m[1].isupper())), 50):  # not "voucher Pixel10 Pro"
         if _LIKE_A_CODE_RE.fullmatch(m[1].rstrip("_-")) or re.fullmatch(r"[A-Z]{3,}OFF", m[1]):
             take(m, 1, how="told")
     out: list[str] = []

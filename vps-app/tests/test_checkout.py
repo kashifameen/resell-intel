@@ -301,3 +301,11 @@ def test_the_card_and_the_report_have_the_buttons(app):
         assert f'href="https://thecardvault.co.uk/cart/{ID}:1"' in page and f'href="{SHOP}"' in page  # both links
         assert 'data-copy-text="SAVE10"' in page and "data-voucher" in page
     assert "/cart/" not in plain and "data-voucher" not in plain and "Checkout" not in plain
+
+
+@pytest.mark.parametrize("text,codes", [
+    ("Code: `AFFTOYS`", ["AFFTOYS"]), ("Code: **AFFTOYS**", ["AFFTOYS"]), ("Code: AFFTOYS", ["AFFTOYS"]), ("Use code SUMMER 20% off", ["SUMMER"]), ("Voucher SAVE10", ["SAVE10"]),
+    ("voucher Pixel10 Pro", []), ("Promo: Switch2 console bundle", []), ("Code: DISPLAYED ON PAGE", []), ("Use code SUMMER 20 at checkout", []),
+])
+def test_codes_found_in_the_second_review(text, codes):
+    assert voucher_codes(text) == codes

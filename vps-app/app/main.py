@@ -170,6 +170,12 @@ def create_app(
     watchlist = Watchlist(session_factory, notify=_watch_alert, path=Path(app_settings.version_file_path).with_name("watchlist_alerts.json"))
     watchlist.tell = _many_hits_alert
 
+    def _muted_hit(hit) -> bool:
+        with session_factory() as db:
+            return is_muted(db, hit.user_id, hit.title, hit.url)
+
+    watchlist.muted = _muted_hit
+
     raffle_scanner = RaffleScanner(app_settings, session_factory, research_engine, notify=_raffle_alert)
     worker_pool.raffle_scanner = raffle_scanner
     from app.services.product_memory import ProductMemory
