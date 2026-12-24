@@ -326,7 +326,7 @@ Return ONLY a raw JSON object:
             if self.retiring is not None and self.settings.retiring_lego_enabled and payload.get("retiring"):
                 from app.services.retiring_lego import imported
 
-                watched += await self.retiring.take_in(imported(payload["retiring"]))
+                watched += await self.retiring.take_in_research(imported(payload["retiring"]))
             origin = str(payload.get("origin") or "external research").strip()[:60]
             note = f"imported by {origin}: {counts['releases']} releases, {counts['raffles']} raffles" + (f", {watched} on the watchlist" if watched else "")
             run = self._record("imported", len(stored), note)

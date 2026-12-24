@@ -40,7 +40,7 @@ AGAIN_AFTER_FAILURE = timedelta(days=1)
 REFUSED = timedelta(days=7)
 PAUSE_SECONDS = 15.0
 MAX_PAGES, MAX_BYTES, MAX_IMPORTED = 12, 6_000_000, 200
-AT_ONCE = 3  # more sets than this at the target price on LEGO's own page: one message for all of them
+LISTED_FOR = timedelta(days=30)  # so long LEGO's own price for a set counts for more than a research list's
 _DATA_RE = re.compile(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.DOTALL)
 _NUMBER_RE = re.compile(r"\d{4,6}")
 
@@ -105,15 +105,14 @@ def imported(items: Any) -> list[dict[str, Any]]:
 
 
 class RetiringLego:
-    def __init__(self, settings, auto_watch, watchlist, tell=None, http_client: httpx.AsyncClient | None = None,
+    def __init__(self, settings, auto_watch, watchlist, http_client: httpx.AsyncClient | None = None,
                  now=lambda: datetime.now(timezone.utc)) -> None:
         self.settings, self.auto_watch, self.watchlist, self.http_client, self._now = settings, auto_watch, watchlist, http_client, now
-        self.tell = tell  # async (user_id, title, body): one message about several sets
         self.stats: Counter = Counter()
         self.last_error = ""
         self._task: asyncio.Task | None = None
         self.path = Path(settings.version_file_path).with_name("retiring_lego.json")
-        self.state: dict[str, Any] = {"next": "", "read_at": "", "sets": 0, "told": {}}
+        self.state: dict[str, Any] = {"next": "", "read_at": "", "sets": 0, "told": {}, "listed": []}
         try:
             saved = json.loads(self.path.read_text(encoding="utf-8"))
             self.state.update({k: saved[k] for k in self.state if isinstance(saved.get(k), type(self.state[k]))})
@@ -165,7 +164,7 @@ class RetiringLego:
         sets = await self._read()
         added = 0
         if sets:
-            self.state.update(read_at=self._now().isoformat(timespec="seconds"), next=(self._now() + EVERY).isoformat(), sets=len(sets))
+            self.state.update(read_at=self._now().isoformat(timespec="seconds"), next=(self._now() + EVERY).isoformat(), sets=len(sets), listed=[s["number"] for s in sets])
             self.stats["read"] += 1
             added = await self.take_in(sets)
             await self._on_offer_now(self._worth_it(sets))
@@ -180,6 +179,11 @@ class RetiringLego:
         self.stats["added"] += added
         return added
 
+    async def take_in_research(self, sets: list[dict[str, Any]]) -> int:
+        """Sets from a research list, for when LEGO does not answer: what LEGO itself listed lately stays at LEGO's own price."""
+        lately = self.state["read_at"] and datetime.fromisoformat(self.state["read_at"]) > self._now() - LISTED_FOR
+        return await self.take_in([s for s in sets if not lately or s["number"] not in self.state["listed"]])
+
     async def _on_offer_now(self, sets: list[dict[str, Any]]) -> None:
         """LEGO's own page may have them at the target price already, dozens at once in a sale: a few alerts, or one for all."""
         hits, told = [], self.state["told"]
@@ -189,22 +193,11 @@ class RetiringLego:
                 continue
             text = f"[Embed 1]\nTitle: {s['title']}\nURL: {s['url']}\nPrice: £{s['price']:.2f}\nWas: £{s['rrp']:.2f}\nRetailer: LEGO"
             if found := self.watchlist.check(text, [s["url"]], CHANNEL):
-                hits += found
+                hits += [h for h in found if h.target_price_gbp is not None]  # "anything LEGO" does not get the whole list at its full price
                 told[s["number"]] = s["price"]
         for number in set(told) - {s["number"] for s in sets if s.get("in_stock") and s["price"] <= told.get(s["number"], 0) / CHEAPER}:
             del told[number]  # back at its full price, or gone: the next offer is news again
-        by_user: dict[int, list] = {}
-        for hit in hits:
-            by_user.setdefault(hit.user_id, []).append(hit)
-        for user_id, mine in by_user.items():
-            if len(mine) <= AT_ONCE or self.tell is None:
-                for hit in mine:
-                    await self.watchlist.send(hit)
-                continue
-            mine.sort(key=lambda h: -(h.rrp_gbp or h.was_price_gbp or 0))
-            lines = [f"{h.title}: £{h.price_gbp:.2f}" + (f" (RRP £{h.rrp_gbp:.2f})" if h.rrp_gbp else "") for h in mine[:5]]
-            await self.tell(user_id, f"{len(mine)} retiring LEGO sets at 30%+ off at LEGO", "\n".join(
-                [*lines, f"and {len(mine) - 5} more on your watchlist" if len(mine) > 5 else "", "To hold until they have sold out, not quick flips."]).replace("\n\n", "\n"))
+        await self.watchlist.send_all(hits, "LEGO")
 
     async def _loop(self) -> None:
         await asyncio.sleep(240)  # let the app settle after a restart

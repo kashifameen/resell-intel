@@ -187,7 +187,7 @@ class AutoWatch:
                             continue
                         if row is None:
                             if count >= MAX_RETIRING:
-                                break
+                                continue  # no more new ones, but those that are watched stay up to date
                             row = by_key[product] = WatchItem(user_id=user.id, kind="sku", term=f"LEGO {s['number']}", product_key=product, source="retiring")
                             db.add(row)
                             count, added = count + 1, added + 1

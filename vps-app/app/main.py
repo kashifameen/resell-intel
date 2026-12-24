@@ -154,8 +154,8 @@ def create_app(
         """A holding reached the price its owner wants."""
         return await _own_alert(user_id, title, body, "/holdings", "My holdings", "holding")
 
-    async def _retiring_alert(user_id: int, title: str, body: str) -> bool:
-        return await _own_alert(user_id, title, body, "/watchlist#retiring", "My watchlist", "watchlist")
+    async def _many_hits_alert(user_id: int, title: str, body: str) -> bool:
+        return await _own_alert(user_id, title, body, "/watchlist#retiring" if "retiring LEGO" in title else "/watchlist", "My watchlist", "watchlist")
 
     async def _own_alert(user_id: int, title: str, body: str, path: str, label: str, kind: str) -> bool:
         """To one user's own phone, and the shared alert channels when it is the main admin."""
@@ -168,6 +168,7 @@ def create_app(
                                      kind=kind, links=[(label, page)], also_admin_channels=is_admin)
 
     watchlist = Watchlist(session_factory, notify=_watch_alert, path=Path(app_settings.version_file_path).with_name("watchlist_alerts.json"))
+    watchlist.tell = _many_hits_alert
 
     raffle_scanner = RaffleScanner(app_settings, session_factory, research_engine, notify=_raffle_alert)
     worker_pool.raffle_scanner = raffle_scanner
@@ -284,7 +285,7 @@ def create_app(
     shop_watch.drops = VinylDrops(app_settings, session_factory, _watch_alert)
     from app.services.retiring_lego import RetiringLego
 
-    retiring_lego = release_radar.retiring = RetiringLego(app_settings, auto_watch, watchlist, tell=_retiring_alert)
+    retiring_lego = release_radar.retiring = RetiringLego(app_settings, auto_watch, watchlist)
     watchlist.retiring_on = lambda: app_settings.retiring_lego_enabled
     weekly_sweep = WeeklySweep(app_settings, session_factory, auto_watch, search_guard, worker_pool, lambda: shop_watch.weekly_targets(),
                                known_which=worker_pool.product_memory.knows_which)
@@ -300,6 +301,7 @@ def create_app(
         await weekly_sweep.tick()
 
     shop_watch.weekly_check, shop_watch.weekly_wants = _weekly_check, weekly_sweep.wants
+    merchant_feeds.weekly_wants = weekly_sweep.wants
     reddit_feed = RedditFeed(app_settings, _feed_handle)
     from app.services.sold_compare import SoldCompare
 

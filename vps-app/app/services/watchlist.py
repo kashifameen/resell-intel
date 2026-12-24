@@ -42,6 +42,7 @@ REPEAT_HOURS = 12  # the same watch + the same page alerts once in this long
 AUTO_REPEAT_HOURS = 72  # an entry the app added stays quieter: the same page again only after this long, or cheaper
 RETIRING_REPEAT_HOURS = 14 * 24  # a clearance price on a set to hold can stand for weeks
 CHEAPER = 0.97  # by this much, or it is the same price
+AT_ONCE = 3  # more hits than this from one list: one message for all of them
 TOLD_MINUTES = 30  # a deal alert is held back this long after a watchlist alert that said the same
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 _PRICE_RE = re.compile(r"£\s*(\d[\d,]*(?:\.\d{1,2})?)")
@@ -132,6 +133,7 @@ class Watchlist:
                  notify: Callable[[WatchHit], Awaitable[Any]] | None = None, path: Path | None = None) -> None:
         self.session_factory = session_factory
         self.notify = notify
+        self.tell: Callable[[int, str, str], Awaitable[Any]] | None = None  # (user, title, body): one message about several hits (set in main.py)
         self._items: list[_Item] | None = None
         self._loaded_at = 0.0
         self.auto_on: Callable[[], bool] = lambda: True  # the auto-watchlist's switch (set in main.py)
@@ -160,6 +162,34 @@ class Watchlist:
         if not sent:
             self._told.pop((hit.user_id, _page(hit.url), hit.product_key), None)
         return sent
+
+    async def send_all(self, hits: list[WatchHit], where: str) -> None:
+        """An alert for each, or one message for all of them when a whole list was read and more than a few of its products are
+        wanted: 40 alerts at once tell less than one."""
+        by_user: dict[int, list[WatchHit]] = {}
+        for hit in hits:
+            by_user.setdefault(hit.user_id, []).append(hit)
+        for user_id, mine in by_user.items():
+            if len(mine) <= AT_ONCE or self.tell is None:
+                for hit in mine:
+                    await self.send(hit)
+                continue
+            mine.sort(key=lambda h: (h.price_gbp or 0) - (h.rrp_gbp or h.was_price_gbp or h.price_gbp or 0))  # the most money off first
+            retiring = all(h.source == "retiring" for h in mine)
+            lines = [f"{h.title}: £{h.price_gbp or 0:.2f}" + (f" (RRP £{rrp:.2f})" if (rrp := h.rrp_gbp or h.was_price_gbp) else "") for h in mine[:5]]
+            if len(mine) > 5:
+                lines.append(f"and {len(mine) - 5} more on your watchlist")
+            if retiring:
+                lines.append("To hold until they have sold out, not quick flips.")
+            title = f"{len(mine)} retiring LEGO sets at your price at {where}" if retiring else f"{len(mine)} products on your watchlist at {where}"
+            try:
+                sent = await self.tell(user_id, title, "\n".join(lines)) is not False
+            except Exception as exc:
+                logger.warning("A watchlist message could not be sent: %s", exc)
+                sent = False
+            if not sent:  # the usual deal alerts for the same things are not held back
+                for hit in mine:
+                    self._told.pop((hit.user_id, _page(hit.url), hit.product_key), None)
 
     def _save_recent(self) -> None:
         if self.path is None:

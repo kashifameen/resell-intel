@@ -32,6 +32,7 @@ import re
 import tempfile
 import time
 import zipfile
+import zlib
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -46,14 +47,14 @@ from app.models import PricePoint
 from app.schemas import IngestPayload
 from app.services.lego import names_lego_set
 from app.services.link_checker import unwrap_affiliate
-from app.services.normalizer import is_second_hand
+from app.services.normalizer import is_excluded_category, is_second_hand
 from app.services.prefilter import is_hype
 from app.services.price_history import page_key
 from app.services.product_key import product_key
 from app.services.safe_web import host_of, is_safe_public_url, public_name, safe_client, split_url
 from app.services.shop_filter import MAX_PRICE_GBP, MIN_PRICE_GBP, score, why_skip
 from app.services.shop_list import MERCHANT_FEEDS, TOYS, known_shop, shop_channel
-from app.services.shop_watch import shop_payload
+from app.services.shop_watch import _NEVER, shop_payload
 
 logger = logging.getLogger("resell-intel.merchant-feeds")
 
@@ -70,18 +71,24 @@ IN_FLIGHT_SECONDS = 3600
 REFUSED_SECONDS = 24 * 3600
 AT_A_TIME = 500  # products written to the price history in one go
 CHANGED = 0.98
+SHRUNK, SHRUNK_READS = 0.5, 3  # a file with less than half of what it had is a bad file, unless it stays like that
 
 _TITLE = ("product_name", "title", "name", "product_title")
 _PRICE = ("search_price", "price", "store_price", "current_price", "product_price")
 _SALE = ("sale_price", "special_price")
-_WAS = ("rrp_price", "rrp", "product_price_old", "was_price", "base_price", "old_price")
+_WAS = ("rrp_price", "rrp", "product_price_old", "was_price", "old_price")  # not "base_price": the price of 100 ml
 _LINK = ("merchant_deep_link", "merchant_product_url", "product_url", "link", "url", "aw_deep_link", "deep_link", "deeplink")
 _IMAGE = ("merchant_image_url", "image_link", "aw_image_url", "large_image", "image_url", "image")
 _STOCK = ("in_stock", "stock_status", "availability", "is_for_sale", "stock_quantity")
 _TYPE = ("merchant_category", "category_name", "product_type", "merchant_product_category_path", "category")
 _MONEY_RE = re.compile(r"(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d+)?)")
-_CURRENCY_RE = re.compile(r"\b([A-Z]{3})\b")
-_NOT_IN_STOCK = {"0", "no", "n", "false", "out of stock", "out_of_stock", "outofstock", "oos", "sold out", "discontinued", "unavailable", "backorder"}
+_DECIMAL_COMMA_RE = re.compile(r"(?<=\d),(?=\d{1,2}(?!\d|[.,]\d))")
+_POUNDS = {"GBP", "£", "POUND", "POUNDS", "STERLING", "GB POUNDS", "UK"}
+_FOREIGN_RE = re.compile(r"[€$¥]|ZŁ|(?<![A-Z])(?:EUR(?:OS?)?|USD|AUD|CAD|NZD|CHF|SEK|NOK|DKK|KR|PLN|CZK|HUF|RON|JPY|CNY|HKD|SGD|AED|INR|ZAR|TRY)(?![A-Z])")
+_NOT_IN_STOCK = {"no", "n", "false", "oos", "soldout", "discontinued", "unavailable", "notavailable", "notinstock", "nostock", "backorder"}
+# Shops' clearance stock, which is not brand-new: "(Grade A)", "Like New", or a whole category of it
+_USED_RE = re.compile(r"\blike[\s-]new\b|\bgrade\s+[a-d]\b|\b[a-d][\s-]grade\b|\brefurb\w*|\brenewed\b|\brecondition\w*|\bpre[\s-]?(?:owned|loved)\b"
+                      r"|\bex[\s-]?(?:display|demo)\b|\bopen[\s-]?box\b|\bused\b(?!\s+(?:with|for|by|in|as|to)\b)|\bsecond[\s-]?hand\b|\b(?:damaged|dented)\b", re.IGNORECASE)
 _TRACKING_RE = re.compile(r"^(?:utm_\w+|awc|awaid|aw_\w+|gclid|gclsrc|gad\w*|fbclid|cjevent|irclickid|clickid|cmpid|affiliate\w*)$", re.IGNORECASE)
 
 
@@ -98,21 +105,25 @@ def feed_id(url: str) -> str:
     return hashlib.sha256(url.encode()).hexdigest()[:12]
 
 
+def _short(page: str) -> bytes:
+    return hashlib.blake2b(page.encode(), digest_size=6).digest()
+
+
 # ---- the file ------------------------------------------------------------------------------------------------------
 class _Lines:
     """The lines of a file, unpacked bit by bit: neither one endless line nor a file that unpacks to a mountain gets through."""
 
     def __init__(self, stream) -> None:
-        self.stream, self.size = stream, 0
+        self.stream, self.size, self.longest = stream, 0, MAX_JSON_BYTES
 
     def __iter__(self) -> Iterator[str]:
         try:
-            while line := self.stream.readline(MAX_LINE + 1):
+            while line := self.stream.readline(self.longest + 1):
                 self.size += len(line)
-                if len(line) > MAX_LINE or self.size > MAX_UNPACKED_BYTES:
+                if len(line) > self.longest or self.size > MAX_UNPACKED_BYTES:
                     raise FeedError("too big to read")
                 yield line.decode("utf-8", errors="replace").replace("\0", "")
-        except (OSError, EOFError, zipfile.BadZipFile) as exc:
+        except (OSError, EOFError, zipfile.BadZipFile, zlib.error) as exc:
             raise FeedError("the file is damaged or was cut off") from exc
 
 
@@ -132,15 +143,22 @@ def _open(file):
 
 def read_rows(file) -> Iterator[dict[str, Any]]:
     """Each product in an opened feed file, as {column in small letters: value}. FeedError when it is not a product file."""
-    lines = iter(_Lines(_open(file)))
+    source = _Lines(_open(file))
+    lines = iter(source)
     first = next((line for line in lines if line.strip()), "").lstrip("\ufeff")
-    if first.lstrip()[:1] in ("{", "["):
+    if first.lstrip()[:1] in ("{", "["):  # an array may well be one line
         yield from _json_rows(first, lines)
         return
+    if len(first) > MAX_LINE:
+        raise FeedError("too big to read")
+    source.longest = MAX_LINE
     if first.lstrip()[:1] == "<" or not first.strip():
         raise FeedError("not a product file (is it set to CSV or JSON?)")
     delimiter = max(",|;\t", key=first.count)
-    columns = [c.strip().lower().replace(" ", "_") for c in next(csv.reader([first], delimiter=delimiter), [])]
+    try:
+        columns = [c.strip().lower().replace(" ", "_") for c in next(csv.reader([first], delimiter=delimiter), [])]
+    except csv.Error as exc:
+        raise FeedError("its first line cannot be read") from exc
     if not set(columns) & set(_TITLE) or not set(columns) & set(_PRICE):
         raise FeedError("no product name or price column in it")
     rows = csv.reader(lines, delimiter=delimiter)
@@ -166,7 +184,7 @@ def _json_rows(first: str, lines: Iterator[str]) -> Iterator[dict[str, Any]]:
             return None
 
     row = one(first)
-    if row is not None and not any(isinstance(v, list) and v and isinstance(v[0], dict) for v in row.values()):  # one product on each line
+    if row is not None and _first(row, _TITLE) and _first(row, _PRICE):  # one product on each line
         yield row
         yield from (r for line in lines if (r := one(line)) is not None)
         return
@@ -194,8 +212,22 @@ def _first(row: dict[str, Any], names: tuple[str, ...]) -> str:
     return ""
 
 
+def _price(row: dict[str, Any], names: tuple[str, ...]) -> tuple[float | None, str]:
+    """The first of these columns with a price in it, and how it was written. "0.00" is no price."""
+    for name in names:
+        if (value := _money(text := _first(row, (name,)))) is not None:
+            return value, text
+    return None, ""
+
+
+def _is_out(text: str) -> bool:
+    """"0", "0.0", "no", "out-of-stock", "Temporarily out of stock", "https://schema.org/OutOfStock"."""
+    said = re.sub(r"[^a-z0-9.]", "", text.lower().rsplit("/", 1)[-1])
+    return said in _NOT_IN_STOCK or "outofstock" in said or bool(re.fullmatch(r"0+(?:\.0*)?", said))
+
+
 def _money(text: str) -> float | None:
-    m = _MONEY_RE.search(text)
+    m = _MONEY_RE.search(_DECIMAL_COMMA_RE.sub(".", text))
     value = float(m[1].replace(",", "")) if m else 0.0
     return round(value, 2) if 0 < value < 100_000 else None
 
@@ -214,30 +246,28 @@ def _own_page(link: str) -> str:
 
 def read_product(row: dict[str, Any]) -> dict[str, Any] | str:
     """A product as the shop watchers keep them, plus its shop; or in a few words why it does not count."""
-    price_text, sale_text = _first(row, _PRICE), _first(row, _SALE)
-    price, sale = _money(price_text), _money(sale_text)
-    was = _money(_first(row, _WAS))
+    (price, price_text), (sale, _) = _price(row, _PRICE), _price(row, _SALE)
+    was, _ = _price(row, _WAS)
     if sale and price and sale < price:
         price, was = sale, max(was or 0, price)
     if not price:
         return "no price"
     if not MIN_PRICE_GBP <= price <= MAX_PRICE_GBP:
         return "too cheap or too dear"
-    said = _CURRENCY_RE.search(_first(row, ("currency", "currency_code")).upper() or price_text.upper())
-    if (said and said[1] != "GBP") or "€" in price_text or "$" in price_text:
+    currency = _first(row, ("currency", "currency_code")).upper()
+    if (currency and currency not in _POUNDS) or _FOREIGN_RE.search(price_text.upper()):
         return "not in pounds"
-    if _first(row, _STOCK).lower() in _NOT_IN_STOCK:  # the first of them that is filled in: a "stock_quantity" of 0 may mean "not told"
-        return "out of stock"
-    title = " ".join(html.unescape(_first(row, _TITLE)).replace("’", "'").split())[:250]
+    title, kind = " ".join(html.unescape(_first(row, _TITLE)).replace("’", "'").split())[:250], html.unescape(_first(row, _TYPE))
     condition = _first(row, ("condition", "product_condition")).lower()
-    if (condition and condition not in ("new", "brand new")) or is_second_hand(title):
+    if (condition and condition not in ("new", "brand new")) or is_second_hand(title) or _USED_RE.search(title) or _USED_RE.search(kind):
         return "not new"
     url = _own_page(_first(row, _LINK))
     if not title or not url:
         return "no shop link (add the merchant_deep_link column)" if title else "no name"
     image = _first(row, _IMAGE)
-    return {"id": page_key(url), "title": title, "url": url, "price": price, "was": was if was and price < was < price * 20 else None, "available": True,
-            "cart": "", "mixed": False, "image": image if is_safe_public_url(image) else "", "type": _first(row, _TYPE), "published": "",
+    return {"id": page_key(url), "title": title, "url": url, "price": price, "was": was if was and price < was < price * 20 else None,
+            "available": not _is_out(_first(row, _STOCK)),  # the first of them that is filled in: a "stock_quantity" of 0 may mean "not told"
+            "cart": "", "mixed": False, "image": image if is_safe_public_url(image) else "", "type": kind, "published": "",
             "shop": known_shop(url) or host_of(url).removeprefix("www.")}
 
 
@@ -249,6 +279,7 @@ class Find:
     since: float
     tries: int = 0
     claimed: bool = False  # it was handed on before without getting its search
+    feed: str = ""  # which feed it came from: only that one can say that it is gone
 
 
 @dataclass
@@ -259,6 +290,8 @@ class Reading:
     rows: int = 0
     left_out: Counter = field(default_factory=Counter)
     shops: Counter = field(default_factory=Counter)
+    named: set[bytes] = field(default_factory=set)  # every product in stock, kept or not: what is not among them next time is new
+    sold_out: set[bytes] = field(default_factory=set)
 
 
 class MerchantFeeds:
@@ -270,13 +303,15 @@ class MerchantFeeds:
         self.stats: Counter = Counter()
         self.feeds: dict[str, dict[str, Any]] = {}  # feed id -> when it is due, its validators and what was in it
         self.prices: dict[str, dict[str, float]] = {}  # feed id -> product page -> the price last time
+        self.aimed: dict[str, list[str]] = {}  # feed id -> the products that were at somebody's target price last time
+        self.weekly_wants = lambda: 0  # searches an hour the weekly check still needs (set in main.py)
         self.waiting: dict[str, Find] = {}  # product page -> a find, until the search guard has room
         self.out: dict[str, tuple[str, Find, float]] = {}  # page key -> (product page, what was handed on, when)
         self._task: asyncio.Task | None = None
         self.path = Path(settings.version_file_path).with_name("merchant_feeds.json")
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-            self.feeds, self.prices = dict(data["feeds"]), dict(data["prices"])
+            self.feeds, self.prices, self.aimed = dict(data["feeds"]), dict(data["prices"]), dict(data["aimed"])
             self.waiting = {u: Find(**{**w, "payload": IngestPayload.model_validate(w["payload"])}) for u, w in data["waiting"].items()}
         except FileNotFoundError:
             pass
@@ -285,7 +320,7 @@ class MerchantFeeds:
 
     def _save(self) -> None:
         unfinished = {url: find for url, find, _ in self.out.values()}
-        data = {"feeds": self.feeds, "prices": self.prices,
+        data = {"feeds": self.feeds, "prices": self.prices, "aimed": self.aimed,
                 "waiting": {u: {**vars(f), "claimed": f.claimed or u in unfinished, "payload": f.payload.model_dump(mode="json")}
                             for u, f in {**unfinished, **self.waiting}.items()}}
         try:
@@ -295,6 +330,17 @@ class MerchantFeeds:
             fresh.replace(self.path)
         except OSError as exc:
             logger.warning("Could not save the merchant feeds' state: %s", exc)
+
+    def _named_path(self, name: str) -> Path:
+        return self.path.with_name(f"merchant_feed_{name}.seen")
+
+    def _named_before(self, name: str) -> set[bytes]:
+        """Every product the feed had in stock last time, as six letters each: a file may name 100,000."""
+        try:
+            data = self._named_path(name).read_bytes()
+        except OSError:
+            return set()
+        return {data[i:i + 6] for i in range(0, len(data) - 5, 6)}
 
     def on(self) -> bool:
         return bool(self.settings.affiliate_feeds_enabled and self.settings.affiliate_feed_urls)
@@ -338,7 +384,10 @@ class MerchantFeeds:
 
     def _sift(self, file) -> Reading:
         """The products of a feed worth keeping. Runs in a thread, with pauses so that the website stays quick."""
-        out, known, done, seen = Reading(), self._known_products(), time.monotonic(), set()
+        out, known, done = Reading(), self._known_products(), time.monotonic()
+        asked: dict[bytes, float] = {}  # page -> its price in the first row about it
+        several: set[bytes] = set()  # pages with rows at different prices: 128 GB and 256 GB, one of them perhaps sold out
+        pages: dict[bytes, dict[str, Any]] = {}
         for row in read_rows(file):
             out.rows += 1
             if out.rows > MAX_ROWS or len(out.products) >= MAX_KEPT:
@@ -351,21 +400,43 @@ class MerchantFeeds:
             if isinstance(product, str):
                 out.left_out[product] += 1
                 continue
-            if product["id"] in seen:
-                continue  # sizes and colours of one page
-            seen.add(product["id"])
-            title, price = product["title"], product["price"]
-            if self.watchlist is None or not self.watchlist.could_want(title, product["url"], price):
-                if why := why_skip(product, TOYS):
-                    out.left_out[why] += 1
-                    continue
-                marked_down = product["was"] and price <= product["was"] * MARKED_DOWN
-                if not (marked_down or names_lego_set(title) or is_hype(title) or product_key(title, product["url"]) in known):
-                    out.left_out["nothing to compare it with"] += 1
-                    continue
+            page = _short(product["id"])
+            if asked.setdefault(page, product["price"]) != product["price"]:
+                several.add(page)
+            if not product["available"]:
+                out.left_out["out of stock"] += 1
+                out.sold_out.add(page)
+                continue
+            if page in out.named:  # sizes and colours of one page: the cheapest one in stock
+                if page in pages and product["price"] < pages[page]["price"]:
+                    pages[page].update(price=product["price"], was=product["was"], title=product["title"])
+                continue
+            out.named.add(page)
+            if why := self._left_out(product, known):
+                out.left_out[why] += 1
+                continue
+            pages[page] = product
             out.products.append(product)
             out.shops[product["shop"]] += 1
+        for page in several & pages.keys():
+            pages[page]["mixed"] = True
+        out.sold_out -= out.named  # another size is still there
         return out
+
+    def _left_out(self, product: dict[str, Any], known: set[str]) -> str:
+        """Why this product is of no use to us, or "". A watched one only has to be brand-new and no shoes or tickets."""
+        title, url, price = product["title"], product["url"], product["price"]
+        why = why_skip(product, TOYS)
+        if why in _NEVER or is_excluded_category(f"Title: {title}\n{product['type']}", [url]):
+            return why or "shoes or tickets"
+        product["wanted"] = self.watchlist is not None and self.watchlist.could_want(title, url, price)
+        product["aimed"] = product["wanted"] and self.watchlist.could_want(title, url, price, only_targets=True)
+        if why or product["wanted"]:
+            return "" if product["wanted"] else why
+        marked_down = product["was"] and price <= product["was"] * MARKED_DOWN
+        if marked_down or names_lego_set(title) or is_hype(title) or product_key(title, url) in known:
+            return ""
+        return "nothing to compare it with"
 
     async def poll(self, url: str) -> bool:
         """Read one feed. True when there was something new in it."""
@@ -388,28 +459,38 @@ class MerchantFeeds:
         state.update(etag=etag or "", modified=modified or "", rows=reading.rows, kept=len(reading.products),
                      shops=dict(reading.shops.most_common(5)), left_out=dict(reading.left_out.most_common(5)))
         self.stats["read"] += 1
-        await self._take_in(name, reading.products)
+        await self._take_in(name, reading)
         return True
 
-    async def _take_in(self, name: str, products: list[dict[str, Any]]) -> None:
-        first, before = name not in self.prices, self.prices.get(name, {})
+    async def _take_in(self, name: str, reading: Reading) -> None:
+        products, before, state = reading.products, self.prices.get(name, {}), self.feeds[name]
+        named_before = await asyncio.to_thread(self._named_before, name)
+        # An empty or cut file says nothing about what is new next time, nor about what is gone now
+        shrunk = len(reading.named) < len(named_before) * SHRUNK
+        state["shrunk"] = state.get("shrunk", 0) + 1 if shrunk else 0
+        partial = shrunk and state["shrunk"] < SHRUNK_READS
         by_shop: dict[str, list[dict[str, Any]]] = {}
         for p in products:
             by_shop.setdefault(p["shop"], []).append(p)
         now_at = {p["url"]: p["price"] for p in products}
-        shops = set(by_shop)
-        for url in [u for u, f in self.waiting.items() if f.payload.embeds[0].fields[-1].value in shops]:
+        for url in [u for u, f in self.waiting.items() if f.feed == name and (u in now_at or not partial or _short(page_key(u)) in reading.sold_out)]:
             if url not in now_at or now_at[url] > self.waiting[url].price + 0.01:
                 del self.waiting[url]  # sold out, gone or dearer since
         for shop, mine in by_shop.items():
             for i in range(0, len(mine), AT_A_TIME):
                 part = mine[i:i + AT_A_TIME]
                 signals, usual = await asyncio.to_thread(self.history.observe_shop, shop, part)
-                await self._found(shop, [p for p in part if p["url"] in signals], signals, usual)
-                await self._watched([p for p in part if p["price"] < before.get(p["id"], 1e9) * CHANGED], first)
-        self.prices[name] = {p["id"]: p["price"] for p in products}
+                await self._found(name, shop, [p for p in part if p["url"] in signals], signals, usual)
+        await self._watched(name, products, before, named_before)
+        self.prices[name] = {**(before if partial else {}), **{p["id"]: p["price"] for p in products}}
+        self.aimed[name] = [p["id"] for p in products if p["aimed"]]
+        named = reading.named | named_before if partial else reading.named
+        try:
+            await asyncio.to_thread(self._named_path(name).write_bytes, b"".join(sorted(named)))
+        except OSError as exc:
+            logger.warning("Could not save what merchant feed %s held: %s", name, exc.__class__.__name__)
 
-    async def _found(self, shop: str, products: list[dict[str, Any]], signals: dict, usual: dict[str, float]) -> None:
+    async def _found(self, name: str, shop: str, products: list[dict[str, Any]], signals: dict, usual: dict[str, float]) -> None:
         finds = []
         for p in products:
             signal = signals[p["url"]]
@@ -417,7 +498,7 @@ class MerchantFeeds:
             if points:
                 payload = shop_payload(shop, "price-drop", title=p["title"], url=p["url"], price=p["price"], was=p["was"], image=p["image"],
                                        note=f"{signal.text} (from the shop's own product feed)", channel=shop_channel(MERCHANT_FEEDS, "price-drop"))
-                finds.append((p, Find(points, payload, p["price"], time.time())))
+                finds.append((p, Find(points, payload, p["price"], time.time(), feed=name)))
         self.stats["finds"] += len(finds)
         known = await asyncio.to_thread(self.known_which, [f"[Embed 1]\nTitle: {p['title']}\nURL: {p['url']}\nPrice: £{p['price']:.2f}" for p, _ in finds])
         for (p, find), is_known in zip(finds, known):
@@ -426,20 +507,26 @@ class MerchantFeeds:
             else:
                 self.waiting[p["url"]] = find
 
-    async def _watched(self, products: list[dict[str, Any]], first: bool) -> None:
+    async def _watched(self, name: str, products: list[dict[str, Any]], before: dict[str, float], named_before: set[bytes]) -> None:
         """New and cheaper products against the watchlists. In a feed read for the first time everything is new, so then only
-        entries with a target price count: "tell me about anything LEGO" must not set off 300 alerts at once."""
+        entries with a target price count, as for a product that was there all along when the entry was added: "tell me about
+        anything LEGO" must not set off 300 alerts. Several from one shop are one message."""
         if self.watchlist is None or not getattr(self.settings, "watchlist_enabled", True):
             return
+        aimed_before, by_shop = set(self.aimed.get(name, ())), {}
         for p in products:
-            if not self.watchlist.could_want(p["title"], p["url"], p["price"], only_targets=first):
+            if not p["wanted"]:
+                continue
+            news = bool(named_before) and _short(p["id"]) not in named_before or p["price"] < before.get(p["id"], 0) * CHANGED
+            if not news and not (p["aimed"] and p["id"] not in aimed_before):
                 continue
             text = f"[Embed 1]\nTitle: {p['title']}\nURL: {p['url']}\nPrice: £{p['price']:.2f}\n" + (f"Was: £{p['was']:.2f}\n" if p["was"] else "") + f"Retailer: {p['shop']}"
-            for hit in self.watchlist.check(text, [p["url"]], shop_channel(MERCHANT_FEEDS, "price-drop")):
-                if first and hit.target_price_gbp is None:
-                    continue
-                self.stats["watchlist_hit"] += 1
-                await self.watchlist.send(hit)
+            hits = [h for h in self.watchlist.check(text, [p["url"]], shop_channel(MERCHANT_FEEDS, "price-drop")) if news or h.target_price_gbp is not None]
+            by_shop.setdefault(p["shop"], []).extend(hits)
+            await asyncio.sleep(0)
+        for shop, hits in by_shop.items():
+            self.stats["watchlist_hit"] += len(hits)
+            await self.watchlist.send_all(hits, shop)
 
     # ---- finds, on to the paid check -------------------------------------------------------------------------
     async def _hand_on(self, find: Find) -> str:
@@ -459,7 +546,7 @@ class MerchantFeeds:
         self.out = {k: v for k, v in self.out.items() if now - v[2] < IN_FLIGHT_SECONDS}
         best = sorted(((u, f) for u, f in self.waiting.items() if now - f.since < WAIT_SECONDS), key=lambda uf: -uf[1].points)[:MAX_WAITING]
         self.waiting = dict(best)
-        room = self.guard.room(channel) - len(self.out) if best else 0
+        room = self.guard.room_for_feeds(channel, self.weekly_wants()) - len(self.out) if best else 0
         for url, find in best[:max(room, 0)]:
             del self.waiting[url]
             self.out[page_key(url)] = (url, find, now)  # first: it may be refused at once
@@ -493,10 +580,18 @@ class MerchantFeeds:
         urls = feed_urls(self.settings.affiliate_feed_urls)
         ids = {feed_id(u) for u in urls}
         self.feeds = {k: v for k, v in self.feeds.items() if k in ids}
-        self.prices = {k: v for k, v in self.prices.items() if k in ids}
+        self.prices, self.aimed = ({k: v for k, v in kept.items() if k in ids} for kept in (self.prices, self.aimed))
+        for old in self.path.parent.glob("merchant_feed_*.seen"):
+            if old.stem.removeprefix("merchant_feed_") not in ids:
+                old.unlink(missing_ok=True)
         for url in urls:
             if self.feeds.get(feed_id(url), {}).get("due", 0) <= time.time():
-                await self.poll(url)
+                try:
+                    await self.poll(url)
+                except Exception as exc:  # its words may hold the address. The other feeds still get their turn
+                    self.feeds[feed_id(url)]["error"] = f"could not be read ({exc.__class__.__name__})"
+                    self.stats["failed"] += 1
+                    logger.warning("Merchant feed %s could not be read: %s", feed_id(url), exc.__class__.__name__)
         await self.send_waiting()
         await asyncio.to_thread(self._save)
 

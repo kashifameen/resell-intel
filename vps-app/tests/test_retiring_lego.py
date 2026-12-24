@@ -57,8 +57,9 @@ def world(app, tmp_path):
         return httpx.Response(body, text="no") if isinstance(body, int) else httpx.Response(200, text=body)
 
     watchlist = Watchlist(app.state.session_factory, notify=notify)
+    watchlist.tell = tell
     auto = AutoWatch(app.state.session_factory, settings, watchlist)
-    world = RetiringLego(settings, auto, watchlist, tell, httpx.AsyncClient(transport=httpx.MockTransport(answer)), lambda: world.clock)
+    world = RetiringLego(settings, auto, watchlist, httpx.AsyncClient(transport=httpx.MockTransport(answer)), lambda: world.clock)
     world.clock, world.pages, world.told, world.asked, world.auto = NOW, [], told, asked, auto
 
     def rows():
@@ -117,7 +118,7 @@ def test_legos_own_sale_is_one_message_and_not_one_a_week(world):
     sale = [((str(75400 + n), "Republic Gunship", "Star Wars"), 50.0 + n, 30.0) for n in range(6)]
     poll(world, lego_page(*sale))
     (title, body), = world.told
-    assert title == "6 retiring LEGO sets at 30%+ off at LEGO" and "and 1 more" in body and "LEGO Star Wars 75405" in body
+    assert title == "6 retiring LEGO sets at your price at LEGO" and "and 1 more" in body and "LEGO Star Wars 75405" in body
     world.clock += timedelta(days=8)
     world.watchlist._recent.clear()
     poll(world)
@@ -125,6 +126,15 @@ def test_legos_own_sale_is_one_message_and_not_one_a_week(world):
     sale[0] = (sale[0][0], 50.0, 25.0)
     poll(world, lego_page(*sale))
     assert len(world.told) == 2 and world.told[1].price_gbp == 25.0  # one that got cheaper is told by itself
+
+
+def test_anything_lego_does_not_get_the_list_at_full_price(app, world):
+    """Found in review: "6 retiring LEGO sets at 30%+ off" for six at their full price, as the user also watches "lego star wars"."""
+    with app.state.session_factory() as db:
+        db.add(WatchItem(user_id=1, kind="keyword", term="lego star wars"))
+        db.commit()
+    poll(world, lego_page(*[((str(75400 + n), "Republic Gunship", "Star Wars"), 50.0 + n, 50.0 + n) for n in range(6)]))
+    assert world.told == []
 
 
 def test_a_refusal_is_left_alone_for_a_week_and_half_a_list_changes_nothing(world):
@@ -206,6 +216,16 @@ def test_the_research_list_can_bring_sets_too(app, world):
     result = asyncio.run(radar.import_items({"releases": [], "retiring": [{"number": "75367", "title": "Venator", "rrp_gbp": 559.99}]}))
     assert result["status"] == "ok" and world.rows()["lego:75367"].target_price_gbp == 391.99
     assert world.asked == []
+
+
+def test_a_research_list_does_not_change_legos_own_price(world):
+    poll(world, lego_page((("75367", "Venator", "Star Wars"), 559.99, 559.99)))
+    sets = imported([{"number": "75367", "title": "Venator", "rrp_gbp": 799.99}, {"number": "75368", "title": "Vader Mech", "rrp_gbp": 40}])
+    asyncio.run(world.take_in_research(sets))
+    assert world.rows()["lego:75367"].rrp_gbp == 559.99 and world.rows()["lego:75368"].rrp_gbp == 40.0
+    world.clock += timedelta(days=60)  # LEGO has not answered for two months
+    asyncio.run(world.take_in_research(sets))
+    assert world.rows()["lego:75367"].rrp_gbp == 799.99
 
 
 def test_the_page_shows_them_in_their_own_list(app, client, world):

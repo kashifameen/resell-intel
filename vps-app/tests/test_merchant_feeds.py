@@ -69,11 +69,32 @@ def test_every_way_the_networks_pack_a_file(pack):
 @pytest.mark.parametrize("data,why", [
     (b"<html>Please log in</html>", "not a product file"), (b"", "not a product file"), (b"id,colour\n1,red\n", "no product name"),
     (packed(*[row(number=n) for n in range(200)])[:300], "damaged"), (b"PK\x03\x04nonsense", "damaged"), (b"[{\"title\": ", "not valid JSON"),
-    (b"product_name,search_price\n" + b"x" * 1_100_000, "too big"),
+    (b"product_name,search_price\n" + b"x" * 1_100_000, "too big"), (b"product_name,search_price\rA,1\rB,2\r", "cannot be read"),
 ])
 def test_a_file_that_is_not_one(data, why):
     with pytest.raises(FeedError, match=why):
         list(read_rows(io.BytesIO(data)))
+
+
+def test_a_json_array_on_one_line_and_lines_with_lists_in_them():
+    many = [{**row(number=n), "description": "x" * 400} for n in range(3000)]
+    assert len(list(read_rows(io.BytesIO(json.dumps(many).encode())))) == 3000
+    google = [{"title": f"LEGO {n}", "price": "20.00 GBP", "shipping": [{"country": "GB", "price": "3.95 GBP"}]} for n in range(3)]
+    assert len(list(read_rows(io.BytesIO("\n".join(map(json.dumps, google)).encode())))) == 3
+
+
+def test_a_damaged_gzip_is_an_error_and_no_crash():
+    import random
+
+    dice, whole = random.Random(5), packed(*[row(number=n) for n in range(400)])
+    for _ in range(60):
+        bad = bytearray(whole)
+        for _ in range(3):
+            bad[dice.randrange(12, len(bad))] = dice.randrange(256)
+        try:
+            list(read_rows(io.BytesIO(bytes(bad))))
+        except FeedError:
+            pass
 
 
 def test_a_broken_line_is_not_the_end_of_the_file():
@@ -96,13 +117,28 @@ def test_a_product_is_read_with_the_shops_own_link():
 
 
 @pytest.mark.parametrize("change,why", [
-    ({"in_stock": "0"}, "out of stock"), ({"in_stock": "no"}, "out of stock"), ({"currency": "EUR"}, "not in pounds"), ({"search_price": "€280.00", "currency": ""}, "not in pounds"),
-    ({"search_price": "280.00 USD", "currency": ""}, "not in pounds"), ({"search_price": ""}, "no price"), ({"search_price": "4.99"}, "too cheap"), ({"search_price": "1,999.00"}, "too dear"),
+    ({"currency": "EUR"}, "not in pounds"), ({"search_price": "€280.00", "currency": ""}, "not in pounds"),
+    ({"search_price": "280.00 USD", "currency": ""}, "not in pounds"), ({"search_price": "EUR280.00", "currency": ""}, "not in pounds"), ({"search_price": "280.00EUR", "currency": ""}, "not in pounds"),
+    ({"search_price": "280,00 kr", "currency": ""}, "not in pounds"), ({"currency": "Euro"}, "not in pounds"), ({"product_name": "Dyson Airwrap (Grade A)"}, "not new"),
+    ({"product_name": "Dyson Airwrap - Like New"}, "not new"), ({"merchant_category": "Refurbished > Hair"}, "not new"), ({"search_price": ""}, "no price"), ({"search_price": "4.99"}, "too cheap"), ({"search_price": "1,999.00"}, "too dear"),
     ({"condition": "Refurbished"}, "not new"), ({"condition": "used"}, "not new"), ({"product_name": "Sony WH-1000XM5 (Refurbished)"}, "not new"), ({"product_name": ""}, "no name"),
     ({"merchant_deep_link": ""}, "no shop link"), ({"merchant_deep_link": "javascript:alert(1)"}, "no shop link"), ({"merchant_deep_link": "http://127.0.0.1/admin"}, "no shop link"),
 ])
 def test_what_does_not_count(change, why):
     assert why in read_product(row(**change))
+
+
+@pytest.mark.parametrize("said,there", [
+    ("1", True), ("yes", True), ("in stock", True), ("https://schema.org/InStock", True), ("12", True), ("10.0", True), ("", True),
+    ("0", False), ("0.0", False), ("no", False), ("out-of-stock", False), ("Temporarily out of stock", False), ("No Stock", False), ("https://schema.org/OutOfStock", False), ("sold out", False)])
+def test_every_way_to_say_it_is_in_stock(said, there):
+    assert read_product(row(in_stock=said))["available"] is there
+
+
+def test_prices_as_feeds_write_them():
+    assert read_product(row(price="£280.00 inc VAT", currency=""))["price"] == 280.0 and read_product(row(price="280,50", currency="gbp"))["price"] == 280.5
+    assert read_product(row(rrp_price="0.00", product_price_old="429.99"))["was"] == 429.99  # an empty column that says "0.00"
+    assert read_product(row("Hugo Boss Eau de Parfum 60ml", "79.00", base_price="131.67"))["was"] is None  # that one is for 100 ml
 
 
 def test_only_https_addresses_are_read():
@@ -128,9 +164,14 @@ def feeds(app, guard, tmp_path):  # noqa: F811
         told.append(hit)
         return True
 
+    async def tell(user_id, title, body):
+        told.append((title, body))
+        return True
+
     def make():
         feeds = MerchantFeeds(settings, app.state.session_factory, handle, history, guard, watchlist=Watchlist(app.state.session_factory, notify=notify),
                               http_client=httpx.AsyncClient(transport=httpx.MockTransport(answer)))
+        feeds.watchlist.tell = tell
         feeds.asked, feeds.sent, feeds.told, feeds.make, feeds.history = asked, sent, told, make, history
         return feeds
 
@@ -176,13 +217,13 @@ def test_nothing_is_read_when_it_is_off_or_not_due(feeds):
 
 
 def test_finds_wait_for_the_search_guard_and_never_go_round_it(feeds, guard, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(guard, "room", lambda channel: 0)
+    monkeypatch.setattr(guard, "room", lambda channel: 0), monkeypatch.setattr(guard, "room_together", lambda: 5)
     run(feeds, row())
     assert feeds.sent == [] and len(feeds.waiting) == 1
     asyncio.run(feeds.run_once())
     assert feeds.sent == []
     after = feeds.make()  # an update in between
-    monkeypatch.setattr(guard, "room", lambda channel: 1)
+    monkeypatch.setattr(guard, "room", lambda channel: 1), monkeypatch.setattr(guard, "room_together", lambda: 5)
     asyncio.run(after.send_waiting())
     assert len(feeds.sent) == 1 and after.waiting == {}
     asyncio.run(after.send_waiting())
@@ -199,7 +240,7 @@ def test_the_guard_holds_the_feeds_to_a_shops_share(app, guard):  # noqa: F811
 
 
 def test_a_find_that_sold_out_or_got_dearer_is_dropped(feeds, guard, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(guard, "room", lambda channel: 0)
+    monkeypatch.setattr(guard, "room", lambda channel: 0), monkeypatch.setattr(guard, "room_together", lambda: 5)
     run(feeds, row())
     run(feeds, row(price="420.00"))
     assert feeds.waiting == {}
@@ -286,3 +327,123 @@ def test_twenty_thousand_products_do_not_hold_up_the_app(feeds):
     asyncio.run(both())
     assert len(feeds.sent) == 1 and time.monotonic() - started < 60 and longest.gap < 1.5
     print("took", round(time.monotonic() - started, 1), "longest pause", round(longest.gap, 3))
+
+
+# ---- found in review -----------------------------------------------------------------------------------------------
+def watch(app, feeds, *items):
+    with app.state.session_factory() as db:
+        user = db.query(User).first().id
+        db.add_all([WatchItem(user_id=user, **{"kind": "keyword", **i}) for i in items])
+        db.commit()
+    feeds.watchlist.invalidate()
+
+
+BUNNIES = [row(f"Jellycat Bashful Bunny Style {chr(65 + n % 26)}{chr(65 + n // 26)}", f"{20 + n % 7}.00", number=100 + n) for n in range(150)]
+SETS = [row(f"LEGO City Fire Station {60300 + n}", "39.99", number=n) for n in range(150)]
+
+
+def test_a_new_entry_does_not_set_off_an_alert_for_everything_that_was_there(app, feeds):
+    fans = [row(f"Steelcraft Desk Fan Model {n}", "49.99", number=n) for n in range(50)]
+    run(feeds, *fans)
+    assert not feeds.status()["feeds"][0].get("kept")
+    watch(app, feeds, {"term": "steelcraft desk fan"})
+    run(feeds, *fans)
+    assert feeds.told == []
+    run(feeds, *fans, row("Steelcraft Desk Fan Model 99", "49.99", number=99))
+    assert [h.title for h in feeds.told] == ["Steelcraft Desk Fan Model 99"]
+
+
+def test_an_entry_with_a_target_is_told_of_what_was_there_all_along(app, feeds):
+    run(feeds, *SETS)
+    watch(app, feeds, {"term": "fire station 60300", "target_price_gbp": 45.0})
+    run(feeds, *SETS)
+    run(feeds, *SETS)
+    assert [h.title for h in feeds.told] == ["LEGO City Fire Station 60300"]
+
+
+@pytest.mark.parametrize("between", [[], SETS[:1]])
+def test_an_empty_or_cut_file_makes_nothing_new(app, feeds, between):
+    watch(app, feeds, {"term": "lego"})
+    if between:
+        run(feeds, *SETS)
+    feeds.answer = packed(*between)
+    run(feeds)
+    run(feeds, *SETS)
+    assert feeds.told == []
+
+
+def test_a_range_that_stays_small_is_the_new_range(app, feeds):
+    watch(app, feeds, {"term": "lego"})
+    for rows in (SETS, SETS[:1], SETS[:1], SETS[:1], SETS[:3]):
+        run(feeds, *rows)
+    assert sorted(h.title for h in feeds.told) == ["LEGO City Fire Station 60301", "LEGO City Fire Station 60302"]  # sold out for three reads, and back
+
+
+def test_many_hits_at_one_shop_are_one_message(app, feeds):
+    watch(app, feeds, {"term": "bashful bunny", "target_price_gbp": 30.0})
+    run(feeds, *BUNNIES)
+    (title, body), = feeds.told
+    assert title == "150 products on your watchlist at Argos" and "and 145 more" in body
+
+
+def test_two_feeds_of_one_shop_do_not_drop_each_others_finds(feeds, guard, monkeypatch):  # noqa: F811
+    toys, tech = "https://a.example/toys", "https://a.example/tech"
+    feeds.settings.affiliate_feed_urls = f"{toys} {tech}"
+    files = {"/toys": packed(row()), "/tech": packed(row("LEGO Icons Barad-dur 10333", "399.99", number=2))}
+    feeds.answer = lambda r: httpx.Response(200, content=files[r.url.path])
+    monkeypatch.setattr(guard, "room_for_feeds", lambda channel, wants: 0)
+    run(feeds)
+    run(feeds)
+    assert [f.payload.embeds[0].title for f in feeds.waiting.values()] == [RIVENDELL]
+    files["/toys"] = packed(row(in_stock="0"))  # sold out, and nothing else of the shop in this file
+    run(feeds)
+    assert feeds.waiting == {}
+
+
+def test_a_watched_name_does_not_let_in_used_goods_shoes_or_single_cards(app, feeds):
+    watch(app, feeds, *({"term": t, "target_price_gbp": 320.0} for t in ("dyson airwrap", "charizard", "nike dunk")))
+    run(feeds, row("Dyson Airwrap Origin B-Grade", "199.99", number=5), row("Dyson Airwrap Complete - Damaged Box", "249.99", number=6), row("Dyson Airwrap Complete", "249.99", number=9, merchant_category="Refurbished"),
+        row("Pokemon Charizard ex 199/165 PSA 10 Graded Card", "299.99", number=7), row("Nike Dunk Low Trainers", "79.99", number=8))
+    assert feeds.told == [] and not feeds.status()["feeds"][0].get("kept")
+
+
+def test_one_bad_feed_does_not_stop_the_others(feeds, monkeypatch):
+    bad, good = "https://a.example/bad", "https://a.example/good"
+    feeds.settings.affiliate_feed_urls = f"{bad} {good}"
+    feeds.answer = lambda r: httpx.Response(200, content=packed(row()))
+    download = feeds._download
+
+    async def broken(url, *a):
+        if url == bad:
+            raise RuntimeError(f"no luck with {url}")
+        return await download(url, *a)
+
+    monkeypatch.setattr(feeds, "_download", broken)
+    asyncio.run(feeds.run_once())
+    assert len(feeds.sent) == 1 and [f.get("error") for f in feeds.status()["feeds"]] == ["could not be read (RuntimeError)", None]
+
+
+def test_two_sizes_on_one_page_are_no_price_drop(feeds):
+    big, small = row("Apple iPad Air 256GB", "399.00", number=1, rrp_price="599.00"), row("Apple iPad Air 128GB", "259.00", number=1, rrp_price="499.00")
+    for _ in range(2):
+        run(feeds, big, {**small, "in_stock": "0"})
+    feeds.sent.clear()
+    run(feeds, {**big, "in_stock": "0"}, small)
+    assert not any("its usual" in p.embeds[0].description for p in feeds.sent)
+
+
+def test_the_weekly_check_goes_before_the_feeds_and_they_get_a_third(guard, monkeypatch):  # noqa: F811
+    channel = "shop-merchant-feeds-price-drop"
+    assert guard.room_for_feeds(channel, 0) > 0
+    with monkeypatch.context() as m:
+        m.setattr(guard, "shops_first", lambda wants: wants)
+        assert guard.room_for_feeds(channel, guard.room_together() - 1) == 1 and guard.room_for_feeds(channel, 1000) == 0
+    third = int(guard.settings.shop_search_day_share * comps_day(guard)) // 3
+    monkeypatch.setattr(guard, "today", lambda name: third if name == channel else 0)
+    assert guard.room_for_feeds(channel, 0) == 0
+
+
+def comps_day(guard):  # noqa: F811
+    from app.services import ebay_uk
+
+    return ebay_uk.COMPSAPI.day_total()

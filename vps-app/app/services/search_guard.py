@@ -168,6 +168,12 @@ class SearchGuard:
         weekly = self.today(WEEKLY_CHECK)
         return wants if self.room_together() > wants or weekly * 3 < self.held_today() - weekly else 0
 
+    def room_for_feeds(self, channel: str, weekly_wants: int) -> int:
+        """Searches for the affiliate feeds now. They never run out of finds, so the weekly check goes first, and they get a third
+        of the day's share at most: the shops we read ourselves need theirs too."""
+        day = max(1, int(self.settings.shop_search_day_share * ebay_uk.COMPSAPI.day_total()) // 3) if ebay_uk.COMPSAPI is not None else 0
+        return max(0, min(self.room(channel), self.room_together() - self.shops_first(weekly_wants), day - self.today(channel)))
+
     def spare_used(self) -> int:
         """Today's searches by the weaker channels, the shops and the weekly check: none of them from the reserve."""
         self._roll()
