@@ -252,7 +252,6 @@ HOF = "https://www.houseoffraser.co.uk/brand"
 @pytest.mark.parametrize(("title", "url", "other"), [
     ("Women's Athletics Tank Vest", f"{HOF}/nike/womens-athletics-tank-vest-341122", f"{HOF}/fear-of-god/womens-athletics-tank-vest-6"),
     ("Lacoste Men's Slim Fit Joggers", f"{HOF}/lacoste/tracksuit-bottoms-595028", f"{HOF}/lacoste/tracksuit-bottoms-595031"),
-    ("Lacoste Men's Slim Fit Joggers", f"{HOF}/lacoste/tracksuit-bottoms-595028#colcode=59502818", f"{HOF}/lacoste/tracksuit-bottoms-595028#colcode=59502803"),
     ("Pokemon TCG 30th Celebration Mini Tin", "https://magicmadhouse.co.uk/30th-mini-tin-pikachu", "https://magicmadhouse.co.uk/30th-mini-tin-eevee"),
 ])
 def test_two_pages_of_one_shop_are_two_products_however_alike_the_titles(title, url, other):
@@ -455,3 +454,18 @@ def test_the_deals_of_years_do_not_slow_the_feed_down(app):
         one_card._key.cache_clear()
         assert [c.head().id for c in one_card.feed_cards(db, None)] == ["live"]
         assert one_card._key.cache_info().currsize <= 2
+
+
+def test_two_colour_codes_of_one_page_are_one_card(app):
+    """The live feed on 24 Dec: the jeans the user asked about came under two colour codes, with one title."""
+    other = JEANS_URL.replace("64955642", "64955655")
+    _add(app, _deal("d5", 30, 7, url=other), _deal("d4", 30, 34, url=other), _deal("d3", 37, 60), _deal("d2", 37, 74), _deal("d1", 37, 120))
+    page = TestClient(app).get("/").text
+    assert _ids(page) == ["d5"] and "Posted 5× · was £37.00" in _card(page, "d5")
+
+
+def test_a_dearer_colour_does_not_end_the_cheaper_one(app):
+    other = JEANS_URL.replace("64955642", "64955655")
+    _add(app, _deal("win", 30, 30), _deal("dearer", 60, 2, url=other, ok=False, net=-5))
+    assert _ids(TestClient(app).get("/").text) == ["win"]
+    assert len(group([_post(JEANS, JEANS_URL), _post(JEANS.replace("64955642", "64955655"), other, hours=4)])) == 2  # where the title names the colour

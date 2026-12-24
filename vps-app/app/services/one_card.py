@@ -172,9 +172,9 @@ class Page:
         """The address of a post about it, not the shop's own page."""
         return any(self.host == h or self.host.endswith(f".{h}") for h in _PASS_ON)
 
-    def is_same(self, other: "Page | None") -> bool:
+    def is_same(self, other: "Page | None", any_colour: bool = False) -> bool:
         mine, theirs = dict(self.which), dict(other.which if other else ())
-        return other is not None and self.key == other.key and all(theirs.get(k, v) == v for k, v in mine.items())
+        return other is not None and self.key == other.key and all(theirs.get(k, v) == v or any_colour and k == "colcode" for k, v in mine.items())
 
 
 @lru_cache(maxsize=REMEMBER)
@@ -239,6 +239,8 @@ def same_product(a: Post, b: Post) -> bool:
     page, other_page, alike = page_of(a.url), page_of(b.url), _plain(a.title) == _plain(b.title)
     if page and page.is_same(other_page):
         return alike or not a.bundle and not b.bundle and same_page_product(a.title, b.title)
+    if page and page.is_same(other_page, any_colour=True):
+        return alike  # House of Fraser's colours of one pair of jeans: the shop names them alike, so one card (but see _ends)
     key = "" if a.bundle or b.bundle else _key(a.title, a.url)
     if page and other_page and page.host == other_page.host and not page.passes_on and not key.startswith("lego:"):
         return False  # two pages of one shop: two colours, or two makers' "Tank Vest"
