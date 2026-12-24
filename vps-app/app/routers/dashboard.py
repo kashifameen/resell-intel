@@ -17,7 +17,7 @@ from app.models import Deal, LedgerEntry, User, UserDealState, web_link
 from app.routers.holdings import once
 from app.services.links import uk_deep_links
 from app.services.normalizer import CATEGORY_LABELS
-from app.services import mutes, stock
+from app.services import mutes, one_card, stock
 from app.services.payouts import KNOWN_PLATFORMS, PLATFORMS, FeeConfig, compute_payout_matrix
 from app.services.price_basis import price_basis
 from app.services.raffles import LONDON
@@ -38,11 +38,10 @@ VALID_SORTS = {"newest", "profit", "roi", "speed", "confidence"}
 VALID_STATUSES = {"new", "watching", "bought", "passed"}
 FEED_SIZE = 120  # cards on one page; feed.js orders and narrows them without asking again
 
-def _query_deals(
-    db, user: User, *, active_filter: str, active_category: str, sort_by: str, search_q: str, hide_disqualified: bool = False,
-    profit_bar: float = 0.0,
-):
-    query = select(Deal).options(selectinload(Deal.comps)).where(visible_to(user.id))
+def _narrowed(query, user: User, *, active_filter: str, active_category: str, sort_by: str, search_q: str = "",
+              hide_disqualified: bool = False, profit_bar: float = 0.0):
+    """The deals of one list, in the order asked for."""
+    query = query.where(visible_to(user.id))
     if active_filter not in PERSONAL_FILTERS:
         # deals taken off the shared feed (second-hand, single cards, tracker posts, no real buy link) stay off it;
         # the user's own bought/watching/passed tabs still show them
@@ -79,32 +78,41 @@ def _query_deals(
         query = query.where(Deal.source_platform == "vinted")
     elif active_category != "all":
         query = query.where(Deal.category == active_category)
-
-    cleaned_q = (search_q or "").strip()
-    if cleaned_q:
-        like = f"%{cleaned_q}%"
-        query = query.where(
-            or_(
-                Deal.title.ilike(like),
-                Deal.brand.ilike(like),
-                Deal.sku.ilike(like),
-                Deal.retailer.ilike(like),
-                Deal.channel_name.ilike(like),
-            )
-        )
+    if (search_q or "").strip():
+        query = query.where(_mentions(search_q))
 
     if sort_by == "profit":
-        query = query.order_by(desc(Deal.net_profit_gbp), desc(Deal.ingested_at))
-    elif sort_by == "roi":
-        query = query.order_by(desc(Deal.net_roi_pct), desc(Deal.ingested_at))
-    elif sort_by == "speed":
-        query = query.order_by(desc(func.coalesce(Deal.sold_30d_count, -1)), desc(Deal.ingested_at))
-    elif sort_by == "confidence":
-        query = query.order_by(desc(Deal.confidence_score), desc(Deal.ingested_at))
-    else:
-        query = query.order_by(desc(Deal.ingested_at))
+        return query.order_by(desc(Deal.net_profit_gbp), desc(Deal.ingested_at))
+    if sort_by == "roi":
+        return query.order_by(desc(Deal.net_roi_pct), desc(Deal.ingested_at))
+    if sort_by == "speed":
+        return query.order_by(desc(func.coalesce(Deal.sold_30d_count, -1)), desc(Deal.ingested_at))
+    if sort_by == "confidence":
+        return query.order_by(desc(Deal.confidence_score), desc(Deal.ingested_at))
+    return query.order_by(desc(Deal.ingested_at))
 
-    return db.execute(query.limit(FEED_SIZE + 1)).scalars().all()  # one more than is shown, to know whether there are more
+
+def _mentions(search_q: str):
+    like = f"%{search_q.strip()}%"
+    return or_(Deal.title.ilike(like), Deal.brand.ilike(like), Deal.sku.ilike(like), Deal.retailer.ilike(like), Deal.channel_name.ilike(like))
+
+
+def _heads(db, user: User, cards: list[one_card.Card], *, active_category: str = "all", search_q: str = "", **asked) -> list[tuple]:
+    """(card, the post that stands for it) for every product of one list of the shared feed, in the order asked for."""
+    ids = db.execute(_narrowed(select(Deal.id), user, active_category="vinted" if active_category == "vinted" else "all", **asked)).scalars().all()
+    allowed = set(ids)
+    heads = {head.id: (card, head) for card in cards if (head := card.head(allowed))}
+    if active_category not in ("all", "vinted"):
+        heads = {i: pair for i, pair in heads.items() if pair[1].category == active_category}
+    if search_q.strip():  # found by any of its posts: the shop of an earlier one counts too
+        found = set(db.execute(select(Deal.id).where(visible_to(user.id), _mentions(search_q))).scalars())
+        heads = {i: pair for i, pair in heads.items() if any(p.id in found for p in pair[0].posts)}
+    return [heads[i] for i in ids if i in heads]
+
+
+def _with_sales(db, ids: list[str]) -> list[Deal]:
+    found = {d.id: d for d in db.execute(select(Deal).options(selectinload(Deal.comps)).where(Deal.id.in_(ids))).scalars()} if ids else {}
+    return [found[i] for i in ids if i in found]
 
 
 HIDE_DQ_COOKIE = "hide_dq"
@@ -156,12 +164,19 @@ async def dashboard_feed(
 
     with request.app.state.session_factory() as db:
         runtime_settings = _runtime_settings_for(db, request, user, is_guest)
-        deals = list(
-            _query_deals(db, user, active_filter=active_filter, active_category=active_category, sort_by=active_sort, search_q=q,
-                         hide_disqualified=hide_disqualified,
-                         profit_bar=float(getattr(runtime_settings, "min_net_profit_gbp", 0) or 0))
-        )
-        more, deals = len(deals) > FEED_SIZE, deals[:FEED_SIZE]
+        asked = {"active_filter": active_filter, "sort_by": active_sort, "hide_disqualified": hide_disqualified,
+                 "profit_bar": float(getattr(runtime_settings, "min_net_profit_gbp", 0) or 0)}
+        cards = one_card.feed_cards(db, user.id)
+        if active_filter in PERSONAL_FILTERS | ADMIN_FILTERS:  # your own lists show each post you did something with
+            deals = db.execute(_narrowed(select(Deal).options(selectinload(Deal.comps)), user, active_category=active_category,
+                                         search_q=q, **asked).limit(FEED_SIZE + 1)).scalars().all()  # one more, to know whether there are more
+            more, deals = len(deals) > FEED_SIZE, deals[:FEED_SIZE]
+        else:
+            heads = _heads(db, user, cards, active_category=active_category, search_q=q, **asked)
+            more, deals = len(heads) > FEED_SIZE, _with_sales(db, [head.id for _, head in heads[:FEED_SIZE]])
+            on = {head.id: one_card.on_card(card, head) for card, head in heads[:FEED_SIZE]}
+            for deal in deals:
+                deal.on_card = on[deal.id]
         attach_user_state(db, user, deals)
 
         vis = and_(visible_to(user.id), Deal.link_status.notin_(DEAD_STATUSES), Deal.status != "passed")
@@ -170,7 +185,7 @@ async def dashboard_feed(
             if (not is_guest and user.is_admin) else 0
         )
         total_count = db.execute(select(func.count(Deal.id)).where(vis)).scalar_one()
-        qualified_count = db.execute(select(func.count(Deal.id)).where(vis, Deal.qualified.is_(True))).scalar_one()
+        qualified_count = sum(card.wins for card in cards)
         bought_count = db.execute(
             select(func.count(UserDealState.id)).where(UserDealState.user_id == user.id, UserDealState.status == "bought")
         ).scalar_one()
@@ -178,10 +193,8 @@ async def dashboard_feed(
             select(func.coalesce(func.sum(LedgerEntry.realized_profit_gbp), 0.0)).where(LedgerEntry.user_id == user.id)
         ).scalar_one() or 0.0
 
-        # what each category holds of the deals this page can show
-        on_feed = and_(vis, not_dismissed(user.id), *([Deal.qualified.is_(True)] if hide_disqualified else []))
-        cat_rows = db.execute(select(Deal.category, func.count(Deal.id)).where(on_feed).group_by(Deal.category)).all()
-        cat_counts = {row[0]: int(row[1]) for row in cat_rows}
+        # what each category holds of the products this page can show
+        cat_counts = Counter(head.category for _, head in _heads(db, user, cards, active_filter="all", sort_by="newest", hide_disqualified=hide_disqualified))
         cat_counts["all"] = sum(cat_counts.values())
         newest = db.execute(select(func.max(Deal.ingested_at)).where(vis)).scalar_one()
 
@@ -221,16 +234,14 @@ async def dashboard_feed(
 
 @router.get("/feed/new")
 async def new_deals(request: Request, since: str = "") -> JSONResponse:
-    """How many winners reached the feed after the page was drawn (asked by the open page every half a minute)."""
+    """How many products got a new winner after the page was drawn (asked by the open page every half a minute)."""
     user, _ = _viewer(request)
     try:
         after = _as_utc(datetime.fromisoformat(since))
     except ValueError:
         raise HTTPException(status_code=400, detail="since must be a time.")
     with request.app.state.session_factory() as db:
-        count = db.execute(select(func.count(Deal.id)).where(
-            visible_to(user.id), Deal.ingested_at > after, Deal.qualified.is_(True), Deal.status != "passed",
-            Deal.link_status.notin_(DEAD_STATUSES), not_dismissed(user.id))).scalar_one()
+        count = one_card.new_products(db, user.id, after)
     return JSONResponse({"count": int(count)}, headers={"Cache-Control": "no-store"})
 
 
@@ -238,6 +249,7 @@ def _render_card(request: Request, user: User, deal_id: str, said: str = "") -> 
     with request.app.state.session_factory() as db:
         deal = get_visible_deal(db, user, deal_id)
         attach_user_state(db, user, [deal])
+        one_card.attach(db, user.id, deal)
     return request.app.state.templates.TemplateResponse(
         request=request, name="partials/deal_card.html", context={**_card_context(user, deal), "card_said": said}
     )
@@ -332,7 +344,7 @@ async def report_out_of_stock(deal_id: str, request: Request):
 
 
 async def _retire_deal(deal_id: str, request: Request, detail: str, status: str):
-    from app.services.dead_links import retire
+    from app.services.dead_links import mark_gone, retire
 
     user = get_current_user(request)
     if user is None:
@@ -342,6 +354,8 @@ async def _retire_deal(deal_id: str, request: Request, detail: str, status: str)
         if not (user.is_admin or (deal.owner_user_id is not None and deal.owner_user_id == user.id)):
             raise HTTPException(status_code=403, detail="Only the admin can retire a shared deal.")
         runtime = get_or_create_runtime_settings(db, request.app.state.settings)
+        for other in one_card.others_from_page(db, deal):  # the same page: an old post must not take its place on the feed
+            mark_gone(other, detail, status=status)
         retire(deal, detail, runtime, status=status)
         db.commit()
     return _render_card(request, user, deal_id)
