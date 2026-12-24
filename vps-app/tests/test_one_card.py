@@ -21,7 +21,7 @@ BUNDLE = "Pokemon TCG Mega Evolution Delta Reign Booster Bundle (6 packs, sealed
 def _deal(deal_id: str, price: float = 30.0, hours: float = 1, *, title: str = JEANS, url: str = JEANS_URL, shop: str = "House of Fraser", ok: bool = True,
           net: float = 30.0, **kw) -> Deal:
     return Deal(id=deal_id, guild_name="g", channel_name=kw.pop("channel", "frasers-discount"), channel_id="1", raw_text=title, title=title, retailer=shop,
-                buy_url=url, buy_price_gbp=price, avg_sold_price_gbp=75.0, fee_pct_used=0, fee_amount_gbp=0, shipping_gbp=3, net_profit_gbp=net,
+                buy_url=url, buy_price_gbp=price, avg_sold_price_gbp=kw.pop("sold", 75.0), fee_pct_used=0, fee_amount_gbp=0, shipping_gbp=3, net_profit_gbp=net,
                 net_roi_pct=60, qualified=ok, ingested_at=NOW - timedelta(hours=hours), category=kw.pop("category", "clothes"), **kw)
 
 
@@ -230,3 +230,187 @@ def test_a_long_feed_is_drawn_quickly(app):
     start = time.process_time()
     cards = group(posts)
     assert len(cards) == 300 and time.process_time() - start < 1.5
+
+
+# ---- what an independent reviewer found before it went live (24 Dec), with their examples ----------------------------------------------
+ETB = "Pokemon TCG Prismatic Evolutions Elite Trainer Box"
+ETB_URL = "https://www.argos.co.uk/product/1234567"
+
+
+def _winner(app, hours: float):
+    _add(app, _deal("mon", 49.99, hours, title=ETB, url=ETB_URL, shop="Argos", category="trading_cards", price_basis="verified", net=35, sold=110.0))
+
+
+def _again(app, price: float, url: str = ETB_URL):
+    from tests.test_roi_upgrades import RUNTIME, ProductMemory, _embed, _lead
+    return ProductMemory(app.state.session_factory).handle(_lead(_embed(ETB, url, f"{price:.2f}")), RUNTIME)
+
+
+@pytest.mark.parametrize("hours", [26, 24 * 6, 24 * 13])
+def test_a_page_that_now_asks_too_much_takes_its_old_price_off_the_feed(app, hours):
+    """The dearer post of a known winner was skipped to save a search, so the £49.99 stood on the feed for days."""
+    _winner(app, hours)
+    said = _again(app, 94.99)
+    assert said.action == "deal" and said.quiet and not said.deal.qualified and said.deal.buy_price_gbp == 94.99
+    guest = TestClient(app)
+    assert _ids(guest.get("/").text) == []
+    page = guest.get("/?hide_dq=0").text
+    assert _ids(page) == [said.deal.id] and "Posted 2× · was £49.99" in page
+    assert _again(app, 94.99).action == "skip" and _again(app, 97.99).action == "skip"  # said once is enough
+
+
+def test_a_dearer_price_that_still_pays_is_the_one_shown_and_sends_no_second_alert(app):
+    _winner(app, 3)
+    said = _again(app, 64.99)
+    assert said.action == "deal" and said.quiet and said.deal.qualified
+    page = TestClient(app).get("/").text
+    assert _ids(page) == [said.deal.id] and "£64.99" in page and "was £49.99" in page
+    assert _again(app, 64.99).action == "skip"
+
+
+def test_a_restock_days_later_still_sends_its_alert(app):
+    _winner(app, 50)
+    said = _again(app, 52.99)
+    assert said.action == "deal" and said.deal.stock_urgency == "Restock" and not said.quiet
+
+
+def test_a_dearer_other_shop_changes_nothing_for_the_winner(app):
+    _winner(app, 26)
+    assert _again(app, 94.99, "https://www.smythstoys.com/uk/p/1").action == "skip"
+    assert _ids(TestClient(app).get("/").text) == ["mon"]
+
+
+def test_a_rise_within_the_day_is_no_repeat_of_the_same_post(app):
+    _winner(app, 3)
+    guest = TestClient(app)
+    key = {"X-API-Key": app.state.settings.ingest_secret}
+
+    def send(price):
+        body = {"guild_name": "g", "channel_id": "1", "channel_name": "pokemon-restocks", "content": "", "timestamp": NOW.isoformat(),
+                "embeds": [{"title": ETB, "url": ETB_URL, "description": f"Price: £{price}"}]}
+        return guest.post("/api/ingest", json=body, headers=key).json()
+
+    assert send("49.99")["status"] == "queued"
+    assert send("49.99")["reason"] == "duplicate_24h" and send("44.99")["reason"] == "duplicate_24h"
+    assert send("94.99")["status"] == "queued"
+
+
+SONY = "Sony WH-1000XM5 Wireless Headphones"
+
+
+def test_a_post_that_names_no_colour_does_not_make_black_and_silver_one(app):
+    cards = group([_post(SONY, "https://amazon.co.uk/dp/B0AAAAAAA1", "Amazon", 260, 1, qualified=False), _post(f"{SONY} - Black", "https://argos.co.uk/p/1", "Argos", 180, 5),
+                   _post(f"{SONY} - Silver", "https://currys.co.uk/p/1", "Currys", 170, 9)])
+    assert [len(c.posts) for c in cards] == [2, 1] and cards[0].head().shop == "Argos" and cards[0].cheaper_than(cards[0].head()) is None
+
+
+HOF = "https://www.houseoffraser.co.uk/brand"
+
+
+@pytest.mark.parametrize(("title", "url", "other"), [
+    ("Women's Athletics Tank Vest", f"{HOF}/nike/womens-athletics-tank-vest-341122", f"{HOF}/fear-of-god/womens-athletics-tank-vest-6"),
+    ("Lacoste Men's Slim Fit Joggers", f"{HOF}/lacoste/tracksuit-bottoms-595028", f"{HOF}/lacoste/tracksuit-bottoms-595031"),
+    ("Lacoste Men's Slim Fit Joggers", f"{HOF}/lacoste/tracksuit-bottoms-595028#colcode=59502818", f"{HOF}/lacoste/tracksuit-bottoms-595028#colcode=59502803"),
+    ("Pokemon TCG 30th Celebration Mini Tin", "https://magicmadhouse.co.uk/30th-mini-tin-pikachu", "https://magicmadhouse.co.uk/30th-mini-tin-eevee"),
+])
+def test_two_pages_of_one_shop_are_two_products_however_alike_the_titles(title, url, other):
+    assert len(group([_post(title, url, "S"), _post(title, other, "S", hours=5)])) == 2
+
+
+@pytest.mark.parametrize(("url", "other"), [
+    ("https://www.amazon.co.uk/dp/B0DYR8D7YC", "https://www.amazon.co.uk/Pokemon-Elite-Trainer/dp/B0DYR8D7YC/ref=sr_1_1?tag=x"), ("https://www.hotukdeals.com/deals/etb-1", "https://www.hotukdeals.com/deals/etb-2"),
+    (ETB_URL, f"{ETB_URL}?utm_source=x"), (f"{ETB_URL}?variant=5", ETB_URL),
+])
+def test_one_page_under_two_addresses_is_one_product(url, other):
+    assert len(group([_post(ETB, url), _post(ETB, other, hours=5)])) == 1
+
+
+@pytest.mark.parametrize(("title", "other", "one"), [
+    ("Ring Battery Video Doorbell (Newest Gen) Retinal 2K & Chime - Speckled Grey", "Ring Battery Video Doorbell Retinal 2K with Chime - Speckled Grey", True),
+    ("Mario Kart World Nintendo Switch 2 - Free C&C", "Mario Kart World (Nintendo Switch 2)", True),
+    ("Sony DualSense PS5 Wireless Controller - Midnight Black", "PS5 DualSense Wireless Controller - Midnight Black", True),
+    ("Pokemon Prismatic Evolutions Elite Trainer Box", "Pokemon Prismatic Evolutions Booster Bundle", False),  # a page that lists many products
+    ("Sony DualSense Wireless Controller - Midnight Black", "Sony DualSense Wireless Controller - White", False),
+    ("Levi's 501 Jeans W32 L32", "Levi's 501 Original Jeans W34 L32", False),
+])
+def test_one_page_with_the_title_worded_differently(title, other, one):
+    new, old = _post(other, "https://www.argos.co.uk/product/8467030", price=89.99, qualified=False), _post(title, "https://www.argos.co.uk/product/8467030", price=44.99, hours=30)
+    cards = group([new, old])
+    assert (len(cards) == 1) is one and (old.id in cards[0].over) is one
+
+
+def test_a_later_price_through_hotukdeals_ends_the_earlier_one():
+    """Every post there has an address of its own, so the shop stands for the page."""
+    def post(n, shop, price, hours, **kw):
+        return _post("Dune: Awakening Day One Edition PS5", f"https://www.hotukdeals.com/deals/dune-{n}", f"{shop} (via HotUKDeals)", price, hours, id=str(n), **kw)
+
+    old, dearer = post(1, "Amazon", 20, 30), post(2, "Amazon", 35, 6, qualified=False)
+    assert group([old, dearer])[0].over == {"1"}
+    card = group([old, dearer, post(3, "Argos", 30, 1)])[0]
+    assert card.head().id == "3" and card.cheaper_than(card.head()) is None
+
+
+def test_only_what_a_shop_asked_last_can_be_cheaper_there():
+    def post(url, shop, price, hours):
+        return _post("LEGO 40899 ASTRO BOT", url, shop, price, hours, id=shop + str(price))
+
+    argos, boots, dearer = post("https://argos.co.uk/1", "Argos", 30, 1), post("https://boots.com/1", "Boots", 20, 30), post("https://boots.com/2", "Boots", 35, 6)
+    assert group([argos, boots])[0].cheaper_than(argos) == boots
+    (card,) = group([argos, boots, dearer])
+    assert card.cheaper_than(argos) is None
+
+
+@pytest.mark.parametrize(("title", "other"), [
+    ("Pokemon TCG Journey Together Booster Box (18 packs), sealed", "Pokemon TCG Journey Together Booster Box (36 packs), sealed"),
+    ("Pokemon Destined Rivals Booster Box 36x Packs", "Pokemon Destined Rivals Booster Box 18x Packs"),
+    ("Pokemon Scarlet Nintendo Switch", "Pokemon Violet Nintendo Switch"), ("Pokemon Sword (Nintendo Switch)", "Pokemon Shield (Nintendo Switch)"),
+])
+def test_half_a_box_and_the_other_of_two_games_have_their_own_card(title, other):
+    assert len(group([_post(title, "https://one.co.uk/1", "One"), _post(other, "https://two.co.uk/1", "Two", hours=4)])) == 2
+
+
+def test_a_dismissed_product_stays_dismissed_when_the_dismissed_posts_link_dies(app, client):
+    dune = dict(title="Dune: Awakening Day One Edition PS5", category="retail_tech")
+    _add(app, _deal("smyths", 21.99, 2, url="https://www.hotukdeals.com/deals/dune-1", shop="Smyths", **dune), _deal("amazon", 26.99, 5, url="https://www.hotukdeals.com/deals/dune-2", shop="Amazon", **dune))
+    assert _ids(client.get("/").text) == ["smyths"]
+    client.post("/deals/smyths/status", data={"status": "passed"})
+    assert _ids(client.get("/").text) == []
+    with app.state.session_factory() as db:
+        db.get(Deal, "smyths").link_status = "expired"
+        db.commit()
+    assert _ids(client.get("/").text) == []
+
+
+def test_bought_before_is_still_said_when_that_posts_link_has_died(app, client):
+    _add(app, _deal("new", 30, 1, title=BUNDLE, url="https://chaoscards.co.uk/p/1", shop="Chaos Cards"), _deal("old", 32, 30, title=BUNDLE, url="https://magicmadhouse.co.uk/p/1", shop="Magic Madhouse"))
+    client.post("/deals/old/status", data={"status": "bought"})
+    assert "data-bought-before" in _card(client.get("/").text, "new")
+    with app.state.session_factory() as db:
+        db.get(Deal, "old").link_status = "sold"
+        db.commit()
+    assert "data-bought-before" in _card(client.get("/").text, "new")
+    assert "data-bought-before" not in _card(TestClient(app).get("/").text, "new")
+
+
+def test_an_older_post_valued_late_is_not_announced_as_a_new_deal(app, client):
+    _add(app, _deal("noon", 30, 2, posted_at=NOW - timedelta(hours=2)))
+    since = (NOW - timedelta(minutes=30)).replace(tzinfo=None).isoformat()
+    _add(app, _deal("late", 37, 0.1, posted_at=NOW - timedelta(hours=8)))
+    assert _ids(client.get("/").text) == ["noon"] and client.get(f"/feed/new?since={since}").json()["count"] == 0
+    _add(app, _deal("fresh", 28, 0.05, posted_at=NOW - timedelta(minutes=3)))
+    assert client.get(f"/feed/new?since={since}").json()["count"] == 1 and _ids(client.get("/").text) == ["fresh"]
+
+
+@pytest.mark.parametrize(("title", "stays"), [
+    ("Beats Solo 4 On-Ear Headphones - Slate Blue - With Voucher", True), ("Beats Solo 4 On-Ear Headphones - Slate Blue (W/Voucher)", True),
+    ("Beats Solo 4 On-Ear Headphones - Slate Blue - Discount at Checkout", True), ("Beats Solo 4 On-Ear Headphones - Slate Blue - (£70.93 With Code Via App)", True),
+    ("Beats Solo 4 On-Ear Headphones - Slate Blue", False),
+])
+def test_the_pages_own_price_does_not_end_the_price_with_a_voucher(title, stays):
+    def post(n, title, price, hours, **kw):
+        return _post(title, f"https://www.hotukdeals.com/deals/beats-{n}", "Amazon (via HotUKDeals)", price, hours, id=str(n), **kw)
+
+    (card,) = group([post(1, title, 70.93, 20), post(2, "Beats Solo 4 On-Ear Headphones - Slate Blue", 99.99, 3, qualified=False)])
+    assert (card.head().id == "1") is stays
+    (card,) = group([post(1, title, 70.93, 20), post(2, title, 99.99, 3, qualified=False)])  # with the voucher, and still dearer
+    assert card.over == {"1"}

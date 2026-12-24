@@ -25,6 +25,7 @@ from app.services.gems import is_gem
 from app.services.lego import may_be_accessory
 from app.services.monitor_embed import (branded_title, first_shop_url, names_brand, post_brand, read_monitor_post, retailer_name,
                                         without_brand)
+from app.services.one_card import price_went_up
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
 from app.services.price_basis import ASK_ESTIMATE
@@ -133,6 +134,7 @@ class MemoryResult:
     action: str  # "skip" | "deal" | "also_at"
     deal: Deal | None = None
     why: str = ""
+    quiet: bool = False  # for the feed only: the user was told at a better price, or there is nothing to tell
 
 
 class ProductMemory:
@@ -338,13 +340,14 @@ class ProductMemory:
                 min_roi_pct=runtime.min_roi_pct, min_net_profit_gbp=runtime.min_net_profit_gbp,
             cashback_pct=getattr(runtime, "default_cashback_pct", 0.0) or 0.0,
             )
-            if not roi.qualified:
+            dearer_now = price_went_up(db, shop, post_title(text), shop_name, price)  # the feed shows this page's old price
+            if not roi.qualified and not dearer_now:
                 self.stats["known_loser"] += 1
                 return MemoryResult("skip", why="checked recently: no profit at this price")
             age = datetime.now(timezone.utc) - _aware(known.ingested_at)
             same_shop = bool(shop) and _host(shop) == _host(known.buy_url)
             known_dead = (known.link_status or "") in ("sold", "expired")  # its link died: this post is a restock
-            if known.qualified and not known_dead and price >= known.buy_price_gbp - 0.01:
+            if known.qualified and not known_dead and not dearer_now and price >= known.buy_price_gbp - 0.01:
                 if same_shop and age < timedelta(hours=REPEAT_HOURS):
                     self.stats["repeat_post"] += 1
                     return MemoryResult("skip", why="same shop and price as a card already on the feed")
@@ -368,7 +371,7 @@ class ProductMemory:
                 guild_name=lead.guild_name, channel_name=lead.channel_name, channel_id=lead.channel_id, raw_text=text,
                 posted_at=parse_posted(getattr(lead, "timestamp", "")),
                 buy_price_gbp=roi.buy_price_gbp, buy_url=shop or "", retailer=shop_name or known.retailer,
-                stock_urgency="Restock" if (same_shop or known_dead) else known.stock_urgency,
+                stock_urgency="Restock" if (same_shop or known_dead) and roi.qualified else known.stock_urgency,
                 fee_pct_used=roi.fee_pct, fee_amount_gbp=roi.fee_amount_gbp, shipping_gbp=roi.shipping_gbp,
                 net_profit_gbp=roi.net_profit_gbp, net_roi_pct=roi.net_roi_pct, qualified=roi.qualified,
                 cashback_gbp=roi.cashback_gbp,
@@ -391,5 +394,6 @@ class ProductMemory:
             db.commit()
             db.refresh(deal)
             _ = deal.comps
-            self.stats["hot_restock" if known.qualified else "cheaper_now_wins"] += 1
-            return MemoryResult("deal", deal=deal, why="reused the sold price of a product checked recently")
+            self.stats["price_went_up" if dearer_now else "hot_restock" if known.qualified else "cheaper_now_wins"] += 1
+            return MemoryResult("deal", deal=deal, why="reused the sold price of a product checked recently",
+                                quiet=not roi.qualified or dearer_now and same_shop and known.qualified and age < timedelta(hours=REPEAT_HOURS))
