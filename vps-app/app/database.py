@@ -75,6 +75,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("sold_30d_count", "INTEGER"),
             ("price_signal", "VARCHAR(160) NOT NULL DEFAULT ''"),
             ("seen_in", "VARCHAR(300) NOT NULL DEFAULT ''"),
+            ("cart_url", "VARCHAR(200) NOT NULL DEFAULT ''"),
             ("value_low_gbp", "FLOAT"),
             ("value_market_gbp", "FLOAT"),
             ("value_high_gbp", "FLOAT"),

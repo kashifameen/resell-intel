@@ -19,6 +19,7 @@ from app.routers import pwa as pwa_router
 from app.routers import raffles as raffles_router
 from app.services.inbound_mail import InboundSMTPServer
 from app.services.mail_queue import MailQueue
+from app.services.checkout import cart_link, codes_of
 from app.services.code_price import code_note
 from app.services.model_check import model_note
 from app.services.links import ebay_sold_query_url, ebay_sold_url, marketplace_from_url
@@ -143,7 +144,8 @@ def create_app(
         return await send_user_alert(
             app_settings, session_factory, user_id=hit.user_id, topic=topic, title=title, body=body,
             click_url=hit.url or app_settings.normalized_base_url + "/watchlist", kind="watchlist",
-            links=[("Buy", hit.url), ("eBay sold", _sold_query_url(hit.term if not hit.term.lower().startswith("http") else hit.title)),
+            codes=list(hit.codes),
+            links=[("Checkout", hit.cart_url), ("Buy", hit.url), ("eBay sold", _sold_query_url(hit.term if not hit.term.lower().startswith("http") else hit.title)),
                    ("My watchlist", app_settings.normalized_base_url + "/watchlist")],
             also_admin_channels=is_admin,
         )
@@ -469,6 +471,8 @@ def create_app(
     application.state.templates.env.globals["ebay_sold_url"] = ebay_sold_url
     application.state.templates.env.globals["ebay_sold_query_url"] = ebay_sold_query_url
     application.state.templates.env.globals["code_note"] = code_note
+    application.state.templates.env.globals["cart_link"] = cart_link
+    application.state.templates.env.globals["codes_of"] = codes_of
     application.state.templates.env.globals["model_note"] = model_note
     application.state.templates.env.globals["price_basis"] = price_basis
     application.state.templates.env.globals["link_badge"] = link_badge

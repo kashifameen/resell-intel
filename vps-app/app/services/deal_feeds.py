@@ -23,6 +23,7 @@ import httpx
 
 from app.config import Settings
 from app.schemas import EmbedFieldPayload, EmbedPayload, IngestPayload
+from app.services.checkout import voucher_codes
 
 logger = logging.getLogger("resell-intel.deal-feeds")
 
@@ -67,7 +68,8 @@ def parse_feed(xml_text: str) -> list[dict[str, Any]]:
                 m = _PRICE_RE.search(child.get("price") or "")
                 row["price"] = float(m.group(1).replace(",", "")) if m else None
             elif name == "description":
-                row["description"] = " ".join(html.unescape(_HTML_TAG_RE.sub(" ", text)).split())[:600]
+                words = " ".join(html.unescape(_HTML_TAG_RE.sub(" ", text)).split())
+                row["description"], row["codes"] = words[:600], voucher_codes(words)  # the code often stands further down
             elif name == "content" and not row["image"]:
                 row["image"] = (child.get("url") or "")[:500]
             elif name == "pubDate":
@@ -96,6 +98,8 @@ def to_payload(row: dict[str, Any], tag: str) -> IngestPayload:
         fields.append(EmbedFieldPayload(name="Old Price", value=f"£{row['was_price']:.2f}"))
     if row["merchant"]:
         fields.append(EmbedFieldPayload(name="Retailer", value=row["merchant"]))
+    if codes := [c for c in row.get("codes") or [] if c not in f"{row['title']} {row['description']}"]:
+        fields.append(EmbedFieldPayload(name="Voucher code", value=codes[0]))
     return IngestPayload(
         guild_name="HotUKDeals", channel_name=f"hotukdeals-{tag}-deals", category_name="HOTUKDEALS FEEDS",
         channel_id=str(zlib.crc32(f"hukd:{tag}".encode())), message_id=str(zlib.crc32(row["guid"].encode())),

@@ -213,6 +213,7 @@ class Deal(Base):
     also_at_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     price_signal: Mapped[str] = mapped_column(String(160), default="", nullable=False)  # services/price_history.py
     seen_in: Mapped[str] = mapped_column(String(300), default="", nullable=False)  # other sources that posted it too
+    cart_url: Mapped[str] = mapped_column(String(200), default="", nullable=False)  # learnt from the shop's page: services/checkout.py
 
     # services/market_check.py: usual new-condition price on Vinted UK, and what is for sale on eBay UK right now
     vinted_price_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)

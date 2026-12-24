@@ -42,6 +42,7 @@ import httpx
 from app.config import Settings
 from app.schemas import EmbedFieldPayload, EmbedPayload, IngestPayload
 from app.services.card_box import is_card_product
+from app.services.checkout import SAME_PRICE, cart_url, clear_variant
 from app.services.price_history import page_key
 from app.services.product_key import product_key
 from app.services.shop_filter import score, weekly_target, why_skip
@@ -54,7 +55,6 @@ MAX_BYTES = 3_000_000
 REFUSED_STATUSES = (401, 403, 430, 451)
 REFUSED_PAUSE_SECONDS = 24 * 3600
 SLOW_DOWN_SECONDS = 55 * 60  # "too many requests" (429): sit out the next hour, then two, four... up to a day
-MIXED_FROM = 1.2  # versions on one page this far apart in price are different things
 PRICE_DROP_RATIO = 0.85  # a tracked product now at 85% of its last price or less is posted again
 READ_PAUSE_SECONDS = (5.0, 90.0)  # between two reads, whichever the shop: as evenly over the hour as this allows
 IN_FLIGHT_SECONDS = 3600  # a listing sent on this long ago without an answer is not coming back
@@ -72,13 +72,15 @@ _NOT_IT = {"case, bundle or mystery lot", "accessory", "bulky"}
 
 
 def shop_payload(shop: str, kind: str, *, title: str, url: str, price: float | None, was: float | None = None,
-                 image: str = "", note: str = "") -> IngestPayload:
+                 image: str = "", note: str = "", cart: str = "") -> IngestPayload:
     fields = []
     if price:
         fields.append(EmbedFieldPayload(name="Price", value=f"£{price:.2f}"))
     if was and price and was > price:
         fields.append(EmbedFieldPayload(name="Old Price", value=f"£{was:.2f}"))
     fields.append(EmbedFieldPayload(name="Retailer", value=shop))
+    if cart:
+        fields.append(EmbedFieldPayload(name="Cart", value=cart))  # where services/checkout.py finds it
     channel = shop_channel(shop, kind)
     return IngestPayload(
         guild_name=SHOP_GUILD, channel_name=channel, category_name="SHOP WATCHERS",
@@ -90,7 +92,7 @@ def shop_payload(shop: str, kind: str, *, title: str, url: str, price: float | N
 
 
 def parse_shopify_products(data: Any, base_url: str) -> list[dict[str, Any]]:
-    """[{id, title, url, price, was, available, image, type, published}] from a Shopify product list."""
+    """[{id, title, url, price, was, available, cart, image, type, published}] from a Shopify product list."""
     out = []
     for p in (data.get("products") if isinstance(data, dict) else None) or []:
         variants = [v for v in (p.get("variants") or []) if isinstance(v, dict)]
@@ -114,8 +116,8 @@ def parse_shopify_products(data: Any, base_url: str) -> list[dict[str, Any]]:
         out.append({
             "id": str(p.get("id") or p["handle"]), "title": " ".join(str(p["title"]).replace("\u2019", "'").split())[:250],
             "url": f"{base_url.rstrip('/')}/products/{p['handle']}", "price": money(pick.get("price")),
-            "was": money(pick.get("compare_at_price")), "available": bool(in_stock),
-            "mixed": len(prices) > 1 and max(prices) > min(prices) * MIXED_FROM,  # a bundle and a case of ten on one page
+            "was": money(pick.get("compare_at_price")), "available": bool(in_stock), "cart": cart_url(base_url, clear_variant(variants, money)),
+            "mixed": len(prices) > 1 and max(prices) > min(prices) * SAME_PRICE,  # a bundle and a case of ten on one page
             "image": str((images[0] or {}).get("src") or "") if images else "",
             "type": f"{p.get('product_type') or ''} {' '.join(p.get('tags') or []) if isinstance(p.get('tags'), list) else ''}",
             "published": str(p.get("published_at") or p.get("created_at") or ""),
@@ -226,7 +228,7 @@ class ShopifyProducts:
 
     def payload(self, kind: str, product: dict[str, Any], note: str = "", was: float | None = None) -> IngestPayload:
         return shop_payload(self.name, kind, title=product["title"], url=product["url"], price=product["price"], was=was,
-                            image=product["image"], note=note)
+                            image=product["image"], note=note, cart=product.get("cart", ""))
 
     def events(self, body: bytes | str) -> list[IngestPayload]:
         """One page's changes as posts, leaving out events, singles and gift cards."""

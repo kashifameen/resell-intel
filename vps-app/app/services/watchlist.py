@@ -26,6 +26,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models import WatchItem
+from app.services.checkout import cart_link_in, codes_line, voucher_codes
 from app.services.fast_price import read_plain_post
 from app.services.lego import is_accessory
 from app.services.monitor_embed import MonitorPost, is_shop_url, read_monitor_post, retailer_name
@@ -93,6 +94,8 @@ class WatchHit:
     source: str = ""  # "" added by hand, else "auto" / "radar" / "release", or "unsold" for a new release that is on nobody's list
     profit_gbp: float | None = None  # expected at this price, on entries the app priced itself
     product_key: str = ""
+    cart_url: str = ""  # services/checkout.py: straight to the shop's checkout
+    codes: tuple[str, ...] = ()  # voucher codes the post names
 
 
 @dataclass
@@ -251,7 +254,7 @@ class Watchlist:
                 self._told[(item.user_id, page, product)] = (time.monotonic(), price)
                 self._told = {k: v for k, v in self._told.items() if time.monotonic() - v[0] < TOLD_MINUTES * 60}
             hits.append(WatchHit(item.id, item.user_id, item.term, item.target, title[:300], price, was, url, shop[:160], channel_name,
-                                 item.source, profit, product if profit is not None else ""))
+                                 item.source, profit, product if profit is not None else "", cart_link_in(text, url), tuple(voucher_codes(text))))
         if any(h.source for h in hits):
             self._save_recent()
         if hits:
@@ -300,6 +303,8 @@ def hit_alert(hit: WatchHit) -> tuple[str, str]:
     if hit.was_price_gbp and hit.price_gbp and hit.was_price_gbp > hit.price_gbp:
         money += f" · RRP £{hit.was_price_gbp:.2f} ({(1 - hit.price_gbp / hit.was_price_gbp) * 100:.0f}% off)"
     lines.append(money)
+    if hit.codes:
+        lines.append(codes_line(list(hit.codes)))
     if hit.channel_name:
         lines.append(f"Seen in #{hit.channel_name}")
     return title, "\n".join(lines)

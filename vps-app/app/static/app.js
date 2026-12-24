@@ -151,7 +151,8 @@
         button.href = action.href;
         if (action.outside) { button.target = '_blank'; button.rel = 'noopener noreferrer'; }
       } else { button.type = 'button'; }
-      button.addEventListener('click', function () { gone(); if (action.run) action.run(); });
+      if (action.copy) button.dataset.copyText = action.copy;  // the note stays: the shop's link is on it
+      else button.addEventListener('click', function () { gone(); if (action.run) action.run(); });
       row.append(button);
     });
     if (row.children.length) card.append(row);

@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
 from app.models import Deal
+from app.services.checkout import cart_url, clear_variant
 from app.services.ebay_uk import BOT_CHECK_MARKERS, DEAD_PAGE_MARKERS
 from app.services.safe_web import host_of as _host, public_name, read_page, safe_client, split_url
 
@@ -85,6 +86,7 @@ class LinkCheck:
     status: str  # live | sold | expired | unknown | skip
     detail: str = ""
     certain: bool = False  # a definite answer: hide on the first result, no second strike needed
+    variant: str | None = None  # the shop's number for the one version there is to buy, "" when there are several, None when not asked
 
 
 def _host_is(host: str, *domains: str) -> bool:
@@ -160,19 +162,28 @@ def classify_page(original_url: str, final_url: str, status_code: int, body: str
     return LinkCheck("live", "page reachable")
 
 
+def _amount(value) -> float | None:
+    try:
+        return float(value) if float(value) > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
 def classify_product_json(data, buy_price: float | None) -> LinkCheck | None:
     """A shop's own product data (the public /products/<name>.js that Shopify stores publish)."""
     if not isinstance(data, dict) or "available" not in data:
         return None
     if not data.get("available"):
         return LinkCheck("sold", "sold out", certain=True)
+    variants = data.get("variants")
+    variant = clear_variant(variants if isinstance(variants, list) else [], _amount)
     try:
         price = float(data.get("price")) / 100
     except (TypeError, ValueError):
-        return LinkCheck("live", "in stock")
+        return LinkCheck("live", "in stock", variant=variant)
     if buy_price and price > buy_price * PRICE_RISE_TOLERANCE + 0.5:
         return LinkCheck("expired", f"{NOW_ASKS} £{price:.2f}", certain=True)
-    return LinkCheck("live", f"in stock at £{price:.2f}")
+    return LinkCheck("live", f"in stock at £{price:.2f}", variant=variant)
 
 
 async def _shop_product_check(url: str, client: httpx.AsyncClient, buy_price: float | None,
@@ -240,6 +251,8 @@ def apply_check(deal: Deal, result: LinkCheck, now: datetime, fallback=None) -> 
         deal.link_dead_since = deal.link_dead_since or now
         return
     if result.status == "live":
+        if result.variant is not None:
+            deal.cart_url = cart_url(unwrap_affiliate(deal.buy_url), result.variant)
         deal.link_status = "live"
         deal.link_status_detail = result.detail
         deal.link_dead_strikes = 0

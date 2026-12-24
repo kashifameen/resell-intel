@@ -13,6 +13,8 @@
 {% set stack = stack_of(deal, member.id) if stack_of is defined and member else none %}
 {% set net, roi = (stack.raw_net, stack.raw_roi) if stack else (deal.net_profit_gbp, deal.net_roi_pct) %}
 {% set dead = lb and lb.tone == 'dead' %}
+{% set cart = cart_link(deal) if cart_link is defined else '' %}
+{% set codes = codes_of(deal) if codes_of is defined else [] %}
 {% set posts = deal.on_card if deal.on_card is defined else none %}
 {% set comp_list = [] %}
 {% for c in deal.comps %}{% set _ = comp_list.append({"marketplace": c.marketplace, "sold_date": c.sold_date, "condition": c.condition, "price_gbp": c.price_gbp, "title": c.title, "url": c.url}) %}{% endfor %}
@@ -64,8 +66,10 @@
       </dl>
 
       <!-- what to do about it -->
-      <div class="flex shrink-0 items-center gap-2">
-        {% if deal.buy_url %}<a href="{{ deal.buy_url }}" target="_blank" rel="noopener noreferrer" data-act="buy" class="btn flex-1 lg:flex-none {% if dead %}btn-gone{% else %}btn-go{% endif %}">Buy {{ icon("open", 15) }}{% if dead %}<span class="sr-only">(may be gone)</span>{% endif %}</a>{% endif %}
+      <div class="flex shrink-0 flex-wrap items-center gap-2">
+        {% if cart %}<a href="{{ cart }}" target="_blank" rel="noopener noreferrer" data-act="checkout" title="Straight to the shop's checkout with one in the basket" class="btn btn-go flex-1 lg:flex-none">Checkout {{ icon("open", 15) }}</a>{% endif %}
+        {% if deal.buy_url %}<a href="{{ deal.buy_url }}" target="_blank" rel="noopener noreferrer" data-act="buy" class="btn flex-1 lg:flex-none {% if dead %}btn-gone{% elif not cart %}btn-go{% endif %}">Buy {{ icon("open", 15) }}{% if dead %}<span class="sr-only">(may be gone)</span>{% endif %}</a>{% endif %}
+        {% if codes %}<button type="button" data-copy-text="{{ codes[0] }}" title="Copy the voucher code" class="btn btn-code flex-1 font-mono lg:flex-none">Copy {{ codes[0] }}</button>{% endif %}
         {% if guest %}<a href="/register?next=/reports/{{ deal.id }}" class="btn flex-1 lg:flex-none">Sign up free to save and log deals</a>
         {% else %}
         <a href="/log/{{ deal.id }}" data-act="log" data-window-title="Log purchase" class="btn flex-1 lg:flex-none">{{ icon("plus", 15) }} Log</a>
@@ -82,7 +86,8 @@
     {% endif %}
     {% if _sure and _sure.level == 'low' %}<p data-low-confidence class="mt-2 text-[13px] text-amber-200"><span class="font-semibold">Low price confidence:</span> {{ _sure.why }}. Check eBay sold before you buy.</p>{% endif %}
     {% if model_note is defined and model_note(deal) %}<p data-model-note class="mt-2 text-[13px] font-semibold text-amber-200">{{ model_note(deal) }}</p>{% endif %}
-    {% if code_note is defined and code_note(deal) %}<p data-code-note class="mt-2 text-[13px] font-semibold text-amber-200">{{ code_note(deal) }}</p>{% endif %}
+    {% if codes %}<p data-voucher class="mt-2 text-[13px] font-semibold text-amber-200">🎟️ Voucher code{{ 's' if codes|length > 1 }} in the post: {% for code in codes %}<button type="button" data-copy-text="{{ code }}" title="Copy the voucher code" class="font-mono underline">{{ code }}</button>{% if not loop.last %} or {% endif %}{% endfor %}</p>
+    {% elif code_note is defined and code_note(deal) %}<p data-code-note class="mt-2 text-[13px] font-semibold text-amber-200">{{ code_note(deal) }}</p>{% endif %}
     {% if deal.price_signal %}<p data-price-signal class="mt-2 text-[13px] font-semibold text-amber-200">{{ deal.price_signal }}</p>{% endif %}
     {% if deal.page_now is defined %}{% set now = deal.page_now %}<p data-page-now class="mt-2 text-[13px] font-semibold {{ 'text-emerald-300' if now.price < deal.buy_price_gbp else 'text-amber-200' }}">Now £{{ "%.2f"|format(now.price) }} on this page{{ " with a code" if now.code }}, seen {{ time_ago(now.when) }}: {% if now.net > 0 %}£{{ "%.2f"|format(now.net) }} profit{% else %}no profit at that price{% endif %}.</p>{% endif %}
     {% if posts and posts.cheaper %}<p data-cheaper class="mt-2 text-[13px] font-semibold text-emerald-300">Cheaper at {{ posts.cheaper.shop }}: £{{ "%.2f"|format(posts.cheaper.price) }}, posted {{ time_ago(posts.cheaper.when) }}. <a href="/reports/{{ posts.cheaper.id }}" class="underline">See that post</a></p>{% endif %}
