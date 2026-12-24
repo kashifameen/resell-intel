@@ -11,8 +11,7 @@ import re
 from app.schemas import SoldCompItem
 from app.services.lego import is_accessory, is_lego_set, number_in, number_in_post
 from app.services.product_key import _GENERIC, _LONE_LETTER_RE, comparable, not_comparable, product_key
-from app.services.same_item import _DESCRIBES, _FILLER, _anc, _stem, _tokens, _unknown, adds_something, core, is_same_item, norm, other_version
-from app.services.seller_words import NOISE
+from app.services.same_item import _anc, _stem, _tokens, _unknown, adds_something, core, is_same_item, norm, other_version
 
 _CONSOLE = r"(?:(?:sony\s+|microsoft\s+|nintendo\s+)?(?:playstation\s?5|ps\s?5|xbox\s+series\s+[xs]|switch\s?2|switch))"
 _CONSOLE_SAYS = r"(?:console|slim|pro|digital|disc|edition|oled|lite|825\s?gb|[12]\s?tb|512\s?gb|256\s?gb|black|white|carbon|[-–,()\s])"
@@ -24,12 +23,25 @@ _PS5_SIZE_RE = re.compile(r"\b(?:825\s?gb|[12]\s?tb)\b", re.IGNORECASE)
 _WHAT_IT_IS = {"ice", "cream", "hair", "tooth", "door", "bell", "doorbell", "robot", "floor", "carpet", "stand", "multi", "styler", "zone", "dual", "digital",
                "pressure", "washer", "running", "bean", "cup", "room", "fan", "glass"}
 _ANOTHER_ONE = {"active", "touch", "pet", "kid", "gift"}  # sellers' everyday words, and versions: "Garmin Lily 2 Active", "Sage Oracle Touch"
-# What one name may say and the other not, a maker aside. Left out: words that are also a version, or a thing that comes with it
-_PLAIN_WORDS = {_stem(w) for w in NOISE | _DESCRIBES | _FILLER | {"nvme", "ssd", "brushless", "bareunit"}} \
-    - {_stem(w) for w in ("case", "camera", "active", "gift", "kid", "children", "digital", "dual", "paper", "unlocked", "combi", "combo", "wallet", "pro",
-                          "box", "live", "last", "sale", "set", "kit", "series", "pal")}
+_ONLY_A_KIND_RE = re.compile(r"\bvirtual\s+pet\b|\bkid'?s?'?\s+(?=audio\s+player\b)", re.IGNORECASE)  # "Tamagotchi Uni Virtual Pet"
+# What one name may say and the other not: what kind of thing it is, who makes it, how it is bought. Nothing that can also be a version
+# ("Oracle Touch", "Ally X Xbox", "Impact Driver", "Hand Mixer", "My Passport SSD", "46mm Stainless Steel")
+_PLAIN_WORDS = {_stem(w) for w in """
+    cordless wireless bluetooth electric rechargeable portable vacuum cleaner hoover coffee espresso machine maker kettle toaster blender fryer board game videogame video
+    smartwatch watch fitness tracker headphone earphone earbud bud speaker smartphone phone mobile handset tablet ereader reader console handheld gaming shaver razor
+    toothbrush trimmer hairdryer dryer straightener multi styler drone doorbell security bulb puzzle jigsaw doll plush soft toy playset vinyl record album lp building brick
+    gps waterproof external hard hdd drive storage by
+    noise cancelling canceling cancellation true truly tws brushless bareunit black genuine original official licensed uk unwanted unused the for
+    sony samsung apple microsoft nintendo playstation lg panasonic philips phillips bosch dyson shark ninja amazon google huawei xiaomi honor
+    asus acer dell hp lenovo msi razer logitech corsair steelseries bose jbl sennheiser beats anker garmin fitbit gopro dji canon nikon fujifilm
+    makita dewalt milwaukee ryobi stanley delonghi sage breville tefal kenwood kitchenaid smeg nespresso krups lavazza braun remington ghd
+    mattel hasbro funko bandai namco sega capcom konami ubisoft activision atlus bethesda rockstar warner bros ravensburger asmodee vtech playmobil tomy
+    nvidia amd valve steam topp panini""".split()}
+_A_DRIVE = {"nvme", "ssd"}  # said or not, it is the same drive, but for those that are sold with a disk in them too
+_A_DISK_RE = re.compile(r"\b(?:passport|elements|expansion|backup|game\s+drive|one\s+touch|hdd|hard)\b", re.IGNORECASE)
 _COMES_WITH_RE = re.compile(r"\b(?:with|for|plus|and)\b|[+&]", re.IGNORECASE)
-_A_CAMERA_RE = re.compile(r"\b(?:gopro|insta360|osmo|eos|instax|lumix)\b", re.IGNORECASE)  # "Nintendo Switch 2 Camera" is a thing to go with it
+_A_CAMERA_RE = re.compile(r"\b(?:gopro|insta360|osmo|eos|instax|lumix)\b", re.IGNORECASE)
+_A_CONSOLE_RE = re.compile(r"\b(?:switch|ps\s?[45]|playstation|xbox|steam\s+deck)\b", re.IGNORECASE)  # "Nintendo Switch 2 Camera" is a thing to go with it
 _M2_RE = re.compile(r"\bm\.2\b", re.IGNORECASE)
 
 
@@ -56,7 +68,7 @@ def _only_described(title: str, other: str) -> bool:
     if len({" ".join(_COMES_WITH_RE.findall(t.lower())) for t in (title, other)}) > 1 or other_version(title, other):
         return False
     mine, theirs = _tokens(norm(title)), _tokens(norm(other))
-    more = (mine ^ theirs) - ({"camera", "mirrorless"} if _A_CAMERA_RE.search(title) else set())
+    more = (mine ^ theirs) - ({"camera", "mirrorless", "action", "vlogging"} if _A_CAMERA_RE.search(title) else set()) - (set() if _A_DISK_RE.search(f"{title} {other}") else _A_DRIVE)
     return (mine <= theirs or theirs <= mine) and more <= _PLAIN_WORDS and not any(len(w) < 2 for w in more) \
         and any(is_same_item(a, SoldCompItem(title=b, price_gbp=1)) for a, b in ((title, other), (other, title)))
 
@@ -104,7 +116,7 @@ def still_of(title: str, deal, sku: str = "") -> bool:
     a, b = norm(title), norm(theirs)
     words = _tokens(a)
     if len(words) < 2 or not words <= _tokens(b) or not words - _GENERIC or adds_something(title, theirs) or not_comparable(title) \
-            or other_version(title, theirs) or (_tokens(b) - words) & (_ANOTHER_ONE | (set() if _A_CAMERA_RE.search(title) else {"camera"})):
+            or other_version(title, theirs) or (_tokens(norm(_ONLY_A_KIND_RE.sub(" ", theirs))) - words) & (_ANOTHER_ONE | ({"camera"} if _A_CONSOLE_RE.search(title) else set())):
         return False
     letters, their_letters = ({w.lower() for w in _LONE_LETTER_RE.findall(re.sub(r"\b(?:usb|type)[\s-]?c\b", " ", t, flags=re.IGNORECASE))} for t in (title, theirs))
     return letters == their_letters and {_anc(a), _anc(b)} != {"yes", "no"} and not _unknown(norm(core(title)), a, b) - _WHAT_IT_IS

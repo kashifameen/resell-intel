@@ -162,9 +162,14 @@ def number_in(*texts: str) -> str:
     return next((n for n in map(_pick, texts) if n), "")
 
 
+# What follows is not for sale here: the present, the set it can be put together with, the shop's own number
+_MENTIONED_RE = re.compile(r"\b(?:free|gwp|gift\s+with\s+purchase|works\s+with|goes\s+with|needs|requires|compatible\s+with|replaces|sku|item\s+(?:no|number|code)|product\s+code)\b.*$", re.IGNORECASE | re.DOTALL)
+
+
 def names_two_sets(title: str) -> bool:
     """"Venator 75441 £42, Munchlax 72150 £36": the price of one must never be compared with what another sells for."""
-    return is_lego_set(title) and len({n for n in _NUMBER_RE.findall(title or "") if len(n) == 5}) > 1
+    said, head = ({n for n in _NUMBER_RE.findall(t) if len(n) == 5} for t in (title or "", _MENTIONED_RE.sub(" ", title or "")))
+    return is_lego_set(title) and len(head or said) > 1
 
 
 def number_in_post(text: str, urls: list[str] | None = None) -> str:

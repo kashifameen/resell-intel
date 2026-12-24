@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.models import SeenLead
 from app.schemas import IngestPayload, NormalizedLead
-from app.services.monitor_embed import IN_HOUSE, branded_title, post_brand, without_brand
+from app.services.monitor_embed import IN_HOUSE, branded_title, post_brand, read_price, without_brand
 
 URL_REGEX = re.compile(r"https?://[^\s<>()\[\]\"']+", re.IGNORECASE)
 PRICE_REGEX = re.compile(r"(?:£\s*\d+(?:[.,]\d{1,2})?|\b\d+(?:[.,]\d{1,2})?\s*gbp\b)", re.IGNORECASE)
@@ -422,30 +422,40 @@ _RESOLD_RE = re.compile(
 _NOT_FROM_RE = re.compile(r"\b(?:not|dispatched\s+from(?!\s+(?:and|&)\s+sold\s+by)|vs|versus|compare)\b.*$", re.IGNORECASE)
 _LIKE_NEW_RE = re.compile(
     r"[(\[]\s?(?:amazon\s)?(?:renewed|like[\s-]new)\s?[)\]]|\s[-–|]\s?(?:renewed|like[\s-]new)\s?(?:[-–|:]\s?)?£\s?\d|"
-    r"[(\[]\s?renewed\b[^()\[\]\n]{0,20}[)\]]|\brenewed\s(?:premium|unlocked)\b|(?<!auto[\s-])\brenewed\s?[-–|:]?\s?£\s?\d|"
-    r"\bcondition\s?[-–:=*]{1,4}\s?(?:used\s?[-–,]?\s?)?(?:like[\s-]?new|(?:very\s)?good|acceptable|fair|renewed|open[\s-]box)\b", re.IGNORECASE)
-_LIKE_NEW_PRICE_RE = re.compile(r"(?<!look )(?<!looks )(?<!as )\blike[\s-]new\s?£\s?\d", re.IGNORECASE)
+    r"[(\[]\s?renewed\b[^()\[\]\n]{0,20}[)\]]|\brenewed\s(?:premium|unlocked)\b|"
+    r"(?<!auto[\s-])(?<!subscription )(?<!is )(?<!be )\brenewed\s?[-–|:]?\s?£\s?\d|\blike[\s-]new\s+condition\b|"
+    r"(?<!air )(?<!voucher )\bcondition\s?[-–:=*]{1,4}\s?(?:used\s?[-–,]?\s?)?(?:like[\s-]?new|(?:very\s)?good|acceptable|fair|renewed|open[\s-]box)\b"
+    r"(?!\s+(?:for|until|till|to|through)\b)", re.IGNORECASE)
+_LIKE_NEW_PRICE_RE = re.compile(r"(?<!\bas )\blike[\s-]new\s?£\s?\d", re.IGNORECASE)
+_LOOKS_LIKE_RE = re.compile(r"^\W{0,8}looks\s+like\s+new\b", re.IGNORECASE)  # "Looks like new £99 price at Argos"
 # Said about something else: what it is not, and the old phone that is taken in part payment
 _NOT_ABOUT_IT_RE = re.compile(r"\b(?:not|non)[\s-]+(?:an?\s+)?(?:(?:refurb(?:ished)?|renewed|re-?manufactured|re-?conditioned)(?:\s*(?:,|/|\bor\b|\bnor\b|\band\b)\s*)?){1,4}|"
-                              r"\btrade[\s-]?in\b(?!\s+(?:stock|unit|model|device\b))[^.\n]{0,60}", re.IGNORECASE)
+                              r"\btrade[\s-]?in\s+(?:your|an?|any|old)\b[^.,;:|(\n–-]{0,60}", re.IGNORECASE)
 _RENEWED_FIRST_RE = re.compile(r"^\W{0,8}renewed\s+(?!for\b|energy|hope|interest)\w", re.IGNORECASE)
-# "Like new condition" is said of the thing for sale, or of what a cleaner makes of your sofa and of the phone you trade in
-_LIKE_NEW_CONDITION_RE = re.compile(r"\blike[\s-]new\s+condition\b", re.IGNORECASE)
-_LOOKS_NEW_RE = re.compile(r"\b(?:to|into|back|gets?|gives?|helps?|looks?|looking|trade|trade-in|keep\w*|restor\w*|return\w*|bring\w*|leav\w*|maintain\w*|clean\w*)\b[^.\n]{0,60}"
-                           r"\blike[\s-]new\s+condition\b", re.IGNORECASE)
-_OF_THE_ITEM_RE = re.compile(r"(?:^|[.,;:!|()\[\]*–-]\s?|\b(?:is|are|it's|sold|comes?|arrives?|bought|mine|one)\s)(?:in\s)?(?:an?\s)?like[\s-]new\s+condition\b", re.IGNORECASE)
+# What a cleaner or a repair kit makes of your own things. Of anything else for sale, "like new condition" says that it is used
+_CARE_RE = re.compile(r"(?<!vacuum )(?<!hoover )\b(?:clean(?:er|ers|ing|s)?|wash|polish|restor(?:er|ing|es?)|repair|sharpen(?:er|ing)?|protect(?:or|ion)?|cure|care|vax|bissell|spotclean|rug\s+doctor)\b",
+                      re.IGNORECASE)
+_YOUR_THINGS_RE = re.compile(r"\b(?:your|carpets|rugs|sofas?|upholstery|stairs|trainers|shoes|boots|sneakers|kniv(?:es)|decking|leather|fabrics?|clothes|floors|furniture|paintwork|worktops|patios?)\b"
+                             r"[^.\n]{0,60}?\blike[\s-]new\b(?:\s+condition\b)?", re.IGNORECASE)
 _TITLE_LINE_RE = re.compile(r"^\W{0,8}title\s*[-:]\s*", re.IGNORECASE)
 _AMAZON_USED_RE = re.compile(r"\bamazon\s+(?:warehouse|resale)\b", re.IGNORECASE)
-# ... not when it is only where a new one is sent from, or what it is not. "Never seen it this low, Amazon Resale" is no denial
+# ... not when it is only where a new one is sent from, what it is not, or what it is cheaper than. A price in between is the used one's own
+# ("under £180 at Amazon Warehouse"), but for "vs £219 at Amazon Warehouse"
+_SAID_OF = r"(?:(?:from|sold|by|at|on|the|an?|via|stock|one|of|those)\s+){0,4}amazon\s+(?:warehouse|resale)\b"
 _AMAZON_NEW_RE = re.compile(
     r"(?<!sold and )(?<!sold & )\b(?:dispatche[ds]|shipped|ships|sent|delivered)\s+(?:from|by)\s*:?\s*(?:an?\s+|the\s+)?amazon\s+warehouse\b|"
-    r"\b(?:not|isn'?t|vs\.?|versus|than|beats|under|compared?(?:\s+(?:to|with))?:?)\s+(?:£\s?\d[\d.,]*\s+)?(?:(?:from|sold|by|at|on|the|an?|via|stock)\s+){0,3}amazon\s+(?:warehouse|resale)\b", re.IGNORECASE)
+    rf"\b(?:no|not|never|isn'?t|aren'?t|(?:cheaper|less|lower|better)\s+than|beats)\s+{_SAID_OF}|"
+    rf"\b(?:vs\.?|versus|compared?(?:\s+(?:to|with)|\s*:)|cheaper\s+than)\s+(?:£\s?\d[\d.,]*\s+)?{_SAID_OF}", re.IGNORECASE)
+# The line that says who sells it settles it, whatever else stands there
+_AMAZON_SELLS_RE = re.compile(r"^\W{0,8}(?:sold\s+(?:(?:and|&)\s+dispatched\s+)?by|fulfilled\s+by|seller|retailer|merchant|vendor|shop|store|site|author)\b[^\n]{0,40}?\bamazon\s+(?:warehouse|resale)\b",
+                              re.IGNORECASE)
 _OTHER_PRICES_RE = re.compile(
     r"\b(?:amazon(?!\s+(?:warehouse|resale))(?:\.co\.uk|\s+uk)?|argos|currys|john\s+lewis|very|smyths|boots|ao|ebay|costco|game|tesco|asda|selfridges)\s?[-–:(]?\s?£\s?\d|"
     r"£\s?\d[\d.,]*\s+(?:(?:at|from|on)\s+)?(?:amazon(?!\s+(?:warehouse|resale))|argos|currys|john\s+lewis|very|smyths|boots|ao|ebay|costco|game|tesco|asda|selfridges)\b", re.IGNORECASE)
-_OWN_PRICE_RE = re.compile(r"^\W{0,8}(?:(?:current|sale|deal|new)\s+)?price\s?[-:]?\s?£\s?(\d[\d,]*(?:\.\d\d)?)", re.IGNORECASE | re.MULTILINE)
+_PRICE_LINE_RE = re.compile(r"^\W{0,8}(?:(?:current|sale|deal|new)\s+)?price\b\s?[-:]?\s?£", re.IGNORECASE | re.MULTILINE)
 _POUNDS_RE = re.compile(r"£\s?(\d[\d,]*(?:\.\d\d)?)")
-_ITS_PRICE_RE = re.compile(r"^(?:\s?deals?)?\s?[-–:(|]?\s?(?:(?:for|at|now|only|just|price|is)\s){0,2}£\s?(\d[\d,]*(?:\.\d\d)?)(?!\d|\s*(?:less|off|cheaper|more)\b)", re.IGNORECASE)
+_ITS_PRICE_RE = re.compile(r"^(?:\s?deals?)?\s?[-–:(|]?\s?(?:(?:for|at|now|only|just|price|is)\s){0,2}£\s?(\d[\d,]*(?:\.\d\d)?)(?![\d.]*\d)"
+                           r"(?!\s*(?:less|off|cheaper|more|delivery|postage|p&p|voucher|coupon|cashback|credit|new|rrp|→|->|to)\b|\s*(?:→|->))", re.IGNORECASE)
 _PRICE_BEFORE_RE = re.compile(r"£\s?(\d[\d,]*(?:\.\d\d)?)\s?(?:(?:at|from|on|via|with|@|[-–|(])\s?)?$", re.IGNORECASE)
 
 
@@ -454,32 +464,29 @@ def _pounds(found: re.Match | None) -> float | None:
 
 
 def _sold_by_amazon_resale(text: str) -> bool:
-    """The returns shop is the one selling it, and is not merely where it is sent from or one of the prices it is compared with."""
-    own = _pounds(_OWN_PRICE_RE.search(text)) or _pounds(_POUNDS_RE.search(text))
-    others = bool(_OWN_PRICE_RE.search(text) or _OTHER_PRICES_RE.search(text))
+    """The returns shop is the one selling it. Only a price of its own, below the price of the post, makes it one that the post compares with."""
+    own = read_price(text)[0] or _pounds(_POUNDS_RE.search(text))
+    compares = own is not None and bool(_PRICE_LINE_RE.search(text) or _OTHER_PRICES_RE.search(text))
     for line in text.split("\n"):
         if not _AMAZON_USED_RE.search(line):
             continue
         line = _AMAZON_NEW_RE.sub(" ", line)
+        if _AMAZON_SELLS_RE.search(line):
+            return True
         for said in list(_AMAZON_USED_RE.finditer(line))[:20]:
             price = _pounds(_ITS_PRICE_RE.search(line[said.end():said.end() + 40])) or _pounds(_PRICE_BEFORE_RE.search(line[max(0, said.start() - 30):said.start()]))
-            if price is None or not others or own is not None and abs(price - own) < 0.5:
+            if price is None or not compares or price > own - 0.5:
                 return True
     return False
 
 
 def _said_like_new(text: str) -> bool:
-    if _LIKE_NEW_RE.search(text):
-        return True
-    for at, line in enumerate(text.strip().split("\n")):
-        title = at == 0 or bool(_TITLE_LINE_RE.match(line))
-        if title and (_RENEWED_FIRST_RE.search(_TITLE_LINE_RE.sub("", line)) or _LIKE_NEW_PRICE_RE.search(line)):
-            return True
-        if _LIKE_NEW_CONDITION_RE.search(line):
-            line = _LOOKS_NEW_RE.sub(" ", line)
-            if _OF_THE_ITEM_RE.search(line) or _LIKE_NEW_CONDITION_RE.search(line) and (title or _POUNDS_RE.search(line) or _AMAZON_USED_RE.search(line)):
-                return True
-    return False
+    lines = text.strip().split("\n")
+    titles = [line for at, line in enumerate(lines) if at == 0 or _TITLE_LINE_RE.match(line)]
+    if any(map(_CARE_RE.search, titles)):
+        text, titles = _YOUR_THINGS_RE.sub(" ", text), [_YOUR_THINGS_RE.sub(" ", line) for line in titles]
+    return bool(_LIKE_NEW_RE.search(text)) or any(
+        _RENEWED_FIRST_RE.search(_TITLE_LINE_RE.sub("", line)) or _LIKE_NEW_PRICE_RE.search(_LOOKS_LIKE_RE.sub(" ", line)) for line in titles)
 
 
 def is_second_hand(text: str, urls: list[str] | None = None) -> bool:
@@ -503,9 +510,9 @@ _CARD_WORD_RE = re.compile(
     r"topps|panini|charizard|pikachu)\b",
     re.IGNORECASE,
 )
-# A card number ("125/197", "SV-P 123", "TG05/TG30") or a grade always means a single card.
+# A card number ("125/197", "SV-P 123", "TG05/TG30") or a grade always means a single card. "Expected 01/01/2027" is a date.
 _CARD_NUMBER_RE = re.compile(
-    r"(?<![\d/])\b(?:\d{1,3}\s*/\s*\d{2,3}(?!\s*/\s*\d)|tg\d{2}\s*/\s*tg\d{2}|sv-?p\s*\d{1,3}|swsh\d{3})\b", re.IGNORECASE)
+    r"\b(?:(?!\d{1,2}\s*/\s*\d{1,2}\s*/\s*(?:20)?\d\d\b)(?<!\d/)(?<!\d\s/\s)\d{1,3}\s*/\s*\d{2,3}|tg\d{2}\s*/\s*tg\d{2}|sv-?p\s*\d{1,3}|swsh\d{3})\b", re.IGNORECASE)
 _GRADED_RE = re.compile(r"\b(?:psa|bgs|cgc|ace)\s*(?:\d{1,2}(?:\.5)?|gem\s*mint)\b|\bgraded\b|\bslab(?:bed|s)?\b",
                         re.IGNORECASE)
 _SINGLE_WORD_RE = re.compile(

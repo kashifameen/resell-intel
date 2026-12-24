@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import Settings
 from app.models import User
 from app.services import mail_queue
-from app.services.order_importer import ImportResult, InboundEmail, already_read, html_to_text
+from app.services.order_importer import ImportResult, InboundEmail, already_read, html_to_text, storable
 from app.services.user_state import utcnow
 
 logger = logging.getLogger("resell-intel.inbound-mail")
@@ -94,6 +94,7 @@ def take_in(
 ) -> ImportResult | ForwardingVerification | int | None:
     """Record a forwarding-verification code, or put the receipt in the queue: its number there, to be read straight away. None when
     there is no room, so that the sender keeps it."""
+    sender, subject, body, message_id = map(storable, (sender, subject, body, message_id))
     verification = detect_forwarding_verification(sender, subject, body)
     with session_factory() as db:
         user = db.get(User, user_id)

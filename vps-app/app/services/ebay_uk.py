@@ -192,6 +192,7 @@ def is_lego_query(query: str) -> bool:
 
 # Sold prices barely move within a day and the same item is posted in many channels: one lookup serves them all
 _SOLD_CACHE: dict[str, tuple[float, list[SoldCompItem]]] = {}
+_WHOLE_ANSWERS: set[str] = set()  # the searches in it that found less than a full page
 SOLD_CACHE_TTL = 24 * 3600
 SOLD_CACHE_EMPTY_TTL = 6 * 3600
 SOLD_CACHE_MAX = 5000
@@ -220,10 +221,17 @@ def is_cached(query: str) -> bool:
     return hit is not None and time.time() - hit[0] <= (SOLD_CACHE_TTL if hit[1] else SOLD_CACHE_EMPTY_TTL)
 
 
-def _cache_put(query: str, comps: list[SoldCompItem]) -> None:
+def was_all(query: str) -> bool:
+    """The answer to this search, still in memory, is known to hold every sale there was: the page was not full."""
+    return is_cached(query) and _cache_key(query) in _WHOLE_ANSWERS
+
+
+def _cache_put(query: str, comps: list[SoldCompItem], whole: bool = False) -> None:
+    (_WHOLE_ANSWERS.add if whole else _WHOLE_ANSWERS.discard)(_cache_key(query))
     if len(_SOLD_CACHE) >= SOLD_CACHE_MAX:
         oldest = min(_SOLD_CACHE, key=lambda k: _SOLD_CACHE[k][0])
         _SOLD_CACHE.pop(oldest, None)
+        _WHOLE_ANSWERS.discard(oldest)
     _SOLD_CACHE[_cache_key(query)] = (time.time(), [c.model_copy() for c in comps])
 
 
@@ -280,13 +288,14 @@ async def _fetch_checked(
 
 def _keep_paid(query: str, paid: list[SoldCompItem], name: str) -> list[SoldCompItem]:
     """Sales from a paid service, tidied and remembered."""
+    whole = getattr(paid, "all_of_them", False)
     plain = [c for c in paid if "Best Offer" not in c.condition]
     paid = plain if len(plain) >= 2 else paid  # Best Offer prices are asking prices: drop them when we can
     if is_lego_query(query):
         sealed = [c for c in paid if not _USED_COND.search(c.condition or "")]
         paid = sealed if len(sealed) >= 2 else paid  # sealed LEGO only, when there are enough sales
     _record(f"{name}_ok" if paid else f"{name}_no_results")
-    _cache_put(query.strip(), paid)
+    _cache_put(query.strip(), paid, whole)
     return paid
 
 

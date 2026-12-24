@@ -105,7 +105,7 @@ def product_key(title: str, url: str = "") -> str:
     if short - _GENERIC - {"base", "set"}:  # each family has a "Base Set" of its own
         words = short
     words = box_words(title, words)
-    if len(words) < 3 and not (len(words) == 2 and _CARD_PRODUCT_RE.search(title)):
+    if len(words) < 3 and not (len(words) == 2 and (_CARD_PRODUCT_RE.search(title) or re.search(r"\bvideo\s+doorbell", title, re.IGNORECASE))):
         return ""
     if not {w for w in words if w not in _GENERIC and len(w) > 1} or len(words) > 14:
         return ""

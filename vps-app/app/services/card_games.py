@@ -9,6 +9,7 @@ Sports and film cards (Topps, Panini) have their own rules in card_box.py.
 from __future__ import annotations
 
 import re
+from typing import Callable
 
 _GAME_RE = re.compile(
     r"\b(?:pok[eé]mon|one\s+piece|dragon\s*ball|digimon|gundam|union\s+arena|weiss\s+schwarz|lorcana|riftbound|star\s+wars\s*:?\s+unlimited|"
@@ -114,14 +115,14 @@ def other_form(title: str, other: str) -> bool:
 
 
 _ERA_NAME_RE = re.compile(r"\b(?:me\d{0,2}|mega\s+evolution|swsh\d{0,2}|sword\s*(?:&|and)?\s*shield|sun\s*(?:&|and)\s*moon|scarlet\s*(?:&|and)?\s*violet)\b")
-_SORT_OF_THING = {"pokemon", "tcg", "card", "game", "trading", "booster", "box", "bundle", "pack", "elite", "trainer", "etb", "case", "display", "tin", "blister", "collection",
-                  "premium", "ultra", "sealed", "new", "set", "the", "and", "series", "enhanced", "sleeved"}
 
 
-def without_era(text: str) -> str:
-    """"ME Delta Reign Booster Bundle": a search with the era in it leaves out the sellers who only give the set's own name."""
+def without_era(text: str, names_no_set: Callable[[str], bool]) -> str:
+    """"ME Delta Reign Booster Bundle": a search with the era in it leaves out the sellers who only give the set's own name.
+
+    The era's first set has no other name, and then it stays: "Mega Evolution Booster Box English"."""
     rest = _ERA_NAME_RE.sub(" ", text)
-    return rest if [w for w in re.findall(r"[a-z]{3,}|\d{3}", rest) if w not in _SORT_OF_THING] else text
+    return text if all(map(names_no_set, re.findall(r"[a-zé]{3,}|\d+", rest))) else rest
 
 
 def for_search(words: list[str], limit: int) -> list[str]:

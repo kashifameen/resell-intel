@@ -96,6 +96,8 @@ def one_spelling(text: str) -> str:
     """A title in lower case with one spelling for what sellers write in several ways."""
     text = deck_by_name(text).lower()
     if _WATCH_OR_TABLET_RE.search(text):  # one with a SIM costs more than the Wi-Fi one, whichever word says so
+        if re.search(r"\bwatch\s+ultra\b", text):  # every one of these has it
+            text = re.sub(r"\b(?:gps\s*[+&/]\s*)?(?:esim|lte|cellular)\b", " ", text)
         text = re.sub(r"\b(?:esim|lte|cellular|[45]g)(?:[\s/+&]+(?:esim|lte|cellular|[45]g))*\b", "cellular", text)
     else:  # every new phone has an eSIM
         text = re.sub(r"\besim\b", " ", text)

@@ -29,6 +29,7 @@ ACTIVE_URL = "https://api.compsapi.com/v1/active"
 FREE_QUOTA = 100
 PAID_FROM = 1000  # a monthly quota this size means a paid plan
 PAGE = 60  # sales per search: one search costs the same whatever the size
+
 USAGE_URL = "https://api.compsapi.com/v1/usage"  # free call: shows a plan change straight away
 REFRESH_SECONDS = 600
 TRIAL_ROUND = 5  # 1-3: price and marketplace tests, 21 Dec. 4-5: how well real posts are matched
@@ -69,6 +70,11 @@ def is_accessory(item: Any) -> bool:
     label = item.get("ai") if isinstance(item, dict) else None
     return isinstance(label, dict) and label.get("kind") in ("accessory", "parts", "box_only", "digital", "replica") \
         and (label.get("confidence") or 0) >= 0.9
+
+
+class SalesPage(list):
+    """The sales of one search. ``all_of_them`` is False when the page was full, so that there may be more."""
+    all_of_them = False
 
 
 class CompsApi:
@@ -249,7 +255,9 @@ class CompsApi:
             "match": "strict", "ai": "1"})
         if body is None:
             return None
-        return [c for c in (read_sale(i) for i in body["items"] if not is_accessory(i)) if c is not None]
+        found = SalesPage(c for c in (read_sale(i) for i in body["items"] if not is_accessory(i)) if c is not None)
+        found.all_of_them = len(body["items"]) < PAGE  # counted before accessories and prices in dollars are left out
+        return found
 
     async def sold_comps(self, query: str) -> list[SoldCompItem] | None:
         """Recent UK sales of new items, or None when off, out of today's share or failed."""

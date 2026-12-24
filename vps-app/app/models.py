@@ -509,7 +509,8 @@ class WaitingEmail(Base):
     """An order e-mail that could not be read yet (services/mail_queue.py). ``next_try_at`` empty: given up, kept for its subject."""
 
     __tablename__ = "waiting_emails"
-    __table_args__ = (UniqueConstraint("user_id", "internet_message_id", name="uq_waiting_email"),)
+    # No number is given out twice: "Done" on a page that was left open must never mean another order
+    __table_args__ = (UniqueConstraint("user_id", "internet_message_id", name="uq_waiting_email"), {"sqlite_autoincrement": True})
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)

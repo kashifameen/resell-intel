@@ -165,6 +165,9 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
         "sold_comps": [
             ("image_url", "TEXT NOT NULL DEFAULT ''"),
         ],
+        "waiting_emails": [
+            ("given_up_at", "DATETIME"),
+        ],
         "device_tokens": [
             ("user_id", "INTEGER REFERENCES users(id) ON DELETE CASCADE"),
         ],
@@ -195,6 +198,8 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             for col_name, col_ddl in cols:
                 if col_name not in existing:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_ddl}"))
+                    if (table, col_name) == ("waiting_emails", "given_up_at"):  # the time was kept in received_at before
+                        conn.execute(text("UPDATE waiting_emails SET given_up_at = received_at WHERE next_try_at IS NULL"))
         for ddl in indexes:
             conn.execute(text(ddl))
 

@@ -186,7 +186,7 @@ class FastPrice:
         makers = set(brand_words(maker).split())  # "Kate Spade New York" alone finds everything she makes
         shorter = named if named and named != query else " ".join(query.split()[:max(4, 2 + sum(w in makers for w in query.split()))])
         thorough = True
-        if set(query.split()) <= set(shorter.split()) and len(comps) < 60:
+        if set(query.split()) <= set(shorter.split()) and ebay_uk.was_all(query):
             shorter = query  # the same words and more can find nothing that was not in the first answer
         if len(matches) < 2 and paid and shorter != query:
             thorough = ebay_uk.is_cached(shorter) or not guard.spend(lead.channel_name, post.title, second=True) \

@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from app.services import fast_price
+from app.services import ebay_uk, fast_price
 from app.services.holdings import query_for
 from app.services.lego import names_two_sets
 from app.services.normalizer import is_second_hand, is_single_card, is_unsealed_lego
@@ -68,7 +68,7 @@ def test_a_number_that_is_part_of_a_name_makes_no_multipack():
      ("2025 Topps Chrome Fantastic Four Hobby Box Sealed", "Topps Chrome Fantastic 4 2025 Hobby Box"), ("2025 Topps Chrome Fantastic Four Value Box",)),
     ("Riftbound: League of Legends TCG - Radiance Booster Box", "riftbound radiance booster box",
      ("Riftbound Radiance Booster Box Sealed", "Riftbound League of Legends TCG Radiance Booster Box"), ("Riftbound Origins Booster Box Sealed", "Riftbound Radiance Booster Pack")),
-    ("Ring Battery Video Doorbell Plus (5)", "ring battery doorbell plus", ("Ring Battery Doorbell Plus", "Ring Battery Video Doorbell Plus New Sealed"),
+    ("Ring Battery Video Doorbell Plus", "ring battery doorbell plus", ("Ring Battery Doorbell Plus", "Ring Battery Video Doorbell Plus New Sealed"),
      ("Ring Battery Doorbell", "Ring Battery Doorbell Pro")),
     ("Ring Outdoor Camera Plus Battery 2K Security Camera - Black", "ring outdoor plus battery", ("Ring Outdoor Cam Plus Battery 2K Security Camera Black",), ("Ring Indoor Camera 2K Black",)),
     ("Palm Angels Men's Hinkley Rectangle Sunglasses", "palm angels hinkley sunglasses", ("Palm Angels Hinkley Sunglasses New",), ("Palm Angels Laguna Sunglasses",)),
@@ -96,8 +96,9 @@ def test_a_shavers_number_is_not_a_season():
     assert "2026 27" in search_words("Topps Chrome Premier League 2026/27 Hobby Box")
 
 
-def test_the_same_words_and_more_are_not_paid_for_again(lane):  # noqa: F811
+def test_the_same_words_and_more_are_not_paid_for_again(lane, monkeypatch):  # noqa: F811
     lane.sales = []
+    monkeypatch.setattr(ebay_uk, "was_all", lambda query: True)  # the page was not full
     asyncio.run(lane.pool.fast_price.price(lead_of("BaByliss 2393U Smooth Pro Hair Straightener", price=60), None))
     assert lane.asked == ["babyliss 2393u"]  # what has all of "babyliss 2393u smooth pro" in its title was in that answer
     lane.asked.clear()

@@ -61,14 +61,16 @@ _PROMO = (
     r"pegi\s*\d+", r"price\s+(?:drop|error|glitch)", r"limited\s+stock(?:\s+available)?", r"new\s+release", r"with\s+prime|prime\s+(?:only|exclusive)",
 )
 _PROMO_RE = re.compile(r"(?<!\w)(?:" + "|".join(_PROMO) + r")(?!\w)", re.IGNORECASE)
-_CONDITION_RE = re.compile(r"(?<!\bnot )\b(?:brand[\s-]+new(?:\s+(?:and|&|in|with)?\s*(?:sealed|boxed|box|tags?))?|new\s*(?:&|and|\+)?\s*(?:factory\s+)?sealed|"
-                           r"factory\s+sealed|unopened|bnib|bnwt|bnip|nib|sealed(?:\s+new)?)\b|(?<!\blike)(?<!\bas)(?<!\bnearly)[\s-]+new\s*$", re.IGNORECASE)
+_CONDITION_RE = re.compile(r"(?<!\bnot )\b(?:brand[\s-]+new(?:\s+(?:and|&|in|with)?\s*(?:sealed|boxed|box|tags?))?|new\s*(?:&|and|\+|\u2063)?\s*(?:factory\s+)?sealed|"
+                           r"factory\s+sealed|unopened|bnib|bnwt|bnip|nib|sealed(?:[\s\u2063]+new)?)\b|(?<!\blike)(?<!\bas)(?<!\bnearly)[\s-]+new\s*$|(?<=[(\u2063])\s*new(?=\s*[)\u2063])", re.IGNORECASE)
 _BOX = r"(?:box|packaging|carton)"
 # The shop's own words for goods that are not plain new stock. is_second_hand() knows the rest of them
 _NOT_NEW_RE = re.compile(rf"\b(?:renewed|re-?conditioned|refurb\w*|re-?certified|remanufactured|(?:like|as|nearly)[\s-]+new|grade\s+[a-d]b?[+-]?(?!\w)|"
                          rf"[a-d][\s-]grade|b-?stock|un-?boxed|(?:no|without(?:\s+the)?|missing)\s+(?:original\s+|outer\s+|retail\s+)?{_BOX}|"
                          rf"{_BOX}\s+(?:is\s+)?(?:slightly\s+)?(?:damaged?|dented|crushed|torn|opened|missing)|"
                          rf"(?:damaged|dented|crushed|torn|open(?:ed)?|tatty)\s+(?:outer\s+)?{_BOX}|ex[\s-]?(?:display|demo|rental)|customer\s+returns?|"
+                         r"(?:(?:small|slight|tiny|minor|light|one|some)\s+){0,2}(?:tears?|rips?|holes?|dents?|creas(?:es?|ing)|scratch(?:es)?|scuffs?|damage)\s+(?:in|on|to)\s+(?:the\s+)?(?:\w+\s+)?"
+                         rf"(?:{_BOX}|wrap(?:ping|per)?|shrink-?wrap|cellophane|cello|seal|film|corners?|sleeve|lid)|(?:small|slight|tiny|minor|light)\s+(?:tears?|rips?|dents?|creas(?:es?|ing)|scuffs?|damage)|"
                          r"amazon\s+(?:resale|warehouse)|not\s+sealed|unsealed)\b", re.IGNORECASE)
 _SHOPS_RE = re.compile(r"(?:\s+[-–—|@]\s*|\s+at\s+|\s+from\s+)(?:amazon(?:\.co\.uk|\s+uk)?|argos|smyths(?:\s+toys)?|john\s+lewis|currys|very|game|zavvi|"
                        r"tesco|asda|sainsbury'?s|hmv|entertainer|the\s+entertainer|selfridges|harrods|costco|ebay|boots|b&m|aldi|lidl|"
@@ -82,13 +84,15 @@ _NAMES = {"PLAYSTATION": "PlayStation", "DUALSENSE": "DualSense", "MACBOOK": "Ma
 _FILLER_RE = re.compile(r"\b(?:up\s+to\s+[\d,]+\s*sq\.?\s*(?:ft|feet|m|metres)(?:\s+coverage)?|(?:with\s+|incl\w*\s+)?(?<!\bof\s)\d+\s+mini-?figures?(?:\s+(?:and|&)\s+(?:\w+\s+){1,2}toys?)?|building\s+(?:set|kit|toy)(?:\s+for\s+(?:adults|kids|boys|girls))?|for\s+(?:adults|kids|boys|girls|him|her)|"
                         r"(?:perfect|great|ideal)\s+gift(?:\s+\w+)?|gifts?(?!\s+(?:set|box|card|tube|tin))(?:\s+idea)?(?:\s+for\s+\w+)?|toy(?!\s+story)|playset|collectible|official|genuine|"
                         r"display\s+model(?:\s+kit)?|model\s+kit)\b", re.IGNORECASE)
-_SMALL_RE = re.compile(r"\b(?:(?<!\bmagic )(?<!\bmagic: )the|with|and|a|an|by|your)\b", re.IGNORECASE)
+_SMALL_RE = re.compile(r"(?<![\w-])(?:(?<!\bmagic )(?<!\bmagic: )the|with|and|a|an|by|your)(?![\w-])", re.IGNORECASE)  # (not the A of "Legends Z-A")
 _LINK_RE = re.compile(r"the|with|and|an?|by|your|&|of|for|on|in|to", re.IGNORECASE)  # says nothing without the word after it
 _IN_THE_BOX_RE = re.compile(r"\b(?:includ\w+|contains?|\d+\s*x?\s+(?:[\w'-]+\s+){0,3}(?:packs?|packets|boosters|cards?|boxes|sleeves|dice|figures?|stickers))\b", re.IGNORECASE)
 # "(Batteries and Charger Not Included)": a buyer who is not told sends it back
 _NOT_WITH_IT_RE = re.compile(r"\([^()]*\)|(?<![\w-])(?:\d+\s*x?\s+)?(?:aa+a?\s+)?(?:batter(?:y|ies)|chargers?)(?:\s*(?:and|&|or|/|\s)\s*(?:batter(?:y|ies)|chargers?))?\s+(?:are\s+|is\s+)?not\s+included\b|"
-                             r"^(?:[\w'/-]+\s+){1,4}not\s+included$", re.IGNORECASE)
-_WITHOUT_RE = re.compile(r"\bnot\s+included\b|^without\b", re.IGNORECASE)
+                             r"^(?:[\w'/-]+\s+){1,4}not\s+included$|\b(?:(?:does|do)\s+)?(?:not|doesn'?t|don'?t)\s+includ(?:e|es|ing)\b[^()]{0,80}$|\bno\s+(?:[\w'/-]+\s+){1,4}included\b", re.IGNORECASE)
+_WITHOUT_RE = re.compile(r"\bnot\s+included\b|^without\b|\b(?:not|doesn'?t|don'?t)\s+includ|^no\b.*\bincluded\b", re.IGNORECASE)
+# What tells two records or figures of one name apart, however many words it takes
+_WHICH_ONE_RE = re.compile(r"\b(?:vinyl|\d*lp|anniversary|deluxe|exclusive|glow\s+in\s+the\s+dark|chase|(?:limited|special|collector'?s)\s+edition)\b", re.IGNORECASE)
 _BATTERY_RE = re.compile(r"\bbatter(?:y|ies)\b", re.IGNORECASE)
 _BARE_RE = re.compile(r"\b(?:body|bare|tool)\s+(?:only|unit)\b", re.IGNORECASE)
 _TOOL_RE = re.compile(r"\b(?:drills?|(?:impact\s+|screw)drivers?|impact|wrench|saws?|jigsaw|grinder|blower|sanders?|nailer|trimmer|strimmer|mower|planer|multi-?tool)\b", re.IGNORECASE)
@@ -106,6 +110,7 @@ _THING_RE = re.compile(r"drills?|drivers?|screwdriver|wrench|saw|grinder|blower|
 _CARD_KIND_RE = re.compile(r"elite|trainer|booster|box|bundle|pack|deck|collection|tin|set", re.IGNORECASE)
 _SIZE_RE = re.compile(r"\d\s?(?:gb|tb|mm|cm|inch|ml|cl|l|kg|g|litres?)\b|\d\"|\b(?:cellular|gps|wi-?fi|m[1-9]|a1\d)\b", re.IGNORECASE)
 _ALSO_FOR_RE = re.compile(r"\b(?:pc|mac|mobile|windows)\b", re.IGNORECASE)  # after a console's name
+_CONSOLE_WITH_RE = re.compile(r"^.{0,60}\b(?:playstation|ps5|xbox|switch|console|quest)\b.{0,60}?\b(?:console|edition|oled|lite|slim|digital|disc|\d+\s?[gt]b)\b.{0,30}?\swith\s", re.IGNORECASE)
 # Said in several words and worth nothing by halves: what it is worth stands next to it. _GLUE keeps them together
 _GLUE = "\u2064"
 _TOGETHER = [(re.compile(pattern, re.IGNORECASE), worth) for pattern, worth in (
@@ -152,6 +157,7 @@ _ASIN_RE = re.compile(r"B0[A-Z0-9]{8}|\d{8,14}")
 
 
 def _tidy(text: str) -> str:
+    text = re.sub(rf"(?<=\()[\s{_AND_THEN}]{{1,20}}|[\s{_AND_THEN}]{{1,20}}(?=\))", "", text)
     text = re.sub(r"\(\s*[,;/&+\s-]*\)|\[\s*\]", " ", text)
     text = re.sub(r"\s+[-–—|:;,/·+!£]+(?=\s|$)|^[\s\-–—|:;,/·+!£]+", " ", text)
     text = re.sub(r"\(\s*[,;-]\s*", "(", re.sub(r"[\s,;-]+\)", ")", text))
@@ -280,10 +286,17 @@ def _from_bracket(inside: str, outside: str) -> list[_Bit]:
             worth = 0.2
         elif language := _LANGUAGE_RE.fullmatch(said):
             said, worth = said if re.search(r"\bimport\b", said, re.IGNORECASE) else language[1], 2.8
-        elif _HOW_MANY_RE.search(said) or _BARE_RE.search(said):
+        elif many := _HOW_MANY_RE.search(said):  # "Store Display Shipper Box of 4": how many counts, not what they stand in
+            before, after = said[:many.start()].strip(), said[many.end():].strip()
+            bits += [_Bit(before, 0.5, True)] if before else []
+            bits += [_Bit(many[0], 3.5, True)] + ([_Bit(after, 0.5, True)] if after else [])
+            continue
+        elif _BARE_RE.search(said):
             worth = 3.0
         elif _IN_THE_BOX_RE.search(said):  # "50 Packets" may be all there is to tell two boxes apart, "1 Promo Card & Accessories" never is
             worth = 0.1 if re.match(r"(?:includ|contain)", said, re.IGNORECASE) or re.search(r"[&]|\band\b", said) or any(b.worth <= 0.5 for b in bits) else 0.5
+        elif _WHICH_ONE_RE.search(said):  # a record's colour and edition are all that sets it apart from the plain one
+            worth = 3.0 if len(said.split()) <= 4 else 2.0
         elif _DETAIL_RE.search(said) or _SIZE_RE.search(said):
             worth = 3.0 if len(said.split()) <= 4 else 0.8
         elif _COLOURS_RE.search(said.lower()) and len(said.split()) <= 4:
@@ -306,6 +319,7 @@ def _words(text: str, keep: set[str], early: int) -> list[_Bit]:
     lego = bool(re.search(r"\blego\b", text, re.IGNORECASE))
     # "La Specialista Arte Evo EC9255.M": what stands before the model number is the name
     first = max(4, next((at for at, w in enumerate(words[:9]) if w.lower() in keep and re.search(r"\d", w)), 0))
+    named = next((at for at, w in enumerate(words[:9]) if _CARD_KIND_RE.fullmatch(w)), 0) if _CARDS_RE.search(text) else 0  # "Mega Charizard X ex" Ultra Premium Collection
     for at, (w, after) in enumerate(zip(words, [*words[1:], ""])):
         bare, end = w.lower().strip(".,:"), start + len(w)
 
@@ -316,7 +330,7 @@ def _words(text: str, keep: set[str], early: int) -> list[_Bit]:
         again = bare in said and not bare[:1].isdigit() and not after[:1].isdigit() and not _CARD_KIND_RE.fullmatch(w)  # not the second "Switch" of "Switch 2"
         if _GLUE in w:
             worth = next((worth for pattern, worth in _TOGETHER if pattern.search(w.replace(_GLUE, " "))), 1.0)
-        elif in_a("flaw") or bare in keep:
+        elif in_a("flaw") or bare in keep and bare not in said:  # (the maker's name and the set number, once)
             worth = 9.0 if in_a("flaw") else 4.0
         elif again or bare in _OBVIOUS or bare == "english" and at:  # what a buyer here expects
             worth = 0.3
@@ -333,13 +347,22 @@ def _words(text: str, keep: set[str], early: int) -> list[_Bit]:
         elif re.search(r"\d", w):  # (a long code is the maker's own number)
             worth = 2.0 if at < early else 2.3 if re.fullmatch(r"[A-Z0-9][A-Z0-9/.-]{5,}", w) else 1.4
         else:
-            worth = 2.6 if at < first else 1.6 if at < early else 1.0
+            worth = 2.6 if at < max(first, named) else 1.6 if at < early else 1.0
         if worth == 3.0 and bits and bits[-1].worth in (1.0, 1.6) and kind and not _LINK_RE.fullmatch(bits[-1].text):
             bits[-1].worth = 2.2  # "Percussion Drill", "Pressure Washer", "Mario Kart World Bundle"
         bits.append(_Bit(w, worth))
         said.add(bare)
         start = end + 1
     return bits
+
+
+def _whole_extras(text: str) -> str:
+    """What comes with a console, each thing kept together: "EA Sports FC 26" is in the title whole or not at all."""
+    found = _CONSOLE_WITH_RE.search(text)
+    if not found:
+        return text
+    things = [_GLUE.join(thing.split()) for thing in re.split(r"\s+and\s+|,\s*", text[found.end():]) if thing.strip()]
+    return " ".join([text[:found.end()].rstrip(), *(" and ".join(things)).split()])
 
 
 def _shorten(parts: list[str], endings: list[str], keep: set[str]) -> tuple[str, list[str]]:
@@ -380,7 +403,7 @@ def _shorten(parts: list[str], endings: list[str], keep: set[str]) -> tuple[str,
                         return
                     pieces[at] = _tidy(pieces[at][:m.start()] + " " + pieces[at][m.end():])
 
-    drop(0.2, room)
+    drop(0.2, short)  # ("Brand" goes first)
     if len(name()) > short:
         pieces = [re.sub(r"\b(?:trading\s+)?card\s+game\b", "TCG", p, flags=re.IGNORECASE) if isinstance(p, str) else p for p in pieces]
         cut(_FILLER_RE, short)
@@ -389,6 +412,7 @@ def _shorten(parts: list[str], endings: list[str], keep: set[str]) -> tuple[str,
     if len(name()) > least:
         for pattern, _ in _TOGETHER:
             pieces = [pattern.sub(lambda m: _GLUE.join(m[0].split()), p) if isinstance(p, str) else p for p in pieces]
+        pieces = [_whole_extras(p) if isinstance(p, str) else p for p in pieces]
     cut(_SMALL_RE, least)
     drop(0.6, least)
     if len(name()) > least:
@@ -410,7 +434,8 @@ def _shorten(parts: list[str], endings: list[str], keep: set[str]) -> tuple[str,
             kept = sorted([*kept, at])
     for at in reversed(kept[1:]):
         text, alone = bits[at].text, at - 1 not in kept or bits[at - 1].text.lower() in ("incl", "with", "and", "&")
-        if at + 1 not in kept and (_LINK_RE.fullmatch(text) or alone and at > 3 and re.fullmatch(r"\d{1,2}", text)) or text.lower() == "of" and alone:
+        if at + 1 not in kept and (_LINK_RE.fullmatch(text) or alone and at > 3 and re.fullmatch(r"\d{1,2}", text)) or text.lower() == "of" and alone \
+                or bits[at].bracket and at - 1 not in kept and _GLUE in bits[at - 1].text and not bits[at - 1].bracket:  # "(White)" of the controller that went
             kept.remove(at)  # says nothing without its neighbour
     for bit in bits:
         bit.text = bit.text.replace(_GLUE, " ")

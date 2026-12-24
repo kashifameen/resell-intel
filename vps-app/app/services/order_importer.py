@@ -9,7 +9,7 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 from google.genai import types
@@ -22,6 +22,7 @@ from app.models import Deal, LedgerEntry, OAuthMailAccount, ProcessedEmail, User
 from app.security import TokenCipher
 from app.services import mail_queue, microsoft
 from app.services.ai_budget import AIBudgetExceeded
+from app.services.lego import is_lego_set, number_in
 from app.services.purchase_match import is_of
 from app.services.research import extract_json_object
 
@@ -31,6 +32,11 @@ TAG_RE = re.compile(r"<[^<>]+>")
 WS_RE = re.compile(r"\s+")
 ANSWER_WITHIN = 60  # seconds for the AI: a connection that died without a word must not hold up the e-mails behind it
 READ_WITHIN = 90  # ... and for the whole reading of one e-mail
+SAME_ORDER_WITHIN = timedelta(days=14)
+NEW_AT_ONCE = 200  # e-mails of a mailbox read in one go
+MOST_PAGES = 400  # of 50 each: more than a mailbox takes in in two hours
+# Words that say nothing about which product it is
+_FILLER = frozenset("the a an and with for of in by new brand sealed genuine official set toy x qty uk".split())
 
 
 def storable(text: str) -> str:
@@ -164,9 +170,37 @@ def _match_deal(db: Session, user_id: int, title: str, sku: str, retailer: str, 
 
 
 def _same_line(a: str, b: str) -> bool:
-    """One line of one order, read twice: the AI may write the name a little differently, but not its numbers."""
-    a, b = " ".join(a.lower().split()), " ".join(b.lower().split())
-    return a == b or sorted(re.findall(r"\d+", a)) == sorted(re.findall(r"\d+", b)) and difflib.SequenceMatcher(None, a, b).ratio() >= 0.8
+    """One line of one order, read twice: the AI may write the name in another order or leave a small word out. Any other word
+    may be another product (Blue and Grey, Disc and Digital), and a purchase too many is seen, but one that is missing is not."""
+    if is_lego_set(a) and is_lego_set(b) and (number := number_in(a)):
+        return number == number_in(b)
+    ours, theirs = (set(re.findall(r"\w+", text.lower())) - _FILLER for text in (a, b))
+    return ours == theirs and bool(ours)
+
+
+def _is_order_number(text: str) -> bool:
+    """Not "N/A" or "Unknown", nor the one in the question's example."""
+    return any(c.isdigit() for c in text) and text.strip(" #").upper() != "ABC123"
+
+
+def _copies(db: Session, user_id: int, source: str, retailer: str, order_number: str, bought_at: datetime, items: list[tuple[str, int, float]]) -> set[int]:
+    """Which of these (name, how many, price) are in the ledger from another copy of the same e-mail: a mailbox that is read here and
+    also forwards its orders sends each with a Message-ID of its own."""
+    if not _is_order_number(order_number):
+        return set()
+    lines: dict[int, list] = {}  # a purchase that was sold in parts is one line again
+    for r in db.scalars(select(LedgerEntry).where(LedgerEntry.user_id == user_id, LedgerEntry.order_number == order_number, LedgerEntry.source == source).order_by(LedgerEntry.id)):
+        bought = r.bought_at if r.bought_at.tzinfo else r.bought_at.replace(tzinfo=timezone.utc)
+        if r.retailer.lower() == retailer.lower() and abs(bought - bought_at) <= SAME_ORDER_WITHIN:
+            line = lines.setdefault(r.split_from_id or r.id, [r.title, 0, r.actual_buy_gbp])
+            line[1] += r.quantity_bought
+    found: set[int] = set()
+    for same in (lambda a, b: " ".join(a.lower().split()) == " ".join(b.lower().split()), _same_line):  # the very same names first
+        for at, (title, qty, price) in enumerate(items):
+            if at not in found and (key := next((k for k, (name, held, paid) in lines.items() if held == qty and abs(paid - price) < 0.01 and same(name, title)), None)) is not None:
+                del lines[key]
+                found.add(at)
+    return found
 
 
 def already_read(session_factory: sessionmaker[Session], user_id: int, message_id: str) -> bool:
@@ -228,20 +262,21 @@ async def import_email(
         if is_purchase and items:
             result.purchases = 1
         bought_at = email.received_at or datetime.now(timezone.utc)
-        # A mailbox that is read here and also forwards its orders: the copy has a Message-ID of its own
-        here = [r for r in db.scalars(select(LedgerEntry).where(LedgerEntry.user_id == user_id, LedgerEntry.order_number == order_number, LedgerEntry.source == source))
-                if r.retailer.lower() == retailer.lower()] if order_number else []
-        for idx, item in enumerate(items):
-            title = storable(str(item.get("title") or "")).strip()[:300]
-            if not title:
-                continue
+        bought_at = bought_at if bought_at.tzinfo else bought_at.replace(tzinfo=timezone.utc)
+        read: list[tuple[str, int, float]] = []
+        for item in items:
             try:
                 qty = max(int(item.get("quantity") or 1), 1)
                 unit_price = max(float(str(item.get("unit_price_gbp") or 0).replace("£", "").replace(",", "")), 0.0)
             except (TypeError, ValueError):
                 qty, unit_price = 1, 0.0
-            if (known := next((r for r in here if r.quantity_bought == qty and abs(r.actual_buy_gbp - unit_price) < 0.01 and _same_line(r.title, title)), None)) is not None:
-                here.remove(known)
+            read.append((storable(str(item.get("title") or "")).strip()[:300], qty, unit_price))
+        copies = _copies(db, user_id, source, retailer, order_number, bought_at, read)
+        for idx, item in enumerate(items):
+            title, qty, unit_price = read[idx]
+            if not title:
+                continue
+            if idx in copies:
                 result.skipped_duplicates = 1
                 continue
             sku = storable(str(item.get("sku") or "")).strip()[:120]
@@ -319,9 +354,10 @@ async def fetch_graph_messages(
     *,
     since: datetime,
     http_client: httpx.AsyncClient | None = None,
-    max_pages: int = 4,
-) -> tuple[list[InboundEmail], bool]:
-    """The e-mails since then, oldest first, and whether that is all of them: after a long pause the rest is read next time."""
+    known: Callable[[str], bool] = lambda message_id: False,
+) -> tuple[list[InboundEmail], datetime, bool]:
+    """The e-mails since then that are not ``known`` yet, oldest first, up to where they go, and whether that is all of them. After a
+    long pause, or behind thousands of others, the rest is read next time: each look gets NEW_AT_ONCE further."""
     params = {
         "$filter": f"receivedDateTime ge {since.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}",
         "$select": "internetMessageId,subject,from,body,bodyPreview,receivedDateTime",
@@ -332,9 +368,10 @@ async def fetch_graph_messages(
     owns = http_client is None
     client = http_client or httpx.AsyncClient(timeout=20.0)
     messages: list[InboundEmail] = []
+    seen_until = since
     try:
         pages = 0
-        while url and pages < max_pages * (1 if messages and (messages[-1].received_at or since) > since + timedelta(hours=2) else 10):  # it has to get further each time
+        while url and len(messages) < NEW_AT_ONCE and pages < MOST_PAGES:
             resp = await client.get(
                 url,
                 params=params if pages == 0 else None,
@@ -344,23 +381,27 @@ async def fetch_graph_messages(
                 raise RuntimeError(f"Graph /me/messages HTTP {resp.status_code}: {resp.text[:200]}")
             data = resp.json()
             for m in data.get("value", []):
+                message_id = storable(str(m.get("internetMessageId") or m.get("id") or ""))
+                received = None
+                if m.get("receivedDateTime"):
+                    try:
+                        received = datetime.fromisoformat(m["receivedDateTime"].replace("Z", "+00:00"))
+                        seen_until = max(seen_until, received)
+                    except (TypeError, ValueError):
+                        received = None
+                if known(message_id.strip()):
+                    continue
                 body = m.get("body") or {}
                 content = body.get("content") or m.get("bodyPreview") or ""
                 if (body.get("contentType") or "").lower() == "html":
                     content = html_to_text(content)
                 sender = ((m.get("from") or {}).get("emailAddress") or {})
-                received = None
-                if m.get("receivedDateTime"):
-                    try:
-                        received = datetime.fromisoformat(m["receivedDateTime"].replace("Z", "+00:00"))
-                    except ValueError:
-                        received = None
                 messages.append(
                     InboundEmail(
-                        internet_message_id=str(m.get("internetMessageId") or m.get("id") or ""),
+                        internet_message_id=message_id,
                         subject=str(m.get("subject") or ""),
                         sender=f"{sender.get('name', '')} <{sender.get('address', '')}>",
-                        body_text=content,
+                        body_text=content[:mail_queue.LONGEST],
                         received_at=received,
                     )
                 )
@@ -369,7 +410,7 @@ async def fetch_graph_messages(
     finally:
         if owns:
             await client.aclose()
-    return messages, not url
+    return messages, seen_until, not url
 
 
 async def sync_microsoft_account(
@@ -393,7 +434,8 @@ async def sync_microsoft_account(
     since = (last - timedelta(hours=1)) if last else now - timedelta(days=14)
     try:
         token = await ensure_fresh_token(session_factory, settings, account_id, http_client=http_client)
-        messages, all_of_them = await fetch_graph_messages(settings, token, since=since, http_client=http_client)
+        messages, seen_until, all_of_them = await fetch_graph_messages(settings, token, since=since, http_client=http_client, known=lambda message_id: (
+            already_read(session_factory, user_id, message_id) or mail_queue.is_kept(session_factory, user_id, message_id)))
     except Exception as exc:
         with session_factory() as db:
             account = db.get(OAuthMailAccount, account_id)
@@ -402,10 +444,8 @@ async def sync_microsoft_account(
                 db.commit()
         raise
 
-    missed, read_until = [], now if all_of_them else min(now, messages[-1].received_at or now)
+    missed, read_until = [], now if all_of_them else min(now, seen_until)
     for email in messages:
-        if mail_queue.is_kept(session_factory, user_id, (email.internet_message_id or "").strip()):
-            continue
         kept = None
         try:
             r = await import_email(session_factory, user_id, email, extractor)
@@ -432,8 +472,8 @@ async def sync_microsoft_account(
         account = db.get(OAuthMailAccount, account_id)
         if account is not None:
             account.last_synced_at = read_until
-            account.last_error = "" if not missed else (
-                f"{len(missed)} more email{'s' if len(missed) > 1 else ''} could not be read yet: {', '.join(missed[:5])}")
+            account.last_error = (f"{len(missed)} more email{'s' if len(missed) > 1 else ''} could not be read yet: {', '.join(missed[:5])}" if missed else
+                                  "Too many emails arrived at once, so newer orders are not read yet. Forward them, or log them by hand." if not messages and not all_of_them else "")
             db.commit()
     return total
 
