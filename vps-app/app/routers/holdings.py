@@ -171,7 +171,9 @@ async def edit_holding(entry_id: int, request: Request, title: str = Form(defaul
             entry.value_gbp = entry.value_low_gbp = entry.value_market_gbp = entry.value_high_gbp = None
             entry.valued_at = entry.value_checked_at = entry.value_sold_30d = None
             entry.value_comps, entry.value_confidence, entry.value_note = 0, "", ""
-        if (buy := number(actual_buy_gbp, "price you paid")) is not None:
+        if (buy := number(actual_buy_gbp, "price you paid")) is not None and buy != entry.actual_buy_gbp:
+            if entry.order_number and not entry.printed_unit_gbp:
+                entry.printed_unit_gbp = entry.actual_buy_gbp  # another e-mail about this order is known by the shop's price
             entry.actual_buy_gbp = buy
         if quantity_bought.strip():
             entry.quantity_bought = units(quantity_bought)

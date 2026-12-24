@@ -62,7 +62,7 @@ def detect_forwarding_verification(sender: str, subject: str, body: str) -> Forw
 
 def message_text(msg: EmailMessage) -> str:
     """The plain part when it says something about prices, or the HTML one does not either. Some shops' plain part is only "Your e-mail
-    program cannot show this message" or "View in your browser", and the order is in the HTML."""
+    program cannot show this message" or "Free delivery when you spend £30", and the order is in the HTML."""
     def part(kind: str) -> str:
         body = msg.get_body(preferencelist=(kind,))
         try:
@@ -71,10 +71,10 @@ def message_text(msg: EmailMessage) -> str:
             return ""
 
     plain = part("plain")
-    if plain.strip() and says_a_price(plain):
+    if plain.strip() and says_a_price(plain) > 1:
         return plain
     page = html_to_text(part("html"))
-    return page if page and (says_a_price(page) or not plain.strip()) else plain
+    return page if page and (says_a_price(page) > says_a_price(plain) or not plain.strip()) else plain
 
 
 def fallback_message_id(sender: str, subject: str, body: str) -> str:

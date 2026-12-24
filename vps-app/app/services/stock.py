@@ -183,7 +183,7 @@ def undo(db, entry: LedgerEntry) -> int:
         e.actual_sell_gbp = e.sold_at = e.realized_profit_gbp = e.sale_fees_gbp = e.sale_postage_gbp = e.sale_packaging_gbp = None
         e.sale_group = ""
         home = db.get(LedgerEntry, e.split_from_id) if e.split_from_id else None
-        if home is not None and home.user_id == e.user_id and not home.is_sold and home.actual_buy_gbp == e.actual_buy_gbp:
+        if home is not None and home.user_id == e.user_id and not home.is_sold and home.actual_buy_gbp == e.actual_buy_gbp and home.order_number == e.order_number:
             home.quantity_bought += e.quantity_bought
             home.cashback_earned_gbp = round((home.cashback_earned_gbp or 0.0) + (e.cashback_earned_gbp or 0.0), 2)
             db.delete(e)
