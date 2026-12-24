@@ -66,6 +66,9 @@ with_backup() {
 
 if [[ "$TODO" == check ]]; then with_backup check; exit; fi
 
+# Ctrl-C ends it here and now, until the data is being swapped. Without this line bash forgets a Ctrl-C that comes just as
+# docker is done, and goes on to put the backup back after all.
+trap 'exit 130' INT
 say "Checking the backup ..."
 if ! with_backup check; then
   say "Nothing was changed."
@@ -125,5 +128,6 @@ done
 say "Stopping the app ..."
 STOPPED=1
 docker compose stop "$APP"
+trap - INT
 with_backup restore --yes
 RESTORED=1

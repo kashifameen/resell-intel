@@ -207,11 +207,12 @@ STOPPING = """  stop) [ ! -e "$BIN/on" ] || { [ -e "$BIN/stopping" ] || { touch 
   up) [ ! -e "$BIN/on" ] || exit 0; touch "$BIN/on"; KILL= python"""
 
 
+@pytest.mark.parametrize("docker_ends", ["cut off", "as if nothing happened"])  # the second when it was just done: bash then forgets the Ctrl-C
 @pytest.mark.parametrize("times", [1, 6])
-def test_ctrl_c_while_the_app_is_being_stopped_does_not_leave_it_down(server, times):
+def test_ctrl_c_while_the_app_is_being_stopped_does_not_leave_it_down(server, times, docker_ends):
     stand_ins = Path(server.env["BIN"])
     docker = stand_ins / "docker"
-    docker.write_text(docker.read_text().replace("  up) KILL= python", STOPPING))
+    docker.write_text(docker.read_text().replace("  up) KILL= python", STOPPING if docker_ends == "cut off" else STOPPING.replace("stop) ", "stop) trap '' INT; ", 1)))
     (stand_ins / "on").touch()
     ours, its = pty.openpty()
     script = subprocess.Popen(["setsid", "--ctty", "bash", "restore.sh"], cwd=server.here, env=server.env, stdin=its, stdout=its, stderr=its)
