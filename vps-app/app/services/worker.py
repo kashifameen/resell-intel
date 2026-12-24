@@ -679,7 +679,7 @@ class DealWorkerPool:
             with self.session_factory() as db:
                 self._settle(db, lead)
                 db.commit()
-            return known.deal if known.quiet else await self._announce(known.deal)
+            return await self._announce(known.deal)
 
         analysis = await self.fast_price.price(lead, settings_snapshot, self.speed)  # eBay sales only, no AI
         if analysis is None and not lead.no_profit and lead.too_few_sales and self.ask_estimator is not None:

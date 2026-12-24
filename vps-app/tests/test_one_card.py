@@ -237,64 +237,6 @@ ETB = "Pokemon TCG Prismatic Evolutions Elite Trainer Box"
 ETB_URL = "https://www.argos.co.uk/product/1234567"
 
 
-def _winner(app, hours: float):
-    _add(app, _deal("mon", 49.99, hours, title=ETB, url=ETB_URL, shop="Argos", category="trading_cards", price_basis="verified", net=35, sold=110.0))
-
-
-def _again(app, price: float, url: str = ETB_URL):
-    from tests.test_roi_upgrades import RUNTIME, ProductMemory, _embed, _lead
-    return ProductMemory(app.state.session_factory).handle(_lead(_embed(ETB, url, f"{price:.2f}")), RUNTIME)
-
-
-@pytest.mark.parametrize("hours", [26, 24 * 6, 24 * 13])
-def test_a_page_that_now_asks_too_much_takes_its_old_price_off_the_feed(app, hours):
-    """The dearer post of a known winner was skipped to save a search, so the £49.99 stood on the feed for days."""
-    _winner(app, hours)
-    said = _again(app, 94.99)
-    assert said.action == "deal" and said.quiet and not said.deal.qualified and said.deal.buy_price_gbp == 94.99
-    guest = TestClient(app)
-    assert _ids(guest.get("/").text) == []
-    page = guest.get("/?hide_dq=0").text
-    assert _ids(page) == [said.deal.id] and "Posted 2× · was £49.99" in page
-    assert _again(app, 94.99).action == "skip" and _again(app, 97.99).action == "skip"  # said once is enough
-
-
-def test_a_dearer_price_that_still_pays_is_the_one_shown_and_sends_no_second_alert(app):
-    _winner(app, 3)
-    said = _again(app, 64.99)
-    assert said.action == "deal" and said.quiet and said.deal.qualified
-    page = TestClient(app).get("/").text
-    assert _ids(page) == [said.deal.id] and "£64.99" in page and "was £49.99" in page
-    assert _again(app, 64.99).action == "skip"
-
-
-def test_a_restock_days_later_still_sends_its_alert(app):
-    _winner(app, 50)
-    said = _again(app, 52.99)
-    assert said.action == "deal" and said.deal.stock_urgency == "Restock" and not said.quiet
-
-
-def test_a_dearer_other_shop_changes_nothing_for_the_winner(app):
-    _winner(app, 26)
-    assert _again(app, 94.99, "https://www.smythstoys.com/uk/p/1").action == "skip"
-    assert _ids(TestClient(app).get("/").text) == ["mon"]
-
-
-def test_a_rise_within_the_day_is_no_repeat_of_the_same_post(app):
-    _winner(app, 3)
-    guest = TestClient(app)
-    key = {"X-API-Key": app.state.settings.ingest_secret}
-
-    def send(price):
-        body = {"guild_name": "g", "channel_id": "1", "channel_name": "pokemon-restocks", "content": "", "timestamp": NOW.isoformat(),
-                "embeds": [{"title": ETB, "url": ETB_URL, "description": f"Price: £{price}"}]}
-        return guest.post("/api/ingest", json=body, headers=key).json()
-
-    assert send("49.99")["status"] == "queued"
-    assert send("49.99")["reason"] == "duplicate_24h" and send("44.99")["reason"] == "duplicate_24h"
-    assert send("94.99")["status"] == "queued"
-
-
 SONY = "Sony WH-1000XM5 Wireless Headphones"
 
 
@@ -414,3 +356,54 @@ def test_the_pages_own_price_does_not_end_the_price_with_a_voucher(title, stays)
     assert (card.head().id == "1") is stays
     (card,) = group([post(1, title, 70.93, 20), post(2, title, 99.99, 3, qualified=False)])  # with the voucher, and still dearer
     assert card.over == {"1"}
+
+
+# ---- the second round of review, on the fixes above -------------------------------------------------------------------------------------
+@pytest.mark.parametrize(("title", "other"), [
+    ("Samsung Galaxy S25 Ultra 256GB", "Samsung Galaxy S25 Ultra 512GB"), ("Samsung Galaxy S25", "Samsung Galaxy S25 Ultra"),
+    ("Pokemon TCG 30th Celebration Sylveon ex Box", "Pokemon TCG 30th Celebration Umbreon ex Box"), ("Dior Sauvage Eau de Toilette 60ml", "Dior Sauvage Eau de Toilette 100ml"),
+    ("Pokemon TCG 30th Celebration Mini Tin Pikachu", "Pokemon TCG 30th Celebration Mini Tin Eevee"), ("Funko Pop Resident Evil Wesker", "Funko Pop Resident Evil Leon"),
+    ("JBL Tune 520BT Wireless Headphones", "JBL Tune 770NC Wireless Headphones"), ("Bose QuietComfort Ultra Headphones", "Bose QuietComfort Ultra Earbuds"),
+    ("Men's Nike Air Max 90 Jacket", "Women's Nike Air Max 90 Jacket"),
+])
+def test_one_page_that_sells_several_keeps_them_apart(title, other):
+    """A dearer size on the same page must not take the winner off the feed."""
+    winner, dearer = _post(title, "https://www.samsung.com/uk/buy", price=40, hours=30), _post(other, "https://www.samsung.com/uk/buy", price=84, hours=2, qualified=False)
+    cards = group([dearer, winner])
+    assert len(cards) == 2 and not any(c.over for c in cards)
+
+
+@pytest.mark.parametrize(("title", "other"), [
+    ("PlayStation 5 Digital Console with FC 26 Voucher", "PlayStation 5 Digital Console"), ("Sony DualSense Wireless Controller with Fortnite Code", "Sony DualSense Wireless Controller"),
+    ("Meta Quest 3S 128GB with Batman Code", "Meta Quest 3S 128GB"),
+])
+def test_a_game_that_comes_as_a_code_is_no_discount(title, other):
+    assert not one_card.needs_code(title)
+    assert len(group([_post(title, "https://www.hotukdeals.com/deals/1", "Amazon (via HotUKDeals)"), _post(other, "https://www.hotukdeals.com/deals/2", "Amazon (via HotUKDeals)", hours=9)])) == 2
+
+
+def test_what_was_dismissed_stays_so_when_a_later_post_regroups_the_cards(app, client):
+    tin = dict(title="Pokemon TCG 30th Celebration Mini Tin", category="trading_cards")
+    _add(app, _deal("mm1", 9, 120, url="https://magicmadhouse.co.uk/30th-mini-tin-pikachu", shop="Magic Madhouse", **tin), _deal("cc", 9, 48, url="https://chaoscards.co.uk/prod/30th-mini-tin", shop="Chaos Cards", **tin))
+    assert _ids(client.get("/").text) == ["cc"]
+    client.post("/deals/cc/status", data={"status": "passed"})
+    _add(app, _deal("mm2", 9, 1, url="https://magicmadhouse.co.uk/30th-mini-tin-eevee", shop="Magic Madhouse", **tin))
+    assert _ids(client.get("/").text) == ["mm2"] and sorted(_ids(TestClient(app).get("/").text)) == ["mm1", "mm2"]
+
+
+@pytest.mark.parametrize(("url", "other"), [
+    ("https://thecardvault.co.uk/products/prismatic-etb", "https://thecardvault.co.uk/collections/pokemon/products/prismatic-etb"),
+    ("https://www.johnlewis.com/pokemon-etb/p115263608", "https://www.johnlewis.com/pokemon-tcg-prismatic-etb/p115263608"),
+    ("https://www.smythstoys.com/uk/en-gb/toys/pokemon/etb/p/245553", "https://www.smythstoys.com/uk/en-gb/p/245553"),
+    ("https://www.argos.co.uk/product/8467030", "https://www.argos.co.uk/product/8467030/pokemon-etb"),
+    ("https://www.currys.co.uk/products/etb-10234567.html", "https://www.currys.co.uk/products/pokemon-etb-10234567.html"),
+    ("https://www.very.co.uk/etb/1600123456.prd", "https://www.very.co.uk/pokemon-etb/1600123456.prd"),
+])
+def test_one_shop_page_under_two_addresses(url, other):
+    assert len(group([_post(ETB, url), _post(ETB, other, hours=5)])) == 1 and one_card.page_of(url).id == one_card.page_of(other).id
+
+
+def test_hotukdeals_posts_that_name_no_shop_are_not_one_shop():
+    old, new = (_post(ETB, f"https://www.hotukdeals.com/deals/etb-{n}", "HotUKDeals", price, hours, id=str(n)) for n, price, hours in ((1, 45, 8), (2, 60, 1)))
+    (card,) = group([old, new])
+    assert not card.over and card.head() == new and card.cheaper_than(new) == old

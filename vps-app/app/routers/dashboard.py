@@ -17,7 +17,7 @@ from app.models import Deal, LedgerEntry, User, UserDealState, web_link
 from app.routers.holdings import once
 from app.services.links import uk_deep_links
 from app.services.normalizer import CATEGORY_LABELS
-from app.services import mutes, one_card, stock
+from app.services import mutes, one_card, page_price, stock
 from app.services.payouts import KNOWN_PLATFORMS, PLATFORMS, FeeConfig, compute_payout_matrix
 from app.services.price_basis import price_basis
 from app.services.raffles import LONDON
@@ -177,6 +177,7 @@ async def dashboard_feed(
             on = {head.id: one_card.on_card(card, head) for card, head in heads[:FEED_SIZE]}
             for deal in deals:
                 deal.on_card = on[deal.id]
+            page_price.attach(db, deals)
         attach_user_state(db, user, deals)
 
         vis = and_(visible_to(user.id), Deal.link_status.notin_(DEAD_STATUSES), Deal.status != "passed")
@@ -250,6 +251,7 @@ def _render_card(request: Request, user: User, deal_id: str, said: str = "") -> 
         deal = get_visible_deal(db, user, deal_id)
         attach_user_state(db, user, [deal])
         one_card.attach(db, user.id, deal)
+        page_price.attach(db, [deal])
     return request.app.state.templates.TemplateResponse(
         request=request, name="partials/deal_card.html", context={**_card_context(user, deal), "card_said": said}
     )

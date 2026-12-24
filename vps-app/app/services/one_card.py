@@ -15,6 +15,7 @@ is not. Your own scans are always cards of their own.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -43,8 +44,17 @@ _NUMBER_RE = re.compile(r"(?<![\w.])\d{4,}(?![\w.])")  # an article number, a se
 _TWIN_RE = re.compile(r"\b(?:scarlet|violet|sword|shield|brilliant\s+diamond|shining\s+pearl)\b", re.IGNORECASE)  # two games with one name
 _PASS_ON = ("hotukdeals.com", "amzn.to", "amzn.eu", "bit.ly", "tinyurl.com")  # an address of its own for every post
 _ASIN_RE = re.compile(r"/(?:dp|gp/product|gp/aw/d)/([a-z0-9]{10})(?:/|$)")
-_CODE_RE = re.compile(r"(?:\b(?:with|using|use|via|after|apply)|\bw/)\s*(?:[\w£%.]+\s+){0,2}(?:vouchers?|coupons?|codes?)\b|\b(?:discount|off|price)\s+(?:applied\s+)?at\s+checkout\b"
+_CODE_RE = re.compile(r"(?:\b(?:with|using|use|via|after|apply)|\bw/)\s*(?:(?:an?|the|this|£?[\d.]+%?|off|extra|discount|promo|on-?page|app|account|student)\s+){0,3}(?:vouchers?|coupons?|codes?)\b|\b(?:discount|off|price)\s+(?:applied\s+)?at\s+checkout\b"
                       r"|\b(?:vouchers?|coupons?)\s+(?:applied|price)\b", re.IGNORECASE)  # the page itself always asks more
+_FREE_RE = re.compile(r"[-–+(,]*\s*\bfree\s+(?:uk\s+)?(?:c\s*&\s*c|click\s*(?:&|and|\+)\s*collect|collection|delivery|postage|p&p|shipping)\b\)?", re.IGNORECASE)
+_HOW_SOLD_RE = re.compile(r"\((?:\s|,|single|sealed|factory|brand|new|standard|english|en|uk|official)+\)", re.IGNORECASE)  # "(single, sealed)"
+_SMALL_WORDS = {"with", "and", "the", "for", "of", "in", "by", "new", "free", "delivery", "official", "uk"}
+_OWN_NUMBER = (  # where the shop's own number for the product stands; the rest of the address is only a name
+    ("johnlewis.com", re.compile(r"/(p\d{5,})$")), ("smythstoys.com", re.compile(r"/p/(\d+)$")), ("argos.co.uk", re.compile(r"/product/(\d+)(?:/|$)")),
+    ("currys.co.uk", re.compile(r"-(\d{7,})\.html$")), ("very.co.uk", re.compile(r"/(\d+)\.prd$")),
+    ("", re.compile(r"/collections/[^/]+(/products/[^/]+)$")),  # any Shopify shop
+)
+_NO_SHOP = {"", "hotukdeals"}  # HotUKDeals did not say which shop
 _WHICH_ONE = {"variant", "colcode", "id", "pid", "sku", "productid"}  # behind the "?" or "#": the colour, or the product itself
 
 
@@ -69,12 +79,12 @@ class Post:
 class Card:
     posts: list[Post]  # newest first
     over: set[str] = field(default_factory=set)  # posts whose price is over: a later post from the same page says otherwise
-    covered: datetime | None = None  # the user dismissed the product as it was then
+    dismissed: set[str] = field(default_factory=set)  # posts the user has done with: that one, and those of the product before it
     past: list[Post] = field(default_factory=list)  # posts whose link is dead, but the user did something with them
 
     def head(self, allowed: set[str] | None = None) -> Post | None:
         """The post that stands for the product: the newest one still worth buying, or else the newest."""
-        open_posts = [p for p in self.posts if not p.dead and p.id not in self.over and (self.covered is None or p.when > self.covered)]
+        open_posts = [p for p in self.posts if not p.dead and p.id not in self.over and p.id not in self.dismissed]
         if allowed is not None:
             if not any(p.qualified and p.id in allowed for p in open_posts) and any(p.qualified for p in open_posts):
                 return None  # the list of near misses leaves out what is a winner at another shop
@@ -90,8 +100,10 @@ class Card:
         """The cheapest other shop that asked less in the last days."""
         newest: dict[str, Post] = {}
         for p in self.posts:
-            newest.setdefault(shop_id(p.shop), p)
-        others = [p for shop, p in newest.items() if shop != shop_id(head.shop) and not p.dead and p.id not in self.over and p.status != "passed"
+            shop = shop_id(p.shop)
+            newest.setdefault(p.id if shop in _NO_SHOP else shop, p)
+        others = [p for shop, p in newest.items() if p.id != head.id and shop != shop_id(head.shop) and not p.dead and p.id not in self.over
+                  and p.id not in self.dismissed
                   and p.url and p.when >= head.when - CHEAPER_FOR and p.price < head.price - 0.01]
         return min(others, key=lambda p: p.price, default=None)
 
@@ -101,20 +113,25 @@ class Card:
                      and abs(p.price - head.price) > 0.01), None)
 
 
-def _aware(when: datetime | None) -> datetime | None:
+def aware(when: datetime | None) -> datetime | None:
     return when.replace(tzinfo=timezone.utc) if when is not None and when.tzinfo is None else when
 
 
-def _post(row, status: str = "new") -> Post:
-    found = _aware(row.ingested_at) or datetime.now(timezone.utc)
+def as_post(row, status: str = "new") -> Post:
+    found = aware(row.ingested_at) or datetime.now(timezone.utc)
     return Post(id=row.id, title=row.title or "", url=row.buy_url or "", shop=row.retailer or "", channel=row.channel_name or "",
-                price=float(row.buy_price_gbp or 0), when=min(_aware(row.posted_at) or found, found), qualified=bool(row.qualified),
+                price=float(row.buy_price_gbp or 0), when=min(aware(row.posted_at) or found, found), qualified=bool(row.qualified),
                 category=row.category or "other", dead=(row.link_status or "") in DEAD_STATUSES, mine=row.owner_user_id is not None,
                 bundle=(row.bundle_items_json or "[]") not in ("[]", ""), status=status)
 
 
+def needs_code(text: str) -> bool:
+    return bool(_CODE_RE.search(text))
+
+
 def _bare(title: str) -> str:
-    """The title without "(£70.93 With Code)": how to get the price is no part of the product."""
+    """The title without "(£70.93 With Code)" and "Free C&C": how to get it is no part of the product."""
+    title = _FREE_RE.sub(" ", title)
     if not _CODE_RE.search(title):
         return title
     title = re.sub(r"\([^()]*\)", lambda m: "" if _CODE_RE.search(m[0]) else m[0], title)
@@ -134,6 +151,11 @@ class Page:
     which: tuple[tuple[str, str], ...]  # the colour or the product, where the address says so behind the "?" or "#"
 
     @property
+    def id(self) -> str:
+        """This page and this very version of it."""
+        return hashlib.sha1(f"{self.key}{self.which}".encode()).hexdigest()
+
+    @property
     def passes_on(self) -> bool:
         """The address of a post about it, not the shop's own page."""
         return any(self.host == h or self.host.endswith(f".{h}") for h in _PASS_ON)
@@ -144,14 +166,16 @@ class Page:
 
 
 @lru_cache(maxsize=8192)
-def _page(url: str) -> Page | None:
+def page_of(url: str) -> Page | None:
     url = unwrap_affiliate(url or "")
     parts, key = split_url(url), page_key(url)
     if not key:
         return None
     host = (parts.hostname or "").lower().removeprefix("www.")
-    if "amazon." in host and (asin := _ASIN_RE.search(parts.path.lower())):
-        key = f"{host}/{asin[1]}"  # its addresses carry the name, or where the visitor came from
+    path = parts.path.lower().rstrip("/")
+    number = _ASIN_RE.search(path) if "amazon." in host else next((m for shop, pattern in _OWN_NUMBER if host.endswith(shop) and (m := pattern.search(path))), None)
+    if number:  # its addresses carry the name as well, or where the visitor came from
+        key = page_key(f"https://{host}/{number[1].lstrip('/')}")
     said = [*parse_qsl(parts.query), *parse_qsl(parts.fragment)]
     return Page(key, host, tuple(sorted((k.lower(), v.lower()) for k, v in said if k.lower() in _WHICH_ONE)))
 
@@ -183,10 +207,16 @@ def _one_thing(title: str, other: str) -> bool:
 
 
 @lru_cache(maxsize=8192)
-def _much_alike(title: str, other: str) -> bool:
-    """Two wordings on one page. (A page may also list many products.)"""
-    a, b = ({w for w in _plain(t).split() if len(w) > 1} for t in (title, other))
-    return bool(a and b) and len(a & b) >= 0.7 * min(len(a), len(b)) and not kind_conflict(title, other) and not kind_conflict(other, title)
+def same_page_product(title: str, other: str) -> bool:
+    """Two titles read on one page: the same product? One may say less than the other. When each says something the other does not
+    ("256GB" and "512GB", "Sylveon" and "Umbreon"), the page lists several."""
+    if not _agree(title, other):
+        return False
+    if _plain(title) == _plain(other):
+        return True
+    title, other = _HOW_SOLD_RE.sub(" ", _bare(title)), _HOW_SOLD_RE.sub(" ", _bare(other))
+    a, b = (set(_plain(t).split()) - _SMALL_WORDS for t in (title, other))
+    return min(len(a), len(b)) >= 2 and (a <= b or b <= a) and _one_thing(title, other) and not kind_conflict(title, other) and not kind_conflict(other, title)
 
 
 def same_product(a: Post, b: Post) -> bool:
@@ -194,9 +224,9 @@ def same_product(a: Post, b: Post) -> bool:
         return a.id == b.id
     if not _agree(a.title, b.title):
         return False
-    page, other_page, alike = _page(a.url), _page(b.url), _plain(a.title) == _plain(b.title)
+    page, other_page, alike = page_of(a.url), page_of(b.url), _plain(a.title) == _plain(b.title)
     if page and page.is_same(other_page):
-        return alike or not a.bundle and not b.bundle and _much_alike(a.title, b.title)
+        return alike or not a.bundle and not b.bundle and same_page_product(a.title, b.title)
     key = "" if a.bundle or b.bundle else _key(a.title, a.url)
     if page and other_page and page.host == other_page.host and not page.passes_on and not key.startswith("lego:"):
         return False  # two pages of one shop: two colours, or two makers' "Tank Vest"
@@ -208,7 +238,7 @@ def same_product(a: Post, b: Post) -> bool:
 
 def _names(post: Post) -> set[str]:
     """What another post of the product is found by."""
-    page = _page(post.url)
+    page = page_of(post.url)
     return {n for n in (_key(post.title, post.url), f"title:{_plain(post.title)}", f"page:{page.key}" if page else "") if n}
 
 
@@ -217,13 +247,13 @@ def _ends(later: Post, post: Post) -> bool:
     more, has sold out, or was worth buying again."""
     if later.mine or post.mine or later.when <= post.when or not (later.dead or later.qualified or later.price > post.price + 0.01):
         return False
-    page, other_page = _page(later.url), _page(post.url)
+    page, other_page = page_of(later.url), page_of(post.url)
     if not page or not other_page:
         return False
     if _CODE_RE.search(post.title) and not _CODE_RE.search(later.title) and not later.dead and later.price > post.price + 0.01:
         return False  # what the page asks without the voucher
     shop = shop_id(post.shop)
-    here = page.is_same(other_page) or (page.passes_on or other_page.passes_on) and not later.dead and bool(shop) and shop == shop_id(later.shop)
+    here = page.is_same(other_page) or (page.passes_on or other_page.passes_on) and not later.dead and shop not in _NO_SHOP and shop == shop_id(later.shop)
     return here and same_product(later, post)
 
 
@@ -254,8 +284,9 @@ def group(posts: list[Post], gone: list[Post] = ()) -> list[Card]:
             for card in {id(c): c for n in _names(post) for c in known[n]}.values():
                 if all(same_product(p, post) for p in card.posts):
                     card.past.append(post)
-    for card in cards:
-        card.covered = max((p.when for p in [*card.posts, *card.past] if p.status == "passed"), default=None)
+    for card in cards:  # not by card: a later post can leave the dismissed one and those before it on two cards
+        card.dismissed = {post.id for post in card.posts if any(p.status == "passed" and p.when >= post.when and same_product(p, post)
+                                                                for name in _names(post) for p in later[name])}
     return cards
 
 
@@ -263,13 +294,13 @@ def feed_cards(db: Session, user_id: int | None) -> list[Card]:
     """Every product on the shared feed, with this user's own scans and what they did with each post."""
     rows = db.execute(select(*_COLUMNS).where(visible_to(user_id), Deal.status != "passed")).all()
     states = dict(db.execute(select(UserDealState.deal_id, UserDealState.status).where(UserDealState.user_id == user_id)).all()) if user_id else {}
-    posts = [_post(row, states.get(row.id, "new")) for row in rows]
+    posts = [as_post(row, states.get(row.id, "new")) for row in rows]
     return group([p for p in posts if not p.dead], [p for p in posts if p.dead])
 
 
 def attach(db: Session, user_id: int | None, deal: Deal) -> None:
     """The same for one card that is drawn anew."""
-    post = _post(deal)
+    post = as_post(deal)
     if post.mine or deal.status == "passed":
         return
     card = next((c for c in feed_cards(db, user_id) if any(p.id == deal.id for p in c.posts)), None)
@@ -287,32 +318,13 @@ def new_products(db: Session, user_id: int | None, after: datetime) -> int:
 
 def others_from_page(db: Session, deal: Deal) -> list[Deal]:
     """The other posts of this product from the same shop page: when that page is sold out, so are they."""
-    page, this = _page(deal.buy_url or ""), _post(deal)
+    page, this = page_of(deal.buy_url or ""), as_post(deal)
     if not page:
         return []
     scope = Deal.owner_user_id.is_(None) if deal.owner_user_id is None else Deal.owner_user_id == deal.owner_user_id
     rows = db.execute(select(*_COLUMNS).where(scope, Deal.id != deal.id, Deal.status != "passed", Deal.link_status.notin_(DEAD_STATUSES))).all()
-    same = [p.id for p in map(_post, rows) if page.is_same(_page(p.url)) and same_product(this, p)]
+    same = [p.id for p in map(as_post, rows) if page.is_same(page_of(p.url)) and same_product(this, p)]
     return list(db.execute(select(Deal).where(Deal.id.in_(same))).scalars()) if same else []
-
-
-def price_went_up(db: Session, url: str, title: str, shop: str, price: float | None) -> bool:
-    """A winner on the feed is from this very page, which asked less in its newest post: the new price must be stored as a post too,
-    or the old one stays on the feed."""
-    page = _page(url or "")
-    if not page or not price:
-        return False
-    now = Post(id="", title=title, url=url, shop=shop, channel="", price=price, when=datetime.now(timezone.utc), qualified=False, category="", dead=False,
-               mine=False, bundle=False)
-    rows = db.execute(select(*_COLUMNS).where(Deal.owner_user_id.is_(None), Deal.status != "passed", Deal.link_status.notin_(DEAD_STATUSES),
-                                              Deal.buy_url.contains(page.host, autoescape=True))).all()
-    same = sorted((p for p in map(_post, rows) if page.is_same(_page(p.url)) and same_product(now, p)), key=lambda p: p.when, reverse=True)
-    dearest = 0.0  # since the newest winner
-    for post in same:
-        if post.qualified:
-            return not _CODE_RE.search(post.title) and post.price < price - 0.01 and dearest <= post.price + 0.01
-        dearest = max(dearest, post.price)
-    return False
 
 
 def on_card(card: Card, head: Post) -> dict:

@@ -421,6 +421,9 @@ def create_app(
 
     application.state.sneaker_log = SneakerLog(session_factory, app_settings)
     application.state.price_history = price_history
+    from app.services.page_price import PagePrices
+
+    application.state.page_prices = PagePrices(session_factory)
     application.state.shop_watch = shop_watch
     application.state.auto_watch = auto_watch
     application.state.weekly_sweep = weekly_sweep
@@ -519,6 +522,7 @@ def create_app(
             "holdings": holdings_check.status(),
             "backup": backups.health(),
             "price_history": price_history.status(),
+            "page_prices": dict(application.state.page_prices.stats),
             "shop_watch": shop_watch.status(),
             "reddit": reddit_feed.status(),
             "ai_budget": ai_budget.status(),

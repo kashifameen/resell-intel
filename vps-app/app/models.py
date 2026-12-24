@@ -670,6 +670,17 @@ class PricePoint(Base):
     product_key: Mapped[str | None] = mapped_column(String(120), index=True, nullable=True)
 
 
+class PagePrice(Base):
+    """The newest price read on a shop page that is on the feed (services/page_price.py)."""
+
+    __tablename__ = "page_prices"
+
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)  # hash of the page and the version of it
+    title: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    price_gbp: Mapped[float] = mapped_column(Float, nullable=False)
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
+
+
 class PriceDrop(Base):
     """A listing found well under what other shops charge, or under its RRP. One row per product page."""
 

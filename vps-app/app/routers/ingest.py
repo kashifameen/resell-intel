@@ -34,7 +34,6 @@ from app.services.claude_backlog import lead_priority
 from app.services.lego import post_is_accessory
 from app.services.monitor_embed import read_monitor_post
 from app.services.prefilter import is_bulky, is_hype, is_sold_out, no_margin_at_rrp
-from app.services.one_card import price_went_up
 from app.services.product_memory import post_title
 
 router = APIRouter(prefix="/api", tags=["ingest"])
@@ -290,13 +289,12 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
         post = read_monitor_post(lead.unified_text, list(lead.urls or []))
         if shop_post:
             _price_in_hash(payload, lead, post)
+        page_prices = getattr(app.state, "page_prices", None)
+        if page_prices is not None and post is not None:  # before the claim: a repeat at another price is news for the card
+            page_prices.note(post.product_url, post.title, post.price)
         if not claim_lead_if_new(db, lead):
-            dearer = not shop_post and post is not None and price_went_up(db, post.product_url, post.title, post.retailer, post.price)
-            memory = getattr(worker_pool, "product_memory", None)
-            if not dearer or memory is None or not memory.knows(lead.unified_text):  # known: no search is paid for it
-                worker_pool.stats["ingest_duplicate_24h"] += 1
-                return {"status": "ignored", "reason": "duplicate_24h"}
-            worker_pool.stats["ingest_price_went_up"] += 1
+            worker_pool.stats["ingest_duplicate_24h"] += 1
+            return {"status": "ignored", "reason": "duplicate_24h"}
         account = getattr(app.state, "comps_api", None)
         waits = account is not None and account.paid_plan and account.on_pace() <= 0 and not picker.is_proven(payload.channel_name) \
             and not is_release_box(post.title if post is not None else "")
