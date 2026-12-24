@@ -1,0 +1,355 @@
+"""Which edition a title names (services/edition_guard.py), and that no caller takes the price of one for another."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+import types
+from datetime import datetime, timezone
+
+import pytest
+
+from app.config import Settings
+from app.models import BacklogLead, Deal
+from app.schemas import NormalizedLead, SoldCompItem
+from app.services import edition_guard, fast_price
+from app.services.alert_tier import alert_tier
+from app.services.edition_guard import key_words, leaves_out, other_edition, priced_from_another, read, same_name, undecided
+from app.services.one_card import as_post, group
+from app.services.price_history import comparable
+from app.services.product_key import product_key
+from app.services.product_memory import Name
+from app.services.purchase_match import is_of
+from app.services.same_item import adds_something, agreeing, is_multi, other_version, search_words
+from app.services.worker import build_deal_from_analysis
+from test_stranger_input import took
+from title_benchmark import matches
+
+OTHER = [  # one title says something that the other does not: each pair is two prices
+    ("Fourth Wing by Rebecca Yarros (Hardback)", "Fourth Wing Rebecca Yarros Hardback SIGNED"),
+    ("Fourth Wing by Rebecca Yarros (Hardback)", "Fourth Wing Rebecca Yarros Hardback signed bookplate"),
+    ("Fourth Wing by Rebecca Yarros (Hardback)", "Fourth Wing Rebecca Yarros Fairyloot Edition"),
+    ("Fourth Wing by Rebecca Yarros (Hardback)", "Fourth Wing Rebecca Yarros Paperback"),
+    ("Fourth Wing by Rebecca Yarros (Hardback)", "Fourth Wing Rebecca Yarros Hardback Stencilled Edges"),
+    ("Fourth Wing by Rebecca Yarros (Hardback)", "Fourth Wing Rebecca Yarros large print"),
+    ("Fourth Wing by Rebecca Yarros (Hardback)", "Fourth Wing Rebecca Yarros uncorrected proof"),
+    ("Fourth Wing by Rebecca Yarros (Hardback)", "Fourth Wing Iron Flame Onyx Storm Rebecca Yarros box set"),
+    ("Babel - R.F. Kuang Illumicrate Edition", "Babel R.F. Kuang Goldsboro Edition"),
+    ("The Hobbit Folio Society", "The Hobbit JRR Tolkien Hardback"), ("Malice John Gwynne Broken Binding signed", "Malice John Gwynne Broken Binding"),
+    ("Pop Mart Labubu Big Into Energy Blind Box", "Pop Mart Labubu Big Into Energy Whole Set of 6"),
+    ("Pop Mart Labubu Big Into Energy Blind Box", "Pop Mart Labubu Big Into Energy Hope confirmed"),
+    ("Pop Mart Labubu Big Into Energy Blind Box", "Pop Mart Labubu Big Into Energy secret"),
+    ("Pop Mart Labubu Big Into Energy Blind Box", "Lafufu Labubu Big Into Energy Blind Box"),
+    ("Pop Mart Labubu Big Into Energy Whole Set", "Labubu Big Into Energy set of 3"),
+    ("MEGA SPACE MOLLY 400% Panda", "Pop Mart Mega Space Molly 1000% Panda"), ("Labubu Fall in Wild Vinyl Plush Doll", "Labubu Fall in Wild Vinyl Plush Doll Pendant"),
+    ("Labubu Angel in Clouds Vinyl Plush", "Clothes for Labubu Angel in Clouds Vinyl Plush"),
+    ("Jellycat Bartholomew Bear Medium", "Jellycat Bartholomew Bear Bag Charm"), ("Jellycat Bashful Beige Bunny Medium", "Jellycat Bashful Beige Bunny Huge"),
+    ("Jellycat Bashful Beige Bunny Medium", "Jellycat Bashful Beige Bunny 18cm"), ("Jellycat Amuseable Pretzel", "Jellycat Amuseable Pretzel 67cm"),
+    ("Jellycat Bashful Bunny Cream Medium", "Jellycat Bashful Bunny Soother Cream"),
+    ("Wolf Alice - The Clearing (Vinyl LP)", "Wolf Alice The Clearing CD"), ("Wolf Alice - The Clearing (Vinyl LP)", "Wolf Alice The Clearing Red Vinyl LP"),
+    ("Wolf Alice - The Clearing (Vinyl LP)", "Wolf Alice The Clearing LP signed insert"), ("Wolf Alice - The Clearing (Vinyl LP)", "Wolf Alice The Clearing cassette"),
+    ("Wolf Alice - The Clearing (Vinyl LP)", "Wolf Alice The Clearing Vinyl LP 45/500"), ("Wolf Alice - The Clearing (Vinyl LP)", "Wolf Alice The Clearing Zoetrope Vinyl"),
+    ("Oasis Definitely Maybe 2LP", "Oasis Definitely Maybe 4LP"), ("Arctic Monkeys AM Vinyl LP", "Arctic Monkeys AM Vinyl LP test pressing"),
+    ("Elden Ring Nightreign (PS5)", "Elden Ring Nightreign Collector's Edition PS5"), ("Elden Ring Nightreign (PS5)", "Elden Ring Nightreign SteelBook only no game"),
+    ("Elden Ring Nightreign (PS5)", "Elden Ring Nightreign Xbox Series X"), ("Celeste PS4", "Celeste PS4 Limited Run"),
+    ("Metaphor ReFantazio (PS5)", "Metaphor ReFantazio PS5 US import NTSC"), ("Astro Bot PS5", "Astro Bot PS5 DualSense controller"),
+    ("Dior Sauvage EDT 100ml", "Dior Sauvage EDT 60ml"), ("Dior Sauvage EDT 100ml", "Dior Sauvage EDP 100ml"), ("Dior Sauvage EDT 100ml", "Dior Sauvage Elixir 100ml"),
+    ("Dior Sauvage EDT 100ml", "Dior Sauvage EDT 100ml tester"), ("Dior Sauvage EDT 100ml", "Dior Sauvage EDT 100ml gift set"),
+    ("Dior Sauvage EDT 100ml", "Dior Sauvage EDT 10ml decant"), ("Dior Sauvage EDT 100ml", "Dior Sauvage EDT 100ml unboxed"),
+    ("Dior Sauvage EDT 100ml", "Dior Sauvage EDT 100ml refill"), ("Dior Sauvage EDT 100ml", "Dior Sauvage EDT 100ml empty bottle"),
+    ("Boss The Scent EDP 100ml", "Boss The Scent For Her EDP 100ml"),
+    ("Shark FlexStyle HD440UK", "Shark FlexStyle HD440UK Gift Set"), ("Shark FlexStyle HD440UK", "Shark FlexStyle HD430UK"),
+    ("Dyson Airwrap Origin", "Dyson Airwrap Complete Long"), ("Dyson Supersonic Hair Dryer", "Dyson Supersonic Hair Dryer EU plug"),
+    ("Dyson Supersonic Hair Dryer", "Dyson Supersonic Hair Dryer refurbished"),
+    ("Combat Patrol: Orks", "Combat Patrol Orks new on sprue"), ("Angron The Red Angel (Hardback) Black Library", "Angron The Red Angel limited edition Black Library"),
+    # these name no lane, and say it all the same
+    ("Paco Rabanne 1 Million 100ml", "Paco Rabanne 1 Million 50ml"), ("Baccarat Rouge 540 70ml", "Baccarat Rouge 540 70ml tester"),
+    ("Charlotte Tilbury Magic Cream 50ml", "Charlotte Tilbury Magic Cream 15ml"),
+]
+THE_SAME = [  # said another way, or chatter
+    ("Dior Sauvage Eau de Parfum 100ml", "Dior Sauvage EDP 100ml 3.4oz"), ("Dior Sauvage Eau de Toilette 100ml", "Christian Dior Sauvage EDT 100 ml Spray"),
+    ("Fourth Wing by Rebecca Yarros (Hardback)", "Fourth Wing Rebecca Yarros Hardcover"), ("Fourth Wing by Rebecca Yarros (Hardback)", "Fourth Wing Rebecca Yarros HB limited stock"),
+    ("Fourth Wing by Rebecca Yarros (Hardback)", "Fourth Wing Rebecca Yarros Hardback great gift idea"),
+    ("Warhammer 40,000: Kill Team Typhon", "Warhammer 40K Kill Team Typhon"), ("Warhammer 40 000 Kill Team Typhon", "Warhammer 40k Kill Team Typhon Boxed Set"),
+    ("Jellycat Bashful Beige Bunny Little", "Jellycat Bashful Beige Bunny Small"), ("Jellycat Bashful Beige Bunny Original", "Jellycat Bashful Beige Bunny Medium 31cm"),
+    ("THE MONSTERS Big Into Energy Series Vinyl Plush Pendant Blind Box", "Pop Mart Labubu Big Into Energy Blind Box"),
+    ("Labubu Big Into Energy Blind Box RRP £25", "Pop Mart Labubu Big Into Energy Blind Box genuine"),
+    ("Astro Bot (PS5)", "Astro Bot PlayStation 5 CIB"), ("Clair Obscur Expedition 33 Collector's Edition PS5", "Clair Obscur Expedition 33 Collectors Edition PlayStation 5"),
+    ("The Fires of December Signed Exclusive Edition Waterstones", "The Fires of December Signed Edition Waterstones"),
+    ("The End and the Death: Volume II (Hardback)", "The End and the Death Volume 2 Hardback Siege of Terra Dan Abnett"),
+]
+
+
+@pytest.mark.parametrize("title,other", OTHER)
+def test_another_edition_has_another_price(title, other):
+    assert other_edition(title, other) and other_edition(other, title)
+    assert other_version(title, other) and not matches(title, other) and not matches(other, title)
+
+
+@pytest.mark.parametrize("title,other", THE_SAME)
+def test_the_same_edition_in_other_words(title, other):
+    assert not other_edition(title, other) and not other_edition(other, title)
+    assert matches(title, other)
+
+
+@pytest.mark.parametrize("title,not_said", [  # names that look like facts
+    ("Jellycat Little Pig", "size:"), ("Jellycat Big Spottie", "size:"), ("The Limited by Jane Doe (Hardback)", "numbered"),
+    ("Stevie Wonder - Signed, Sealed & Delivered (Vinyl LP)", "signed:"), ("Two Twisted Crowns - Rachel Gillig (Hardback)", "several"),
+    ("The Three-Body Problem - Cixin Liu (Paperback)", "several"), ("The Complete Works of William Shakespeare (Hardback)", "several"),
+    ("Fourth Wing Hardback - limited stock", "tier:limited"), ("Warhammer Gundam model kit 1/144", "numbered"),
+    ("Pop Mart Hirono Blind Box 1/144 chance of a secret", "numbered")])
+def test_a_name_is_no_fact(title, not_said):
+    assert not [f for f in read(title, edition_guard.lanes_of(title)).said if f.startswith(not_said)]
+
+
+@pytest.mark.parametrize("post,sale,same", [  # in a lane every word of the name is explained, or it is another product
+    ("Lattafa Khamrah EDP 100ml", "Lattafa Khamrah Qahwa EDP 100ml New", False), ("Lattafa Khamrah EDP 100ml", "Lattafa Khamrah Eau de Parfum 100ml New Sealed UK", True),
+    ("Jellycat Ricky Rain Frog", "Jellycat Ricky Rain Frog Scuba BNWT", False), ("Jellycat Ricky Rain Frog", "Jellycat Ricky Rain Frog soft toy BNWT", True),
+    ("Pokemon Scarlet (Nintendo Switch)", "Pokemon Violet Nintendo Switch New", False), ("Final Fantasy XVI (PS5)", "Final Fantasy 16 PS5 New Sealed", True),
+    ("Final Fantasy XVI (PS5)", "Final Fantasy VII Rebirth PS5 New Sealed", False), ("Kill Team: Typhon", "Warhammer 40k Kill Team Hivestorm New", False),
+    ("Tempest - Victoria Aveyard (Hardback)", "Tempest Hardback New", False), ("Onyx Storm (The Empyrean Book 3) - Rebecca Yarros HB", "Onyx Storm Rebecca Yarros Hardback New", True),
+    ("Solo Leveling Vol 1", "Solo Leveling Vol 2 New", False)])
+def test_every_word_of_the_name_counts(post, sale, same):
+    assert matches(post, sale) is same and (same_name(post, sale) or not same)
+
+
+@pytest.mark.parametrize("post,sold,missing", [
+    ("Creed Aventus Eau de Parfum", ["Creed Aventus EDP New"], "size"), ("Creed Aventus 100ml", ["Creed Aventus 100ml New"], "strength"),
+    ("Creed Aventus Eau de Parfum 100ml", ["Creed Aventus EDP 100ml New"], ""), ("Dior Sauvage Elixir 60ml", ["Dior Sauvage Elixir 60ml"], ""),
+    ("Jo Malone Lime Basil & Mandarin Cologne 100ml", ["Jo Malone Lime Basil & Mandarin 100ml"], ""), ("Dior Sauvage Shower Gel 250ml", ["Dior Sauvage Shower Gel 250ml"], ""),
+    ("Pop Mart MEGA SPACE MOLLY Hatsune Miku", ["Mega Space Molly Hatsune Miku New"], "scale"), ("MEGA SPACE MOLLY 400% Hatsune Miku", ["Mega Space Molly Hatsune Miku 400% New"], ""),
+    ("Jellycat Bashful Beige Bunny", ["Jellycat Bashful Beige Bunny BNWT", "Jellycat Bashful Beige Bunny Medium BNWT"], "size"),
+    ("Jellycat Amuseable Croissant", ["Jellycat Croissant Small", "Jellycat Croissant Large", "Jellycat Croissant"], "size"),
+    ("Jellycat Ricky Rain Frog", ["Jellycat Ricky Rain Frog", "Jellycat Bashful Bunny Large", "Jellycat Bashful Bunny Small"], ""),  # a search finds others too
+    ("Ninja CREAMi Ice Cream Maker", ["Ninja Creami Ice Cream Maker NC300UK", "Ninja Creami Ice Cream Maker NC501UK"], "model"),
+    ("Fourth Wing by Rebecca Yarros", ["Fourth Wing Rebecca Yarros Paperback", "Fourth Wing Rebecca Yarros Hardback"], "binding"),
+    ("Fourth Wing by Rebecca Yarros (Hardback)", ["Fourth Wing Rebecca Yarros Paperback", "Fourth Wing Rebecca Yarros Hardback"], ""),
+    ("Sony WH-1000XM5 Headphones", ["Sony WH-1000XM5 New", "Sony WH-1000XM4 New"], "")])
+def test_what_the_post_does_not_say_is_not_guessed(post, sold, missing):
+    assert undecided(post, sold) == missing
+    sales = [SoldCompItem(title=t, price_gbp=50 + n, condition="Brand New") for n, t in enumerate(sold * 3)]
+    if missing:
+        assert agreeing(post, sales) == []  # however many there are
+
+
+def test_a_perfume_must_say_how_much_and_how_strong():
+    assert leaves_out("Versace Eros Eau de Toilette") == "size" and leaves_out("Versace Eros 100ml") == "strength" and not leaves_out("Versace Eros EDT 100ml")
+    assert not leaves_out("Perfume Advent Calendar 2026")  # it has its own name and no size
+
+
+@pytest.mark.parametrize("title,words", [
+    ("Dior Sauvage Eau de Parfum (100ml)", "dior sauvage 100ml"), ("Prada Paradoxe Eau de Parfum Gift Set (50ml + 10ml)", "prada paradoxe 50ml gift set"),
+    ("Tempest by Victoria Aveyard: Signed Edition (Waterstones)", "tempest aveyard signed waterstones"), ("Onyx Storm by Rebecca Yarros (Hardback)", "onyx storm"),
+    ("A Court of Thorns and Roses - Sarah J. Maas (FairyLoot, with signed bookplate)", "court thorns roses signed fairyloot"),
+    ("Pop Mart Labubu Big Into Energy (Whole Set of 6)", "labubu big into energy set"), ("MEGA SPACE MOLLY 400% Hatsune Miku", "space molly hatsune miku 400%"),
+    ("Warhammer 40,000: Kill Team - Typhon", "kill team typhon"), ("Jellycat Bashful Beige Bunny (Medium)", "jellycat bashful beige bunny medium"),
+    ("Jellycat Amuseables Croissant Bag Charm", "jellycat croissant charm")])
+def test_what_is_searched_for(title, words):
+    """The first 60 sales of "Onyx Storm" are all of the ordinary one: what makes this one dear has to be asked for."""
+    assert search_words(title) == words
+
+
+def test_the_search_of_other_products_is_as_before():
+    assert search_words("Sony WH-1000XM5 Wireless Headphones, Black") == "sony wh 1000xm5"
+    assert search_words("Resident Evil Requiem (SteelBook Edition) PS5").split()[-1] == "steelbook"
+    assert "red" in search_words("Wolf Alice - The Clearing (hmv Exclusive Red Vinyl LP)").split()
+
+
+# ---- one thing or several ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("title,several", [
+    ("Two Twisted Crowns - Rachel Gillig (Hardback)", False), ("The Three-Body Problem - Cixin Liu (Paperback)", False), ("Pop Mart Labubu Whole Set of 6", False),
+    ("Jo Malone Cologne Collection 5 x 9ml", False), ("Oasis Definitely Maybe 2 x LP Vinyl", False), ("3 x Labubu Big Into Energy Blind Box", True),
+    ("Two Copies of Fourth Wing Hardback Rebecca Yarros", True), ("2 x Dior Sauvage EDT 100ml", True), ("Three pack of Sony earphones", True)])
+def test_a_number_in_a_name_is_not_several(title, several):
+    assert is_multi(title) is several
+
+
+# ---- the callers ------------------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("title,other", OTHER)
+def test_two_editions_never_share_a_key(title, other):
+    """Mutes, the watchlist and the shops' prices compare the keys only (mutes.py, watchlist.py, auto_watch.py)."""
+    assert not product_key(title) or product_key(title) != product_key(other)
+    assert not comparable(title, other)
+
+
+def test_the_key_of_a_long_title_still_names_the_edition():
+    long = "The Extraordinarily Adventurous Chronicle Of Seventeen Perambulating Lighthouse Keepers And Remarkable Granddaughters Hardback"
+    plain, signed = product_key(long), product_key(f"{long} Signed FairyLoot")
+    assert plain and signed and plain != signed and len(signed) <= 120
+    assert key_words("Sony WH-1000XM5 Wireless Headphones") == "" and product_key("Shark FlexStyle HD440UK") == "model:hd440"
+
+
+def test_a_colour_in_a_records_name_is_not_its_pressing():
+    assert product_key("Amy Winehouse Back To Black LP Vinyl") == product_key("Amy Winehouse - Back To Black (Vinyl LP)") != ""
+    assert product_key("AC/DC Back In Black Red Vinyl LP") != product_key("AC/DC Back In Black Vinyl LP")
+
+
+def test_the_other_places_where_two_titles_are_one_product():
+    book, signed = "Onyx Storm Rebecca Yarros Hardback", "Onyx Storm Rebecca Yarros Signed Hardback"
+    assert adds_something(book, signed) and adds_something(signed, book)  # research.py after the AI's choice, product_memory's radar
+    assert not Name.of(book, "").is_same(Name.of(signed, "")) and Name.of(book, "").is_same(Name.of("Onyx Storm - Rebecca Yarros (Hardback)", ""))
+    assert is_of(book, types.SimpleNamespace(title="Onyx Storm by Rebecca Yarros Hardback", buy_url="", sku=""))
+    assert not is_of(book, types.SimpleNamespace(title=signed, buy_url="", sku=""))
+
+
+def test_two_editions_are_two_cards_in_the_feed():
+    def post(n, title):
+        return as_post(Deal(id=str(n), title=title, buy_url=f"https://shop{n}.example/p/{n}", buy_price_gbp=20.0, retailer=f"Shop {n}", raw_text="", channel_name="books", qualified=True,
+                            ingested_at=datetime(2026, 12, 20, 12, n, tzinfo=timezone.utc)))
+
+    assert len(group([post(1, "Onyx Storm Rebecca Yarros Hardback"), post(2, "Onyx Storm by Rebecca Yarros Hardback")])) == 1
+    cards = group([post(1, "Onyx Storm Rebecca Yarros Hardback"), post(2, "Onyx Storm Rebecca Yarros Signed Hardback")])
+    assert len(cards) == 2
+
+
+def test_a_price_made_from_another_edition_is_not_used_again():
+    """Prices are kept for 14 days: those from before this guard may come from the box set."""
+    post = "Labubu Big Into Energy Blind Box"
+    assert priced_from_another(post, ["Labubu Big Into Energy Blind Box New", "Labubu Big Into Energy Whole Set of 6"])
+    assert not priced_from_another(post, ["Labubu Big Into Energy Blind Box New", "Pop Mart Labubu Big Into Energy Blind Box"]) and not priced_from_another(post, [])
+    assert priced_from_another("Creed Aventus Eau de Parfum", ["Creed Aventus Eau de Parfum"])
+
+
+# ---- Claude's valuations ----------------------------------------------------------------------------------------------------------------
+
+def _valued(app, post: str, sold: list[str], title: str = ""):
+    from app.services.worker import get_or_create_runtime_settings, snapshot_settings
+
+    row = BacklogLead(dedup_hash="h", guild_name="G", channel_name="c", channel_id="1", raw_text=f"Title: {post}\nNow £20.00 at Waterstones", buy_url="https://www.waterstones.com/book/1",
+                      image_url="", search_query=post, buy_price_gbp=20.0, status="pending")
+    comps = [{"price_gbp": 90 + i, "title": t, "url": f"https://www.ebay.co.uk/itm/12345678{i:04d}", "sold_date": "10 Dec"} for i, t in enumerate(sold)]
+    with app.state.session_factory() as db:
+        runtime = snapshot_settings(get_or_create_runtime_settings(db, app.state.settings))
+    return app.state.claude_backlog._analysis(row, {"title": title or post, "avg_sold_price_gbp": 90, "comps": comps}, runtime)
+
+
+def test_claude_values_the_edition_that_was_posted(app, caplog):
+    post, plain, signed = "Onyx Storm Rebecca Yarros Hardback", "Onyx Storm Rebecca Yarros Hardback New", "Onyx Storm Rebecca Yarros SIGNED Hardback"
+    kept = _valued(app, post, [plain, f"{plain} Sealed", signed])
+    assert kept and [c.title for c in kept.research.comps] == [plain, f"{plain} Sealed"]
+    caplog.set_level("INFO", logger="resell-intel.backlog")
+    assert _valued(app, post, [signed, f"{signed} New", plain]) is None and "another edition" in caplog.text  # one is no proof
+    assert _valued(app, post, [plain, f"{plain} Sealed"], title=signed) is None  # it valued the signed one
+    assert _valued(app, "Creed Aventus Eau de Parfum", ["Creed Aventus Eau de Parfum New", "Creed Aventus Eau de Parfum Sealed"]) is None  # how much of it?
+
+
+# ---- from the post to the alert -----------------------------------------------------------------------------------------------------------
+
+RUNTIME = types.SimpleNamespace(platform_fee_pct=13.0, default_shipping_gbp=4.5, min_net_profit_gbp=10.0, min_roi_pct=20.0, packaging_gbp=0.0, default_cashback_pct=0.0,
+                                size_based_postage=True)
+
+
+def alert_for(monkeypatch, post: str, price: float, sales: list[tuple[float, str]]):
+    """(the alert's level, the value) of a post whose search finds these sales; ("", 0) when it gets no price."""
+    comps = [SoldCompItem(marketplace="eBay UK", sold_date=f"{23 - n} Dec 2026", condition="Brand New", price_gbp=p, title=t, url=f"https://www.ebay.co.uk/itm/12345678{n:04d}")
+             for n, (p, t) in enumerate(sales)]
+
+    async def found(query, **kwargs):
+        return comps, True
+
+    monkeypatch.setattr(fast_price, "fetch_ebay_uk_sold_comps_checked", found)
+    url = "https://www.argos.co.uk/products/x-12345"
+    text = f"[Embed 1]\nTitle: {post}\nURL: {url}\nPrice: £{price:.2f}\nWas: £{price * 2:.2f}"
+    lead = NormalizedLead(guild_name="G", channel_name="c", channel_id="1", timestamp="", unified_text=text, urls=[url], dedup_hash="h", item_fingerprint="f")
+    analysis = asyncio.run(fast_price.FastPrice(Settings(_env_file=None, fast_price_enabled=True)).price(lead, RUNTIME))
+    if analysis is None:
+        return "", 0
+    deal = build_deal_from_analysis(analysis, lead_meta={"raw_text": text, "channel_name": "c"})
+    return alert_tier(deal).name, deal.avg_sold_price_gbp
+
+
+LANES = [  # post, its price, what it sells for, a right title, wrong titles, what those sell for
+    ("Fourth Wing by Rebecca Yarros (Hardback)", 9, 16, "Fourth Wing Rebecca Yarros Hardback New",
+     ["Fourth Wing Rebecca Yarros Hardback Signed New", "Fourth Wing Rebecca Yarros Fairyloot Hardback", "Fourth Wing Rebecca Yarros Hardback 1st/1st sprayed edges"], 95),
+    ("Warhammer 40,000: Combat Patrol: Orks", 60, 75, "Warhammer 40k Combat Patrol Orks New Sealed",
+     ["Warhammer 40k Orks Christmas Battleforce New Sealed", "Warhammer 40k Orks Army Set New", "Warhammer 40k Combat Patrol Orks x2 New"], 190),
+    ("Pop Mart Labubu Big Into Energy Blind Box", 22, 28, "Labubu Big Into Energy Blind Box Sealed Pop Mart",
+     ["Pop Mart Labubu Big Into Energy Whole Set of 6 Sealed", "Labubu Big Into Energy Blind Box Full Case", "Labubu Big Into Energy Secret Id Pop Mart"], 170),
+    ("Jellycat Bashful Beige Bunny Medium", 20, 26, "Jellycat Bashful Beige Bunny Medium BNWT",
+     ["Jellycat Bashful Beige Bunny Really Big BNWT", "Jellycat Bashful Beige Bunny Huge 51cm BNWT", "Jellycat Bashful Beige Bunny Large"], 110),
+    ("Wolf Alice - The Clearing (Vinyl LP)", 18, 24, "Wolf Alice The Clearing Vinyl LP New Sealed",
+     ["Wolf Alice The Clearing Signed Vinyl LP New", "Wolf Alice The Clearing Zoetrope Vinyl LP", "Wolf Alice The Clearing Vinyl LP 45/500"], 90),
+    ("Elden Ring Nightreign (PS5)", 20, 28, "Elden Ring Nightreign PS5 New Sealed",
+     ["Elden Ring Nightreign Collector's Edition PS5 New Sealed", "Elden Ring Nightreign Collectors Edition PS5", "Elden Ring Nightreign Seekers Edition PS5"], 150),
+    ("Dior Sauvage Eau de Toilette 60ml", 40, 52, "Dior Sauvage EDT 60ml New Sealed",
+     ["Dior Sauvage EDT 200ml New Sealed", "Dior Sauvage Elixir 60ml New Sealed", "Dior Sauvage Eau de Toilette Gift Set 60ml New"], 125),
+    ("Dyson Airwrap Origin", 200, 235, "Dyson Airwrap Origin New Sealed", ["Dyson Airwrap Complete Long New", "Dyson Airwrap i.d. New Sealed", "Dyson Airwrap Complete New Sealed"], 390),
+]
+
+
+@pytest.mark.parametrize("post,price,worth,right,wrong,dear", LANES, ids=[case[0] for case in LANES])
+def test_no_alert_from_the_sales_of_another_edition(monkeypatch, post, price, worth, right, wrong, dear):
+    spread = [1, 1.04, 0.97, 1.02, 0.95, 1.05]
+    of_another = [(round(dear * s, 2), wrong[n % 3]) for n, s in enumerate(spread)]
+    assert alert_for(monkeypatch, post, price, of_another) == ("", 0)  # all of them wrong: no price at all
+    tier, value = alert_for(monkeypatch, post, price, [*((round(worth * s, 2), right) for s in spread[:3]), *of_another])
+    assert tier != "high" and 0.9 * worth <= value <= 1.1 * worth  # the three right ones decide
+    # and the guard does not simply silence the lane: the same sales make an alert when the thing really is that cheap
+    assert alert_for(monkeypatch, post, round(dear / 2.4, 2), [(round(dear * s, 2), right) for s in spread])[0] == "high"
+
+
+def test_a_post_that_does_not_say_which_one_gets_no_price(monkeypatch):
+    for post, sold in (("Creed Aventus Eau de Parfum", "Creed Aventus Eau de Parfum New"), ("Pop Mart Mega Space Molly Hatsune Miku", "Mega Space Molly Hatsune Miku New")):
+        assert alert_for(monkeypatch, post, 50, [(200 + n, sold) for n in range(6)]) == ("", 0)
+
+
+# ---- strangers' input and speed -----------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("bit", [
+    "signed ", "1/", "limited to ", "by a. ", "by rebecca ", "box set of 6 ", "(book ", "100ml ", "pour homme ", "black & ", "red vinyl ", "2 x ", "with map & ", "including a ",
+    "for labubu ", "eau de ", "warhammer 40,000 ", "jellycat little ", "dyson hd07uk ", "pop mart whole set ", " ", "-", "((", "é", "A.B.", "waterstones vol 1-", "9999999999 "])
+def test_a_strangers_title_cannot_hold_it_up(bit):
+    for start in ("", "Jellycat ", "Pop Mart Labubu ", "Warhammer ", "Waterstones ", "Vinyl LP ", "Dior Sauvage EDP 100ml ", "PS5 ", "Dyson "):
+        text = start + bit * 20_000
+        assert took(other_edition, text, f"{start}New") < 2 and took(search_words, text[:4000]) < 2 and took(product_key, text[:4000]) < 2
+        assert took(is_multi, text[:4000]) < 2 and took(undecided, text, [f"{start}New", text]) < 2
+
+
+def test_empty_titles_are_no_edition():
+    assert not other_edition("", "") and key_words("") == "" and undecided("", []) == "" and search_words("") == ""
+
+
+def test_reading_thousands_of_titles_is_quick():
+    """One card per product compares every new deal with the others: facts are read once per title (HANDOFF: 5,000 deals in about half a second)."""
+    titles = [f"{name} {n}" for n in range(500) for name in ("Fourth Wing Rebecca Yarros Hardback", "Dior Sauvage EDP 100ml", "Sony Headphones Model")]
+    started = time.process_time()
+    for title in titles:
+        read(title, edition_guard.lanes_of(title))
+    first = time.process_time() - started
+    started = time.process_time()
+    for title in titles:
+        read(title, edition_guard.lanes_of(title))
+    assert first < 6 and time.process_time() - started < 0.2, first
+
+
+def test_a_price_stored_from_another_edition_is_not_used_again(app):
+    """Before the guard the standard game was priced from its Collector's Edition: that price must not live on for 14 days."""
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from app.models import Deal, SoldComp
+    from app.schemas import NormalizedLead
+    from app.services.product_memory import ProductMemory
+
+    title, url = "Resident Evil Requiem (PS5)", "https://www.argos.co.uk/p/1"
+
+    def stored(deal_id, sold):
+        with app.state.session_factory() as db:
+            db.query(SoldComp).delete()
+            db.query(Deal).delete()
+            db.add(Deal(id=deal_id, guild_name="G", channel_name="online-flips", channel_id="1", raw_text=text, title=title, retailer="Argos", buy_url=url,
+                        buy_price_gbp=49.99, avg_sold_price_gbp=140, fee_amount_gbp=18, net_profit_gbp=60, net_roi_pct=120, qualified=True, price_basis="ebay_sold",
+                        ingested_at=datetime.now(timezone.utc),
+                        comps=[SoldComp(title=t, price_gbp=140, url=f"https://www.ebay.co.uk/itm/1234567890{i}") for i, t in enumerate(sold)]))
+            db.commit()
+
+    text = f"[Embed 1]\nTitle: {title}\nURL: {url}\nCurrent Price: £49.99"
+    lead = NormalizedLead(guild_name="G", channel_name="online-flips", channel_id="1", unified_text=text, urls=[url], item_fingerprint="a", dedup_hash="a", timestamp="")
+    runtime = SimpleNamespace(platform_fee_pct=13.0, default_shipping_gbp=4.5, min_roi_pct=30.0, min_net_profit_gbp=30.0, default_cashback_pct=0.0)
+    memory = ProductMemory(app.state.session_factory)
+    stored("right", ["Resident Evil Requiem PS5 New Sealed", "Resident Evil Requiem PlayStation 5"])
+    assert memory.knows(text) and memory.handle(lead, runtime) is not None
+    stored("wrong", ["Resident Evil Requiem PS5 New Sealed", "Resident Evil Requiem Collector's Edition PS5 New"])
+    assert memory.handle(lead, runtime) is None and memory.stats["priced_from_another_edition"] == 1

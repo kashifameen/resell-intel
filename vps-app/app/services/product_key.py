@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 
-from app.services import card_games
+from app.services import card_games, edition_guard
 from app.services.card_box import box_words, one_spelling, without_box_count
 from app.services.lego import _NOT_THE_SET_RE, is_accessory, is_lego_set, number_in_post
 from app.services.model_check import _GAME_RE, model_numbers
@@ -85,10 +85,16 @@ def not_comparable(title: str) -> bool:
     return bool(_NOT_COMPARABLE_RE.search(_SET_NAME_RE.sub(" ", title) if is_lego_set(title) else title))
 
 
+def _with_edition(key: str, edition: str) -> str:
+    """120 letters at most, and what is cut off is never the edition."""
+    return f"{key[:119 - len(edition)]} {edition}" if edition else key[:120]
+
+
 def product_key(title: str, url: str = "") -> str:
     """The product's key, or "" when the title does not pin down one product."""
+    edition = edition_guard.key_words(title)  # "signed:hand", "ml:100": two editions never share a key
     title = _one_spelling(plain_title(title)[:300])
-    if len(title) < 6 or not_comparable(title) or is_multi(title) or is_second_hand(title) or is_single_card(title):
+    if len(title) < 6 or not_comparable(edition_guard.one_thing(title)) or is_multi(title) or is_second_hand(title) or is_single_card(title):
         return ""
     if is_lego_set(title):
         number = "" if _NOT_THE_SET_RE.search(title) or is_accessory(title) else number_in_post(f"Title: {title}", [url] if url else [])
@@ -97,7 +103,7 @@ def product_key(title: str, url: str = "") -> str:
     if models and not _CARD_PRODUCT_RE.search(title) and not _GAME_RE.search(title):
         if _PART_RE.search(norm(title)) or re.search(r"\b(?:for|fits|compatible)\b", title, re.IGNORECASE):
             return ""
-        return " ".join([f"model:{re.sub(r'uk$', '', models[0].replace('-', ''))}", *sorted(_storage(title))])[:120]
+        return _with_edition(" ".join([f"model:{re.sub(r'uk$', '', models[0].replace('-', ''))}", *sorted(_storage(title))]), edition)
     # "with ..." can be what sets a version apart ("with Active Noise Cancellation"), so core() must not cut it here
     title = re.sub(r"\bwith\b", "&", _SET_CODE_RE.sub(" ", title), flags=re.IGNORECASE)
     words = _tokens(norm(core(title))) - _NOISE
@@ -109,7 +115,7 @@ def product_key(title: str, url: str = "") -> str:
         return ""
     if not {w for w in words if w not in _GENERIC and len(w) > 1} or len(words) > 14:
         return ""
-    return f"name:{' '.join(sorted(words))}"[:120]
+    return _with_edition(f"name:{' '.join(sorted(words))}", edition)
 
 
 def _says_the_same(pattern: re.Pattern, title: str, other: str) -> bool:

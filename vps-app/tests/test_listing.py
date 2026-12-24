@@ -32,7 +32,7 @@ def test_every_real_shop_title_fits_ebay_and_says_it_is_new():
     for raw in REAL_TITLES:
         title = _title(raw)
         assert 3 <= len(title) <= TITLE_MAX == 80, (len(title), title, raw)
-        assert title == " ".join(title.split()) and "£" not in title and "%" not in title.replace("100%", ""), title
+        assert title == " ".join(title.split()) and "£" not in title and "%" not in re.sub(r"\b(?:[124]00|1000)%", "", title), title
         assert not re.search(r"[-,|(/&]$|^[-,|)]", title), title
         want = ending(raw)
         if want and len(product_name(raw)) + len(want) + 1 <= 60:

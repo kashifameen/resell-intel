@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.models import Deal, Raffle, SoldComp
 from app.schemas import SoldCompItem
 from app.services.alert_speed import parse_posted
+from app.services.edition_guard import priced_from_another
 from app.services.gems import is_gem
 from app.services.lego import may_be_accessory
 from app.services.monitor_embed import (branded_title, first_shop_url, names_brand, post_brand, read_monitor_post, retailer_name,
@@ -321,6 +322,9 @@ class ProductMemory:
             return None
         with self.session_factory() as db:
             known = self._match(db, text)
+            if known is not None and priced_from_another(post_title(text), [c.title for c in known.comps]):
+                self.stats["priced_from_another_edition"] += 1
+                known = None  # from before the edition guard, or the sales of a gift set: it is priced anew
             if known is None:
                 raffle = self._radar_match(db, text)
                 return self._from_radar(db, raffle, lead, runtime, price, shop, text, shop_name) if raffle is not None else None

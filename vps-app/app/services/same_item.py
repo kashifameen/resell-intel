@@ -14,7 +14,7 @@ from typing import Sequence
 
 from app.schemas import SoldCompItem
 from app.services.card_box import KIND_WORDS, box_search, is_card_product, kind_of_box, one_spelling, other_box, without_box_count, years
-from app.services import card_games
+from app.services import card_games, edition_guard
 from app.services.lego import is_accessory
 from app.services.model_check import mentions, model_numbers
 from app.services.monitor_embed import fold
@@ -269,7 +269,16 @@ def _names_no_set(word: str) -> bool:
 
 
 def search_words(title: str, limit: int = 6, by_name: bool = False) -> str:
-    """The words that name the product, for a search where every word must be in the listing's title."""
+    """The words that name the product, for a search where every word must be in the listing's title.
+
+    In the resell lanes with what tells its edition apart ("100ml", "signed", "fairyloot"), even out of a bracket: the first 60 sales
+    of "Fourth Wing" are all of the ordinary one. ``by_name``: a wider net for the second search."""
+    facts = " ".join(edition_guard.search_facts(title, most=1 if by_name else 2)).split()
+    name = edition_guard.search_name(title) or _name_words(title, limit, by_name).split()
+    return " ".join([*name, *(w for w in facts if w not in name)])
+
+
+def _name_words(title: str, limit: int, by_name: bool) -> str:
     if not by_name and (models := _models(title)):  # "philips xp9407": the model number names it better than the shop's description
         before = _plain(title).split(models[0])[0]
         words = [w for w in re.findall(r"\b[a-z]{2,}\b", before) if w not in _STOP | _DESCRIBES | _FILLER | _TIERS]
@@ -327,7 +336,7 @@ def _wired(text: str) -> bool | None:
 
 
 def is_multi(title: str) -> bool:
-    return bool(_MULTI_RE.search(title or ""))
+    return bool(_MULTI_RE.search(title or "")) and bool(_MULTI_RE.search(edition_guard.one_thing(title)))
 
 
 _COUNTS_RE = re.compile(r"\b(\d{1,3})\s*x?\s*-?\s*(?:(?:booster|sealed|sticker|card)\s+)*(?:packs?|packets?|pks?|boosters)\b|\b(?:packs?|set|box|bundle|lot|case)\s+of\s+(\d{1,3})\b"
@@ -389,8 +398,8 @@ def other_version(title: str, other: str) -> bool:
         sums, others = ({a or b for a, b in _MONEY_RE.findall(t)} for t in (title, other))
         if (sums or others) and not sums & others:
             return True
-    if _other_shape(title, other):
-        return True
+    if _other_shape(title, other) or edition_guard.other_edition(title, other):
+        return True  # (signed, 50ml, the whole set: whichever of the two says it)
     title, other = _WITHOUT_RE.sub(" ", title), _WITHOUT_RE.sub(" ", other)
     return any(which.search(title) and which.search(other) and bool(says.search(title)) != bool(says.search(other)) for which, says in _VERSION_OF)
 
@@ -433,7 +442,7 @@ def adds_something(title: str, other: str, said: str = "") -> bool:
     ``said``: the shop's whole title, when ``title`` is only the part of it that names the product."""
     a, b = norm(title), norm(other)
     whole = norm(said) if said else a
-    if other_box(title, other) or card_games.other_form(title, other) or _kinds(b) - _kinds(a) - _kinds(whole) or is_multi(a) != is_multi(b):
+    if other_box(title, other) or card_games.other_form(title, other) or edition_guard.other_edition(said or title, other) or _kinds(b) - _kinds(a) - _kinds(whole) or is_multi(a) != is_multi(b):
         return True
     if _extras(b) - _extras(a) - _extras(whole) - _not_extra(a, b) or not same_count(title, other):
         return True
@@ -596,6 +605,11 @@ def _needed(want: frozenset[str] | set[str], got: frozenset[str], a: str, b: str
     return want
 
 
+# In a long title one word may be missing from the sale, but none of these: they are what makes it dearer
+_TELLS_EDITIONS = frozenset("""signed autographed numbered limited special exclusive deluxe collector collectors anniversary ultimate premium complete definitive gold steelbook
+    refurbished refurb pro max plus ultra mini xl se bundle set gift kit duo twin case refill tester zoetrope hardback hardcover paperback""".split())
+
+
 def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None) -> bool:
     """A brand-new sale of exactly the post's product, judged on the titles.
 
@@ -613,6 +627,8 @@ def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None)
     got = _tokens(b)
     if _other_colour(whole, b) or _other_platform(whole, b):
         return False  # the white one is not the black one
+    if edition_guard.by_name(full, comp.title):
+        return edition_guard.same_name(tidy_ends(_SHOP_TALK_RE.sub(" ", full)), comp.title)  # there every word is a product of its own
     volts, theirs = _volts(whole), _volts(b)
     if volts and theirs and not volts & theirs or _other_disc_count(full.lower(), sold.lower()):
         return False  # a 110V site tool, a double LP
@@ -668,6 +684,9 @@ def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None)
     if "cellular" in want - got:
         return False  # the one without a SIM is cheaper
     # a long title may have a word that sellers leave out, but not one they swap for another ("Rebirth" for "Remake")
+    if left_out := (want - got) & _TELLS_EDITIONS:
+        if left_out != {"exclusive"} or not any(shop in got and word == "exclusive" for shop, word in zip(seq, seq[1:])):
+            return False  # ("Costco" says as much as "Costco Exclusive")
     swapped = {w for w in got - _tokens(a) - _BENIGN - _DESCRIBES if not w.isdigit()}
     return len(want) >= 7 and len(want & got) / len(want) >= 0.85 and not swapped
 
@@ -695,6 +714,8 @@ def same_items(title: str, comps: Sequence[SoldCompItem]) -> list[SoldCompItem]:
 def agreeing(title: str, comps: Sequence[SoldCompItem], today: date | None = None) -> list[SoldCompItem]:
     """The matches that also agree with each other: hidden variants, oddities and odd prices left out."""
     kept = same_items(title, comps)
+    if kept and edition_guard.undecided(title, [c.title for c in comps]):
+        return []  # "Creed Aventus Eau de Parfum": 50ml or 100ml? The post does not say, and that is the price
     if kind_of_box(title) and not years(title) and len({frozenset(years(c.title)) for c in kept if years(c.title)}) > 1:
         return []  # sales of several years' boxes, and the post does not say which one it is
     if len(kept) < 3:

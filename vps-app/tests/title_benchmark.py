@@ -4,6 +4,9 @@
   seen the code, and kept only where both agreed. "unseen-1" and "unseen-2" were written after the rules. Scored before any rule was
   changed for them, they gave 7 wrong matches in 180 (47 of 81 genuine sales kept), then 5 in 198 (53 of 90): that is what to expect
   of titles nobody has tried yet. Every one of those is fixed now, so the score below is of titles the rules know.
+  "lanes-dev" (170 pairs, labelled like the others) and "lanes-own" (written along with services/edition_guard.py, in seven rounds) are of
+  the resell lanes: books, Warhammer, Pop Mart, Jellycat, vinyl, games, perfume, beauty tech. Scored before a rule was changed for it, a
+  round of "lanes-own" gave 0 to 3 wrong matches in about 110 different products.
 * ``fixtures/valuation_cases.json``: 70 lists of sales with the band in which a careful reseller would price the item.
 
 Run it alone for the score:  python tests/title_benchmark.py
@@ -38,6 +41,10 @@ def pairs() -> list[dict]:
 
 def scenarios() -> list[dict]:
     return json.loads((HERE / "fixtures" / "valuation_cases.json").read_text(encoding="utf-8"))
+
+
+def of_the_lanes(case: dict) -> bool:
+    return case["set"].startswith("lanes-")
 
 
 def matches(post: str, sale: str) -> bool:
@@ -113,16 +120,19 @@ def score_prices(cases: list[dict]) -> dict:
 
 def report() -> str:
     lines, cases = [], pairs()
-    for name, part in (("all", cases), *((n, [c for c in cases if c["set"] == n]) for n in ("first", "unseen-1", "unseen-2"))):
+    lanes = sorted({c["category"] for c in cases if of_the_lanes(c)})
+    parts = [("all", cases), *((n, [c for c in cases if c["set"] == n]) for n in ("first", "unseen-1", "unseen-2", "lanes-dev", "lanes-own")),
+             *((lane, [c for c in cases if of_the_lanes(c) and c["category"] == lane]) for lane in lanes)]
+    for name, part in parts:
         if part:
             s = score_titles(part)
-            lines.append(f"titles, {name:8} {s.cases:4} cases: {len(s.wrong)} wrong matches, {s.kept} of {s.genuine} genuine sales kept "
+            lines.append(f"titles, {name:11} {s.cases:4} cases: {len(s.wrong)} wrong matches, {s.kept} of {s.genuine} genuine sales kept "
                          f"({s.kept_share:.0%}), {s.right_share:.1%} right")
             if name == "all":
                 lines.append("  missed most often: " + ", ".join(f"{k} {n}" for k, n in Counter(c["kind"] for c in s.missed).most_common(5)))
                 lines += [f"  WRONG {c['id']}: {c['post']} | {c['sale']} ({c['why']})" for c in s.wrong]
     p = score_prices(scenarios())
-    lines.append(f"prices          {p['cases']:4} cases: {p['in band']} in the band, {len(p['too high'])} too high, {len(p['too low'])} too low, {len(p['none'])} without a price")
+    lines.append(f"prices             {p['cases']:4} cases: {p['in band']} in the band, {len(p['too high'])} too high, {len(p['too low'])} too low, {len(p['none'])} without a price")
     lines += [f"  {k}: {p[k]}" for k in ("too high", "too low", "none", "too sure") if p[k]]
     return "\n".join(lines)
 

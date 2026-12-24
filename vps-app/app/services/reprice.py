@@ -371,7 +371,8 @@ def recheck_brandless_once(session_factory: sessionmaker[Session], settings: Set
     return counts
 
 
-KEYS_FLAG = "product_keys_v3.done"  # v2: card games have one spelling. v3: services/seller_words.py. Raise it whenever product_key() names a product differently
+# v2: card games have one spelling. v3: services/seller_words.py. v4: a signed copy or 50ml has a key of its own (services/edition_guard.py)
+KEYS_FLAG = "product_keys_v4.done"  # raise it whenever product_key() names a product differently
 
 
 def rekey_products(session_factory: sessionmaker[Session], settings: Settings) -> dict:

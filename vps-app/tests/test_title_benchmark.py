@@ -8,16 +8,30 @@ from app.services.price_history import comparable
 from app.services.product_key import plain_title, product_key
 from app.services.same_item import same_count
 from app.services.seller_words import misspelt, one_spelling
-from title_benchmark import matches, pairs, scenarios, score_prices, score_titles
+from title_benchmark import matches, of_the_lanes, pairs, scenarios, score_prices, score_titles
+
+LANES = ("beauty_tech", "book", "fragrance", "game", "jellycat", "popmart", "vinyl", "warhammer")
+
+
+def ordinary() -> list[dict]:
+    return [c for c in pairs() if not of_the_lanes(c)]
 
 
 def test_the_benchmark_has_over_500_cases_in_every_category():
-    cases = pairs()
-    assert len(cases) >= 900 and len({c["id"] for c in cases}) == len(cases)
+    cases = ordinary()
+    assert len(cases) >= 900 and len({c["id"] for c in pairs()}) == len(pairs())
     assert 0.4 <= sum(c["same"] for c in cases) / len(cases) <= 0.6  # neither "always yes" nor "always no" can score well
     assert {c["id"].split("-")[0] for c in cases} >= {"lego", "tcg", "cards", "games", "tech"}
     text = " ".join(c["post"] for c in cases)
     assert "®" in text and "™" in text and re.search(r"\d+x Packs", text)
+
+
+def test_every_resell_lane_has_its_own_cases():
+    lanes = [c for c in pairs() if of_the_lanes(c)]
+    assert len([c for c in lanes if c["set"] == "lanes-dev"]) == 170
+    for lane in LANES:
+        part = [c["same"] for c in lanes if c["category"] == lane]
+        assert len(part) >= 80 and 20 <= sum(part) <= 0.6 * len(part), lane
 
 
 def test_no_sale_of_another_product_is_ever_counted():
@@ -27,8 +41,15 @@ def test_no_sale_of_another_product_is_ever_counted():
 
 
 def test_most_genuine_sales_are_found():
-    s = score_titles(pairs())
-    assert s.kept_share >= 0.79, [c["id"] for c in s.missed]
+    s = score_titles(ordinary())
+    assert s.kept >= 360 and s.kept_share >= 0.79, [c["id"] for c in s.missed]  # 365 before the resell lanes had rules of their own
+
+
+@pytest.mark.parametrize("lane", LANES)
+def test_most_genuine_sales_of_a_resell_lane_are_found(lane):
+    """A guard that says "different" to everything is never wrong, and leaves the lane without a price."""
+    dev, own = (score_titles([c for c in pairs() if c["set"] == name and c["category"] == lane]) for name in ("lanes-dev", "lanes-own"))
+    assert dev.kept_share >= 0.65 and own.kept_share >= 0.75, (dev.kept_share, own.kept_share, [c["id"] for c in [*dev.missed, *own.missed]])
 
 
 def test_prices_land_in_the_band_a_reseller_would_use():
