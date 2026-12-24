@@ -373,6 +373,7 @@ class LedgerEntry(Base):
     sku: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     quantity_bought: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     actual_buy_gbp: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)  # per unit
+    printed_unit_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # ... before the order's voucher and delivery (order e-mails)
     cashback_earned_gbp: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)  # total
     target_exit_platform: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     order_number: Mapped[str] = mapped_column(String(120), default="", nullable=False)

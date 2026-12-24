@@ -369,12 +369,10 @@ def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High R
     lines = [
         deal.title[:120],
         price_line,
-        f"{'Raw' if stack is not None and stack.saving > 0 else 'Est.'} profit £{net:.2f} ({roi:.0f}% ROI) · sells about £{sells:.2f}"
-        + (f" on {deal.best_exit_platform}" if deal.best_exit_platform else ""),
+        (f"Raw profit £{net:.2f} ({roi:.0f}% ROI) · {stacked}" if (stacked := stack_line(deal, user_id)) else f"Est. profit £{net:.2f} ({roi:.0f}% ROI)")
+        + f" · sells about £{sells:.2f}" + (f" on {deal.best_exit_platform}" if deal.best_exit_platform else ""),
         f"Stock: {_stock_line(deal)}" + (f" · posted {age_text(deal.posted_at)}" if deal.posted_at else "") + (f" · {tier.why}" if tier.why else ""),
     ]
-    if stacked := stack_line(deal, user_id):
-        lines.insert(3, stacked)
     if worth := range_line(deal):
         lines.append(worth)
     if deal.price_basis == ASK_ESTIMATE:

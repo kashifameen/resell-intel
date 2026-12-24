@@ -20,7 +20,7 @@ from app.services.postage import with_postage
 from app.services.product_key import comparable, product_key
 from app.services.tax import uk_day
 
-_COPIED = ("user_id", "deal_id", "title", "retailer", "sku", "actual_buy_gbp", "target_exit_platform", "order_number", "bought_at", "source",
+_COPIED = ("user_id", "deal_id", "title", "retailer", "sku", "actual_buy_gbp", "printed_unit_gbp", "target_exit_platform", "order_number", "bought_at", "source",
            "target_sell_gbp", "target_roi_pct", "value_gbp", "value_low_gbp", "value_market_gbp", "value_high_gbp", "value_comps", "value_sold_30d",
            "value_confidence", "value_note", "valued_at", "value_checked_at")
 

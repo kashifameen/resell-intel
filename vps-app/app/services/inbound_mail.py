@@ -26,6 +26,7 @@ from app.config import Settings
 from app.models import User
 from app.services import mail_queue
 from app.services.order_importer import ImportResult, InboundEmail, already_read, html_to_text, storable
+from app.services.order_lines import says_a_price
 from app.services.user_state import utcnow
 
 logger = logging.getLogger("resell-intel.inbound-mail")
@@ -60,22 +61,20 @@ def detect_forwarding_verification(sender: str, subject: str, body: str) -> Forw
 
 
 def message_text(msg: EmailMessage) -> str:
-    """Prefer text/plain; fall back to stripped HTML."""
-    plain = msg.get_body(preferencelist=("plain",))
-    if plain is not None:
+    """The plain part when it says something about prices, or the HTML one does not either. Some shops' plain part is only "Your e-mail
+    program cannot show this message" or "View in your browser", and the order is in the HTML."""
+    def part(kind: str) -> str:
+        body = msg.get_body(preferencelist=(kind,))
         try:
-            text = plain.get_content()
-            if text and text.strip():
-                return text
-        except (LookupError, UnicodeDecodeError):
-            pass
-    html = msg.get_body(preferencelist=("html",))
-    if html is not None:
-        try:
-            return html_to_text(html.get_content())
+            return (body.get_content() or "") if body is not None else ""
         except (LookupError, UnicodeDecodeError):
             return ""
-    return ""
+
+    plain = part("plain")
+    if plain.strip() and says_a_price(plain):
+        return plain
+    page = html_to_text(part("html"))
+    return page if page and (says_a_price(page) or not plain.strip()) else plain
 
 
 def fallback_message_id(sender: str, subject: str, body: str) -> str:

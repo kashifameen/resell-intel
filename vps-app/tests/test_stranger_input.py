@@ -299,7 +299,7 @@ def test_a_hostile_email_is_read_at_once(piece):
 
 def test_scripts_and_styles_are_left_out_of_an_email():
     mail = "<STYLE type=x>p{}</Style ><p>Order <b>123</b></p><script>if (a<b) x()</script>Total<br/>£5 <script>never closed"
-    assert html_to_text(mail) == "Order 123 Total £5 never closed"
+    assert html_to_text(mail) == "Order 123\nTotal\n£5 never closed"
     assert html_to_text("<script>a</script>İ<script>b</script>£7") == "İ £7"
 
 

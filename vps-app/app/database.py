@@ -130,6 +130,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("high_priority_on_stacked", "BOOLEAN NOT NULL DEFAULT 0"),
         ],
         "ledger_entries": [
+            ("printed_unit_gbp", "FLOAT"),
             ("sale_fees_gbp", "FLOAT"),
             ("sale_postage_gbp", "FLOAT"),
             ("sale_packaging_gbp", "FLOAT"),

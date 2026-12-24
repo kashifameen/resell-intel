@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import difflib
-import html as html_lib
 import logging
 import re
 import unicodedata
@@ -14,28 +13,30 @@ from typing import Any, Callable
 
 import httpx
 from google.genai import types
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
 from app.models import Deal, LedgerEntry, OAuthMailAccount, ProcessedEmail, User, UserDealState
 from app.security import TokenCipher
-from app.services import mail_queue, microsoft
+from app.services import mail_queue, microsoft, order_lines
 from app.services.ai_budget import AIBudgetExceeded
 from app.services.lego import is_lego_set, number_in
 from app.services.purchase_match import is_of
 from app.services.research import extract_json_object
+from app.services.stacking import shop_key
 
 logger = logging.getLogger("resell-intel.orders")
 
-TAG_RE = re.compile(r"<[^<>]+>")
-WS_RE = re.compile(r"\s+")
+READER_SEES = 14_000  # letters of an e-mail: an order of ten products at John Lewis, addresses and all
 ANSWER_WITHIN = 60  # seconds for the AI: a connection that died without a word must not hold up the e-mails behind it
 READ_WITHIN = 90  # ... and for the whole reading of one e-mail
 SAME_ORDER_WITHIN = timedelta(days=180)  # a pre-order's receipt can come months after its confirmation; later the shop may use the number again
 NEW_AT_ONCE = 200  # e-mails of a mailbox read in one go
 MOST_PAGES = 400  # of 50 each: more than a mailbox takes in in two hours
+BY_HAND = ("manual", "scan", "watchlist")  # purchases the user logged with a button
+LOGGED_WITHIN = timedelta(days=3)  # ... this long before or after the shop's e-mail
 # Words that say nothing about which product it is
 _FILLER = frozenset("the a an and with for of in by new brand sealed genuine official set toy x qty uk".split())
 
@@ -55,6 +56,7 @@ class InboundEmail:
 
     def __post_init__(self) -> None:
         self.internet_message_id, self.subject, self.sender, self.body_text = map(storable, (self.internet_message_id, self.subject, self.sender, self.body_text))
+        self.body_text = order_lines.tidy(self.body_text)
 
 
 @dataclass
@@ -86,10 +88,7 @@ def _without_code(raw: str) -> str:
 
 
 def html_to_text(raw_html: str) -> str:
-    text = _without_code(raw_html or "")
-    text = re.sub(r"(?i)<br\s*/?>|</p>|</tr>|</div>", "\n", text)
-    text = TAG_RE.sub(" ", text)
-    return WS_RE.sub(" ", html_lib.unescape(text)).strip()
+    return order_lines.mail_text(_without_code(raw_html or ""))
 
 
 def get_cipher(settings: Settings) -> TokenCipher:
@@ -118,16 +117,31 @@ class OrderEmailExtractor:
 Set "is_retail_purchase": true ONLY for a confirmed purchase of physical goods intended for resale from a retailer or
 marketplace (e.g. Argos, Currys, John Lewis, Amazon UK, Smyths, LEGO, Pokemon Center, Vinted purchase, eBay purchase).
 Set it to false for: utility/phone/broadband bills, council tax, subscriptions (Netflix, Spotify, Prime), food delivery
-and takeaways (Deliveroo, Just Eat, Uber Eats), groceries, travel/tickets, refunds, shipping/dispatch-only notices,
-marketing newsletters, and anything that is not a purchase confirmation.
+and takeaways (Deliveroo, Just Eat, Uber Eats), groceries, travel/tickets, refunds, returns, cancelled orders, shipping/dispatch-only
+notices, "ready to collect" and "delivered" notices, invitations and draws that were only entered, marketing newsletters, and
+anything that is not a purchase confirmation. A pre-order that was placed is a purchase, also when it is paid later on dispatch.
+The e-mail may have been forwarded: the shop is the original sender, not the person who forwarded it.
+
+Read the items with care:
+- One entry for each product line, every line of the order, none left out. Leave out delivery, gift wrap, vouchers and
+  "you may also like" suggestions.
+- "quantity" is the number of units bought of that line: from "Qty 2", "Quantity: 2", "x 2", "× 2" or "2 x". Do not take a pack size
+  in the product's name ("36 booster packs", "Pack of 6") for it, and do not put the quantity in the title.
+- "unit_price_gbp" is the price of ONE unit. Many shops print the price of the whole line: "Hobby Box × 2 £629.98" is quantity 2 at
+  314.99 each.
+- "goods_total_gbp" is the subtotal of the goods as printed, "discount_gbp" the vouchers and promotions taken off the order,
+  "delivery_gbp" the delivery charge, "order_total_gbp" the order's total. Gift cards, points and store credit are ways of paying,
+  not a discount. Use 0 for what the e-mail does not say; never work one out yourself.
+- When one e-mail holds several orders with a number each, give every item its own "order_number".
 Return ONLY a raw JSON object:
 {{"is_retail_purchase": true, "retailer": "Argos", "order_number": "ABC123", "cashback_gbp": 0.0,
+  "goods_total_gbp": 399.99, "discount_gbp": 0.0, "delivery_gbp": 3.95, "order_total_gbp": 403.94,
   "items": [{{"title": "LEGO Star Wars 75367 Venator", "sku": "75367", "quantity": 1, "unit_price_gbp": 399.99}}]}}
 
 From: {email.sender}
 Subject: {email.subject}
 Body:
-{email.body_text[:6000]}
+{email.body_text[:READER_SEES]}
 """
         client = self._get_client()
         model = self.settings.gemini_extraction_model
@@ -186,29 +200,64 @@ def _same_line(a: str, b: str) -> bool:
     return ours == theirs and bool(ours)
 
 
+def _own_number(item: dict[str, Any], of_the_mail: str, mail: str) -> str:
+    """An e-mail about several orders gives each item its number; one that is not in the e-mail is not believed."""
+    own = storable(str(item.get("order_number") or "")).strip()[:120]
+    return own.lstrip("#").strip() if own and order_lines.holds(mail, own) else of_the_mail
+
+
 def _is_order_number(text: str) -> bool:
     """Not "N/A" or "Unknown", nor the one in the question's example."""
     return any(c.isdigit() for c in text) and text.strip(" #").upper() != "ABC123"
 
 
-def _copies(db: Session, user_id: int, source: str, retailer: str, order_number: str, bought_at: datetime, items: list[tuple[str, int, float]]) -> set[int]:
-    """Which of these (name, how many, price) are in the ledger from another copy of the same e-mail: a mailbox that is read here and
-    also forwards its orders sends each with a Message-ID of its own."""
+def _same_shop(one: str, other: str) -> bool:
+    """"Amazon.co.uk" in the confirmation and "Amazon UK" in the next e-mail. A name that is missing says nothing against it."""
+    return not one or not other or shop_key(one) == shop_key(other)
+
+
+def _copies(db: Session, user_id: int, retailer: str, order_number: str, bought_at: datetime, items: list[tuple[order_lines.Line, float]]) -> dict[int, int]:
+    """How many units of these (line, its price as printed) are in the ledger already, by their place in the e-mail: from another copy
+    of the same e-mail (a mailbox that is read here and also forwards its orders sends each with a Message-ID of its own), from an
+    earlier one about the same order, or typed in by hand with its order number."""
     if not _is_order_number(order_number):
-        return set()
+        return {}
+    number, long_enough = order_number.lower(), sum(c.isalnum() for c in order_number) >= 8  # no two shops share a number that long
     lines: dict[int, list] = {}  # a purchase that was sold in parts is one line again
-    for r in db.scalars(select(LedgerEntry).where(LedgerEntry.user_id == user_id, LedgerEntry.order_number == order_number, LedgerEntry.source == source).order_by(LedgerEntry.id)):
+    for r in db.scalars(select(LedgerEntry).where(LedgerEntry.user_id == user_id, func.lower(LedgerEntry.order_number).in_([number, f"#{number}"])).order_by(LedgerEntry.id)):
         bought = r.bought_at if r.bought_at.tzinfo else r.bought_at.replace(tzinfo=timezone.utc)
-        if r.retailer.lower() == retailer.lower() and abs(bought - bought_at) <= SAME_ORDER_WITHIN:
-            line = lines.setdefault(r.split_from_id or r.id, [r.title, 0, r.actual_buy_gbp])
+        if (long_enough or _same_shop(r.retailer, retailer)) and abs(bought - bought_at) <= SAME_ORDER_WITHIN:
+            line = lines.setdefault(r.split_from_id or r.id, [r.title, 0, None if r.source in BY_HAND else {r.actual_buy_gbp, r.printed_unit_gbp or r.actual_buy_gbp}])
             line[1] += r.quantity_bought
-    found: set[int] = set()
-    for same in (lambda a, b: " ".join(a.lower().split()) == " ".join(b.lower().split()), _same_line):  # the very same names first
-        for at, (title, qty, price) in enumerate(items):
-            if at not in found and (key := next((k for k, (name, held, paid) in lines.items() if held == qty and abs(paid - price) < 0.01 and same(name, title)), None)) is not None:
-                del lines[key]
-                found.add(at)
+    found: dict[int, int] = {}
+    same_names = (lambda a, b: " ".join(a.lower().split()) == " ".join(b.lower().split()), _same_line)  # the very same names first
+    for as_many in (True, False):
+        for same_name in same_names:
+            for item, printed in items:
+                for held in lines.values():
+                    need = item.quantity - found.get(item.at, 0)
+                    if need <= 0:
+                        break
+                    same_price = held[2] is None or not item.unit or any(abs(paid - price) < 0.02 for paid in held[2] for price in (item.unit, printed))
+                    if held[1] and same_price and (held[1] == need or not as_many) and same_name(held[0], item.title):
+                        took = min(need, held[1])
+                        held[1] -= took
+                        found[item.at] = found.get(item.at, 0) + took
     return found
+
+
+def _logged_by_hand(db: Session, user_id: int, retailer: str, bought_at: datetime, line: order_lines.Line, deal: Deal | None, taken: set[int]) -> tuple[LedgerEntry | None, int]:
+    """The purchase the user logged with a button before this e-mail was read, and its units: the same product at about this price, at
+    the same shop, within three days, and with no order number yet. One with as many units goes first."""
+    found: list[tuple[LedgerEntry, int]] = []
+    for row in db.scalars(select(LedgerEntry).where(
+            LedgerEntry.user_id == user_id, LedgerEntry.source.in_(BY_HAND), LedgerEntry.order_number == "", LedgerEntry.internet_message_id.is_(None),
+            LedgerEntry.split_from_id.is_(None), LedgerEntry.bought_at >= bought_at - LOGGED_WITHIN, LedgerEntry.bought_at <= bought_at + LOGGED_WITHIN).order_by(LedgerEntry.id)):
+        if row.id not in taken and _same_shop(row.retailer, retailer) and (not line.unit or abs(row.actual_buy_gbp - line.unit) <= line.unit * 0.15) \
+                and ((deal is not None and row.deal_id == deal.id) or _same_line(row.title, line.title) or is_of(line.title, row, line.sku)):
+            sold = db.scalar(select(func.sum(LedgerEntry.quantity_bought)).where(LedgerEntry.split_from_id == row.id)) or 0
+            found.append((row, row.quantity_bought + sold))
+    return min(found, key=lambda f: f[1] != line.quantity) if found else (None, 0)
 
 
 def already_read(session_factory: sessionmaker[Session], user_id: int, message_id: str) -> bool:
@@ -241,14 +290,21 @@ async def import_email(
         result.failed, result.unpaid = 1, isinstance(exc, AIBudgetExceeded)  # not marked processed: mail_queue tries it again
         return result
 
-    is_purchase = bool(data.get("is_retail_purchase"))
+    is_purchase = str(data.get("is_retail_purchase")).strip().lower() in ("true", "1", "yes")
     items = [i for i in (data.get("items") or []) if isinstance(i, dict)] if is_purchase else []
     retailer = storable(str(data.get("retailer") or "")).strip()[:160]
-    order_number = storable(str(data.get("order_number") or "")).strip()[:120]
-    try:
-        cashback_total = max(float(data.get("cashback_gbp") or 0.0), 0.0)
-    except (TypeError, ValueError):
-        cashback_total = 0.0
+    mail = f"{' '.join(email.subject.split())[:300]}\n{email.body_text}"
+    order_number = order_lines.order_number(storable(str(data.get("order_number") or "")), mail)
+    cashback_total = order_lines.money(data.get("cashback_gbp"))
+    read = [order_lines.Line(title=storable(str(item.get("title") or "")).strip()[:300], quantity=order_lines.units(item.get("quantity")), unit=order_lines.money(item.get("unit_price_gbp")),
+                             sku=storable(str(item.get("sku") or "")).strip()[:120], order_number=_own_number(item, order_number, mail), at=at) for at, item in enumerate(items)]
+    read = order_lines.beside(mail, [line for line in read if line.title])
+    goods, delivery, total = (order_lines.money(data.get(f"{k}_gbp")) for k in ("goods_total", "delivery", "order_total"))
+    goods, discount = goods or order_lines.subtotal_in(mail), order_lines.off(data.get("discount_gbp"))
+    paid = order_lines.settle(read, goods=goods, discount=discount, delivery=delivery, total=total)
+    # Without its share of vouchers and delivery: that is how the next e-mail about this order may print it
+    printed = {line.at: line.unit for line in order_lines.settle(read, goods=goods or (round(total - delivery + discount, 2) if total else 0.0))}
+    read = paid
 
     with session_factory() as db:
         try:
@@ -256,7 +312,7 @@ async def import_email(
                 ProcessedEmail(
                     user_id=user_id,
                     internet_message_id=msg_id,
-                    is_purchase=is_purchase and bool(items),
+                    is_purchase=bool(read),
                     subject=email.subject[:300],
                 )
             )
@@ -267,28 +323,39 @@ async def import_email(
             return result
 
         result.processed = 1
-        if is_purchase and items:
+        if read:
             result.purchases = 1
         bought_at = email.received_at or datetime.now(timezone.utc)
         bought_at = bought_at if bought_at.tzinfo else bought_at.replace(tzinfo=timezone.utc)
-        read: list[tuple[str, int, float]] = []
-        for item in items:
-            try:
-                qty = max(int(item.get("quantity") or 1), 1)
-                unit_price = max(float(str(item.get("unit_price_gbp") or 0).replace("£", "").replace(",", "")), 0.0)
-            except (TypeError, ValueError):
-                qty, unit_price = 1, 0.0
-            read.append((storable(str(item.get("title") or "")).strip()[:300], qty, unit_price))
-        copies = _copies(db, user_id, source, retailer, order_number, bought_at, read)
-        for idx, item in enumerate(items):
-            title, qty, unit_price = read[idx]
-            if not title:
-                continue
-            if idx in copies:
+        copies: dict[int, int] = {}
+        for number in dict.fromkeys(line.order_number for line in read):
+            copies |= _copies(db, user_id, retailer, number, bought_at, [(line, printed[line.at]) for line in read if line.order_number == number])
+        merged: set[int] = set()
+        for line in read:
+            idx, title, sku, unit_price = line.at, line.title, line.sku, line.unit
+            cashback = round(cashback_total, 2) if idx == read[0].at else 0.0
+            qty = line.quantity - copies.get(idx, 0)  # an order that grew, or was first read as less: only what is new
+            if qty <= 0:
                 result.skipped_duplicates = 1
                 continue
-            sku = storable(str(item.get("sku") or "")).strip()[:120]
             deal = _match_deal(db, user_id, title, sku, retailer, bought_at)
+            by_hand, logged = _logged_by_hand(db, user_id, retailer, bought_at, line, deal, merged) if idx not in copies else (None, 0)
+            if by_hand is not None and logged <= qty:  # it gets its order number and keeps every figure the user gave
+                merged.add(by_hand.id)
+                by_hand.order_number = line.order_number
+                by_hand.cashback_earned_gbp, cashback = by_hand.cashback_earned_gbp or cashback, 0.0
+                qty -= logged  # one was logged and two were bought: the second one is added
+                if not qty:
+                    by_hand.internet_message_id = msg_id if idx == 0 else f"{msg_id}#{idx}"
+                    result.skipped_duplicates = 1
+                    continue
+            elif by_hand is not None and by_hand.quantity_bought > qty and not by_hand.is_sold:
+                # Three were logged at once and bought in three orders: each e-mail takes its own out of that line, so it stays three
+                share = round(by_hand.cashback_earned_gbp * qty / by_hand.quantity_bought, 2)
+                by_hand.quantity_bought -= qty
+                by_hand.cashback_earned_gbp = round(by_hand.cashback_earned_gbp - share, 2)
+                cashback = cashback or share
+                deal = deal or (db.get(Deal, by_hand.deal_id) if by_hand.deal_id else None)
             if deal is not None:
                 result.matched_deals += 1
                 state = db.execute(
@@ -308,8 +375,9 @@ async def import_email(
                     sku=sku or (deal.sku if deal and deal.sku != "N/A" else ""),
                     quantity_bought=qty,
                     actual_buy_gbp=round(unit_price, 2),
-                    cashback_earned_gbp=round(cashback_total, 2) if idx == 0 else 0.0,
-                    order_number=order_number,
+                    cashback_earned_gbp=cashback,
+                    order_number=line.order_number,
+                    printed_unit_gbp=printed[idx] if printed[idx] != unit_price else None,
                     bought_at=bought_at,
                     source=source,
                     # internetMessageId is unique per user; suffix for multi-item orders
@@ -409,7 +477,7 @@ async def fetch_graph_messages(
                         internet_message_id=message_id,
                         subject=str(m.get("subject") or ""),
                         sender=f"{sender.get('name', '')} <{sender.get('address', '')}>",
-                        body_text=content[:mail_queue.LONGEST],
+                        body_text=order_lines.tidy(content)[:mail_queue.LONGEST],
                         received_at=received,
                     )
                 )
