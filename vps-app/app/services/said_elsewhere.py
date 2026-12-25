@@ -305,6 +305,20 @@ def told_height(title: str, text: str) -> float:
     return cm.pop() if len(cm) == 1 else 0.0
 
 
+_MM_RE = re.compile(r"(?<![\d.-])(\d{2})\s?mm\b", re.IGNORECASE)
+
+
+def in_mm(title: str) -> frozenset[str]:
+    """The sizes in millimetres that a title names: {"51"}."""
+    return frozenset(_MM_RE.findall(title or ""))
+
+
+def told_mm(title: str, text: str) -> frozenset[str]:
+    """"Size: 51mm" of a post whose title gives none, as shops with a size picker write a watch. Nothing when it lists several."""
+    said = frozenset().union(*(in_mm(value) for _, value in _FIELD_RE.findall(_this_embed(title, text)))) if text and not in_mm(title) else frozenset()
+    return said if len(said) == 1 else frozenset()
+
+
 def other_height(cm: float, title: str) -> bool:
     """Does this title name a size, and not the one the post gave? Within an inch it is the same."""
     named = [float(n) * (1 if metric else 2.54) for n, metric in _HEIGHTS_RE.findall(_plain(title))]

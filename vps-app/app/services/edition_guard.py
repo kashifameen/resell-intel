@@ -1712,18 +1712,6 @@ def _size(e: Edition) -> str:
     return named or next((name for name, _, low, high in _SIZES for n in e.of("height") if low <= int(n) <= high), "")
 
 
-def toy_name(title: str) -> frozenset[str]:
-    """The words of a Jellycat's name without its size: the same for every size of it. Nothing for anything else."""
-    which = lanes_of(title)
-    e = read(title, which)
-    return frozenset(e.words) - {"jellycat"} if JELLYCAT in which and not e.said & _NO_TOY else frozenset()
-
-
-def always_in_sizes(title: str) -> bool:
-    """A line that is sold in several sizes, whatever is on file: "Bashful Beige Bunny"."""
-    return bool(toy_name(title) and _ALWAYS_IN_SIZES_RE.search(_plain(title)))
-
-
 def marks(title: str) -> frozenset[str]:
     """What tells two machines, two sizes of one Jellycat, or figures from pendants apart although their names agree: "hd440", "size:small",
     "form:figure". Else nothing."""
@@ -1796,6 +1784,20 @@ def binding_left_open(title: str, sale: str) -> bool:
         return False
     a, b = read(title, which), read(sale, which)
     return bool(_kind(a, "binding")) and not _kind(b, "binding") and not _some(b.said, "house:", "tier:", "edges", "signed:", "leather", "slipcase")
+
+
+_A_BOOK_RE, _MODELS_RE, _A_BOX_RE = _rx(r"books?"), _rx(r"miniatures?|minis|models?"), _rx(r"box(?:ed)?(?:\s?-?\s?set)?|sets?|army")
+
+
+def out_of_the_box(title: str, sale: str) -> bool:
+    """"Warhammer 40k Leviathan Book", or its "Miniatures": out of the "Leviathan Box Set", which people split. Not the "Miniatures" of a Combat
+    Patrol, which holds nothing else, nor the "Book" of a book."""
+    if WARHAMMER not in lanes_of(title) | lanes_of(sale):
+        return False
+    a, b = _plain(title), _plain(sale)
+    if _A_BOOK_RE.search(b) and not _A_BOOK_RE.search(a) and "a book" not in read(title, lanes_of(title) | lanes_of(sale)).said:
+        return True
+    return bool(_A_BOX_RE.search(a) and not _BOXES_RE.search(a) and _MODELS_RE.search(b) and not _MODELS_RE.search(a) and not _A_BOX_RE.search(b))
 
 
 def _kind(e: Edition, kind: str) -> str:
