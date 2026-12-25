@@ -44,7 +44,7 @@ def _closes_label(closes_at: datetime | None, now: datetime) -> str:
 
 
 @router.get("/raffles", response_class=HTMLResponse)
-async def raffles_page(request: Request, radar: str = ""):
+async def raffles_page(request: Request, radar: str = "", show: str = ""):
     user = get_current_user(request)
     now = datetime.now(timezone.utc)
     with request.app.state.session_factory() as db:
@@ -84,6 +84,8 @@ async def raffles_page(request: Request, radar: str = ""):
         request=request,
         name="raffles.html",
         context={
+            "show": show if any(i["r"].id == show for i in items) else "",
+            "show_gone": bool(show) and not any(i["r"].id == show for i in items),
             "items": [i for i in items if (i["r"].source or "discord") != "radar"],
             "upcoming": [i for i in items if i["r"].source == "radar"],
             "drops": calendar.coming() if calendar is not None else [],

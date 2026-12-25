@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
@@ -13,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.models import SeenLead
 from app.schemas import IngestPayload, NormalizedLead
 from app.services.lanes import JELLYCAT, POPMART, VINYL, held_lane, lanes
+from app.services.lego import names_lego_set, number_in_post
 from app.services.monitor_embed import IN_HOUSE, branded_title, post_brand, read_price, without_brand
 
 URL_REGEX = re.compile(r"https?://[^\s<>()\[\]\"']+", re.IGNORECASE)
@@ -99,6 +101,16 @@ MAX_POST = 24_000  # characters; Discord allows about 10,000 in one post, embeds
 _IN_DOLLARS_RE = re.compile(r"(^|[\s~*>])\$(?=\s?\d)")
 
 
+_WEB_CODE_RE = re.compile(r"&(?:#\d{1,6}|#x[0-9a-f]{1,5}|[a-z]{2,8}\d?);", re.IGNORECASE)
+
+
+def without_web_codes(text: str) -> str:
+    """"Pitch Black &#8211; Elite Trainer Box" the way a shop's page shows it. Its 8211 went into the eBay search and found nothing.
+
+    Only codes closed with a semicolon: the "&reg" in a link's "&region=uk" is none. A code never starts a new line."""
+    return _WEB_CODE_RE.sub(lambda m: re.sub(r"[\x00-\x1f\x7f\s]", " ", html.unescape(m[0])), text or "")
+
+
 def flatten_payload(payload: IngestPayload) -> tuple[str, list[str]]:
     """Combine message content and all embed fields into a unified text block and URL list."""
     sections: list[str] = []
@@ -115,7 +127,8 @@ def flatten_payload(payload: IngestPayload) -> tuple[str, list[str]]:
             embed_lines.append(f"Author: {embed.author_name}")
         if embed.title:  # the maker belongs in the name: every later step (search, matching, memory) reads this line
             in_house = IN_HOUSE in f"{embed.footer_text or ''} {payload.content or ''}"
-            embed_lines.append(f"Title: {branded_title(embed.title, embed.author_name) if in_house else embed.title}")
+            title = without_web_codes(embed.title)
+            embed_lines.append(f"Title: {branded_title(title, without_web_codes(embed.author_name)) if in_house else title}")
         if embed.url:
             embed_lines.append(f"URL: {embed.url}")
             raw_urls.append(embed.url)
@@ -135,7 +148,7 @@ def flatten_payload(payload: IngestPayload) -> tuple[str, list[str]]:
         if embed_lines:
             sections.append(f"[Embed {idx}]\n" + "\n".join(embed_lines))
 
-    unified_text = "\n\n".join(sections)[:MAX_POST].strip()
+    unified_text = without_web_codes("\n\n".join(sections))[:MAX_POST].strip()
 
     seen_urls: set[str] = set()
     product_urls: list[str] = []
@@ -672,7 +685,6 @@ def _on_a_shoe_site(urls: list[str]) -> bool:
 _AT_BOOTS_RE = re.compile(r"(?<=[/-])(?:(?:at|from|in|via|exclusive-to)-(?:the-)?boots|boots-(?:com|chemist|pharmacy|advantage|star-gifts?|opticians))(?=[/?#-]|$)", re.IGNORECASE)
 # "boots-uk" is as often a pair of boots for the UK: the chemist only when the post says so
 _BOOTS_UK_RE = re.compile(r"(?<=[/-])boots-(?:uk|app|online|stores?)(?=[/?#-]|$)", re.IGNORECASE)
-_SOLD_AT_BOOTS_RE = re.compile(r"^\s*Retailer:\s*Boots\b", re.IGNORECASE | re.MULTILINE)
 
 
 def _shoe_link(url: str, at_boots: bool = False) -> bool:
@@ -686,6 +698,9 @@ def _shoe_link(url: str, at_boots: bool = False) -> bool:
         path = re.sub(r"(?<=/)boots(?=[/-]|$)", "", path, flags=re.IGNORECASE)  # "/boots-vitamin-c", its own brand. Not "/lotto-solista-adult-boots"
     return bool(_SHOE_LINK_RE.search(path))
 
+# The post says that the chemist sells it: "/boots-wash-bag-10385120" then names the shop, not footwear
+_SOLD_BY_BOOTS_RE = re.compile(r"^\s*(?:Retailer:\s*Boots\s*$|URL:\s*https?://(?:www\.)?boots\.com/)", re.IGNORECASE | re.MULTILINE)
+
 
 def is_footwear_post(text: str, urls: list[str]) -> bool:
     title = _title_line(text)
@@ -697,12 +712,19 @@ def is_footwear_post(text: str, urls: list[str]) -> bool:
     if _BOOT_CODE_RE.search(title) or (_SHOE_MODEL_RE.search(title) and (
             own == title or not (_NOT_SHOES_RE.search(own) or _SIZED_CLOTHES_RE.search(own)))):
         return True
-    at_boots = bool(_CHEMIST_RE.search(title) or _SOLD_AT_BOOTS_RE.search(text)) and not _SHOE_WORD_RE.search(_CHEMIST_RE.sub(" ", title)) and not _SHOE_MAKER_RE.search(title)
-    return any(_shoe_link(u, at_boots) for u in urls if u.startswith("http"))
+    named = _CHEMIST_RE.sub(" ", title)
+    if _SOLD_BY_BOOTS_RE.search(text or ""):
+        named = re.sub(r"^\s*boots\b", " ", named, flags=re.IGNORECASE)  # "Boots Hot Water Bottle", its own brand
+    no_shoe = not _SHOE_WORD_RE.search(named) and not _SHOE_MAKER_RE.search(title)
+    if no_shoe and _SOLD_BY_BOOTS_RE.search(text or ""):
+        return False
+    return any(_shoe_link(u, no_shoe and bool(_CHEMIST_RE.search(title))) for u in urls if u.startswith("http"))
 
 
 def is_clothing_post(text: str, urls: list[str]) -> bool:
     """Sized clothing: hard to price from sold listings, so the weaker channels' posts of it are not worth a search."""
+    if names_lego_set(text) and number_in_post(text, urls):  # "LEGO Maleficent's and Cruella De Vil's Dresses" (43262) is a set
+        return False
     return bool(_SIZED_CLOTHES_RE.search(_own_name(text)) and not _is_toy(_title_line(text))) or any(s in u.lower() for u in urls for s in _SPORTSWEAR_SHOPS)
 
 

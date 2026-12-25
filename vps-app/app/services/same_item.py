@@ -72,9 +72,9 @@ _USED_COND = re.compile(r"used|pre-?owned|opened|open\s+box|refurb|parts|not\s+w
 # ("LEGO 76294 X-Men" and "Shaver X9001" are no multipacks)
 _MULTI_RE = re.compile(r"\b\d{1,3}\s*x\b|\b\d{1,3}\s*×|×\s*\d{1,3}\b|\bx\s*\d{1,3}\b|\b(?:pack|set|box|bundle|lot|case)\s+of\s+\d+|\b\d+\s*-?\s*(?:pack|pk|boxes|bundles|sets|units)\b(?!s)"
                        r"|\b(?:[2-9]|\d\d)\s*-?\s*box\b|\b(?:twin\s+pack|double\s+pack|triple\s+pack|pair\s+of)\b"
-                       # (not "It Takes Two", "Fantastic Four", "The Two Towers", "Two Point Museum", "Part Two")
+                       # (not "It Takes Two", "Fantastic Four", "The Two Towers", One Piece's "Two Legends", "Two Point Museum", "Part Two")
                        r"|(?<!takes )(?<!fantastic )(?<!part )(?<!season )(?<!series )(?<!volume )(?<!episode )(?<!act )(?<!army of )"
-                       r"\b(?:two|three|four)\b(?![\s-]+(?:towers?|point|houses|kingdoms|swords|seasons|musketeers|tone|players?)\b)", re.IGNORECASE)
+                       r"\b(?:two|three|four)\b(?![\s-]+(?:towers?|point|houses|kingdoms|swords|seasons|musketeers|tone|legends|players?)\b)", re.IGNORECASE)
 # With the same model number these only describe it; without one they are different products
 _TIERS = {"pro", "max", "plus", "ultra", "lite", "digital", "mini"}
 # Sold for a product under its model number: a part, not the product

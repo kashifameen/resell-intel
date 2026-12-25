@@ -2,7 +2,7 @@
 {% block title %}Raffles — Resell Intel UK{% endblock %}
 
 {% macro card(item, upcoming=False) %}{% set r = item.r %}
-  <article class="glass-card rounded-2xl border {% if r.est_profit_gbp is not none and r.est_profit_gbp >= 30 %}border-emerald-500/35{% else %}border-slate-800/90{% endif %} p-4" data-raffle="{{ r.id }}">
+  <article class="glass-card rounded-2xl border {% if r.est_profit_gbp is not none and r.est_profit_gbp >= 30 %}border-emerald-500/35{% else %}border-slate-800/90{% endif %} p-4 scroll-mt-24{% if show == r.id %} ring-2 ring-emerald-400{% endif %}" id="raffle-{{ r.id }}" data-raffle="{{ r.id }}"{% if show == r.id %} data-shown{% endif %}>
     <div class="flex items-start gap-3">
       {% if item.image_url %}<img src="{{ item.image_url }}" alt="" loading="lazy" class="h-16 w-16 flex-none rounded-xl object-cover bg-slate-900">{% endif %}
       <div class="min-w-0 flex-1">
@@ -58,6 +58,7 @@
   <p class="mt-1 text-sm text-slate-400">Open UK raffles picked up from your channels and from the daily web research run. These are new releases, so most have <strong class="text-slate-300">no sales yet</strong>. Where eBay does, the profit comes from those; otherwise each estimate comes from hype, pre-order and asking prices, and how the brand's past releases resold.</p>
 </div>
 
+{% if show_gone %}<p class="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200" data-show-gone>The one in your alert has closed or is no longer listed. These are the ones open now.</p>{% endif %}
 {% if drops %}
 <section class="mt-5 scroll-mt-20" id="drops">
   <h2 class="text-lg font-bold text-white">⏰ Coming drops</h2>
