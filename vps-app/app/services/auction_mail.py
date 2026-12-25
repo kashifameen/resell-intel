@@ -18,7 +18,7 @@ import re
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, unquote
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
@@ -30,18 +30,21 @@ logger = logging.getLogger("resell-intel.auctions")
 
 UK = ZoneInfo("Europe/London")
 MOST = 60  # listings out of one e-mail
-MOST_KEPT = 500  # auctions waiting for one user; eBay's own e-mails never get near it
+MOST_KEPT, MOST_ROWS = 500, 3000  # auctions of use to one user, and all of theirs; eBay's own e-mails never get near it
+NOT_FRESH = timedelta(hours=1)  # a bid of unknown age is taken to be at least this old
 LONGEST_MAIL = 600_000  # letters
+LONGEST_TEXT = 1000  # of one line or link
 
-_EBAY_RE = re.compile(r"@(?:[\w-]+\.)*ebay\.(?:com|co\.uk|ie)\b", re.IGNORECASE)
-_FORWARDED_RE = re.compile(r"(?:^|\n)[\s>*]*(?:from|de|von)\s*:\s*\**[^\n]{0,80}@(?:[\w-]+\.)*ebay\.(?:com|co\.uk|ie)\b", re.IGNORECASE)
+_EBAY = r"@(?:[\w-]{1,40}\.){0,4}ebay\.(?:com|co\.uk|ie)(?![\w.-]*\w)"
+_EBAY_RE = re.compile(_EBAY, re.IGNORECASE)
+_FORWARDED_RE = re.compile(rf"^[ \t>*]{{0,20}}(?:from|de|von)[ \t*]{{0,5}}:[^\n]{{0,120}}{_EBAY}", re.IGNORECASE | re.MULTILINE)
+_SENT_RE = re.compile(r"^[ \t>*]{0,20}(?:date|sent|datum|gesendet)[ \t*]{0,5}:[ \t*]{0,5}([^\n]{6,80})$", re.IGNORECASE | re.MULTILINE)
 _ITEM_RE = re.compile(r"\bebay\.[a-z]{2,3}(?:\.[a-z]{2})?/(?:ulk/)?itm/(?:[^/?#\s\"'<>]{1,200}/)?(\d{9,15})(?!\d)", re.IGNORECASE)
-_SEARCH_RE = re.compile(r"https?://[^\s\"'<>]*\bebay\.[a-z.]{2,6}/sch/[^\s\"'<>]*_nkw=[^\s\"'<>]*", re.IGNORECASE)
 _SUBJECT_RE = re.compile(r"^(?P<search>.+?)\s*:\s*(?:only\s+)?(?P<n>\d{1,4})\+?\s+(?:new\b\s*)?(?:match(?:es)?|items?|listings?|results?|new)\b|^\s*(?P<m>\d{1,4})\+?\s+new\b[^:]{0,20}:\s*(?P<other>.+)$", re.IGNORECASE)
 _ALERT_WORDS_RE = re.compile(r"\bsaved\s+search|\bsaved_?searches\b|email_savedsearch|[?&;]_svsrch=1|\bnew\s+(?:search\s+)?(?:matches|results|listings)\b|\bmatch(?:es)?\s+your\s+search", re.IGNORECASE)
 _OTHER_MAIL_RE = re.compile(r"\border\b.{0,20}\b(?:confirmed|confirmation|update|details|number)|\b(?:your|payment|purchase)\s+(?:receipt|invoice)|\boutbid\b|\byou(?:'ve|\s+have)?\s+won\b|\bdispatched\b|\bdelivered\b|\brefund\b|"
                             r"\bwatch(?:ed|ing)\s+item|\bverification\b|\bsecurity\s+code|\bpayment\s+(?:received|due)", re.IGNORECASE)
-_SEE_ALSO_RE = re.compile(r"^(?:you\s+(?:might|may)\s+(?:also\s+)?(?:like|be\s+interested)|similar\s+(?:items|listings|to)|more\s+(?:items\s+)?(?:like|to\s+(?:love|explore))|recommended\b|recommendations\b|related\s+(?:items|searches)|sponsored\b|"
+_SEE_ALSO_RE = re.compile(r"^(?:you\s+(?:might|may)\s+(?:also\s+)?(?:like|be\s+interested)|(?:(?:explore|shop|find|see|view)\s+)?(?:more\s+)?(?:similar|related)\s+(?:sponsored\s+)?(?:items|listings|searches|products|to)|more\s+(?:items\s+)?(?:like|from|to\s+(?:love|explore|consider))|other\s+(?:items|listings)|just\s+for\s+you|(?:items|picked|picks|chosen)\s+(?:just\s+)?for\s+you|recommended\b|recommendations\b|sponsored\b|"
                           r"inspired\s+by|based\s+on\s+your|people\s+(?:also|who)|items?\s+(?:you\s+(?:might|may)|related)|popular\s+(?:right\s+now|items|in)|trending\b|also\s+(?:consider|like)|recently\s+viewed|congrats,?\s+you)", re.IGNORECASE)
 _NOT_A_TITLE_RE = re.compile(
     r"^(?:view|see|show|shop|bid|place|buy|watch|open|get|go\s+to|find|learn)\b.{0,24}$|^(?:image|picture|photo)(?:\s+of)?$|^new\s+listing$|^£|^gbp|^\$|^us\s*\$|^€|^(?:free\s+)?(?:postage|delivery|p\s*&\s*p)\b|^\+\s*£|^\d+\s+bids?\b|^time\s+left|^end(?:s|ing)\b|"
@@ -53,8 +56,8 @@ _MONEY = r"(?:£|gbp\s*)\s*(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d{1,6}(?:\.\d{1,2}
 _MONEY_RE = re.compile(_MONEY, re.IGNORECASE)
 _RANGE_RE = re.compile(r"[£$€]\s*\d[\d,.]{0,10}\s*(?:to|-|–)\s*[£$€]\s*\d", re.IGNORECASE)
 _POST_WORD = r"(?:postage|post(?:\s*(?:&|and)\s*pack(?:ag)?ing)?|p\s*&\s*p|delivery|shipping)"
-_FREE_POST_RE = re.compile(rf"\bfree\s+(?:uk\s+)?(?:standard\s+|economy\s+|2nd\s+class\s+|1st\s+class\s+)?{_POST_WORD}\b|\b{_POST_WORD}\s*:?\s*free\b", re.IGNORECASE)
-_POST_RE = re.compile(rf"(?:\+\s*)?{_MONEY}\s*(?:for\s+|uk\s+)?{_POST_WORD}\b|\b{_POST_WORD}\s*(?:cost)?\s*:?\s*(?:\+\s*)?{_MONEY}", re.IGNORECASE)
+_FREE_POST_RE = re.compile(rf"\bfree\s+(?:uk\s+)?(?:standard\s+|economy\s+|2nd\s+class\s+|1st\s+class\s+)?{_POST_WORD}\b|\b{_POST_WORD}\s*:?\s*free\b(?!\s+returns?)", re.IGNORECASE)
+_POST_RE = re.compile(rf"(?:\+\s*)?{_MONEY}\s*(?:for\s+|uk\s+)?{_POST_WORD}\b(?!\s*(?:cost)?\s*:?\s*(?:\+\s*)?(?:£|gbp))|\b{_POST_WORD}\s*(?:cost)?\s*:?\s*(?:\+\s*)?{_MONEY}", re.IGNORECASE)
 _BIDS_RE = re.compile(r"\b(\d{1,3})\s+bids?\b", re.IGNORECASE)
 _NO_BIDS_RE = re.compile(r"\bno\s+bids\b|\b(?:be\s+the\s+)?first\s+to\s+bid\b", re.IGNORECASE)
 _AUCTION_RE = re.compile(r"\bauctions?\b|\bbids?\b|\bstarting\s+(?:bid|price)\b", re.IGNORECASE)
@@ -73,6 +76,7 @@ _CLOCK = r"[\s,]*(?:at\s+)?(\d{1,2})[:.](\d{2})(?::\d{2})?\s*([ap]\.?m\b)?"
 _ENDS_RE = re.compile(
     rf"\bend(?:s|ing|ed)?\b(?:\s+(?:on|time|date))?\s*:?\s*(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*[\s,]+)?"
     rf"(?:(?P<d>\d{{1,2}})(?:st|nd|rd|th)?[\s-]+(?P<m>{_M})(?:[\s,-]+(?P<y>20\d\d|\d\d(?![:.\d])))?|(?P<m2>{_M})\s+(?P<d2>\d{{1,2}})(?:st|nd|rd|th)?(?:,?\s+(?P<y2>20\d\d))?){_CLOCK}", re.IGNORECASE)
+_SENT_AT_RE = re.compile(rf"(?:(?P<d>\d{{1,2}})(?:st|nd|rd|th)?[\s-]+(?P<m>{_M})[\s,-]+(?P<y>20\d\d)|(?P<m2>{_M})\s+(?P<d2>\d{{1,2}})(?:st|nd|rd|th)?,?\s+(?P<y2>20\d\d)){_CLOCK}", re.IGNORECASE)
 _ENDS_DAY_RE = re.compile(rf"(?:\bend(?:s|ing)?\b\s*:?\s*|\()(?P<w>today|tonight|tomorrow|(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*){_CLOCK}", re.IGNORECASE)
 
 
@@ -111,17 +115,28 @@ def _own_subject(subject: str) -> str:
 def is_alert(sender: str, subject: str, body: str) -> bool:
     """An eBay saved-search e-mail, straight from eBay or forwarded by hand. Never an order, a receipt or an "outbid" notice."""
     body = (body or "")[:LONGEST_MAIL]
-    if not (_EBAY_RE.search(sender or "") or _FORWARDED_RE.search(_tagless(body[:60_000]))):
+    if not (_EBAY_RE.search((sender or "")[:500]) or _FORWARDED_RE.search(_tagless(body[:60_000]))):
         return False
-    subject = _own_subject(subject)
-    if not _ALERT_WORDS_RE.search(body) and not _ALERT_WORDS_RE.search(subject):
-        return bool(_SUBJECT_RE.match(subject) and _ITEM_RE.search(body) and not _OTHER_MAIL_RE.search(subject))
+    subject = _own_subject(subject[:1000])
+    if _OTHER_MAIL_RE.search(subject):
+        return False  # "Order confirmed: 2 New Pokemon tins"
+    links = body if "%3" not in body and "%2" not in body else body + unquote(body)  # a mail program may have wrapped them in its own
+    if not _ALERT_WORDS_RE.search(links) and not _ALERT_WORDS_RE.search(subject):
+        return bool(_SUBJECT_RE.match(subject) and _ITEM_RE.search(links))
     # every eBay e-mail may have a link to "Saved searches" at its foot
-    return bool(_SUBJECT_RE.match(subject)) or not _OTHER_MAIL_RE.search(subject) and ("_svsrch=1" in body or "email_savedsearch" in body or bool(_ALERT_WORDS_RE.search(subject)))
+    return bool(_SUBJECT_RE.match(subject)) or "_svsrch=1" in links or "email_savedsearch" in links or bool(_ALERT_WORDS_RE.search(subject))
+
+
+_INLINE_RE = re.compile(r"</?(?:a|b|i|u|em|strong|span|font)(?:\s[^<>]{0,2000})?>", re.IGNORECASE)
 
 
 def _tagless(text: str) -> str:
-    return re.sub(r"<[^<>]{0,2000}>", "\n", text.replace("&lt;", "‹").replace("&gt;", "›")) if "<" in text and re.search(r"</\w", text) else text
+    """The words of an e-mail's HTML, a line for each block: Gmail writes "From: <b>eBay</b> <span>&lt;ebay@…" in one block over several lines."""
+    if "<" not in text or not re.search(r"</\w", text):
+        return text
+    text = " ".join(text.replace("&nbsp;", " ").split())
+    text = re.sub(r"<[^<>]{0,2000}>", "\n", _INLINE_RE.sub("", text))
+    return text.replace("&lt;", "‹").replace("&gt;", "›").replace("&#64;", "@")
 
 
 # ---- reading it --------------------------------------------------------------------------------------------------------
@@ -139,6 +154,20 @@ def item_number(url: str) -> str:
     return ""
 
 
+def search_filters(url: str) -> dict[str, list[str]]:
+    """What the search behind this link asks for, wrapped or not: {"_nkw": ["lego 75192"], "LH_Auction": ["1"], ...}. {} when it is no search."""
+    url = (url or "").strip()[:4000]
+    for _ in range(4):
+        at = url.lower().find("/sch/")
+        if at >= 0 and "_nkw=" in url[at:] and re.search(r"\bebay\.[a-z.]{2,6}$", url[max(0, at - 60):at], re.IGNORECASE):
+            return parse_qs(url[at:].partition("?")[2])
+        once_more = unquote(url)
+        if once_more == url:
+            break
+        url = once_more
+    return {}
+
+
 _BLOCKS = {"p", "div", "td", "th", "tr", "table", "li", "ul", "ol", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6", "center", "blockquote", "section", "article"}
 
 
@@ -151,7 +180,7 @@ class _Reader(HTMLParser):
         self._item, self._words, self._skip = "", [], 0
 
     def _flush(self) -> None:
-        words = _plain("".join(self._words))
+        words = _plain("".join(self._words))[:LONGEST_TEXT]
         self._words = []
         if words:
             self.seen.append(("words", words, self._item))
@@ -166,7 +195,7 @@ class _Reader(HTMLParser):
             self._item = item_number(href)
             self.seen.append(("link", href, self._item))
         elif tag == "img" and self._item:
-            alt = _plain(next((v for k, v in attrs if k == "alt" and v), ""))
+            alt = _plain(next((v for k, v in attrs if k == "alt" and v), ""))[:LONGEST_TEXT]
             if alt:
                 self.seen.append(("alt", alt, self._item))
 
@@ -187,7 +216,7 @@ class _Reader(HTMLParser):
         self._flush()
 
 
-_URL_RE = re.compile(r"[<\[(]?\s*(https?://[^\s<>\"'\])]+)\s*[>\])]?")
+_URL_RE = re.compile(r"[<\[(]?\s?(https?://[^\s<>\"'\])]{1,4000})\s?[>\])]?")
 
 
 def _read_text(text: str) -> list[tuple[str, str, str]]:
@@ -197,7 +226,7 @@ def _read_text(text: str) -> list[tuple[str, str, str]]:
     for line in text.splitlines():
         at, words = 0, ""
         for m in _URL_RE.finditer(line):
-            words = _plain(line[at:m.start()]).strip("[]*|>• ") or before
+            words = _plain(line[at:m.start()])[:LONGEST_TEXT].strip("[]*|>• ") or ("" if _NOT_A_TITLE_RE.search(before) else before)
             number = item_number(m.group(1))
             seen.append(("link", m.group(1), number))
             if number and words:
@@ -205,7 +234,7 @@ def _read_text(text: str) -> list[tuple[str, str, str]]:
             elif words and words != before:
                 seen.append(("words", words, ""))
             at, before = m.end(), ""
-        rest = _plain(line[at:]).strip("|>• ")
+        rest = _plain(line[at:])[:LONGEST_TEXT].strip("|>• ")
         if rest:
             seen.append(("words", rest, ""))
             before = rest
@@ -216,7 +245,7 @@ def read_alert(subject: str, body: str, received: datetime | None = None, by_han
     """``body``: the HTML when there is one, or the text with its links still in it. ``by_hand``: forwarded by the user, so "2h left" was
     said some time before ``received`` and is not used."""
     body = (body or "")[:LONGEST_MAIL]
-    if re.search(r"<(?:html|body|table|div|a|p)\b[^>]*>", body[:20_000], re.IGNORECASE):
+    if re.search(r"<(?:html|body|table|div|a|p)(?:\s[^<>]{0,4000})?/?>", body[:20_000], re.IGNORECASE):
         reader = _Reader()
         reader.feed(body)
         reader.close()
@@ -234,8 +263,7 @@ def read_alert(subject: str, body: str, received: datetime | None = None, by_han
     current = ""
     for what, text, item in seen:
         if what == "link":
-            if not filters and _SEARCH_RE.search(text):
-                filters = parse_qs(urlsplit(text).query)
+            filters = filters or search_filters(text)
             if item:
                 current = item
                 if item not in words and len(words) >= MOST:
@@ -288,6 +316,8 @@ def _facts(text: str, base: datetime, by_hand: bool) -> Listing:
     m = _MONEY_RE.search(without_post)
     if m:
         one.price_gbp = _number(m.group(1))
+    elif one.postage_gbp and not re.search(r"\+\s*(?:£|gbp)", text, re.IGNORECASE):
+        one.postage_gbp = None  # "£310.00 Postage not specified": the only sum it gives may be either, so it is neither
     m = _BIDS_RE.search(text)
     one.bids = int(m.group(1)) if m else 0 if _NO_BIDS_RE.search(text) else None
     if one.bids is not None:
@@ -359,33 +389,65 @@ def end_time(text: str, base: datetime, by_hand: bool = False) -> datetime | Non
     return ends if ends < base + timedelta(days=40) else None
 
 
+def sent_time(body: str) -> datetime | None:
+    """When the e-mail that was forwarded by hand had been sent, from the "Date:" or "Sent:" line above it. Mail programs give the reader's
+    own time, so UK time."""
+    m = _SENT_RE.search(_tagless(body[:60_000]))
+    m = m and _SENT_AT_RE.search(m[1])
+    if not m:
+        return None
+    try:
+        day = datetime(int(m["y"] or m["y2"]), _MONTHS[(m["m"] or m["m2"])[:3].lower()], int(m["d"] or m["d2"]), tzinfo=UK)
+    except ValueError:
+        return None
+    at = _clock(day, *m.groups()[-3:])
+    return at and at.astimezone(timezone.utc)
+
+
 # ---- keeping it --------------------------------------------------------------------------------------------------------
-def store(db: Session, user_id: int, listings: list[Listing], *, source: str, search: str, seen_at: datetime) -> int:
+def store(db: Session, user_id: int, listings: list[Listing], *, source: str, search: str, seen_at: datetime, age_known: bool = True) -> int:
     """New auctions are added, known ones brought up to date with what is said now; a thing not said this time stays as it was.
-    Returns how many are new. ``db`` is not committed."""
-    new, room = 0, MOST_KEPT - len(db.scalars(select(Auction.id).where(Auction.user_id == user_id)).all())
+    Returns how many are new. ``db`` is not committed. ``age_known``: False when nobody can tell how old this is (an e-mail forwarded by
+    hand): then it only fills in what we did not know, and never counts as a fresh bid."""
+    mine = db.execute(select(Auction.left_out, Auction.dismissed).where(Auction.user_id == user_id)).all()
+    new, room = 0, min(MOST_KEPT - sum(1 for left_out, dismissed in mine if not left_out and not dismissed), MOST_ROWS - len(mine))
     known = {a.item_number: a for a in db.scalars(select(Auction).where(Auction.user_id == user_id, Auction.item_number.in_([x.number for x in listings])))}
+    dropped = 0
     for one in listings:
-        row = known.get(one.number)
+        row, only_fill_in = known.get(one.number), False
         if row is None:
             if room <= 0:
-                break
-            row = known[one.number] = Auction(user_id=user_id, item_number=one.number, first_seen_at=seen_at, seen_at=seen_at, title="", kind="")
+                dropped += 1
+                continue
+            at = seen_at if age_known else seen_at - NOT_FRESH
+            row = known[one.number] = Auction(user_id=user_id, item_number=one.number, first_seen_at=seen_at, seen_at=at, title="", kind="")
             db.add(row)
             new, room = new + 1, room - 1
+        elif not age_known:
+            only_fill_in = True
         elif row.seen_at is not None and seen_at < (row.seen_at if row.seen_at.tzinfo else row.seen_at.replace(tzinfo=timezone.utc)):
-            continue  # an older e-mail read late
-        if one.title and (not row.title or row.title_cut or not one.title_cut) and (one.title != row.title or one.title_cut != row.title_cut):
+            only_fill_in = True  # an older e-mail read late
+        if one.title and (not row.title or row.title_cut or not one.title_cut) and (one.title != row.title or one.title_cut != row.title_cut) and not (only_fill_in and row.title and (one.title_cut or not row.title_cut)):
             row.title, row.title_cut, row.checked_at = one.title, one.title_cut, None  # which product it is has to be asked again
+        if one.price_gbp is not None and one.price_gbp != row.price_gbp and one.bids is None and not only_fill_in:
+            row.bids = None  # the count we have belongs to the old bid
         for name in ("price_gbp", "postage_gbp", "bids", "ends_at", "seller", "seller_score", "seller_pct", "condition", "kind"):
             value = getattr(one, name)
-            if value not in (None, ""):
-                if name in ("condition", "kind") and value != getattr(row, name):
-                    row.checked_at = None
-                setattr(row, name, value)
+            if value in (None, "") or only_fill_in and getattr(row, name) not in (None, ""):
+                continue
+            if only_fill_in and name == "bids" and one.price_gbp != row.price_gbp:
+                continue
+            if name in ("condition", "kind") and value != getattr(row, name):
+                row.checked_at = None
+            setattr(row, name, value)
         if search and not row.searched_for:
             row.searched_for = search[:200]
-        row.source, row.seen_at = source, seen_at
+        if not only_fill_in:
+            row.source = source
+            if one.price_gbp is not None:
+                row.seen_at = seen_at if age_known else row.seen_at  # it is the age of the bid
+    if dropped:
+        logger.warning("User %s has too many auctions waiting: %s new ones were not kept", user_id, dropped)
     return new
 
 
@@ -395,14 +457,17 @@ def take(session_factory: sessionmaker[Session], user_id: int, *, sender: str, s
         return None
     now = datetime.now(timezone.utc)
     sent = received.replace(tzinfo=timezone.utc) if received is not None and received.tzinfo is None else received
+    by_hand = not _EBAY_RE.search((sender or "")[:500])
+    if by_hand and (original := sent_time(body)) is not None and now - timedelta(days=30) < original < now + timedelta(hours=1):
+        sent, by_hand = original, False  # as good as the e-mail itself
     sent = min(sent, now) if sent is not None and sent > now - timedelta(days=30) else now
     try:
-        alert = read_alert(subject, body, sent, by_hand=not _EBAY_RE.search(sender or ""))
+        alert = read_alert(subject, body, sent, by_hand=by_hand)
     except Exception:  # anyone can write to a forwarding address: one odd e-mail must not be sent again and again
         logger.exception("A saved-search e-mail of user %s could not be read", user_id)
         alert = Alert()
     with session_factory() as db:
-        new = store(db, user_id, [replace(x, seller=_plain(x.seller)) for x in alert.listings], source="email", search=alert.search, seen_at=sent)
+        new = store(db, user_id, [replace(x, seller=_plain(x.seller)) for x in alert.listings], source="email", search=alert.search, seen_at=sent, age_known=not by_hand)
         db.add(ProcessedEmail(user_id=user_id, internet_message_id=message_id, is_purchase=False, subject=_plain(subject)[:300]))
         db.commit()
     return new

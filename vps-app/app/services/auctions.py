@@ -20,7 +20,7 @@ import contextlib
 import logging
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo
@@ -32,10 +32,10 @@ from app.services.apify_auctions import ApifyAuctions, Target
 from app.services.auction_mail import store
 from app.services.lego import is_accessory, is_lego_set, number_in
 from app.services.links import MOST_WORDS, ebay_auctions_url
-from app.services.max_bid import Bids, KnownPrice, PriceBook, bids_for
+from app.services.max_bid import Bids, KnownPrice, PriceBook, bids_for, extra_words, less_than_the_product
 from app.services.normalizer import is_second_hand, is_single_card, is_unsealed_lego, why_excluded
 from app.services.postage import packaging_cost, with_postage
-from app.services.same_item import search_words
+from app.services.same_item import _NOT_USED_RE, search_words
 from app.services.typo_hunt import typo_query
 from app.services.valuation import FEW
 from app.services.watchlist import term_matches
@@ -46,6 +46,7 @@ UK = ZoneInfo("Europe/London")
 TICK_SECONDS = 60
 LOOK_AGAIN = timedelta(hours=6)  # a product may have got its first sold price since
 NO_PRICE = "no eBay sold price on file yet"
+NOT_THE_SET = "not clearly the whole LEGO set"
 
 ENDING_SOON, FEW_BIDS = timedelta(hours=6), 3
 WELL_UNDER = 0.8  # of what the whole thing may cost at the safe price
@@ -55,8 +56,9 @@ FRESH_BID = timedelta(minutes=45)  # a bid this new needs no last look
 OLD_BID = timedelta(hours=24)  # ... and one this old is no ground for an alert
 LOW_SCORE, LOW_PCT = 25, 97.0  # a seller's ratings, and the part of them that is positive
 DIGEST_FROM, DIGEST_TO, DIGEST_MOST = 8, 21, 6  # UK hours; auctions in one list
-KEEP_ENDED, KEEP_LEFT_OUT, KEEP_UNKNOWN, KEEP_DISMISSED = timedelta(days=2), timedelta(days=3), timedelta(days=12), timedelta(days=30)
+KEEP_ENDED, KEEP_LEFT_OUT, KEEP_UNKNOWN, KEEP_DISMISSED = timedelta(days=2), timedelta(days=3), timedelta(days=10), timedelta(days=30)  # an auction runs for ten days at most
 MOST_TARGETS = 14  # products one Apify check asks about
+TRY_AGAIN, DIGEST_AGAIN = timedelta(minutes=5), timedelta(minutes=15)  # after a message that reached nobody
 
 Alert = Callable[[int, str, str, bool], Awaitable[bool]]  # user, title, body, urgent
 
@@ -68,6 +70,7 @@ def aware(dt: datetime | None) -> datetime | None:
 # ---- what we do not deal in ------------------------------------------------------------------------------------------------
 _NOT_NEW_RE = re.compile(r"\bused\b|pre-?owned|refurb|for\s+parts|open(?:ed)?\s+box|\bopened\b|new\s*\(?\s*other|new\s+without|with\s+defects|worn", re.IGNORECASE)
 _NEW_CUE_RE = re.compile(r"\b(?:new|sealed|unopened|bnib|bnisb|bnwt|bnip|misb|nib|nisb|unused|factory\s+sealed)\b", re.IGNORECASE)
+_OPENED_RE = re.compile(r"\b(?:as|like|nearly|almost|practically|virtually)[\s-]+new\b|\bseals?\s+(?:is\s+|are\s+|has\s+been\s+)?(?:broken|cut|split|torn|opened|removed)\b|\b(?:broken|split|torn|cut)\s+seals?\b", re.IGNORECASE)
 _PART_RE = re.compile(r"\b(?:box|case|instructions?|manual|sleeve|poster|code|insert|card)\s+only\b|\bempty\s+(?:box|tin|case|packaging)\b|\bno\s+(?:box|game|disc|figures?|minifig\w*)\b|\bspares?\s+(?:or|and|&|/)\s+repairs?\b"
                       r"|\b(?:light(?:ing)?|led)\s+kits?\b|\b(?:display|wall)\s+(?:stand|mount|bracket)\b|\b(?:replacement|compatible)\b|\bfaulty\b|\bdamaged\b|\bjob\s*lot\b", re.IGNORECASE)
 
@@ -78,7 +81,8 @@ def why_left_out(title: str, condition: str = "", kind: str = "") -> str:
         return "Buy It Now, not an auction"
     if _NOT_NEW_RE.search(condition or ""):
         return f"not brand new ({condition.lower()})"
-    if is_second_hand(title) or is_unsealed_lego(title):
+    said = _NOT_USED_RE.sub(" ", title.lower())  # "Brand New Never Used"
+    if is_second_hand(said) or is_unsealed_lego(said) or _OPENED_RE.search(title):
         return "used or opened"
     if is_single_card(title):
         return "a single card"
@@ -176,6 +180,9 @@ def look_at(row: Auction, runtime, now: datetime, own_target: float | None = Non
     if not _NEW_CUE_RE.search(f"{row.title} {row.condition}"):
         out.flags.append("Does not say new or sealed")
         out.doubtful = True
+    if row.product and (more := extra_words(row.product, row.title)):
+        out.flags.append(f"The title also says: {', '.join(more[:4])}. Check it is the whole item")
+        out.doubtful = out.doubtful or len(more) > 1
     if row.title_cut:
         out.flags.append("The e-mail cut its title short: read all of it on eBay")
     if row.kind != "auction":
@@ -275,14 +282,17 @@ def saved_searches(hunts: list[Hunt], most: int = 25) -> list[tuple[str, str]]:
 
 # ---- the background job ----------------------------------------------------------------------------------------------------
 class AuctionHunter:
-    def __init__(self, settings, session_factory, book: PriceBook, poll: ApifyAuctions, runtime_for: Callable[[Any, int], Any], admin_id: Callable[[Any], int | None],
+    """``admins``: the users whose watchlists the Apify check works from, and whose e-mailed auctions it completes."""
+
+    def __init__(self, settings, session_factory, book: PriceBook, poll: ApifyAuctions, runtime_for: Callable[[Any, int], Any], admins: Callable[[Any], list[int]],
                  alert: Alert | None = None, now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> None:
         self.settings, self.session_factory, self.book, self.poll = settings, session_factory, book, poll
-        self.runtime_for, self.admin_id, self.alert, self._now = runtime_for, admin_id, alert, now
+        self.runtime_for, self.admins, self.alert, self._now = runtime_for, admins, alert, now
         self.stats: Counter[str] = Counter()
         self._task: asyncio.Task | None = None
         self._busy = asyncio.Lock()
         self._cleaned: datetime | None = None
+        self._undelivered: dict[tuple[int, str], datetime] = {}  # (user, item number or "list"): when the last try reached nobody
 
     async def start(self) -> None:
         self._task = asyncio.create_task(self._run(), name="auction-hunter")
@@ -344,16 +354,24 @@ class AuctionHunter:
             row.market_gbp, row.low_gbp = price.market, price.low
         for item in watched:
             if (price is not None and price.key and item.product_key == price.key) or item.kind in ("keyword", "sku") and term_matches(item.kind, item.term, title, "", []):
-                row.watch_item_id = item.id
-                if item.target_price_gbp:
+                own = bool(item.target_price_gbp and not item.source)
+                if price is None and own and less_than_the_product(item.term, title):
+                    continue  # their price is for the whole thing
+                if own or row.watch_item_id is None:
+                    row.watch_item_id = item.id
+                if own:
                     break
-        if price is None and not (row.watch_item_id and any(i.id == row.watch_item_id and i.target_price_gbp and not i.source for i in watched)):
-            row.left_out = NO_PRICE
+        if price is None:
+            if self.book.known_set(row.user_id, title):
+                row.left_out = NOT_THE_SET
+            elif not any(i.id == row.watch_item_id and i.target_price_gbp and not i.source for i in watched):
+                row.left_out = NO_PRICE
 
     async def _clean(self) -> None:
         now = self._now()
         if self._cleaned is None or now - self._cleaned > timedelta(hours=1):
             self._cleaned = now
+            self._undelivered = {k: at for k, at in self._undelivered.items() if now - at < timedelta(hours=3)}
             self.stats["removed"] += await asyncio.to_thread(self.clean)
 
     def clean(self) -> int:
@@ -371,47 +389,50 @@ class AuctionHunter:
     async def _check(self) -> None:
         if not self.poll.due():
             return
-        user_id, targets, missing = await asyncio.to_thread(self.wanted)
-        if user_id is None:
+        users, targets, missing = await asyncio.to_thread(self.wanted)
+        if not users:
             return
         found, looked, asked = await self.poll.check(targets, missing)
-        await asyncio.to_thread(self._keep, user_id, found, looked, asked)
+        await asyncio.to_thread(self._keep, users, found, looked, asked)
         await self._match()
 
-    def wanted(self) -> tuple[int | None, list[Target], list[str]]:
-        """What the check should ask: the admin's watchlist, best first, and the e-mailed auctions of which we know too little."""
+    def wanted(self) -> tuple[list[int], list[Target], list[str]]:
+        """What the check should ask: the admins' watchlists, best first, and the e-mailed auctions of which we know too little."""
         now = self._now()
         with self.session_factory() as db:
-            user_id = self.admin_id(db)
-            if user_id is None:
-                return None, [], []
-            runtime = self.runtime_for(db, user_id)
-            scored = []
-            for item in db.scalars(_active(user_id)):
-                hunt = self._hunt(item, runtime)
-                if hunt is None or hunt.bids is None or hunt.market_total < 2:
-                    continue
-                days = 14.0 if item.auctions_checked_at is None else min(14.0, (now - aware(item.auctions_checked_at)).total_seconds() / 86400)
-                scored.append((priority(item, hunt) + 2 * days, item.id, Target(query=hunt.words, most=hunt.market_total, title=hunt.title, item_id=item.id)))
+            users = self.admins(db)
+            scored: list[tuple[float, int, Target]] = []
+            for user_id in users:
+                runtime = self.runtime_for(db, user_id)
+                for item in db.scalars(_active(user_id)):
+                    hunt = self._hunt(item, runtime)
+                    if hunt is None or hunt.bids is None or hunt.market_total < 2:
+                        continue
+                    days = 14.0 if item.auctions_checked_at is None else min(14.0, (now - aware(item.auctions_checked_at)).total_seconds() / 86400)
+                    scored.append((priority(item, hunt) + 2 * days, item.id, Target(query=hunt.words, most=hunt.market_total, title=hunt.title, items=(item.id,))))
             scored.sort(key=lambda s: (-s[0], s[1]))
             targets: dict[str, Target] = {}
-            for _, _, target in scored:
-                targets.setdefault(target.query, target)  # two entries for one product are one search
+            for _, _, new in scored:  # two entries for one product, or one on two watchlists, are one search
+                known = targets.get(new.query.lower())
+                targets[new.query.lower()] = new if known is None else replace(known, most=max(known.most, new.most), items=known.items + new.items)
             missing = db.scalars(select(Auction.item_number).where(
-                Auction.user_id == user_id, Auction.left_out == "", Auction.dismissed.is_(False), Auction.checked_at.is_not(None), Auction.market_gbp > 0,
+                Auction.user_id.in_(users or [0]), Auction.left_out == "", Auction.dismissed.is_(False), Auction.checked_at.is_not(None), Auction.market_gbp > 0,
                 Auction.details_asked_at.is_(None), Auction.kind != "fixed", or_(Auction.ends_at.is_(None), Auction.price_gbp.is_(None)),
-                or_(Auction.ends_at.is_(None), Auction.ends_at > now)).order_by(Auction.seen_at.desc()).limit(20)).all()
-        return user_id, list(targets.values())[:MOST_TARGETS], list(missing)
+                or_(Auction.ends_at.is_(None), Auction.ends_at > now)).order_by(Auction.seen_at.desc()).limit(40)).all()
+        return users, list(targets.values())[:MOST_TARGETS], list(dict.fromkeys(missing))[:20]
 
-    def _keep(self, user_id: int, found, looked: list[int], asked: list[str]) -> None:
+    def _keep(self, users: list[int], found, looked: list[int], asked: list[str]) -> None:
+        """What was found for a watchlist is for every admin; an auction asked about by its number only for those who have it already."""
         now = self._now()
         with self.session_factory() as db:
             for listing, target in found:
-                self.stats["new_from_apify"] += store(db, user_id, [listing], source="apify", search=target.query if target else "", seen_at=now)
+                have = users if target else db.scalars(select(Auction.user_id).where(Auction.user_id.in_(users), Auction.item_number == listing.number)).all()
+                for user_id in have:
+                    self.stats["new_from_apify"] += store(db, user_id, [listing], source="apify", search=target.query if target else "", seen_at=now)
                 db.flush()
             for item in db.scalars(select(WatchItem).where(WatchItem.id.in_(looked or [0]))):
                 item.auctions_checked_at = now
-            for row in db.scalars(select(Auction).where(Auction.user_id == user_id, Auction.item_number.in_(asked or [""]))):
+            for row in db.scalars(select(Auction).where(Auction.user_id.in_(users), Auction.item_number.in_(asked or [""]))):
                 row.details_asked_at = now
             db.commit()
 
@@ -432,7 +453,11 @@ class AuctionHunter:
         if self.alert is None:
             return
         for user_id, number in await asyncio.to_thread(self._ending):
-            await self._last_look(user_id, number)
+            tried = self._undelivered.get((user_id, number))
+            if tried is not None and self._now() - tried < TRY_AGAIN:
+                continue
+            if tried is None:  # a message that did not go out must not cost another result
+                await self._last_look(user_id, number)
             look = await asyncio.to_thread(self._one_ending, user_id, number)
             if look is None:
                 continue
@@ -440,10 +465,14 @@ class AuctionHunter:
             bids = "no bids" if row.bids == 0 else f"{row.bids} bid{'' if row.bids == 1 else 's'}" if row.bids is not None else "bids not known"
             minutes = max(1, int(look.ends_in.total_seconds() // 60))
             left = f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
-            body = (f"£{row.price_gbp:,.2f} + {_postage(look)}, {bids}, seen {look.seen}. Ends {look.ends} (in {left}).\n"
-                    f"Bid up to £{look.safe_bid:,.2f} to be safe, £{look.market_bid:,.2f} at most. £{look.profit:,.2f} profit at this price.")
-            if await self.alert(user_id, f"Auction ending: {row.product or row.title}"[:110], body, True):
-                self.stats["alerts"] += 1
+            more = f" Its title also says: {', '.join(words[:4])}." if row.product and (words := extra_words(row.product, row.title)) else ""
+            body = (f"“{row.title[:90]}”\n£{row.price_gbp:,.2f} + {_postage(look)}, {bids}, seen {look.seen}. Ends {look.ends} (in {left}).\n"
+                    f"Bid up to £{look.safe_bid:,.2f} to be safe, £{look.market_bid:,.2f} at most. £{look.profit:,.2f} profit at this price.{more}")
+            if not await self.alert(user_id, f"Auction ending: {row.product or row.title}"[:110], body, True):
+                self.stats["alerts_not_sent"] += 1
+                self._undelivered[(user_id, number)] = self._now()
+                continue
+            self.stats["alerts"] += 1
             await asyncio.to_thread(self._mark, [row.id], "alerted_at")
 
     def _is_alert(self, look: Look, now: datetime) -> bool:
@@ -465,14 +494,14 @@ class AuctionHunter:
         """The bid as it is now, for one result of the day's cap; without that, the last one we know has to do."""
         def known() -> tuple[bool, datetime | None]:
             with self.session_factory() as db:
-                return user_id == self.admin_id(db), aware(db.scalar(select(Auction.seen_at).where(Auction.user_id == user_id, Auction.item_number == number)))
+                return user_id in self.admins(db), aware(db.scalar(select(Auction.seen_at).where(Auction.user_id == user_id, Auction.item_number == number)))
 
         mine, seen_at = await asyncio.to_thread(known)
         if not mine or seen_at is None or self._now() - seen_at < FRESH_BID or self.poll.room(last_look=True) < 1:
             return
         rows = await self.poll.look_at([number])
         if rows:
-            await asyncio.to_thread(self._keep, user_id, [(row, None) for row in rows], [], [])
+            await asyncio.to_thread(self._keep, [user_id], [(row, None) for row in rows], [], [])
             await self._match()
 
     def _one_ending(self, user_id: int, number: str) -> Look | None:
@@ -488,8 +517,14 @@ class AuctionHunter:
         if self.alert is None or not DIGEST_FROM <= now.hour < DIGEST_TO:
             return
         for user_id, title, body, ids in await asyncio.to_thread(self._digests, f"{now:%Y-%m-%d}"):
-            if await self.alert(user_id, title, body, False):
-                self.stats["digests"] += 1
+            tried = self._undelivered.get((user_id, "list"))
+            if tried is not None and self._now() - tried < DIGEST_AGAIN:
+                continue
+            if not await self.alert(user_id, title, body, False):
+                self.stats["digests_not_sent"] += 1
+                self._undelivered[(user_id, "list")] = self._now()
+                continue
+            self.stats["digests"] += 1
             await asyncio.to_thread(self._mark, ids, "digested_at", user_id, f"{now:%Y-%m-%d}")
 
     def _digests(self, day: str) -> list[tuple[int, str, str, list[int]]]:
@@ -504,8 +539,7 @@ class AuctionHunter:
                 if not best:
                     continue
                 best = sorted(best, key=lambda x: (-x.score, aware(x.row.ends_at) or now + timedelta(days=99)))
-                lines = [f"• {(x.row.product or x.row.title)[:60]}: £{x.row.price_gbp:,.2f} {'now' if now - aware(x.row.seen_at) <= OLD_BID else x.seen}, bid up to £{x.safe_bid:,.2f}"
-                         + (f", ends {x.ends}" if x.ends else ", see eBay for its end") for x in best[:DIGEST_MOST]]
+                lines = [_digest_line(x, now) for x in best[:DIGEST_MOST]]
                 if len(best) > DIGEST_MOST:
                     lines.append(f"and {len(best) - DIGEST_MOST} more")
                 out.append((user_id, f"{len(best)} eBay auction{'' if len(best) == 1 else 's'} under your max bid", "\n".join(lines), [x.row.id for x in best]))
@@ -557,6 +591,15 @@ class AuctionHunter:
 
 def _postage(look: Look) -> str:
     return "free postage" if look.postage == 0 else f"{'about ' if look.postage_guessed else ''}£{look.postage:,.2f} postage"
+
+
+def _digest_line(look: Look, now: datetime) -> str:
+    """In the seller's own words: a title cut short may hide that it is only a part."""
+    row = look.row
+    seen = "now" if now - aware(row.seen_at) <= FRESH_BID else look.seen
+    look_twice = ["title cut short, read it on eBay"] * row.title_cut + ["may not be an auction"] * (row.kind != "auction")
+    return (f"• {row.title[:70]}{'…' if row.title_cut or len(row.title) > 70 else ''}: £{row.price_gbp:,.2f} {seen}, bid up to £{look.safe_bid:,.2f}"
+            + (f", ends {look.ends}" if look.ends else ", see eBay for its end") + (f" ({'; '.join(look_twice)})" if look_twice else ""))
 
 
 def _active(user_id: int):

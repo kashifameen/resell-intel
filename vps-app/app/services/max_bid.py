@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from threading import Lock
 from typing import Callable, Iterable
 
@@ -27,16 +28,18 @@ from sqlalchemy import or_, select
 
 from app.models import Deal, LedgerEntry
 from app.schemas import SoldCompItem
+from app.services import card_games
 from app.services.lego import _NOT_THE_SET_RE, is_accessory, is_lego_set, number_in, sale_is_of
 from app.services.postage import with_postage
 from app.services.price_basis import VERIFIED
 from app.services.product_key import comparable, product_key
-from app.services.same_item import _worn, is_multi, is_same_item, norm, title_tokens
+from app.services.same_item import _stem, _tokens, _unknown, _worn, is_card_product, is_multi, is_same_item, norm
 from app.services.valuation import FEW, STALE_DAYS
 from app.services.watchlist import term_matches
 
 MOST_PRICES = 6000  # of the newest deals; a page must not wait for more
 FRESH_FOR = timedelta(minutes=10)  # how long one reading of the database serves
+MOST_TITLES = 40  # of one product: enough spellings, and an auction must not wait for hundreds of tests
 A_LITTLE_OLDER = timedelta(days=21)  # a price from three sales or more, this much older, beats a newer one from one or two
 
 
@@ -71,9 +74,10 @@ class MaxBid:
         return round((self.kept - cost) / cost * 100, 1) if cost > 0 else 0.0
 
 
-def max_bid(sold: float, runtime, title: str, category: str = "") -> MaxBid:
-    """``runtime``: the user's settings. The parcel is sized by what the item sells for, so a big LEGO set is not posted as a small one."""
-    sized = with_postage(runtime, title, sold, category)
+def max_bid(sold: float, runtime, title: str, category: str = "", parcel_at: float = 0.0) -> MaxBid:
+    """``runtime``: the user's settings. The parcel is sized by what the item sells for (``parcel_at``), so a big LEGO set is not posted
+    as a small one."""
+    sized = with_postage(runtime, title, parcel_at or sold, category)
     fee = round(sold * sized.platform_fee_pct / 100, 2)
     kept = round(sold - fee - sized.default_shipping_gbp, 2)
     most = min(kept - runtime.auction_min_profit_gbp, kept / (1 + runtime.auction_min_roi_pct / 100))
@@ -89,7 +93,8 @@ class Bids:
 
 
 def bids_for(market: float, low: float, runtime, title: str, category: str = "") -> Bids:
-    return Bids(market=max_bid(market, runtime, title, category), safe=max_bid(min(low, market), runtime, title, category))
+    """It is one box: the safe bid has to pay for the same parcel as the market one."""
+    return Bids(market=max_bid(market, runtime, title, category), safe=max_bid(min(low, market), runtime, title, category, parcel_at=market))
 
 
 # ---- is it the same product? -------------------------------------------------------------------------------------------
@@ -100,11 +105,17 @@ _WHOLE_SET_RE = re.compile(
 _JUST_ONE_RE = re.compile(r"\bsingles?\b|\bblind\s*box\b|\b(?:1|one)\s*(?:x\s*)?(?:pc|piece|box|figure)\b|\b(?:x\s*1|1\s*x)\b|\bindividual\b|\brandom\b|\bconfirmed\b|\bsecret\b|\bchase\b", re.IGNORECASE)
 
 
+_OUT_OF_A_SET_RE = re.compile(r"\b(?:from|out\s+of|of)\s+(?:(?:an?|the|my|new|sealed|full|whole|complete|entire)\s+){0,3}(?:set|case|box|display|tray)\b(?!\s+of\s+\d)"
+                              r"|\b(?:from|out\s+of)\s+(?:(?:an?|the|my|new|sealed|full|whole|complete|entire)\s+){0,3}(?:set|case|box|display|tray)\b", re.IGNORECASE)
+
+
 def blind_box_part(title: str) -> str:
     """"set" for a whole set of blind boxes, "one" for a single one, "?" when it does not say, "" for anything else. A set of twelve
     sells for ten times what one box does, under nearly the same title."""
     if not _BLIND_BOX_RE.search(title or ""):
         return ""
+    if _OUT_OF_A_SET_RE.search(title):
+        return "one"  # "1 box from whole set"
     return "set" if _WHOLE_SET_RE.search(title) else "one" if _JUST_ONE_RE.search(title) else "?"
 
 
@@ -113,14 +124,75 @@ _LEGO_BOX_TALK_RE = re.compile(r"\b(?:new|sealed|brand\s+new|factory\s+sealed)(?
 
 # Parts of a set, sold under its number. "with 9 minifigures" is the whole set; "7541 pieces" is how big it is
 _LEGO_PART_RE = re.compile(
-    r"(?<!with )(?<!with \d )(?<!with \d\d )(?<!incl )(?<!includes )(?<!including )(?<!inc )(?<!all )(?<!and )(?<!& )\bminifig(?:ure)?s?\b(?!\s+(?:included|incl))|\bbags?\s*(?:no\.?\s*|#\s*)?\d+\b|\bonly\b"
-    r"|(?<!\d )(?<!\d\d )\b(?:pieces?|parts?|bricks?)\b(?!\s*count)|\b(?:canopy|cockpit|torsos?|helmets?|capes?|weapons?|tiles?|baseplates?|hull|wheels?|figures?|polybags?|gwp|magazine)\b", re.IGNORECASE)
+    r"(?<!with )(?<!with \d )(?<!with \d\d )(?<!incl )(?<!includes )(?<!including )(?<!inc )(?<!all )(?<!and )(?<!& )\bminifig(?:ure)?s?\b(?!\s+(?:included|incl))|\bonly\b"
+    r"|(?<!\d )(?<!\d\d )\b(?:pieces?|parts?|bricks?)\b(?!\s*count)|(?<!poly )(?<!gift )(?<!paper )\bbags?\b"
+    r"|\b(?:canopy|cockpit|torsos?|helmets?|capes?|weapons?|tiles?|baseplates?|hull|wheels?|figures?|polybags?|magazine|flags?|dish|radar|turrets?|landing\s+gear|cards?|t-?\s?shirts?|key\s?(?:chains?|rings?)|plaque|mug|posters?|prints?)\b", re.IGNORECASE)
+_WITH_FIGURES_RE = re.compile(r"(?:\bwith|\bw/|\bincl(?:udes?|uding)?\.?|\+|&|\bplus|\ball)\s+(?:(?!only\b)[\w'’-]+\s+){0,5}?(?:mini\s?)?fig(?:ure)?s?\b", re.IGNORECASE)
 _PIECE_COUNT_RE = re.compile(r"\b\d[\d,]{2,5}\s*(?:pcs?|pieces?|parts|bricks)\b", re.IGNORECASE)  # "10001 pieces" is no second set number
-_PROMO_RE = re.compile(r"(?<!with )(?<!and )(?<!includes )(?<!& )(?<!\+ )\b(?:promo(?:tional)?|code|stamped)\s+cards?\b", re.IGNORECASE)
+_FIGURE_NUMBER_RE = re.compile(r"\b(?:adp|bat|cas|col(?:hp|mar)?|cty|dp|frnd|hol|hp|iaj|idea|jw|loc|lor|mar|min|nex|njo|pi|poc|sc|sh|soc|spd|st|sw|tlm|toy|trn|twn|uni)\d{3,4}[a-z]?\b", re.IGNORECASE)  # BrickLink's
+_PROMO_RE = re.compile(r"(?<!with )(?<!and )(?<!includes )(?<!& )(?<!\+ )\b(?:promo(?:tional)?|code|stamped|metal|energy)\s+cards?\b", re.IGNORECASE)
+
+# "Han Solo from set 75192", "metal card out of the 151 UPC". Not "from a smoke free home" or "from Argos"
+_FROM_RE = re.compile(r"\b(?:from|out\s+of|taken\s+(?:from|out)|removed\s+from)\s+(?!(?:an?\s+|the\s+|our\s+|my\s+)?(?:print\b|stock\b|production\b|box\b|smoke|pet|clean|uk\b|u\.k|england|london|shop|store|retailer|official|argos|smyths|amazon|ebay|"
+                      r"john\s+lewis|currys|tesco|asda|entertainer|pok[eé]mon\s+cent|games\s+workshop|stock\b|new\b|£|lego(?!\s+(?:set\b|\d))))", re.IGNORECASE)
+_WITH_THE_REST_RE = re.compile(r"(?:\bwith|\bw/|\bincl(?:udes?|uding)?\b\.?|\binc\b\.?|\bfeaturing|\bcontains|\bcomes\s+with|\bplus\s+(?=free\b)|\bfree\s+(?!p|d|uk|fast|ship|home))(?!.*\bonly\b).*$"
+                               r"|\(\s*(?:with|incl?|includes|including|contains|[2-9]\s|\d\d\s)[^)]*\)", re.IGNORECASE)  # "with 16 packs, metal card and playmat"
+# What comes out of a box or off a product and is sold new under the product's whole name
+_LOOSE = (r"(?:ear\s*|replacement\s+)?cushions?|ear\s?(?:pads?|tips?|hooks?)|slider(?:\s+arm)?s?|yokes?|(?:speaker|audio)\s+drivers?|driver\s+units?|hinges?|head\s?band\s+(?:pad|cover|cushion)s?"
+          r"|(?:usb(?:[\s-]?c)?|charg(?:er|ing)|power|mains|aux|audio|hdmi)\s+(?:lead|cable|adapt[eo]r|brick|plug|cord)s?|pcbs?|(?:logic|circuit|mother|main)\s?boards?|(?:storage|carry(?:ing)?|travel|outer|retail|shipping)\s+(?:box|case|bag|pouch|carton)|display\s+case|acrylic"
+          r"|disc\s+drives?|play\s?mats?|(?:box\s+)?toppers?|dice|dividers?|binders?|coins?|tokens?|metal\s+cards?|energy\s+cards?|energies|code\s+cards?|base\s+set|sleeves|wrappers?|inserts?|booklets?|manuals?|instructions?|posters?|slip\s?(?:case|cover)s?|dust\s?(?:jacket|cover)s?|obi(?:\s+strip)?|"
+          r"skins?|faceplates?|side\s?plates?|cover\s?plates?|shells?|housings?|joy-?\s?cons?\b(?!.*\bconsole)|dock(?:ing\s+station)?s?|stands?|remotes?|straps?|bands?|filters?|blades?|nozzles?|(?<!\dh )(?<!hour )(?<!hr )(?<!long )(?<!no )batter(?:y|ies)\b(?!\s+(?:life|pack|powered|included|operated))|heatsinks?|brackets?|cadd(?:y|ies)|enclosures?|trays?")
+_LOOSE_RE = re.compile(rf"\b(?:{_LOOSE})\b", re.IGNORECASE)
+_IN_ITS_CASE = r"\bin\s+(?:(?:an?|its|the|original)\s+)?(?:(?:hard|soft|carry(?:ing)?|storage|travel)\s+)+(?:case|bag|pouch)\b"
+_COMES_WITH_RE = re.compile(rf"{_IN_ITS_CASE}|{_WITH_THE_REST_RE.pattern}", re.IGNORECASE)
+_CHARGING_CASE_RE = re.compile(r"(?<!with )(?<!and )(?<!& )(?<!\+ )(?<!incl )(?<!includes )(?<!including )(?<!inc )\b(?:(?:magsafe|wireless|lightning|usb[\s-]?c|replacement|genuine|original)\s+)*charging\s+case\b", re.IGNORECASE)
+_WITH_CHARGING_CASE_RE = re.compile(r"(?:\bw/|\bwith|\band|&|\+|\binc(?:l(?:udes?|uding)?)?\.?)\s+(?:[\w-]+\s+){0,3}charging\s+case\b", re.IGNORECASE)
+_JUST_THE_BOX_RE = re.compile(r"\b(?:\d+\s?[gt]b|console|headphones|earbuds|handset|phone|watch|pro|max|plus|ultra|mini|oled)\s+(?:(?:black|white|blue|silver|gold|grey|gray|titanium|natural|green|pink|orange)\s+)?box\b(?!\s+(?:sealed|unopened|unlocked))", re.IGNORECASE)
+_WITHOUT_RE = re.compile(r"\b(?:no|without|missing|minus|excluding|excludes)\s+(?:the\s+|any\s+)?(?:booster\s+)?(?:packs?|boosters?|cards?|codes?|contents?|inner|controllers?|remote|accessories|disc|discs|lid|slip\s?case|records?|vinyl|figures?)\b", re.IGNORECASE)
+_PACKS_OF_IT_RE = re.compile(r"\b(?:etb|trainer\s+box|upc|(?:ultra|super)?\s*premium\s+collection|trove)[^|(+]{0,30}\bbooster\s+packs?\b", re.IGNORECASE)
+_ONE_CARD_RE = re.compile(r"\b(?!trading\b|game\b|playing\b|tcg\b|sports?\b|football\b|the\b|pok[eé]mon\b)[a-z]+\s+card\b(?!\s*(?:game|set|box|pack|collection|tcg|case|booster|tin|bundle|display|deck|\())", re.IGNORECASE)
+_LANGUAGE_RE = re.compile(r"\b(italian|spanish|portuguese|dutch|polish|french|german|korean|chinese|thai|indonesian|japanese|russian|czech)\b", re.IGNORECASE)
+_CONSOLE_RE = re.compile(r"\b(?:xbox|play\s?station|ps\s?[345]|switch|steam\s+deck|rog\s+ally|legion\s+go|iphone|ipad|galaxy|pixel|watch|macbook)\b", re.IGNORECASE)
+_PART_OF_A_CONSOLE_RE = re.compile(r"\bhard\s+drives?\b|(?<!inch )(?<!\" )\bscreens?\b|\bdisplay\s+(?:assembly|panel)\b|\bback\s+(?:glass|cover)\b|\bfans?\b", re.IGNORECASE)
+_BOX_SET_RE, _VINYL_RE = re.compile(r"\bbox\s?-?\s?set\b", re.IGNORECASE), re.compile(r"\bvinyl\b|\b\d?\s?x?\s?lps?\b", re.IGNORECASE)
 
 
-def _part_words(title: str) -> set[str]:
-    return {re.sub(r"[\s\d#.]+", "", m.lower()).rstrip("s") for m in _LEGO_PART_RE.findall(title)}
+def _found(pattern: re.Pattern, title: str) -> set[str]:
+    return {_stem(re.sub(r"[\W\d_]+", "", m if isinstance(m, str) else m[0]).lower()) for m in pattern.findall(title)}
+
+
+def part_of(ours: str, theirs: str) -> bool:
+    """The listing is for something out of our product's box, or for the product with something missing: it has a word for that which our
+    own title does not have. No such list is complete; ``extra_words`` is for the rest."""
+    alone = _COMES_WITH_RE.sub(" ", theirs)  # without what it says comes with the product
+    if _WITHOUT_RE.search(theirs) and not _WITHOUT_RE.search(ours) or _FROM_RE.search(theirs) and not re.search(r"\b(?:from|out\s+of)\b", ours, re.IGNORECASE) \
+            or _PROMO_RE.search(alone) and not _PROMO_RE.search(ours):
+        return True
+    if is_lego_set(theirs):
+        return bool(_FIGURE_NUMBER_RE.search(theirs)) or bool(_found(_LEGO_PART_RE, _WITH_FIGURES_RE.sub(" ", _PIECE_COUNT_RE.sub(" ", theirs))) - _found(_LEGO_PART_RE, ours))
+    if blind_box_part(theirs) and re.search(r"\bcards?\b", theirs, re.IGNORECASE) and not re.search(r"\bcards?\b", ours, re.IGNORECASE):
+        return True
+    if card_games.is_card_game(theirs) and _ONE_CARD_RE.search(alone) and not re.search(r"\bcards?\b", ours, re.IGNORECASE):
+        return True  # "151 UPC Mew card"
+    if _found(_LOOSE_RE, alone) - _found(_LOOSE_RE, ours) or _PACKS_OF_IT_RE.search(alone) and not re.search(r"\bpacks?\b", ours, re.IGNORECASE):
+        return True
+    if _CHARGING_CASE_RE.search(_WITH_CHARGING_CASE_RE.sub(" ", theirs)) and not _CHARGING_CASE_RE.search(ours) or _JUST_THE_BOX_RE.search(theirs) and not re.search(r"\bbox\b", ours, re.IGNORECASE):
+        return True
+    return bool(_CONSOLE_RE.search(ours) and _found(_PART_OF_A_CONSOLE_RE, theirs) - _found(_PART_OF_A_CONSOLE_RE, ours))
+
+
+def less_than_the_product(entry: str, title: str) -> bool:
+    """For a watchlist entry matched by its words alone: the auction is for a part of it, one box of a set, or more than one."""
+    return part_of(entry, title) or is_multi(title) != is_multi(entry) or blind_box_part(title) == "one" != blind_box_part(entry) or _worn(norm(title))
+
+
+def _one_way(title: str) -> str:
+    """What shops and sellers never write alike: "Warhammer 40,000" and "40k", "M.2" and "M2", "Western Digital" and "WD", and a shop's "1 x" in front."""
+    title = re.sub(r"\bwestern\s+digital\b(?:\s+wd\b)?", "WD", re.sub(r"^\W*1\s*[x×]\s+", "", title or "", flags=re.IGNORECASE), flags=re.IGNORECASE)
+    title = re.sub(r"\bhdd\b", "hard drive", title, flags=re.IGNORECASE)
+    if re.search(r"\bhard\s+(?:drive|disk)\b", title, re.IGNORECASE):
+        title = re.sub(r"\bsurveillance\b|\bsata(?:\s*(?:iii|3))?\b|\b[23]\.5\s*(?:\"|”|''|-?\s?inch\b)", " ", title, flags=re.IGNORECASE)
+    return re.sub(r"\bm\.2\b", "M2", re.sub(r"\b40(?:,?\s?000|\s?k)\b", "40k", title, flags=re.IGNORECASE), flags=re.IGNORECASE)
 
 
 def same_product(ours: str, theirs: str, condition: str = "") -> bool:
@@ -128,18 +200,46 @@ def same_product(ours: str, theirs: str, condition: str = "") -> bool:
 
     LEGO goes by its set number alone, and only for the set itself. Anything else has to pass both of the app's own tests, the
     second one both ways round."""
-    if blind_box_part(ours) != blind_box_part(theirs):
-        return False
-    if _PROMO_RE.search(theirs) and not _PROMO_RE.search(ours) or _worn(norm(theirs)):
-        return False  # the card out of the box; a dented or opened one, which the sold prices of new ones do not fit
+    ours, theirs = _one_way(ours), _one_way(theirs)
+    if blind_box_part(ours) != blind_box_part(theirs) or part_of(ours, theirs) or _worn(norm(theirs)):
+        return False  # one box of twelve; the card out of the box; a dented or opened one, which the sold prices of new ones do not fit
     if is_lego_set(ours) or is_lego_set(theirs):
         theirs = _PIECE_COUNT_RE.sub(" ", theirs)
         number = number_in(ours) if is_lego_set(ours) else ""
         return bool(number and is_lego_set(theirs) and sale_is_of(number, theirs) and not _NOT_THE_SET_RE.search(ours)
                     and not is_accessory(theirs) and not is_accessory(ours) and is_multi(theirs) == is_multi(ours)
-                    and not _part_words(theirs) - _part_words(ours) and comparable(ours, _LEGO_BOX_TALK_RE.sub(" ", theirs)))
+                    and comparable(ours, _LEGO_BOX_TALK_RE.sub(" ", theirs)) and not _names_something_else(ours, theirs))
+    if _VINYL_RE.search(ours) and bool(_BOX_SET_RE.search(ours)) != bool(_BOX_SET_RE.search(theirs)):
+        return False  # the box set costs four times what the album does
+    if (card_games.is_card_game(norm(theirs)) or is_card_product(theirs)) and _found(_LANGUAGE_RE, norm(theirs)) != _found(_LANGUAGE_RE, norm(ours)):
+        return False
     sale = SoldCompItem(title=theirs, price_gbp=1.0, condition=condition)
     return is_same_item(ours, sale) and comparable(ours, theirs) and comparable(theirs, ours)
+
+
+_THEMES = {_stem(w) for w in """lego star wars technic icon creator expert idea harry potter wizarding marvel dc super hero heroe avenger ninjago city friend disney princess architecture botanical botanic speed champion minecraft jurassic
+    world ucs ultimate collector modular exclusive retiring soon discontinued hard find bnisb building construction set brick nintendo sonic mario animal crossing art dreamzzz monkie kid lord ring winter village
+    holiday seasonal edition limited certified store shop official number item code investment collection anniversary gwp msrp eng soccer football led series pcs piece adult age year gift""".split()}
+
+
+@lru_cache(maxsize=4096)
+def extra_words(known: str, title: str) -> tuple[str, ...]:
+    """Words of a listing that neither the name we know the product by nor a seller's usual talk explains: "Han", "Solo" beside the number
+    of the Millennium Falcon. It may be nothing (a nickname), or it may be only a part, so they are shown, and two of them stop an alert."""
+    known, title = norm(_one_way(known)), norm(_COMES_WITH_RE.sub(" ", _PIECE_COUNT_RE.sub(" ", _one_way(title))))
+    extra = _unknown(known, known, title) - _THEMES
+    return tuple(w for w in dict.fromkeys(_stem(x) for x in re.findall(r"[a-z]+", title)) if w in extra)
+
+
+def _name_words(title: str) -> set[str]:
+    """What a set is called, without its number, its theme and shop talk."""
+    return {w for w in _tokens(norm(title)) if not w.isdigit()} - _THEMES
+
+
+def _names_something_else(ours: str, theirs: str) -> bool:
+    """"LEGO Star Wars 75192 Han Solo Chewbacca Leia": it names something, and not one word of it is the set's."""
+    mine = _name_words(ours)
+    return bool(mine and extra_words(ours, theirs)) and not mine & _tokens(norm(theirs))
 
 
 # ---- the prices we have ------------------------------------------------------------------------------------------------
@@ -159,6 +259,15 @@ class KnownPrice:
         return max(0, (now - self.on).days)
 
 
+def _best(prices: list[KnownPrice]) -> KnownPrice:
+    """The newest of these prices (they come newest first), unless it rests on one or two sales and a slightly older one does not."""
+    best = prices[0]
+    for p in prices[1:]:
+        if best.sales < FEW <= p.sales and best.on - p.on <= A_LITTLE_OLDER:
+            best = p
+    return best
+
+
 class PriceBook:
     """Every product with a real eBay UK sold price, as one user may see it. Reads the database at most every ten minutes."""
 
@@ -176,7 +285,7 @@ class PriceBook:
         if known is None:
             if len(self._keys) > 20_000:
                 self._keys.clear()
-            known = self._keys[(title, url)] = product_key(title, url), title_tokens(title)
+            known = self._keys[(title, url)] = product_key(title, url), _tokens(norm(_one_way(title)))
         return known
 
     def _read(self, user_id: int) -> Iterable[KnownPrice]:
@@ -185,6 +294,7 @@ class PriceBook:
             deals = db.execute(
                 select(Deal.title, Deal.buy_url, Deal.value_market_gbp, Deal.value_low_gbp, Deal.comps_used, Deal.ingested_at, Deal.sold_30d_count, Deal.category)
                 .where(Deal.ingested_at >= since, Deal.price_basis == VERIFIED, Deal.value_market_gbp > 0, Deal.value_low_gbp > 0, Deal.status != "passed",
+                       ~Deal.model_used.like("Saved price%"),  # that deal's price is another one's, and older than the deal
                        Deal.bundle_items_json == "[]", or_(Deal.owner_user_id.is_(None), Deal.owner_user_id == user_id))
                 .order_by(Deal.ingested_at.desc()).limit(MOST_PRICES)).all()
             held = db.execute(
@@ -207,20 +317,14 @@ class PriceBook:
         return self._book(user_id)[0]
 
     def _book(self, user_id: int) -> tuple[list[KnownPrice], dict[str, list[KnownPrice]]]:
+        """(one price for each product, every price of each product that has a key, the newest first)"""
         with self._lock:
             read = self._books.get(user_id)
             if read is None or self._now() - read[0] > FRESH_FOR:
-                best: dict[str, KnownPrice] = {}
+                named: dict[str, list[KnownPrice]] = {}
                 for p in sorted(self._read(user_id), key=lambda p: p.on, reverse=True):
-                    name = p.key or " ".join(p.title.lower().split())
-                    known = best.get(name)
-                    if known is None or known.sales < FEW <= p.sales and known.on - p.on <= A_LITTLE_OLDER:
-                        best[name] = p
-                by_key: dict[str, list[KnownPrice]] = {}
-                for p in best.values():
-                    if p.key:
-                        by_key.setdefault(p.key, []).append(p)
-                read = self._books[user_id] = self._now(), list(best.values()), by_key
+                    named.setdefault(p.key or " ".join(p.title.lower().split()), []).append(p)
+                read = self._books[user_id] = self._now(), [_best(same) for same in named.values()], {name: same for name, same in named.items() if same[0].key}
             return read[1], read[2]
 
     def price_of(self, user_id: int, title: str, condition: str = "") -> KnownPrice | None:
@@ -230,25 +334,35 @@ class PriceBook:
             return None
         prices, by_key = self._book(user_id)
         key, words = self._key(title)
-        for p in by_key.get(key, ()) if key else ():
-            if same_product(p.title, title, condition):
-                return p
+        # one key can stand for several spellings, and not each of them passes: every title we have for it gets its turn
+        if ours := [p for p in by_key.get(key, ())[:MOST_TITLES] if same_product(p.title, title, condition)] if key else []:
+            if key.startswith("lego:"):
+                if _names_something_else(" ".join(dict.fromkeys(p.title for p in by_key[key][:MOST_TITLES])), title):
+                    return None  # "LEGO 75192 Porg": one shop's title was no more than the number, another's says what the set is called
+                if not _name_words((best := _best(ours)).title):
+                    return replace(best, title=max(ours, key=lambda p: len(_name_words(p.title))).title)
+            return _best(ours)
         if key.startswith("lego:"):
             return None
         # another shop's words for it. Nearly all the words of the name we know must be there, or the full test below fails anyway
-        near = [p for p in prices if p.key != key and len(p.words & words) >= max(2, 0.6 * len(p.words))]
+        near = [p for p in prices if not (key and p.key == key) and len(p.words & words) >= max(2, 0.6 * len(p.words))]
         found = [p for p in sorted(near, key=lambda p: -len(p.words & words))[:40] if same_product(p.title, title, condition)]
         if not found:
             return None
         cheapest = min(found, key=lambda p: p.low)
         return cheapest  # two names we took for different products both fit: the lower price can only make the bid too low
 
+    def known_set(self, user_id: int, title: str) -> bool:
+        """It has the number of a LEGO set we have a price for: when ``price_of`` still says no, it is not that set as a whole."""
+        key = self._key(" ".join((title or "").split()))[0]
+        return key.startswith("lego:") and key in self._book(user_id)[1]
+
     def price_of_entry(self, user_id: int, item) -> tuple[KnownPrice, int] | None:
         """The price behind a watchlist entry, and how many products it could be. An entry typed by hand ("labubu whole set") may fit
         several: the cheapest of them is given, so that its max bid is never too high for the others."""
         prices, by_key = self._book(user_id)
         if item.product_key and by_key.get(item.product_key):
-            return min(by_key[item.product_key], key=lambda p: p.low), 1
+            return _best(by_key[item.product_key]), 1
         for title in dict.fromkeys(t for t in (item.note, item.term if item.kind != "url" else "") if t):
             if p := self.price_of(user_id, title):
                 return p, 1

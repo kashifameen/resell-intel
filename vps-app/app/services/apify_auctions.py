@@ -41,6 +41,7 @@ PER_PRODUCT = 5  # results one product may take
 MOST_RUNS = 30  # a day; a run that finds nothing costs nothing, but it is still a request to somebody's service
 WITHIN_HOURS = 24
 TIMEOUT = 90  # seconds
+REFUSED = (401, 402, 403, 404, 429)  # it never ran. A run that ran and failed answers 400, and may have been charged
 COST_CEILING = "0.05"  # dollars a run may cost at the very most; five results with their pages cost under one cent
 
 # Never the product itself. Left out by the tool, so they use up nothing of the cap
@@ -55,7 +56,7 @@ class Target:
     query: str
     most: float
     title: str
-    item_id: int = 0
+    items: tuple[int, ...] = ()  # the watchlist entries it stands for
 
 
 class ApifyAuctions:
@@ -127,12 +128,12 @@ class ApifyAuctions:
                 found += [(row, None) for row in rows]
             left -= len(rows or ())
         for target in targets:
-            if left <= 0 or self.last_problem.startswith("stop"):
+            if left <= 0:
                 break
             rows = await self._ask(self._search(target, min(left, PER_PRODUCT)), min(left, PER_PRODUCT), last_look=False)
             if rows is None:
                 break  # switched off, out of allowance or not answering: nothing more now
-            looked.append(target.item_id)
+            looked += target.items
             left -= len(rows)
             found += [(row, target) for row in map(self.listing, rows) if row is not None]
         self.stats["checks"] += 1
@@ -179,8 +180,8 @@ class ApifyAuctions:
         if not isinstance(rows, list):
             self.stats[f"http_{resp.status_code}"] += 1
             self.last_problem = f"Apify answered HTTP {resp.status_code}"
-            if 400 <= resp.status_code < 500 and resp.status_code != 408:
-                self.apify.take_for_auctions(-count)  # refused before it ran
+            if resp.status_code in REFUSED:
+                self.apify.take_for_auctions(-count)
             logger.info("Auction check: %s", self.last_problem)
             return None
         self.last_problem = ""

@@ -311,12 +311,19 @@ def create_app(
             row = get_or_create_runtime_settings(db, app_settings)  # the main admin's: the Apify allowance is theirs
             return row.auction_results_per_day, row.auction_checks_per_day
 
+    def _admins(db) -> list[int]:
+        from sqlalchemy import select
+
+        from app.models import User
+
+        return list(db.scalars(select(User.id).where(User.is_admin.is_(True)).order_by(User.id)))
+
     from app.services.apify_auctions import ApifyAuctions
     from app.services.auctions import AuctionHunter
     from app.services.max_bid import PriceBook
 
     auction_hunter = AuctionHunter(app_settings, session_factory, PriceBook(session_factory), ApifyAuctions(app_settings, apify_sold, _auction_limits),
-                                   runtime_for=lambda db, user_id: get_or_create_runtime_settings(db, app_settings, user_id), admin_id=get_admin_user_id, alert=_auction_alert)
+                                   runtime_for=lambda db, user_id: get_or_create_runtime_settings(db, app_settings, user_id), admins=_admins, alert=_auction_alert)
 
     async def _weekly_check() -> None:
         auto_watch.expire()

@@ -89,9 +89,11 @@ async def auction_settings(request: Request, auction_min_profit_gbp: str = Form(
         runtime = get_or_create_runtime_settings(db, request.app.state.settings, user.id)
         runtime.auction_min_profit_gbp, runtime.auction_min_roi_pct = round(profit, 2), round(roi, 1)
         runtime.auction_digest, runtime.auction_alerts = bool(auction_digest), bool(auction_alerts)
-        if results >= 0:
-            runtime.auction_results_per_day = int(results)
-        if checks >= 1:
-            runtime.auction_checks_per_day = int(checks)
+        if results >= 0 or checks >= 1:  # one allowance for the whole app: it is kept with the main admin's settings, whichever admin changes it
+            main = get_or_create_runtime_settings(db, request.app.state.settings)
+            if results >= 0:
+                main.auction_results_per_day = int(results)
+            if checks >= 1:
+                main.auction_checks_per_day = int(checks)
         db.commit()
     return RedirectResponse(url="/settings?auctions=saved#auctions", status_code=303)
