@@ -39,7 +39,7 @@ GUESS = {"est_resale_low_gbp": 150, "est_resale_high_gbp": 190, "hype": "high", 
 
 class Estimator:
     def __init__(self):
-        self.asked, self.answer, self.read, self.wait = 0, None, 0, (0,)
+        self.asked, self.answer, self.read, self.second_waits_for = 0, None, 0, None
 
     def can_search(self):
         return True
@@ -50,7 +50,8 @@ class Estimator:
 
     async def _generate_grounded(self, **k):
         self.asked += 1
-        await asyncio.sleep(self.wait[min(self.asked, len(self.wait)) - 1])
+        if self.asked == 2 and self.second_waits_for:
+            await asyncio.wait_for(self.second_waits_for.wait(), 30)
         if self.answer is None:
             raise TimeoutError
         return json.dumps(self.answer), []
@@ -246,12 +247,16 @@ def test_the_estimate_of_the_quarter_hour_does_not_replace_sales_that_came_meanw
         for p in (ballot(), other):
             await handle_payload(feed.app, p)
         await feed.work(once=True)  # both lookups fail, both estimates too
-        feed.ai.asked, feed.ai.wait, feed.ai.answer = 0, (0, 0.3), GUESS | {"est_resale_low_gbp": 400, "est_resale_high_gbp": 420}
+        ebay_has_answered = asyncio.Event()
+        feed.ai.asked, feed.ai.second_waits_for, feed.ai.answer = 0, ebay_has_answered, GUESS | {"est_resale_low_gbp": 400, "est_resale_high_gbp": 420}
         feed.ebay["answer"] = answer, True
         round_ = asyncio.create_task(feed.pool.raffle_scanner.maintain())
-        await asyncio.sleep(0.1)
+        while feed.ai.asked < 2 and not round_.done():
+            await asyncio.sleep(0.01)
         await feed.work(only="Bugle")
+        ebay_has_answered.set()
         await round_
+        assert feed.ai.asked == 2
 
     asyncio.run(go())
     assert [t[0] for t in feed.told if "Falcon" not in str(t[1])] == told
