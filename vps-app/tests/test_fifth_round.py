@@ -36,8 +36,13 @@ def whole(title, url="", *lines):
     *((title, "", f"Retailer: {shop}") for shop in ("PlayStation Store", "CDKeys") for title in (
         "The Elder Scrolls Online: High Isle Collector's Edition (PS5)", "[PS5] Devil May Cry 5 Special Edition", "PS5 - Resident Evil Village & Resident Evil 7 Complete Bundle", "PS5 Hazelight Bundle")),
     ("Xbox Series X - Devil May Cry 5 Special Edition", "", "Retailer: Microsoft Store"), ("PS5 Devil May Cry 5 Special Edition", "https://store.playstation.com/en-gb/product/EP0102-1", ""),
-    *((ZELDA, ARGOS, f"Description: {words}") for words in ("This is a Nintendo eShop download code.", "Nintendo Switch eShop download code, emailed instantly.", "It is an eShop download, not a cartridge", "\u00a327.99 Nintendo eShop download",
-                                                            "Digital download, not physical", "Digital only - not a disc")),
+    *((ZELDA, ARGOS, f"Description: {words}") for words in ("This is a Nintendo eShop download code.", "Nintendo Switch eShop download code, emailed instantly.", "It is an eShop download, not a cartridge", "\u00a320.00 Nintendo eShop download",
+                                                            "Digital download, not physical", "Digital only - not a disc",
+        "Lowest I have seen it. Please note this is a digital code, you will not receive a physical cartridge.", "This is a digital code rather than a physical copy.", "This is a digital code, nothing physical will be sent.",
+        "Digital code only - you won't receive a physical disc", "This is a Nintendo eShop code, you won't get a physical game card.", "This is a digital code. You will not receive a physical game.",
+        "Digital code emailed to you.", "Digital code only. Physical copies are sold out.", "This is a digital code. Works on disc and digital consoles.", "Digital only. Physical copy is \u00a340.",
+        "Great price for this one. Digital code from ShopTo, so you won't get a physical copy. Code is emailed straight after payment.", "Digital code for \u00a320.00, the physical copy is \u00a335", "eShop download code, was \u00a359.99", "This is a digital code, usually \u00a359.99 on the eShop.")),
+    *((GOW, "https://www.awin1.com/cread.php?p=1", f"Store: {shop}") for shop in ("Instant-Gaming", "InstantGaming", "Nintendo Switch eShop", "Official PlayStation Store", "Microsoft Xbox Store", "Driffle", "K4G")),
     ("Elden Ring (PC)", "", "Retailer: Steam"), ("Elden Ring PC", "", "Retailer: CDKeys"),
     *((f"Halo Infinite {of}", "", f"Retailer: {shop}") for of in ("(Xbox Series X)", "(Xbox)") for shop in ("Xbox", "Xbox.com", "Microsoft", "Microsoft Store UK")),
     (ZELDA, "", "Description: Nintendo eShop download"), (ZELDA, "", "Description: You get an eShop code by email."),
@@ -61,7 +66,13 @@ def test_a_game_from_a_download_shop_is_a_download(title, url, line):
     (GOW, "", "Retailer: The Game Collection"), (GOW, "", "Retailer: ShopTo"), (GOW, "", "Retailer: PlayStation Direct (via HotUKDeals)"),
     ("Persona 3 Reload (Xbox Series X)", "https://www.game.co.uk/persona-3-reload", "Store: GAME (Xbox)"), ("Persona 3 Reload (Xbox Series X)", ARGOS, "Store: Amazon | Xbox"),
     ("Elden Ring (PC)", "", "Retailer: GAME"), ("Steam Deck Docking Station", "", "Retailer: Steam"),
-    ("Xbox Elite Series 2 Core", "", "Retailer: Xbox"), (GOW, ARGOS, "Description: The eShop code is \u00a310 more"), (GOW, ARGOS, "Description: eShop download is \u00a349.99 so this physical copy is a steal")])
+    ("Xbox Elite Series 2 Core", "", "Retailer: Xbox"), (GOW, ARGOS, "Description: The eShop code is \u00a310 more"), (GOW, ARGOS, "Description: eShop download is \u00a349.99 so this physical copy is a steal"),
+    # what a download costs elsewhere, and a code that lies in the box
+    *((GOW, ARGOS, f"Description: {words}") for words in (
+        "Disc version back down to its lowest. \u00a324.99 digital version on PSN.", "Physical copy, free delivery. An eShop download code is \u00a341.85 at ShopTo.", "Free delivery with Prime. An eShop code is \u00a341.85 at ShopTo.",
+        "Contains the game card and a Nintendo eShop download code for the Booster Course Pass.", "Digital copy on PSN is still \u00a369.99.", "Physical disc at Argos. Digital version (PS Store) is \u00a369.99.",
+        "Physical disc. If it's a digital copy you're after, PSN has it for \u00a334.99.", "**What's in the box**\n- Game disc\n- Art cards\n- Digital code", "Spend \u00a340 on Switch games and get a \u00a35 eShop code.")),
+    (GOW, "https://direct.playstation.com/en-gb/buy-games/gow", "Store: PlayStation Store"), (ZELDA, "https://www.amazon.co.uk/dp/B0CB9JCC5N", "Seller: Loaded Games UK")])
 def test_a_box_stays_a_box_whoever_sells_it(title, url, line):
     assert whole(title, url, line) == title and not never_worth(whole(title, url, line), 40.0, url)
 
@@ -73,6 +84,13 @@ def test_a_box_stays_a_box_whoever_sells_it(title, url, line):
 def test_no_download_costs_as_much_as_a_console(title, line):
     text = f"[Embed 1]\nTitle: {title}\nURL: {HOTUKDEALS}\nPrice: \u00a3{{}}\n{line}"
     assert full_title(title, text.format("189.00")) == title and full_title(title, text.format("17.99")) == f"{title} Digital Download" or "ROG" in title
+
+
+def test_the_dearest_download_is_one_too():
+    title = "Star Wars Outlaws Collector's Edition (PS5)"
+    text = f"[Embed 1]\nTitle: {title}\nURL: https://store.playstation.com/en-gb/product/EP1\nPrice: \u00a3109.99\nRetailer: PlayStation Store"
+    assert never_worth(full_title(title, text), 109.99, "") == DIGITAL
+    assert not never_worth("PS5 Slim Console + Fortnite Digital Download", 389.0, "") and not never_worth("Xbox Series X + EA FC 26 Digital Download", 399.0, "")
 
 
 @pytest.mark.parametrize("title,shop,tag", [("Shin Megami Tensei V Vengeance (Nintendo Switch)", "Nintendo eShop", "nintendo-switch"), ("Final Fantasy VII Rebirth (PS5)", "PlayStation Store", "ps5")])

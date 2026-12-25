@@ -108,7 +108,8 @@ DIGITAL, NO_EDGE, PART, SAMPLE, COPY, NEVER, UNSAID = REASONS = (
     "digital_code", "lane_no_edge", "lane_accessory", "lane_sample", "lane_copy", "lane_never_sells", "lane_no_size_given")
 CHEAPER_BY = {JELLYCAT: 30, POPMART: 30, WARHAMMER: 30, BOOK: 30, VINYL: 30, FRAGRANCE: 40, BEAUTY_TECH: 25}  # % under the old price
 REFILLS_FROM = 20.0  # £; below that a pack of refills cannot make anything
-CONSOLES_FROM = 100.0  # £; no console or headset is sold new for less, and no download costs as much
+CONSOLES_FROM = 100.0  # £; no console or headset is sold new for less, and hardly a download costs as much
+NO_DOWNLOAD_FROM = 140.0  # £; none at all does, so said_elsewhere.py calls nothing a download from here on: "Xbox Series X Diablo IV Bundle" at the Microsoft Store
 MACHINES_FROM, NO_PART_FROM = 60.0, 150.0  # £; no part costs more than the second; between the two the title has to say that it is the machine
 
 _PLAYER_RE = _rx(r"turn\s?tables?|record\s+players?")  # "Audio-Technica AT-LP60 Vinyl Turntable" is a machine, not a record
@@ -236,9 +237,9 @@ def _in_a_box(before: str, price: float | None) -> bool:
 def never_worth(title: str, price: float | None = None, url: str = "") -> str:
     """Why nobody makes money on this one, whatever it costs and whoever posted it, or ""."""
     text, lane = (title or "").replace("’", "'"), held_lane(title, url)
-    only_a_download = text.lower().endswith(" digital download") and 0 < (price or 0) < CONSOLES_FROM
+    only_a_download = text.lower().endswith(" digital download") and 0 < (price or 0) < NO_DOWNLOAD_FROM
     if (code := _DIGITAL_RE.search(text)) and lane != BEAUTY_TECH and not _BOXED_RE.search(text) and (only_a_download or not _BOXED_AS_A_RULE_RE.search(text)) \
-            and not _COMES_WITH_RE.search(text[:code.start()]) and not _in_a_box(text[:code.start()], price):
+            and not _COMES_WITH_RE.search(text[:code.start()]) and not _in_a_box(text[:code.start()], min(price, CONSOLES_FROM - 1) if only_a_download else price):
         return DIGITAL
     if _CD_RE.search(text) and not _RECORD_RE.search(text) and not _SIGNED_RE.search(text):
         return NEVER
