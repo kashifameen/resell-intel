@@ -268,40 +268,45 @@ def same_product(ours: str, theirs: str, condition: str = "") -> bool:
 _BUDS_RE = re.compile(r"\btrue?(?:ly)?\s+wireless\b|\btws\b|\bin[\s-]ear\b|\bear\s?(?:buds?|phones?)\b|\bbuds\b", re.IGNORECASE)
 _ON_THE_HEAD_RE = re.compile(r"\bheadphones?\b|\b(?:over|on)[\s-](?:the[\s-])?ear\b", re.IGNORECASE)
 _MODEL_CODE_RE = re.compile(r"\b[a-z]+\d{3,}\w*")
+_SAME_NAME_RE = re.compile(r"\bmomentum\b|\bquiet\s?comfort\b|\bqc\b", re.IGNORECASE)
+_MIC_IN_THE_BOX_RE = re.compile(r"\bcreator\s+combo\b(?!\s+(?:wireless\s+)?mic)|\bmic(?:rophone)?(?:\s+\d)?\s+included\b", re.IGNORECASE)
+_HAS_A_MIC_RE = re.compile(r"\b(?:headsets?|headphones?|video\s?mic\w*|rode)\b", re.IGNORECASE)
 _MIC_RE, _HAS_ITS_OWN_RE = re.compile(r"\bmic(?:s|rophones?)?\b", re.IGNORECASE), re.compile(r"\b(?:osmo|gopro|insta\s?360|dji|camera|camcorder|iphone|ipad|galaxy|pixel|playstation|ps5|xbox|switch)\b", re.IGNORECASE)
 
 
 def _another_kind(ours: str, theirs: str) -> bool:
     """The "Momentum True Wireless 4", which are earbuds, for the "Momentum 4" headphones; the microphone for a camera."""
-    if _MIC_RE.search(_COMES_WITH_RE.sub(" ", theirs)) and _HAS_ITS_OWN_RE.search(ours) and not _MIC_RE.search(ours):
+    if _MIC_RE.search(_COMES_WITH_RE.sub(" ", theirs)) and _HAS_ITS_OWN_RE.search(ours) and not _MIC_RE.search(ours) and not _MIC_IN_THE_BOX_RE.search(theirs) and not _HAS_A_MIC_RE.search(ours):
         return True
     a, b = ((bool(_BUDS_RE.search(t)), bool(_ON_THE_HEAD_RE.search(t))) for t in (ours, theirs))
-    if not (a == (False, True) and b[0] or b == (False, True) and a[0]):
+    if _SAME_NAME_RE.search(ours) and _SAME_NAME_RE.search(theirs):  # the maker calls both of them that
+        return b[0] and not a[0] or a[0] and b == (False, True)
+    if not (a == (False, True) and b == (True, False) or b == (False, True) and a == (True, False)):
         return False
     return not set(_MODEL_CODE_RE.findall(ours.lower().replace("-", ""))) & set(_MODEL_CODE_RE.findall(theirs.lower().replace("-", "")))  # shops call the WF-1000XM5 headphones
 
 
-_LIST_RE = re.compile(r",(?!\d{3}\b)|&|\+|\band\b", re.IGNORECASE)
+_LIST_RE = re.compile(r",(?!\d{3}\b)|&|\band\b", re.IGNORECASE)
 
 
 def _one_of_several(ours: str, theirs: str) -> bool:
-    """"LEGO Pokémon 72153 Venusaur, Charizard and Blastoise" is three models, and "LEGO 72153 Charizard" may be one of them. Not for the search
-    words shops put behind a name ("Bugatti, Car Model, Gift for Boys and Girls")."""
-    names = _LIST_RE.split(re.sub(r"\([^)]*\)", " ", ours))
-    parts = [_name_words(name) for name in names]
-    if len(parts) < (2 if re.search(r"brick\s?headz", ours, re.IGNORECASE) else 3) or not all(parts) or any(len(part) > 2 or part & _SHOP_WORDS for part in parts[1:]):
+    """"LEGO Pokémon 72153 Venusaur, Charizard and Blastoise" is three models, and "LEGO 72153 Charizard" may be one of them. So are the pairs of
+    BrickHeadz. No other theme sells what its titles list: "Pirate Ship, Inn & Skull Island" is one 3in1 set, "AT-TE Walker, Commander Cody" one set."""
+    headz = bool(re.search(r"\bbrick\s?headz\b", ours, re.IGNORECASE))
+    if not headz and not re.search(r"\bpok[eé]mon\b", ours, re.IGNORECASE):
         return False
-    first = [w for w in _in_order(names[0]) if w in parts[0]]
-    said = _tokens(norm(theirs))
-    named = [bool(part & said) for part in ({first[-1]} if first else parts[0], *parts[1:])]  # "LEGO Pokémon 72153 Venusaur": its last word is the first model
+    parts = [{w for w in _tokens(norm(_A_THEME_RE.sub(" ", name))) if not w.isdigit()} for name in _LIST_RE.split(re.sub(r"\([^)]*\)", " ", ours))]
+    if not headz:  # each of them one creature, not "Iconic Trainer Moments Poké Ball, Pikachu & Eevee Figures"
+        parts = [left for part in parts if (left := part - _KIT_WORDS)]
+    if len(parts) < (2 if headz else 3) or not all(parts) or not headz and any(len(part) > 1 for part in parts):
+        return False
+    said = _tokens(norm(_A_THEME_RE.sub(" ", theirs)))
+    named = [bool(part & said) for part in parts]
     return any(named) and not all(named)
 
 
-def _in_order(title: str) -> list[str]:
-    return [_stem(w) for w in re.findall(r"[a-z0-9]+", norm(title))]
-
-
-_SHOP_WORDS = {_stem(w) for w in "toy car vehicle truck model kit display gift present boy girl men women kid adult home decor flower collectible figure minifigure playset game fan him her teen office room desk".split()}
+_KIT_WORDS = {_stem(w) for w in "building model kit set display figure figures toy toys adult adults for collectible piece pieces pcs new sealed the gift".split()}
+_A_THEME_RE = re.compile(r"\b(?:lego|brick\s?headz|pok[eé]mon|harry\s+potter|star\s+wars|disney|marvel|minecraft|sonic|set)\b", re.IGNORECASE)
 
 
 def _no_size_given(ours: str, theirs: str) -> bool:
@@ -351,11 +356,17 @@ class KnownPrice:
     of_a_size: bool = False  # of one size of a Jellycat, and not a small one: an auction has to say its size, or it may be the small one
     mm: frozenset[str] = frozenset()  # "51": the size of a watch that its name leaves out, from a field of the post or from most of the sales
 
+    @property
+    def size(self) -> str:
+        """"49cm" or "huge", where the title leaves out of which size the price is."""
+        return "" if _sizes(edition_guard.marks(self.title)) else self.cm or ", ".join(sorted(m[5:] for m in _sizes(self.marks))) or ", ".join(f"{n}mm" for n in sorted(self.mm))
+
     def age_days(self, now: datetime) -> int:
         return max(0, (now - self.on).days)
 
 
 _SMALL_SIZES = frozenset({"size:tiny", "size:small"})
+_BIG_SIZES = frozenset({"size:large", "size:huge", "size:really big", "size:giant"})
 
 
 def _sizes(marks: frozenset[str]) -> frozenset[str]:
@@ -399,9 +410,13 @@ def _name_behind(title: str, text: str, market: float, sales: list) -> Behind:
     # one seller of a pendant who counts "6 figures" tells nothing, and most of them do
     said -= {m for m in said if m.startswith("form:") and 2 * sum(m in one for one in marks) <= len(sales)}
     own = edition_guard.marks(f"{cm} {name}") if cm else frozenset()
-    known = bool(cm) or 2 * sum(bool(_sizes(m)) for m in marks) >= max(1, len(sales))  # by the post, or by half of the sellers
+    # by the post, by half of the sellers, or by one of them where it is a big one
+    known = bool(cm or _sizes(said) & _BIG_SIZES) or 2 * sum(bool(_sizes(m)) for m in marks) >= max(1, len(sales))
     mm = [] if in_mm(name) else [named for sale in sales if (named := in_mm(sale.title))]
-    each_mm = frozenset() if in_mm(name) else told_mm(title, text) or (frozenset().union(*mm) if 2 * len(mm) >= max(1, len(sales)) else frozenset())
+    post_mm = frozenset() if in_mm(name) else told_mm(title, text)
+    if post_mm and 2 * sum(not named & post_mm for named in mm) > len(mm):
+        return Behind()  # "Size: 43mm", and sold prices of the 51mm one
+    each_mm = post_mm or (frozenset().union(*mm) if 2 * len(mm) >= max(1, len(sales)) else frozenset())
     return Behind(name, said | own, cm, known and not _sizes(said | own) <= _SMALL_SIZES, each_mm)
 
 
@@ -422,10 +437,14 @@ def _by_size(prices: list[KnownPrice]) -> list[KnownPrice]:
     return [_best(same) for same in by_size.values()]
 
 
-def _best_for(marks: frozenset[str], prices: list[KnownPrice]) -> KnownPrice:
+def _best_for(title: str, prices: list[KnownPrice]) -> KnownPrice:
     """Of the prices that fit (newest first): the one of the size an auction names, else the cheapest size, so that no bid is too high."""
-    same_size = [p for p in prices if p.marks & _sizes(marks)]
+    sizes, mm = _sizes(edition_guard.marks(title)), in_mm(title)
+    same_size = [p for p in prices if p.marks & sizes or p.mm & mm]
     return _best(same_size) if same_size else min(_by_size(prices), key=lambda p: p.low)
+
+
+_A_SIZE_RE = re.compile(r"\b(?:\d{1,3}(?:\.\d)?\s?cm|tiny|small|little|medium|large|huge)\b", re.IGNORECASE)
 
 
 def _each_size(prices: list[KnownPrice]) -> list[KnownPrice]:
@@ -544,7 +563,7 @@ class PriceBook:
                     return None
                 if not _name_words((best := _best(ours)).title):
                     return replace(best, title=max(ours, key=lambda p: len(_name_words(p.title))).title)
-            return _best_for(marks, ours)
+            return _best_for(title, ours)
         if key.startswith("lego:"):
             return None
         # another shop's words for it. Nearly all the words of the name we know must be there, or the full test below fails anyway.
@@ -558,7 +577,7 @@ class PriceBook:
             fit = {p: _is_named_by(replace(same[0], marks=p[0], cm=p[1], of_a_size=p[2], mm=p[3]), title, marks, condition) for p in {(p.marks, p.cm, p.of_a_size, p.mm) for p in same}}
             if same := [p for p in same if fit[p.marks, p.cm, p.of_a_size, p.mm]]:
                 fits.setdefault(name or spelling, []).extend(same)
-        found = [_best_for(marks, sorted(same, key=lambda p: p.on, reverse=True)) for same in fits.values()]
+        found = [_best_for(title, sorted(same, key=lambda p: p.on, reverse=True)) for same in fits.values()]
         if not found:
             return None
         cheapest = min(found, key=lambda p: p.low)
@@ -577,7 +596,15 @@ class PriceBook:
         named = item.note or (item.term if item.kind != "url" else "")
         same = [p for p in by_key.get(item.product_key, ()) if not named or comparable(p.title, named) and comparable(named, p.title)] if item.product_key else []
         if same:  # one key can stand for two products ("ROG Ally" and "ROG Ally X"): only what is comparable counts, as on the watchlist
-            each = [_best_for(marks, same)] if _sizes(marks := edition_guard.marks(named)) else _each_size(same)
+            if _sizes(edition_guard.marks(named or same[0].title)) or in_mm(named):
+                return _best_for(named or same[0].title, same), 1
+            each = _each_size(same)
+            if any(p.of_a_size for p in each):  # the small one has a key of its own: "Jellycat Snow Dragon (23cm)"
+                name = named or same[0].title
+                words = self._key(name)[1]
+                sizes = dict.fromkeys(size.lower() for p in prices if words <= p.words for size in _A_SIZE_RE.findall(p.title))
+                others = [p for size in sizes if (p := self.price_of(user_id, f"{name} {size}")) and not _sizes(p.marks) & frozenset().union(*(_sizes(q.marks) for q in each))]
+                each += {_sizes(p.marks): p for p in reversed(others)}.values()
             return min(each, key=lambda p: p.low), len(each)
         for title in dict.fromkeys(t for t in (item.note, item.term if item.kind != "url" else "") if t):
             if p := self.price_of(user_id, title):

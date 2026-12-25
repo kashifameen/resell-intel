@@ -1503,3 +1503,93 @@ def test_a_watch_whose_size_stands_in_a_field_is_not_the_price_of_every_size(hun
     assert price(f"{name} {said} New") == 780 and price(f"{name} {other} New") is None
     price = _toy(hunt, "d2", name, field=other[:4], market=600, when=NOW, comps=_comps((f"{name} {other} New", 600), (f"{name} {other} New Sealed", 610)))
     assert price(f"{name} {said} New") == 780 and price(f"{name} {other} New") == 600
+
+
+# ---- found by the last comparison with the live version ---------------------------------------------------------------------
+@pytest.mark.parametrize("ours, genuine", [
+    ("LEGO Creator 3in1 31109 Pirate Ship, Inn & Skull Island", "LEGO Creator 31109 Pirate Ship Brand New Sealed"),
+    ("LEGO Creator 3in1 31129 Majestic Tiger, Panda & Koi Fish", "LEGO 31129 Majestic Tiger BNIB"),
+    ("LEGO City 60337 Express Passenger Train, Remote Control, Bluetooth", "LEGO City 60337 Express Passenger Train New Sealed"),
+    ("LEGO Friends 42639 Andrea's Modern Mansion, Doll House, Mini-Dolls", "LEGO Friends 42639 Andrea's Modern Mansion Brand New Sealed"),
+    ("LEGO Star Wars 75337 AT-TE Walker, Commander Cody, Droids", "LEGO Star Wars 75337 AT-TE Walker New Sealed"),
+    ("LEGO Minecraft 21265 The Crafting Table, Steve, Alex, Creeper", "LEGO Minecraft Crafting Table 21265 BNIB"),
+    ("LEGO Disney Stitch 43249, Lilo & Stitch", "LEGO Disney 43249 Stitch New Sealed"),
+    ("LEGO Icons 10355 Blacktron Renegade + Imperial Dropship & Coin", "LEGO Icons 10355 Blacktron Renegade New Sealed"),
+    ("LEGO BrickHeadz 40495 Harry, Hermione, Ron & Hagrid", "LEGO Brickheadz Harry Potter 40495 New Sealed"),
+    ("LEGO Pokémon Iconic Trainer Moments Poké Ball 72154 Set for Adults, Display Model Kit, Pikachu & Eevee Figures, 2386 pieces", "LEGO Pokemon 72154 Iconic Trainer Moments Poke Ball 2386pcs New Sealed"),
+    ("Warhammer Age of Sigmar Skaventide", "Warhammer Age of Sigmar Skaventide Model Kit New"),
+    ("LEGO BrickHeadz 40547 Obi-Wan Kenobi & Darth Vader", "LEGO BrickHeadz 40547 Obi-Wan & Darth Vader New Sealed"),
+    ("Apple AirPods Pro 3 Wireless Headphones", "Apple AirPods Pro 3 In-Ear Headphones New Sealed"),
+    ("Bowers & Wilkins Pi8 Headphones", "Bowers & Wilkins Pi8 True Wireless Headphones New"),
+    ("DJI Osmo Pocket 3 Creator Combo", "DJI Osmo Pocket 3 Creator Combo Camera & Mic 2 New"),
+    ("DJI Osmo Pocket 3", "DJI Osmo Pocket 3 (Mic 2 Included) New"),
+    ("Turtle Beach Stealth 700 Gen 3 Wireless Gaming Headset Xbox", "Turtle Beach Stealth 700 Gen 3 Wireless Xbox Gaming Headset Noise Cancelling Mic New"),
+    ("Warhammer 40k Arks of Omen: Angron", "Warhammer 40k Arks of Omen Angron Book New"),
+    ("Warhammer 40k Imperial Armour Compendium", "Warhammer 40k Imperial Armour Compendium Book New"),
+    ("Warhammer 40,000 Core Rulebook 10th Edition Hardback", "Warhammer 40k 10th Edition Core Rulebook Hardback BNIB"),
+    ("Warhammer Age of Sigmar Core Rules 4th Edition", "Warhammer Age of Sigmar Core Rules 4th Edition New"),
+    ("Jellycat Odell Octopus - Little", "Jellycat Odell Octopus Little BNWT"),
+    ("Jellycat Odell Octopus Little", "Jellycat Little Odell Octopus BNWT"),
+    ("Jellycat Amuseable Nordic Spruce Christmas Tree Little", "Jellycat Amuseable Nordic Spruce Christmas Tree Little New with Tags"),
+    ("Fleetwood Mac Rumours Vinyl LP", "Fleetwood Mac Rumours LP Vinyl Brand New MINT"),
+    ("Mario Kart World Nintendo Switch 2", "Mario Kart World Nintendo Switch 2 New Sealed Mint"),
+    ("Thrustmaster T248 Racing Wheel PS5", "Thrustmaster T248 PS5 New Sealed"),
+])
+def test_ordinary_words_that_took_a_price_away(ours, genuine):
+    assert same_product(ours, genuine)
+
+
+@pytest.mark.parametrize("ours, theirs", [
+    ("Warhammer 40,000: Leviathan", "Warhammer 40k Leviathan Miniatures New"),
+    ("Warhammer Age of Sigmar: Skaventide", "Warhammer Age of Sigmar Skaventide Miniatures New"),
+    ("Warhammer Quest Cursed City", "Warhammer Quest Cursed City Miniatures New"),
+    ("Warhammer 40,000 Kill Team: Hivestorm", "Warhammer 40k Kill Team Hivestorm Miniatures New"),
+    ("Warhammer 40,000 Core Rulebook 10th Edition Hardback", "Warhammer 40k 9th Edition Core Rulebook Hardback New"),
+    ("Warhammer 40,000 Core Rulebook 10th Edition", "Warhammer 40k 10th Edition Datacards New"),
+    ("Warhammer 40,000 Core Rulebook 10th Edition", "Warhammer Age of Sigmar Core Rulebook 4th Edition New"),
+    ("Bose QuietComfort Ultra", "Bose QuietComfort Ultra Earbuds New"),
+    ("LEGO BrickHeadz 40495 Harry, Hermione, Ron & Hagrid", "LEGO BrickHeadz 40495 Hagrid BNIB"),
+    ("LEGO Pokemon 72153 Venusaur, Charizard and Blastoise Building Kit for Adults", "LEGO Pokemon 72153 Charizard New"),
+    ("DJI Osmo Pocket 3 Creator Combo", "DJI Osmo Pocket 3 Creator Combo Mic New"),
+    ("Sennheiser Momentum 4 Wireless", "Sennheiser Momentum True Wireless 4 New Sealed"),
+    ("Fleetwood Mac Rumours Vinyl LP", "Fleetwood Mac Rumours Vinyl LP New Mint Green Vinyl"),
+])
+def test_and_those_that_still_do(ours, theirs):
+    assert not same_product(ours, theirs)
+
+
+@pytest.mark.parametrize("small", ["Jellycat Snow Dragon (23cm)", "Jellycat Snow Dragon Small"])
+def test_one_seller_who_says_66cm_is_enough(hunt, small):
+    name = "Jellycat Snow Dragon"
+    price = _toy(hunt, name=name, market=600, comps=_comps(*((f"{name} 66cm BNWT", 600),) * 2, *((f"{name} BNWT", 600),) * 5))
+    assert price(f"{name} BNWT") is None and price(f"{name} 66cm BNWT") == 600
+    _deal(hunt, "d2", small, 48, 44)
+    hunt.it.book.forget()
+    assert price(f"{name} BNWT") in (None, 48)
+    for kind in ("keyword", "product"):
+        entry = WatchItem(user_id=1, kind=kind, term=name, note=name if kind == "product" else "", product_key=product_key(name) if kind == "product" else "")
+        found = hunt.it.book.price_of_entry(1, entry)
+        assert (found[0].market, found[1]) == (48, 2), kind
+
+
+def test_the_page_says_which_size_a_price_is_of(hunt):
+    name = "Jellycat Snow Dragon"
+    _toy(hunt, name=name, market=600, comps=_comps(*((f"{name} 66cm BNWT", 600),) * 3))
+    entry = WatchItem(user_id=1, kind="product", term=name, note=name, product_key=product_key(name))
+    assert hunt.it.book.price_of_entry(1, entry)[0].size == "really big"
+    _deal(hunt, "d2", "Jellycat Storm Octopus (23cm)", 30, 27)
+    hunt.it.book.forget()
+    assert hunt.it.book.price_of(1, "Jellycat Storm Octopus 23cm BNWT").size == "", "the title says it"
+
+
+def test_the_price_of_the_size_an_auction_names_comes_first(hunt):
+    name = "Garmin Fenix 8"
+    price = _toy(hunt, "old", name, market=650, when=NOW - timedelta(days=20), comps=[])
+    price = _toy(hunt, "new", name, field="51mm", market=780, when=NOW - timedelta(days=2), comps=_comps((f"{name} 51mm New", 780), (f"{name} 51mm AMOLED New", 779)))
+    assert price(f"{name} 51mm New") == 780 and price(f"{name} 43mm New") == 650
+
+
+def test_a_watch_post_whose_sales_are_of_another_size_has_no_price(hunt):
+    name = "Garmin Fenix 8"
+    price = _toy(hunt, name=name, field="43mm", market=720, comps=_comps((f"{name} 51mm AMOLED New", 780), (f"{name} 47mm New", 720), (f"{name} 43mm New", 620)))
+    assert price(f"{name} 43mm New") is None and price(f"{name} 51mm New") is None

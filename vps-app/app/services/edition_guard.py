@@ -72,6 +72,7 @@ _TALK_RE = re.compile("|".join((
     r"\bsmoke\s+(?:and\s+pet\s+)?free\s+home\b", r"\b(?:trusted|uk)\s+seller\b", r"\bhard\s+to\s+find\b", r"\bsought\s+after\b",
     r"\bmust\s+(?:see|have)\b",
     r"\b(?:mint|excellent|perfect|new|pristine|immaculate)\s+condition\b", r"\bmint\s+(?:&|and|/|\+)\s+sealed\b",
+    r"(?:(?<=\bnew )|(?<=\bsealed )|(?<=\bunopened )|(?<=\bunplayed ))mint\b(?=\W*(?:$|(?:brand|new|sealed|unopened|unplayed|unused|bnib|uk|free)\b))",
     r"\b(?:last|only)\s+(?:one|few|1)\s*(?:left|available)?\b",
     r"\bproduct\s+of\b", r"\bfree\s+uk\b", r"\b(?:ebay\s+)?buyer\s+protection(?:\s+fee)?\b", r"\bpegi\s*\d{0,2}\b",
     # and shops
@@ -224,6 +225,8 @@ _SIZES = (  # the maker's own words for one size: Little is Small, Original is M
     ("tiny", r"tiny|mini(?:ature)?|baby(?=\s+bashful)", 6, 14))
 _SIZE_RES = tuple((name, _rx(words)) for name, words, _, _ in _SIZES)
 _LITTLE_RE = _rx(r"little")
+_LITTLE_LAST_RE = re.compile(r"\blittle(?:\W+(?:bnwts?|bnib|brand|new|sealed|with|and|its|tags?|soft|cuddly|toy|plush|teddy|retired|rare|unwanted|unused|gift|present|uk|in|box|bag|official|genuine|authentic|jellycat|free|"
+                             r"postage|p&p|condition))*\W*$")  # "Odell Octopus - Little", "... Little BNWT"
 
 _WHOLE_RE = _rx(
     r"(?:whole|full|complete|entire)\s+(?:sealed\s+)?(?:sets?|case|box|display|tray|carton|collection)(?:\s+(?:of\s+)?(?:(?:[4-9]|1\d|2\d)\s?(?:pcs|pieces|boxes|figures)|\d{1,2}))?|"
@@ -375,7 +378,7 @@ _HARDWARE_RE = _rx(  # (not "case", "light", "portal" or "quest": those are in g
     r"(?:thumb|touch)\s?pads?|chargers?|charging|docks?|docking|memory\s+cards?|ssd|hdd|"
     r"(?:playstation|ps)\s+portal|remote\s+play|media\s+remote|steering|racing\s+wheel|network|smart\s+(?:switch|plug|home)|"
     r"(?:light|dimmer|wall|power|foot|usb|hdmi|port|rocker|toggle)\s+switch(?:es)?|switch(?:es)?\s+(?:socket|plate)|kvm|poe|gigabit|"
-    r"mouse|keyboards?|mechanical|speakers?|adapt[eo]rs?|cables?|hub|(?:meta|oculus)\s+quest|vr2|"
+    r"thrustmaster|fanatec|logitech\s+g\s?\d{2,3}|mouse|keyboards?|mechanical|speakers?|adapt[eo]rs?|cables?|hub|(?:meta|oculus)\s+quest|vr2|"
     r"(?:carry(?:ing)?|travel|storage|protective|hard)\s+case|case\s+for|grips?|screen\s+protectors?|skins?|arcade\s+stick")
 _PAPERS = frozenset("map maps manual booklet insert inserts stickers poster promo card magic and with the".split())
 _IN_THE_BOX_RE = re.compile(r"(?:\bw/|\bwith\b|\binc(?:l(?:udes|uding)?)?\b\.?)\s*((?![^|()]*\b(?:only|no|extra|bundle|controller|console)\b)[^|"
@@ -782,7 +785,7 @@ def _jellycat(r: _Reader, which: frozenset[str]) -> None:
         if r.cut(rx):
             sizes.add(name)
     if sized and r.said.isdisjoint({"form:charm"}) and re.search(r"\blittle\b", r.text) and (heights & set(range(15, 23)) or not sizes
-        and re.search(r"\blittle\s+bashful|bashful[^()]{0,40}\blittle\b", r.text)):
+        and (re.search(r"\blittle\s+(?:bashful|odell|dexter)|bashful[^()]{0,40}\blittle\b", r.text) or _LITTLE_LAST_RE.search(r.text))):
         r.cut(_LITTLE_RE)
         sizes.add("small")
     r.said |= {f"size:{name}" for name in sizes if len(sizes) == 1 or not (name == "small" and "tiny" in sizes)}
@@ -1618,6 +1621,14 @@ def _doubled(title: str) -> set[str]:
     return set(_TWICE_RE.findall(_plain(title).replace("hugo boss boss ", "boss ")))  # the house and its line
 
 
+_THE_RULES_RE, _BESIDE_THEM_RE = _rx(r"(?:core\s+)?rule\s?books?|core\s+rules"), _rx(r"datacards?|cards?|transfers?|dice|tokens?|sprues?|bits|app|half")
+
+
+def _the_rules(title: str) -> bool:
+    text = _plain(title)
+    return bool(_THE_RULES_RE.search(text)) and not _BESIDE_THEM_RE.search(text)
+
+
 def _left_over(title: str, sale: str) -> tuple[set[str], set[str]] | None:
     """(words of the shop's title that the sale lacks, words of the sale's that nothing explains), or None: they cannot be the same."""
     title, sale = _AT_A_SHOP_RE.sub("", " ".join(title[:LONGEST].split())), " ".join(sale[:LONGEST].split())
@@ -1631,6 +1642,8 @@ def _left_over(title: str, sale: str) -> tuple[set[str], set[str]] | None:
     talk = _TALK_WORDS | frozenset().union(*(_MORE_TALK_WORDS[lane] for lane in which)) if which else _TALK_WORDS
     mine, theirs = set(a.words), set(b.words)
     want, more = mine - either - theirs, theirs - either - talk - mine
+    if WARHAMMER in which and not want | more and _the_rules(title) and _the_rules(sale):
+        return want, more  # "Warhammer 40,000 Core Rulebook 10th Edition" has no name beside the game's: ``other_edition`` has looked at the rest
     if not mine & theirs - either and not (_joined(a.words) & theirs or _joined(b.words) & mine):
         return None
     want -= _joined(b.words)
@@ -1786,18 +1799,22 @@ def binding_left_open(title: str, sale: str) -> bool:
     return bool(_kind(a, "binding")) and not _kind(b, "binding") and not _some(b.said, "house:", "tier:", "edges", "signed:", "leather", "slipcase")
 
 
-_A_BOOK_RE, _MODELS_RE, _A_BOX_RE = _rx(r"books?"), _rx(r"miniatures?|minis|models?"), _rx(r"box(?:ed)?(?:\s?-?\s?set)?|sets?|army")
+_A_BOOK_RE, _MODELS_RE, _A_BOX_RE = _rx(r"books?"), _rx(r"miniatures?(?!\s+(?:games?|war))|minis|models"), _rx(r"box(?:ed)?(?:\s?-?\s?set)?|sets?")
+_ONLY_MODELS_RE = _rx(r"combat\s+patrol|battle\s?force|spear\s?head|army\s+(?:set|box)|boarding\s+patrol|vanguard|start\s+collecting|battle\s?box")
+# Boxes with a book, cards or terrain beside the models. The makers' own titles do not say "box"
+_MIXED_BOX_RE = _rx(r"leviathan|skaventide|armageddon|indomitus|dominion|saturnine|age\s+of\s+darkness|cursed\s+city|hive\s?storm|hive\s+secundus|warhammer\s+quest|blood\s+bowl|kill\s+team|necromunda|underworlds|war\s?cry|starter\s+set")
 
 
 def out_of_the_box(title: str, sale: str) -> bool:
     """"Warhammer 40k Leviathan Book", or its "Miniatures": out of the "Leviathan Box Set", which people split. Not the "Miniatures" of a Combat
-    Patrol, which holds nothing else, nor the "Book" of a book."""
+    Patrol, which holds nothing else, nor the "Book" of what may be a book ("Arks of Omen: Angron")."""
     if WARHAMMER not in lanes_of(title) | lanes_of(sale):
         return False
     a, b = _plain(title), _plain(sale)
+    mixed = bool(_A_BOX_RE.search(a) or _MIXED_BOX_RE.search(a)) and not _ONLY_MODELS_RE.search(a)
     if _A_BOOK_RE.search(b) and not _A_BOOK_RE.search(a) and "a book" not in read(title, lanes_of(title) | lanes_of(sale)).said:
-        return True
-    return bool(_A_BOX_RE.search(a) and not _BOXES_RE.search(a) and _MODELS_RE.search(b) and not _MODELS_RE.search(a) and not _A_BOX_RE.search(b))
+        return mixed or bool(_ONLY_MODELS_RE.search(a))
+    return bool(mixed and _MODELS_RE.search(b) and not _MODELS_RE.search(a) and not _A_BOX_RE.search(b))
 
 
 def _kind(e: Edition, kind: str) -> str:
