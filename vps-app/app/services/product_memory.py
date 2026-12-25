@@ -31,7 +31,7 @@ from app.services.monitor_embed import (branded_title, first_shop_url, names_bra
                                         without_brand)
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
-from app.services.prefilter import says_on_sale
+from app.services.prefilter import says_none_left, says_on_sale
 from app.services.price_basis import ASK_ESTIMATE
 from app.services.product_key import plain_title
 from app.services.research import calculate_uk_roi
@@ -146,6 +146,11 @@ def post_title(text: str) -> str:
     return m.group(1).strip() if m else ""
 
 
+def _is_draw(deal: Deal) -> bool:
+    """Told as an invitation or a launch draw (worker._raffle)."""
+    return (deal.price_signal or "").startswith("🎟️")
+
+
 def _host(url: str) -> str:
     return host_of(url).removeprefix("www.")
 
@@ -249,17 +254,24 @@ class ProductMemory:
         return priced_from_another(told, [c.title for c in known.comps]) or says_more(told, theirs) or height != told_height(post_title(known.raw_text), known.raw_text) \
             or any(other_height(height, c.title) for c in known.comps)
 
-    def _match_told_alike(self, db: Session, text: str) -> Deal | None:
+    def _match_told_alike(self, db: Session, text: str, draw: bool = False) -> Deal | None:
         """The newest deal whose price is good for this post. Two shops write one book with and without "Hardback": each finds its own again,
-        or every one of their posts would be a paid search."""
+        or every one of their posts would be a paid search. Plain stock told in the last hours goes before a draw told since then: this post
+        repeats the former."""
         if len(title_tokens(post_title(text))) < 3:
             return None
-        other = False
+        other, newest = False, None
         for found in islice(self._finds(text, self._recent(db)), MOST_ALIKE):
             known = db.get(Deal, found)
             if known is not None and not self._of_another(text, known):
-                return known
+                if newest is None and (draw or not _is_draw(known)):
+                    return known
+                if not _is_draw(known) and datetime.now(timezone.utc) - _aware(known.ingested_at) < timedelta(hours=REPEAT_HOURS):
+                    return known
+                newest = newest or known
             other = True
+        if newest is not None:
+            return newest
         if other:
             self.stats["priced_from_another_edition"] += 1  # it is priced anew
         return None
@@ -378,7 +390,8 @@ class ProductMemory:
         if not price:
             return None
         with self.session_factory() as db:
-            known = self._match_told_alike(db, text)
+            draw = getattr(lead, "kind", "") == "draw"
+            known = self._match_told_alike(db, text, draw)
             if known is None:
                 raffle = self._radar_match(db, text)
                 return self._from_radar(db, raffle, lead, runtime, price, shop, text, shop_name) if raffle is not None else None
@@ -398,14 +411,21 @@ class ProductMemory:
             )
             if not roi.qualified:
                 self.stats["known_loser"] += 1
+                lead.not_priced = "known_loser"
                 return MemoryResult("skip", why="checked recently: no profit at this price")
             age = datetime.now(timezone.utc) - _aware(known.ingested_at)
             same_shop = bool(shop) and _host(shop) == _host(known.buy_url)
             known_dead = (known.link_status or "") in ("sold", "expired")  # its link died: this post is a restock
-            # that card was an invitation or a launch draw (worker._raffle), nothing to simply buy: plain stock is news. At the same shop only
-            # when the post says so, else it is another monitor's word of the same draw
-            on_sale_now = (known.price_signal or "").startswith("🎟️") and getattr(lead, "kind", "") != "draw" and (not same_shop or says_on_sale(text))
-            if known.qualified and not known_dead and not on_sale_now and price >= known.buy_price_gbp - 0.01:
+            # a card of an invitation or a launch draw (worker._raffle) is nothing to simply buy: plain stock is news after it. At the same shop
+            # only when the post says so, else it is another monitor's word of the same draw
+            said, was_draw = says_on_sale(text), _is_draw(known)
+            if said and shop and not same_shop and not was_draw:  # another shop's stock came in between: this shop's own last card may be the draw
+                own = next((d for d in (db.get(Deal, i) for i in islice(self._finds(text, self._recent(db)), MOST_ALIKE))
+                            if d is not None and _host(d.buy_url) == _host(shop)), None)
+                was_draw = own is not None and _is_draw(own)
+            on_sale_now = was_draw and (said if same_shop else not says_none_left(text))
+            # and a draw is no repeat of stock: what was told of it already is asked elsewhere (raffles.invitation_told)
+            if known.qualified and not known_dead and not on_sale_now and not draw and price >= known.buy_price_gbp - 0.01:
                 if same_shop and age < timedelta(hours=REPEAT_HOURS):
                     self.stats["repeat_post"] += 1
                     return MemoryResult("skip", why="same shop and price as a card already on the feed")
@@ -431,7 +451,7 @@ class ProductMemory:
                 buy_price_gbp=roi.buy_price_gbp, buy_url=shop or "", retailer=shop_name or known.retailer,
                 price_signal=(getattr(lead, "price_signal", "") or "")[:160],  # this post's own, not the earlier one's
                 # a draw or an invitation is not "back in stock"
-                stock_urgency="Check Stock" if getattr(lead, "kind", "") == "draw" else "Restock" if (same_shop or known_dead) else known.stock_urgency,
+                stock_urgency="Check Stock" if draw else "Restock" if (same_shop or known_dead) else known.stock_urgency,
                 fee_pct_used=roi.fee_pct, fee_amount_gbp=roi.fee_amount_gbp, shipping_gbp=roi.shipping_gbp,
                 net_profit_gbp=roi.net_profit_gbp, net_roi_pct=roi.net_roi_pct, qualified=roi.qualified,
                 cashback_gbp=roi.cashback_gbp,

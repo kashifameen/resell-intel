@@ -38,6 +38,7 @@ from app.services.research import extract_json_object
 logger = logging.getLogger("resell-intel.radar")
 
 _FENCE = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
+_WRAPPED_LINK_RE = re.compile(r'"`+ ?(https?://[^\s"`]+) ?`+"')  # "```` https://... ````" (25 Dec): the link itself is fine
 
 
 def feed_payload(issue_body: str) -> dict | None:
@@ -45,10 +46,11 @@ def feed_payload(issue_body: str) -> dict | None:
     match = _FENCE.search(issue_body or "")
     if not match:
         return None
+    text = _WRAPPED_LINK_RE.sub(r'"\1"', match.group(1))
     try:
-        data = json.loads(match.group(1))
+        data = json.loads(text)
     except ValueError:
-        return _salvage(match.group(1))
+        return _salvage(text)
     return data if isinstance(data, dict) else None
 
 

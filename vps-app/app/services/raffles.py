@@ -68,8 +68,8 @@ _NO_RAFFLE_RE = re.compile(r"\b(?:no(?:\s+(?:longer|more))?|not|never|without|is
                            r"(?:\w+\s+n?or\s+)?(?:(?:going\s+to\s+)?be\s+|need\s+to\s+(?:enter\s+)?)?(?:(?:a|an|any|the|this)\s+)?$", re.IGNORECASE)
 _RAFFLE_NO_RE = re.compile(r"^\s*(?::|-|=)?\s*(?:no|none|n/a|false)\W*$|^(?:\s*(?:&|and|\+|/|,)\s*(?:drops|releases|restocks|deals|monitors|alerts))+\W*$", re.IGNORECASE)
 _ENTER_RE = re.compile(r"enter\s+(?:now|here|via)", re.IGNORECASE)
-_RAFFLE_CHANNEL_RE = re.compile(r"raffle|ballot|draws?\b", re.IGNORECASE)
-_TO_WIN_RE = re.compile(r"\b(?:entr(?:y|ies|ants?)|to\s+win|winners?|chance\s+to|launch\s+draw|the\s+draw|at\s+random|random\s+selection)\b", re.IGNORECASE)
+_RAFFLE_CHANNEL_RE = re.compile(r"raffle|ballot|draws?\b|launch", re.IGNORECASE)
+_TO_WIN_RE = re.compile(r"\b(?:entr(?:y|ies|ants?)|to\s+win|winners?|chance\s+to|draws?|clos(?:es?|ing)|at\s+random|random\s+selection)\b", re.IGNORECASE)
 # Amazon UK and Nintendo let people ask for the chance to buy their most wanted things. Asking is free, as in a launch draw
 INVITE_RE = re.compile(
     r"\b(?:request(?:ing)?|sign\s+up)(?:\s+for)?(?:\s+(?:an?|your))?\s+(?:invites?|invitations?)\b|\brequest\s+to\s+be\s+invited\b|\bby\s+invit(?:e|ation)\b"
@@ -260,7 +260,7 @@ def _told_of(db: Session, url: str, text: str, price: float | None) -> list[Raff
     if "/" not in page.strip("/"):
         return []
     since = datetime.now(timezone.utc) - timedelta(days=INVITE_REPEAT_DAYS)
-    rows = db.execute(select(Raffle).where(Raffle.created_at >= since, Raffle.source != "radar", Raffle.notified_at.is_not(None))).scalars()
+    rows = db.execute(select(Raffle).where(Raffle.notified_at >= since, Raffle.source != "radar")).scalars()
     return [r for r in rows if _shop_page(r.entry_url) == page and is_invite_text(r.raw_text) and _same_product(page, text, r.raw_text)
             and not (price and r.retail_price_gbp and price < r.retail_price_gbp - 0.01)]
 
@@ -342,7 +342,7 @@ def expected_profit(raffle: Raffle) -> float | None:
 def free_to_ask(raffle: Raffle) -> bool:
     """An invitation to buy something highly hyped whose price nobody gave, or whose estimate did not come. There is no profit to show, but
     asking costs nothing and is over soon, so it is told all the same."""
-    if raffle.est_profit_gbp is not None or (raffle.source or "") == "radar" or not is_invite_text(raffle.raw_text):
+    if raffle.est_profit_gbp is not None or raffle.recommendation == "skip" or (raffle.source or "") == "radar" or not is_invite_text(raffle.raw_text):
         return False
     return raffle.hype == "high" if raffle.valuation_state == "valued" else is_hyped_offer(raffle.title or "", raffle.entry_url or "", raffle.raw_text or "")
 
@@ -615,6 +615,8 @@ Return ONLY a raw JSON object:
         except Exception as exc:
             logger.debug("eBay asks lookup failed for %r: %s", query, exc)
         await self.value(raffle, query)
+        if raffle.est_profit_gbp is None and lead.twin is not None and lead.twin.not_priced == "known_loser":  # not unknown: eBay's sales have answered
+            raffle.recommendation, raffle.verdict_note = "skip", "Recent eBay UK sales leave too little profit at this price."
         with self.session_factory() as db:
             db.add(raffle)
             db.commit()
@@ -627,9 +629,11 @@ Return ONLY a raw JSON object:
     async def price_known(self, lead: NormalizedLead) -> None:
         """A repeat of an invitation told as "profit unknown", without sales on eBay. When its card lacked only the price, this post has it."""
         with self.session_factory() as db:
-            cards = [r for r in _told_of(db, lead.canonical_url or "", lead.unified_text, lead.repeat_price) if not r.retail_price_gbp and r.est_resale_low_gbp]
+            cards = [r for r in _told_of(db, lead.canonical_url or "", lead.unified_text, lead.repeat_price) if not r.retail_price_gbp]
             for raffle in cards:
                 raffle.retail_price_gbp = lead.repeat_price
+                if not raffle.est_resale_low_gbp:
+                    continue  # its estimate is still to come (revalue_pending): it has the price then
                 raffle.est_profit_gbp, raffle.est_profit_high_gbp = self.profit(raffle), self.profit(raffle, high=True)
                 apply_verdict(raffle, {"reasons": (raffle.verdict_note or "").split("\n")[1:]}, self.profit_bar())
                 if raffle.recommendation == "enter":

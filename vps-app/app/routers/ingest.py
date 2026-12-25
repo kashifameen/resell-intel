@@ -296,7 +296,8 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             shown = read_monitor_post(raffle.unified_text, list(raffle.urls or []))
             if shown is None or not shown.price:  # typed by hand
                 shown = read_plain_post(raffle.unified_text, list(raffle.urls or []))
-            if invitation_told(db, raffle, shown.price if shown is not None else None):
+            raffle.shown_price = (shown.price if shown is not None else 0) or 0
+            if invitation_told(db, raffle, raffle.shown_price or None):
                 worker_pool.stats["ingest_invitation_told"] += 1
                 return {"status": "ignored", "reason": "invitation_told"}
             if not claim_lead_if_new(db, raffle):

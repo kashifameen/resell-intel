@@ -115,6 +115,7 @@ class NormalizedLead(BaseModel):
     kind: str = "deal"  # "deal", "raffle" (raffle/ballot posts go to the raffle scanner) or "draw" (a raffle's twin)
     twin: NormalizedLead | None = None  # a raffle post that names its product and price: the same post as an ordinary lead
     by_invitation: bool = False  # sold by invitation (Amazon UK): free to ask, and only the chosen ones may buy
+    shown_price: float = 0.0  # what the post of an invitation says it costs
     repeat_price: float = 0.0  # told already as "profit unknown": at this price only a known profit is news, so no estimate and no second card
 
 

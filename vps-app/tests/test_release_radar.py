@@ -256,6 +256,8 @@ def test_github_issue_feed_imports_on_change_only(app, test_settings, no_sold_pr
     with app.state.session_factory() as db:
         assert db.query(Raffle).count() == 2
     assert feed_payload("no fence") is None and feed_payload("```json\n{bad\n```") is None
+    wrapped = '```json\n{"drops": [\n{"title": "A", "url": "```` https://illumicrate.com/a-b ````"},\n{"title": "B", "url": "https://x.co.uk/`b"}\n]}\n```'
+    assert [d["url"] for d in feed_payload(wrapped)["drops"]] == ["https://illumicrate.com/a-b", "https://x.co.uk/`b"]
 
 
 # ------------------------------------------------------------------------------------------- when pre-orders open

@@ -2,16 +2,19 @@
 again: after a day each one was a "winner back in stock", with no word that it is by invitation."""
 
 import asyncio
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import select
 
 from app.models import Deal, Raffle, SeenLead
+from app.routers.ingest import handle_payload
 from app.schemas import NormalizedLead
 from app.services import fast_price, worker
 from app.services.market_check import MarketCheck
-from app.services.prefilter import says_on_sale
+from app.services.prefilter import says_none_left, says_on_sale
+from app.services.raffles import is_raffle_post
 from test_hobby_boxes import launch, sale  # noqa: F401
 from test_invites import BOX, post
 
@@ -296,9 +299,113 @@ def test_another_monitor_that_does_not_say_by_invitation(launch, url):  # noqa: 
     assert len(launch(SALES, post(BOX, url, channel="amazon-uk-restocks", Price="£79.99", Type="Restock"))[0]) == 1
 
 
-@pytest.mark.parametrize("text, said", [("Status: In Stock", True), ("Not in stock", False), ("Type: Restock", False), ("Now available to everyone", True), ("in-stock", True)])
-def test_says_on_sale(text, said):
-    assert says_on_sale(text) is said
+@pytest.mark.parametrize("text", ["Status: In Stock", "in-stock", "Now available to everyone", "In Stock: Yes", "In stock from £79.99", "In stock in 2 stores", "Add to basket now",
+                                  "No longer invite only - in stock for everyone now", "Sold out online, in stock at your local store"])
+def test_says_on_sale(text):
+    assert says_on_sale(text) and not says_none_left(text)
+
+
+@pytest.mark.parametrize("text", ["Not in stock", "Type: Restock", "Back in stock soon", "Not currently in stock", "In Stock: No", "In stock: 0", "In Stock: ❌", "Notify me when back in stock",
+                                  "Expected in stock 28 February", "In stock from 14 January", "Footer: UK In Stock Monitor", "https://x.co.uk/in-stock/box", "It isn’t in stock"])
+def test_does_not_say_on_sale(text):
+    assert not says_on_sale(text)
+
+
+def test_hostile_text_is_read_quickly():
+    started = time.perf_counter()
+    for text in ("not " * 20_000, "in stock " * 8_000, "not" + " " * 60_000, "a" * 60_000, "in stock " + "x" * 60_000, "\n" * 60_000, "not in " * 9_000):
+        says_on_sale(text), says_none_left(text)
+    assert time.perf_counter() - started < 1.5
+
+
+SMYTHS, ARGOS = "https://www.smythstoys.com/uk/en-gb/p/246813", "https://www.argos.co.uk/product/1234567"
+LOSS = [sale(p, f"{BOX} Sealed UK", n) for n, p in enumerate((80, 81, 83, 82), 1)]
+
+
+def stock(url, price="£79.99", status="In Stock"):
+    return post(BOX, url, channel="uk-restocks", Price=price, Status=status)
+
+
+@pytest.mark.parametrize("status", ["Back in stock soon", "In Stock: No", "Out of stock"])
+def test_what_is_not_there_is_no_news_after_an_invitation(launch, status):  # noqa: F811
+    launch(SALES, invite())
+    for url in ("https://www.amazon.co.uk/Pokemon-Box/dp/B0F2BDXW4J", SMYTHS):
+        assert len(launch(SALES, stock(url, status=status))[0]) == 1
+
+
+def test_a_known_loss_is_not_called_unknown(app, launch, no_estimate):  # noqa: F811
+    no_estimate(app.state.worker_pool.raffle_scanner.engine)
+    launch(LOSS, stock(ARGOS))
+    alerts, told, _ = launch(LOSS, invite())
+    assert not alerts and not told
+
+
+def test_an_invitation_after_stock_elsewhere_has_the_real_profit(launch):  # noqa: F811
+    launch(SALES, stock(ARGOS))
+    before = len(launch.queries)
+    alerts, told, engine = launch(SALES, invite())
+    assert len(alerts) == 2 and alerts[-1].price_signal.startswith("🎟️ By invitation") and not told and engine.asked == 0 and len(launch.queries) == before
+    assert len(launch(SALES, stock(ARGOS + "?x=1"))[0]) == 2  # Argos again: a repeat of its own card, whatever came in between
+
+
+def test_two_monitors_at_once_wait_for_each_other(app, launch, monkeypatch):  # noqa: F811
+    alerts, told, _ = launch([], stock(ARGOS, price="£999.99"))  # only to have the lists
+    pool, queued = app.state.worker_pool, []
+
+    async def slow(query, **kw):
+        await asyncio.sleep(0.05)
+        return SALES, True
+
+    async def both():
+        await handle_payload(app, invite())
+        await handle_payload(app, post(BOX, "https://www.amazon.co.uk/Pokemon-Box/dp/B0F2BDXW4J", channel="uk-restocks", about="Request an invitation", Price="£79.99"))
+        await asyncio.gather(*(pool._raffle(lead) for lead in queued))
+
+    monkeypatch.setattr(pool, "enqueue_nowait", lambda lead: queued.append(lead) or True)
+    monkeypatch.setattr(fast_price, "fetch_ebay_uk_sold_comps_checked", slow)
+    asyncio.run(both())
+    assert len(queued) == 2 and len(alerts) + len(told) == 1
+
+
+def test_the_page_opens_after_another_shop_had_it(launch, later):  # noqa: F811
+    launch(SALES, invite())
+    assert len(launch(SALES, stock(SMYTHS))[0]) == 2
+    later(1.02)
+    alerts = launch(SALES, invite(status="In Stock"))[0]
+    assert len(alerts) == 3 and "amazon" in alerts[-1].buy_url
+
+
+def test_the_week_begins_with_the_last_message(app, launch, later):  # noqa: F811
+    launch(SALES, invite())
+    with app.state.session_factory() as db:
+        db.execute(select(Raffle)).scalar_one().created_at = datetime.now(timezone.utc) - timedelta(days=6.5)  # its profit came late
+        db.commit()
+    later(1.1)
+    launch(SALES, invite())
+    assert launch.answer["reason"] == "invitation_told"
+
+
+def test_a_price_is_kept_for_an_estimate_that_is_still_to_come(app, launch, later, no_estimate):  # noqa: F811
+    scanner = app.state.worker_pool.raffle_scanner
+    no_estimate(scanner.engine)
+    launch([], post(BOX, PAGE, channel="pokemon-aio-scraper", Type="Restock", Status="Invite Only"))
+    later(1.1)
+    launch([], invite())
+    with app.state.session_factory() as db:
+        assert db.execute(select(Raffle)).scalar_one().retail_price_gbp == 79.99
+
+
+@pytest.mark.parametrize("words, channel", [("ENTER HERE, closes 8pm tonight", "uk-restocks"), ("Random draw, enter via link", "uk-restocks"), ("Draw: enter here", "uk-restocks"), ("Enter now", "topps-launches")])
+def test_a_draw_beside_a_price_is_a_draw(words, channel):
+    assert is_raffle_post(f"Title: 2026 Topps Chrome Hobby Box\n{words}\nPrice: £315", [ARGOS], channel)
+    assert not is_raffle_post("Title: 2026 Topps Chrome Hobby Box\nEnter via the app for early access\nPrice: £315", [ARGOS], "uk-restocks")
+
+
+def test_a_draw_with_a_proven_profit_is_told_though_a_purchase_would_not_be(launch):  # noqa: F811
+    name = "LEGO Marvel Daily Bugle 76178"
+    alerts, told, engine = launch([sale(p, f"{name} New Sealed", n) for n, p in enumerate((438, 440, 441, 445), 1)],
+                                  post(name, "https://www.johnlewis.com/lego-daily-bugle/p5512345", about="Enter the ballot", channel="raffles", Price="£299.99"))
+    assert not alerts and len(told) == 1 and "profit" in told[0] and engine.asked == 0
 
 
 def test_a_radar_product_by_invitation_is_not_in_stock(app, launch):  # noqa: F811

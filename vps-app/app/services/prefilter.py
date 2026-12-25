@@ -103,12 +103,33 @@ def is_sold_out(text: str) -> bool:
     return bool(options) and all(o.strip().upper() == "OOS" for o in options)
 
 
-_ON_SALE_RE = re.compile(r"(?<!\bnot )(?<!\bno longer )\bin[ -]stock\b|\badd to (?:basket|cart|bag)\b|\bavailable to (?:all|everyone|everybody)\b", re.IGNORECASE)
+_ON_SALE_RE = re.compile(r"\bin[ -]stock\b|\badd to (?:basket|cart|bag)\b|\bavailable to (?:all|everyone|everybody)\b", re.IGNORECASE)
+
+
+_NOT_THE_POST_RE = re.compile(r"^(?:Footer|Author|URL):", re.IGNORECASE)  # "UK In Stock Monitor" is who posts it
+_LINK_RE = re.compile(r"https?://\S+")
+_NOT_YET_RE = re.compile(r"\b(?:not|no longer|never|cannot|can'?t|isn'?t|won'?t|when|once|if|until|will|expected|due)\b", re.IGNORECASE)
+_NOT_NOW_RE = re.compile(r"^\W*(?:soon|no|none|false|0|from\s+(?!£)|on\s+\d|(?:\d{1,2}(?:st|nd|rd|th)?\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|monitor|alerts?)\b|^[\s:=*_-]*[❌🔴✖✗]", re.IGNORECASE)
 
 
 def says_on_sale(text: str) -> bool:
     """The post says that anybody can buy it now. "Restock" alone does not: monitors say so of invitations too."""
-    return bool(_ON_SALE_RE.search(text or ""))
+    for line in (text or "").replace("’", "'").splitlines():
+        if not _NOT_THE_POST_RE.match(line.strip()):
+            line = _LINK_RE.sub(" ", line)
+            for m in _ON_SALE_RE.finditer(line):
+                before = re.split(r"[.,;:!?|]|\s[-–—]\s", line[max(0, m.start() - 40):m.start()])[-1]
+                if not _NOT_YET_RE.search(before) and not _NOT_NOW_RE.search(line[m.end():m.end() + 30]):
+                    return True
+    return False
+
+
+_NONE_RE = re.compile(r"\b(?:out[ -]of[ -]stock|(?:not|n't)\s+(?:\w+\s+)?in[ -]stock|sold[ -]out|(?:coming|back in stock)\s+soon|in[ -]stock\W{1,4}(?:no|false|0)\b)", re.IGNORECASE)
+
+
+def says_none_left(text: str) -> bool:
+    """The post itself says that there is nothing to buy just now."""
+    return bool(_NONE_RE.search((text or "").replace("’", "'"))) and not says_on_sale(text)
 
 
 _RESTOCK_CHANNEL_RE = re.compile(r"restock|in-?stock|monitor|oos", re.IGNORECASE)

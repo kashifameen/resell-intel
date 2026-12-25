@@ -43,7 +43,7 @@ from app.services.mutes import users_who_muted
 from app.services.monitor_embed import first_shop_url, honest_retailer, is_shop_url, read_monitor_post, retailer_name
 from app.services.product_memory import post_title
 from app.services.lego import names_lego_set, number_in_post
-from app.services.raffles import LONDON, parse_closes_at, preorder_note, profit_range
+from app.services.raffles import LONDON, _shop_page, invitation_told, parse_closes_at, preorder_note, profit_range
 from app.services.valuation import judge_deal
 from app.services.payouts import FeeConfig as _FeeConfig, compute_payout_matrix as _compute_payout_matrix
 from app.services.research import MarketResearchEngine, calculate_uk_roi
@@ -605,6 +605,7 @@ class DealWorkerPool:
         # LIFO guarantees brand-new Discord drops jump straight to the front instead of waiting behind older spikes
         self.queue: asyncio.LifoQueue[NormalizedLead] = asyncio.LifoQueue(maxsize=1000)
         self._tasks: list[asyncio.Task] = []
+        self._invite_pages: dict[str, asyncio.Lock] = {}
         self._running = False
         # Since boot: ingest outcomes + analysis results, shown on /health (no log access needed)
         self.stats: Counter = Counter()
@@ -824,6 +825,17 @@ class DealWorkerPool:
         return deal
 
     async def _raffle(self, lead: NormalizedLead) -> None:
+        """Two monitors post one invitation in the same second: the second one waits, and is left out when the first was told."""
+        if not lead.by_invitation:
+            return await self._draw(lead)
+        async with self._invite_pages.setdefault(_shop_page(lead.canonical_url or ""), asyncio.Lock()):
+            with self.session_factory() as db:
+                if invitation_told(db, lead, lead.shown_price or None):
+                    self.stats["invitation_told_meanwhile"] += 1
+                    return
+            await self._draw(lead)
+
+    async def _draw(self, lead: NormalizedLead) -> None:
         """A raffle or launch draw. When the post names a hyped product and its price, eBay's sales are asked first."""
         scanner, deal = getattr(self, "raffle_scanner", None), None
         if lead.twin is not None:
@@ -839,6 +851,8 @@ class DealWorkerPool:
         if scanner is None:
             return
         found = scanner.priced(lead, deal) if deal is not None else await scanner.process(lead)
+        if deal is not None and not found.notified_at and (found.est_profit_gbp or 0) >= scanner.profit_bar():
+            await scanner._maybe_notify(found)  # under the ROI bar of a purchase, but entering ties up no money
         self.stats["raffle_ok" if found else "raffle_skipped"] += 1
         if found is None and lead.twin is not None and not lead.twin.no_profit and lead.twin.not_priced != DEAD_END:
             self._leave_for_claude(lead.twin.model_copy(update={"kind": "deal", "price_signal": ""}))  # no raffle after all: an ordinary offer
