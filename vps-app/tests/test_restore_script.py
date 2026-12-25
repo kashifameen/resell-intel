@@ -3,6 +3,7 @@
 import json
 import os
 import pty
+import select
 import shutil
 import sqlite3
 import subprocess
@@ -201,6 +202,21 @@ def test_the_app_comes_back_when_the_connection_is_lost(server):
     assert "compose up" in server.calls.read_text() and server.app_found() in (NOW, THEN)
 
 
+def _all_it_said(screen: int) -> str:
+    """Everything on the terminal of a script that has ended. One read gives only what the kernel has passed on by then, and on a
+    busy computer the last line comes a moment later."""
+    said, until = b"", time.monotonic() + 20
+    while time.monotonic() < until and select.select([screen], [], [], 1)[0]:
+        try:
+            more = os.read(screen, 100_000)
+        except OSError:  # nobody has it open any more, and everything has been read
+            break
+        if not more:
+            break
+        said += more
+    return said.decode(errors="replace")
+
+
 # as the real one does it: a stop goes on in the background when the command is cut off, and "up" leaves an app that still runs alone
 STOPPING = """  stop) [ ! -e "$BIN/on" ] || { [ -e "$BIN/stopping" ] || { setsid sh -c 'touch "$BIN/stopping"; sleep 1.5; rm -f "$BIN/on" "$BIN/stopping"' & }
         while [ -e "$BIN/on" ]; do sleep 0.05; done; };;
@@ -223,9 +239,9 @@ def test_ctrl_c_while_the_app_is_being_stopped_does_not_leave_it_down(server, ti
     for _ in range(times):
         os.write(ours, b"\x03")
         time.sleep(0.2)
-    assert script.wait(timeout=30) != 0
-    said = os.read(ours, 100_000).decode()
+    code, said = script.wait(timeout=30), _all_it_said(ours)
     os.close(ours)
+    assert code != 0, said
     assert "did NOT happen" in said and (stand_ins / "on").exists() and server.app_found() == NOW, said
 
 
