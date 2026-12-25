@@ -226,11 +226,15 @@ _SIZE_RES = tuple((name, _rx(words)) for name, words, _, _ in _SIZES)
 _LITTLE_RE = _rx(r"little")
 
 _WHOLE_RE = _rx(
-    r"(?:whole|full|complete|entire)\s+(?:sealed\s+)?(?:sets?|case|box|display|tray|carton|collection)(?:\s+(?:of\s+)?(?:(?:[4-9]|1\d|2\d)\s?(?:pcs|pieces|boxes)|\d{1,2}))?|"
+    r"(?:whole|full|complete|entire)\s+(?:sealed\s+)?(?:sets?|case|box|display|tray|carton|collection)(?:\s+(?:of\s+)?(?:(?:[4-9]|1\d|2\d)\s?(?:pcs|pieces|boxes|figures)|\d{1,2}))?|"
     r"sets?\s+of\s+(?:all\s+)?\d{1,2}|(?:box|case|pack|display|carton)\s+of\s+(?:[4-9]|1\d|2\d)|"
     r"sealed\s+(?:case|set|carton|display|tray|box\s+of\s+\d+)|display(?:\s+box)?(?!\s+(?:case|stand))|carton|"
-    r"(?:[4-9]|1\d|2\d)\s?-?\s?(?:x\s?)?(?:sealed\s+)?(?:blind\s+)?(?:(?:box(?:es)?|packs?|pcs|pieces)(?:\s+set)?|(?=figures?\b))|"
+    r"(?:[4-9]|1\d|2\d)\s?-?\s?(?:x\s?)?(?:sealed\s+)?(?:blind\s+)?(?:box(?:es)?|packs?|pcs|pieces|figures?)(?:\s+set)?|"
     r"\d{1,2}\s?/\s?(?:set|case|box)|sets?|cases?(?!\s+(?:for|cover))")
+# "6 figures" is a set of figures and none of plush pendants, but no more than that: sellers of the same set who leave it out sell the same.
+# "Blind box figure" is said of either
+_COUNTED_FIGURES_RE = re.compile(r"(?<!\w)(?:[4-9]|1\d|2\d)\s?-?\s?(?:x\s?)?figures?(?!\w)")
+_BOX_FIGURE_RE = re.compile(r"\bblind\s?-?\s?box(?:es)?\s+figures?(?!\w)")
 _SET_COUNT_RE = re.compile(r"(?<![\w%])([4-9]|1\d|2\d)(?=\s?-?\s?(?:x\b|box|blind|sealed|pack|pcs|pieces|fig))|\bof\s+(?:all\s+)?(\d{1,2})\b|"
     r"(?:set|case|box|display|carton)\s+(\d{1,2})\b(?!\s?%)")
 _BLIND_RE = _rx(r"blind\s?-?\s?box(?:es)?(?:\s+figures?)?|mystery\s+box(?:es)?|blind\s+bags?|surprise\s+box|random\s+(?:box|figure|style|one)|blind|"
@@ -590,7 +594,9 @@ def _sizes_ml(text: str) -> set[int]:
     return found
 
 
-_ALLY_X_RE = re.compile(r"\brog\s+(?:xbox\s+)?ally[\s-]?x(?!\w|[\s-]+(?:x[\s-]?)?box)")  # £740, and the ROG Ally £430: one letter, which no other rule compares
+_ALLY_X_RE = re.compile(r"\brog\s+(?:xbox\s+)?ally[\s-]?x(?!\w|[\s-]+(?:x[\s-]?)?box\b)")  # £740, and the ROG Ally £430: one letter, which no other rule compares
+
+_ALLY_X_OR_XBOX_RE = re.compile(r"\brog\s+(?:xbox\s+)?ally[\s-]?x(?:\s+-?\s*|-\s+)box\b")  # "Ally X Box Sealed". ("Ally X-Box" is the Xbox one)
 
 
 def _ordinary_facts(r: _Reader, which: frozenset[str]) -> None:
@@ -602,6 +608,8 @@ def _ordinary_facts(r: _Reader, which: frozenset[str]) -> None:
         r.cut(_IN_THE_BOX_OF_CARDS_RE)
     if r.has(_ALLY_X_RE):
         r.said.add("model:ally x")
+    elif r.has(_ALLY_X_OR_XBOX_RE):
+        r.said.add("model:ally x or xbox")  # not to be told apart, so neither of the two
     for name, rx in _SIGNED:
         if r.take(f"signed:{name}", rx):
             r.cut(_SIGNED[2][1])
@@ -819,6 +827,10 @@ def _popmart(r: _Reader, which: frozenset[str]) -> None:
     r.take("known one", _KNOWN_RE)
     one = r.cut(re.compile(r"\b(?:one|1|single)\s+(?:sealed\s+)?(?:blind\s+)?box\b|\bfrom\s+(?:an?\s+)?(?:\w+\s+)?(?:case|set|carton|box)\b"))
     one = one | r.cut(_ONE_EACH_RE) | r.cut(re.compile(r"\b(?:1|one)\s+(?=(?:sealed\s+)?(?:blind|figure|random|box))"))
+    if _COUNTED_FIGURES_RE.search(r.text):
+        r.choose("counted", "figure")
+    elif _BOX_FIGURE_RE.search(r.text):
+        r.choose("loosely", "figure")
     r.take("carton", _rx(r"(?:sealed\s+)?cartons?"))  # several whole sets
     if few := re.search(r"(?<!whole )(?<!full )(?<!complete )\b(?:set|lot|bundle|pack|box)\s+of\s+([23])\b|(?<!\w)([23])\s?x(?!\w)|"
         r"(?<!\w)x\s?([23])(?!\w)", r.text):
@@ -1340,6 +1352,8 @@ def other_edition(title: str, other: str) -> bool:
         return True
     # "Back To Black LP" and "Back to Black (Vinyl)": named as often in both, so it is part of the name
     odd = {f for f in odd if not (f.startswith("colour:") and a.words.count(f[7:]) == b.words.count(f[7:]) > 0)}
+    if a.of("counted") and "plush" in b.of("form") or b.of("counted") and "plush" in a.of("form"):
+        return True
     if GAME in which and _and_an_edition(title) != _and_an_edition(other):
         return True
     if GAME in which and "hardware" in a.said | b.said:
@@ -1747,13 +1761,23 @@ def undecided(title: str, sold_titles: Iterable[str]) -> str:
     if POPMART in which:
         if "whole set" in mine.said and not mine.of("how many") and any(int(n) > 9 for e in fits for n in e.of("how many")):
             return "how many"  # "Whole Set" of six, from sales of "a case of 12"
-        if not mine.of("form") and (len({v for e in fits for v in e.of("form")}) > 1 or fits and all(e.of("form") for e in fits)):
+        forms = {v for e in fits for v in e.of("form")}
+        if not mine.of("form") and not (forms == {"figure"} and (mine.of("counted") or mine.of("loosely"))) and (len(forms) > 1 or fits and all(e.of("form") for e in fits)):
             return "form"  # one series comes as figures and as plush pendants
     if BOOK in which and WARHAMMER not in which and "paperback" not in mine.said and not mine.of("binding") \
             and not _some(mine.said, "house:", "tier:", "edges", "signed:", "leather", "slipcase") \
             and (len({"paperback" in e.said for e in theirs}) > 1 or fits and all(e.of("binding") for e in fits)):
         return "binding"
     return ""
+
+
+def binding_left_open(title: str, sale: str) -> bool:
+    """A Black Library hardback, and somebody's copy that may be the paperback. In a deal the shop's price tells; an auction's bid does not."""
+    which = lanes_of(title) | lanes_of(sale)
+    if not {BOOK, WARHAMMER} <= which:
+        return False
+    a, b = read(title, which), read(sale, which)
+    return bool(_kind(a, "binding")) and not _kind(b, "binding") and not _some(b.said, "house:", "tier:", "edges", "signed:", "leather", "slipcase")
 
 
 def _kind(e: Edition, kind: str) -> str:
@@ -1853,7 +1877,7 @@ def key_words(title: str) -> str:
     """The edition as a few words behind a product's key, so that two editions never share one. "" for the ordinary one."""
     e = read(title, lanes_of(title))
     facts = {f for f in e.said if f not in ("vinyl", "sold in sizes", "hardware")}
-    facts |= {f"{kind}:{value}" for kind, values in e.one_of if kind not in ("series", "code", "perhaps", "called", "binding") for value in values} - {"discs:1"}
+    facts |= {f"{kind}:{value}" for kind, values in e.one_of if kind not in ("series", "code", "perhaps", "called", "binding", "counted", "loosely") for value in values} - {"discs:1"}
     facts |= {"two in one"} if two_in_one(title) else set()  # or it would have the key of the second game alone
     words = " ".join(sorted(f.replace(" ", "") for f in facts))
     return words if len(words) <= 60 else f"edition:{hashlib.sha1(words.encode()).hexdigest()[:16]}"

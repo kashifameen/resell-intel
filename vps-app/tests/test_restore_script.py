@@ -192,7 +192,7 @@ def test_the_app_comes_back_when_the_connection_is_lost(server):
     docker = Path(server.env["BIN"]) / "docker"
     docker.write_text(docker.read_text().replace("shift 8;", 'shift 8; case "$*" in *" restore "*) sleep 1;; esac;'))
     ours, its = pty.openpty()
-    script = subprocess.Popen(["setsid", "--ctty", "bash", "restore.sh"], cwd=server.here, env=server.env, stdin=its, stdout=its, stderr=its)
+    script = subprocess.Popen([*AT_A_TERMINAL, "bash", "restore.sh"], cwd=server.here, env=server.env, stdin=its, stdout=its, stderr=its)
     os.close(its)
     until = time.monotonic() + 20
     while " restore " not in server.calls.read_text() and time.monotonic() < until:
@@ -200,6 +200,10 @@ def test_the_app_comes_back_when_the_connection_is_lost(server):
     os.close(ours)
     script.wait(timeout=30)
     assert "compose up" in server.calls.read_text() and server.app_found() in (NOW, THEN)
+
+
+# with a terminal of its own, and with Ctrl-C working there also when these tests were started with "&", which makes a program ignore it
+AT_A_TERMINAL = ("setsid", "--ctty", "env", "--default-signal=INT")
 
 
 def _all_it_said(screen: int) -> str:
@@ -231,7 +235,7 @@ def test_ctrl_c_while_the_app_is_being_stopped_does_not_leave_it_down(server, ti
     docker.write_text(docker.read_text().replace("  up) KILL= python", STOPPING if docker_ends == "cut off" else STOPPING.replace("stop) ", "stop) trap '' INT; ", 1)))
     (stand_ins / "on").touch()
     ours, its = pty.openpty()
-    script = subprocess.Popen(["setsid", "--ctty", "bash", "restore.sh"], cwd=server.here, env=server.env, stdin=its, stdout=its, stderr=its)
+    script = subprocess.Popen([*AT_A_TERMINAL, "bash", "restore.sh"], cwd=server.here, env=server.env, stdin=its, stdout=its, stderr=its)
     os.close(its)
     until = time.monotonic() + 20
     while not (stand_ins / "stopping").exists() and time.monotonic() < until:

@@ -15,6 +15,7 @@ from app.schemas import NormalizedLead, SoldCompItem
 from app.services import edition_guard, fast_price
 from app.services.alert_tier import alert_tier
 from app.services.edition_guard import key_words, leaves_out, other_edition, priced_from_another, read, same_name, undecided
+from app.services.max_bid import same_product
 from app.services.one_card import as_post, group
 from app.services.price_history import comparable
 from app.services.product_key import product_key
@@ -519,3 +520,33 @@ def test_the_rog_ally_and_the_ally_x_are_never_priced_together():
 def test_two_machines_two_forms_and_a_bare_console(post, sale, same):
     """Found when the auction hunter and these rules first ran together."""
     assert matches(post, sale) == same
+
+
+def _prices(*sales):
+    return [SoldCompItem(title=title, price_gbp=price, condition="Brand New") for title, price in sales]
+
+
+def test_boxed_is_no_xbox():
+    """"Ally X-Box" is the Xbox one, and "Ally X Boxed" the dear one in its box."""
+    sales = _prices(("ASUS ROG Ally X Boxed Brand New Sealed", 745), ("ASUS ROG Ally X Boxed New", 750), ("ASUS ROG Ally X - Boxed & Sealed New", 740), ("ASUS ROG Ally Brand New Sealed", 435), ("ASUS ROG Ally X Box Sealed", 700))
+    assert [s.price_gbp for s in agreeing("ASUS ROG Ally", sales)] == [435]
+    assert [s.price_gbp for s in agreeing("ASUS ROG Ally X", sales)] == [745, 750, 740]
+
+
+@pytest.mark.parametrize("name", ["Pop Mart Labubu Big Into Energy Whole Set", "Pop Mart Labubu Exciting Macaron Whole Set", "Pop Mart Crybaby Crying Again Whole Set"])
+@pytest.mark.parametrize("figures", ["Whole Set 6 Figures New Sealed", "Whole Set of 6 Figures New"])
+def test_a_seller_who_counts_figures_does_not_take_the_price_away(name, figures):
+    plain = name.removesuffix(" Whole Set")
+    sales = _prices(*((f"{name} New Sealed", 148 + i) for i in range(4)), (f"{plain} {figures}", 150), (f"{plain} Plush Whole Set New Sealed", 150))
+    kept = agreeing(name, sales)
+    assert len(kept) >= 5 and any("Figures" in s.title for s in kept)
+    assert not any("Figures" in s.title for s in agreeing(f"{plain} Plush Whole Set", sales)), "figures are no plush"
+
+
+@pytest.mark.parametrize("ours, theirs", [
+    ("Pop Mart Hirono Shelter Series Figure Blind Box", "Pop Mart Hirono Shelter Series Blind Box Figure New Sealed"),
+    ("HIRONO Shelter Series Figures Blind Box", "Hirono Shelter blindbox figure pop mart brand new foil not opened"),
+    ("LABUBU × Coca-Cola Series Figures Blind Box", "Pop Mart The Monsters Labubu Coca Cola blind box figure new sealed")])
+def test_a_blind_box_figure_is_a_figure(ours, theirs):
+    assert same_product(ours, theirs, "Brand New")
+    assert not same_product(ours, theirs.replace("figure", "").replace("Figure", ""), "Brand New"), "and one that does not say so may be a pendant"

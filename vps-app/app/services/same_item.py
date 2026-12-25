@@ -623,7 +623,12 @@ _KIND_OF_MACHINE = frozenset("""hair dryer hairdryer styler straightener multi a
 _TWO_MACHINES = ((re.compile(r"\bupright\b"), re.compile(r"\b(?:stick|cordless|hand\s?held)\b")), (re.compile(r"\boven\b"), re.compile(r"\b(?:grill|smoker|bbq|barbecue)\b")))
 
 
+_ALSO_UPRIGHT_RE = re.compile(r"\bshark\b(?=.*\b(?:stratos|power\s?detect|hair\s+wrap)\b)")  # sold as both: a title that does not say which leaves it open
+
+
 def _another_machine(a: str, b: str) -> bool:
+    if _ALSO_UPRIGHT_RE.search(a) and _ALSO_UPRIGHT_RE.search(b) and any(bool(rx.search(a)) != bool(rx.search(b)) for rx in _TWO_MACHINES[0]):
+        return True
     return any(bool(one.search(x)) and not other.search(x) and bool(other.search(y)) and not one.search(y) for one, other in _TWO_MACHINES for x, y in ((a, b), (b, a)))
 
 

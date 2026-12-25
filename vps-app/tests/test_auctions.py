@@ -19,6 +19,7 @@ from app.services.apify_sold import ApifySold
 from app.services.auctions import AuctionHunter, hunt_words, look_at, off_peak, saved_searches, why_left_out
 from app.services.links import ebay_auctions_url
 from app.services.max_bid import PriceBook, bids_for, extra_words, less_than_the_product, max_bid, same_product
+from app.services.product_key import product_key
 from app.services.typo_hunt import typo_query
 from app.services.worker import get_or_create_runtime_settings
 from tests.conftest import login, register_user
@@ -925,6 +926,11 @@ def _comps(*sales):
     ("Jellycat Snow Dragon (66cm)", "Jellycat Snow Dragon Soft Toy BNWT", "Jellycat Snow Dragon Soft Toy 66cm BNWT"),
     ("Jellycat Storm Octopus (49cm)", "Jellycat Storm Octopus BNWT", "Jellycat Storm Octopus 49cm BNWT"),
     ("ASUS ROG Ally X", "ASUS ROG Ally X-Box Brand New Sealed", "ASUS ROG Ally X Brand New Sealed"), ("ASUS ROG Ally X", "ASUS ROG Ally x Xbox New Sealed", "ASUS ROG Ally-X New Sealed"),
+    ("ASUS ROG Ally X", "ASUS ROG Ally Boxed New", "ASUS ROG Ally X Boxed New Sealed"), ("ASUS ROG Ally X", "ASUS ROG Ally X Box Sealed", "ASUS ROG Ally X - Boxed & Sealed New"),
+    ("ASUS ROG Ally", "ASUS ROG Ally X Box Sealed", "ASUS ROG Ally Boxed New"),
+    ("Black Library Eisenhorn The Omnibus Hardback", "Black Library Eisenhorn The Omnibus New", "Black Library Eisenhorn The Omnibus Hardback New"),
+    ("Black Library Siege of Terra Saturnine Hardback", "Black Library Siege of Terra Saturnine New", "Black Library Siege of Terra Saturnine Hardback New"),
+    ("Shark Stratos Cordless Stick Vacuum Cleaner", "Shark Stratos Vacuum Cleaner New", "Shark Stratos Cordless Stick Vacuum Cleaner New"),
     ("Shark Stratos Cordless Stick Vacuum Cleaner", "Shark Stratos Upright Vacuum Cleaner Brand New", "Shark Stratos Cordless Stick Vacuum Cleaner Brand New")])
 def test_what_an_auction_leaves_open_is_not_taken_for_the_dearer_one(hunt, ours, theirs, says_it):
     """Only the hardback, the double set or the big one has a stored price, and the auction does not say that it is one."""
@@ -981,6 +987,56 @@ def test_what_a_post_said_in_a_field_belongs_to_the_name_of_its_price(hunt):
 def test_the_sales_behind_a_price_say_which_one_it_is_of(hunt, ours, sold, right, wrong):
     _deal(hunt, title=ours, comps=_comps((sold, 600), (f"{sold} Sealed", 590)))
     assert hunt.it.book.price_of(1, right) and hunt.it.book.price_of(1, wrong) is None
+
+
+def _toy(hunt, deal_id="d1", name="Jellycat Amuseable Birthday Cake", field="", market=60, **over):
+    """A Jellycat whose sellers leave the size out, as most do."""
+    text = f"[Embed 1]\nTitle: {name}\nSize: {field}\nCurrent Price: £30" if field else ""
+    _deal(hunt, deal_id, name, market, market - 5, raw_text=text, comps=over.pop("comps", _comps((f"{name} BNWT", market), (f"{name} New with Tags", market - 2), (f"{name} Soft Toy New", market + 2))), **over)
+    hunt.it.book.forget()
+    return lambda title: getattr(hunt.it.book.price_of(1, title), "market", None)
+
+
+def test_a_dragon_that_does_not_say_how_big_it_is_does_not_get_the_big_ones_price(hunt):
+    name = "Jellycat Snow Dragon"
+    price = _toy(hunt, name=name, market=600, comps=_comps((f"{name} 66cm BNWT", 600), (f"{name} 66cm BNWT Sealed", 590), (f"{name} BNWT", 610)))
+    assert price(f"{name} Soft Toy BNWT") is None and price(f"{name} 66cm Soft Toy BNWT") == 600 and price(f"{name} 23cm BNWT") is None
+    # the small one's price is never too high for one that names no size
+    price = _toy(hunt, name="Jellycat Sun Dragon", market=25, deal_id="d2", comps=_comps(("Jellycat Sun Dragon 18cm BNWT", 25), ("Jellycat Sun Dragon 18cm New", 26)))
+    assert price("Jellycat Sun Dragon BNWT") == 25
+
+
+def test_a_size_in_a_field_that_no_seller_repeats_keeps_the_price(hunt):
+    name = "Jellycat Amuseable Birthday Cake"
+    price = _toy(hunt, field="24cm")
+    assert price(f"{name} BNWT New") == 60 and price(f"{name} 24cm BNWT New") == 60 and price(f"{name} 40cm BNWT New") is None
+    _watch(hunt, name, kind="product", note=name, product_key=product_key(name))
+    entry = lambda: hunt.factory().scalars(select(WatchItem)).one()  # noqa: E731
+    assert hunt.it.book.price_of_entry(1, entry())[0].market == 60
+    # one seller who does name it agrees, and one who names another does not
+    price = _toy(hunt, field="24cm", deal_id="d2", market=61, when=NOW, comps=_comps((f"{name} BNWT", 61), (f"{name} 24cm New", 62), (f"{name} New with Tags", 60)))
+    assert price(f"{name} BNWT New") == 61
+    price = _toy(hunt, field="24cm", deal_id="d3", market=120, when=NOW + timedelta(minutes=1), comps=_comps((f"{name} BNWT", 61), (f"{name} 40cm New", 120), (f"{name} 40cm BNWT", 121)))
+    assert price(f"{name} BNWT New") == 61, "the 40cm ones made that price"
+    # and with a second size on file, one that names none may be either
+    price = _toy(hunt, field="40cm", deal_id="d4", market=121, when=NOW + timedelta(minutes=2))
+    assert price(f"{name} BNWT New") is None and price(f"{name} 40cm BNWT New") == 121 and price(f"{name} 24cm BNWT New") == 61
+    found = hunt.it.book.price_of_entry(1, entry())
+    assert (found[0].market, found[1]) == (60, 2), "the cheapest of them, as for any entry that could be several"
+
+
+def test_new_sales_of_a_deal_count_although_the_price_is_the_same(hunt):
+    """"Re-analyse" keeps the deal and often finds the same median. What was remembered of the old sales stayed until the app started again."""
+    title, clean = "ASUS ROG Xbox Ally Handheld Console", _comps(("ASUS ROG Xbox Ally Console New", 435), ("ASUS ROG Xbox Ally New Sealed", 435))
+    _deal(hunt, "d1", title, 435, 430, comps=[*_comps(("ASUS ROG Xbox Ally Console New", 435), ("ASUS ROG Xbox Ally X New", 745))])
+    assert hunt.it.book.price_of(1, f"{title} New Sealed") is None
+    with hunt.factory() as db:
+        deal = db.get(Deal, "d1")
+        deal.comps.clear()
+        deal.comps.extend(clean)
+        db.commit()
+    hunt.clock.now += timedelta(minutes=11)
+    assert hunt.it.book.price_of(1, f"{title} New Sealed").market == 435
 
 
 def test_the_users_own_target_does_not_let_a_part_back_in(hunt):
