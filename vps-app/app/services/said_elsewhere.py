@@ -59,7 +59,7 @@ _EXTRA_TESTER_RE = re.compile(r"(?:(?<!\w)(?:incl(?:ud\w+)?|with|plus|free|bonus
                               r"(?=\W*$|\s*[^\w\s]|\s+(?:so|to|for|and|as|too|worth)\b)|(?<![\w.])\d(?:\.\d)?\s?ml\s+testers?(?!\w)")
 # Shops that sell nothing but downloads, as deal sites write them. (The My Nintendo Store and direct.playstation.com sell boxes)
 _DOWNLOAD_SHOPS = r"(?:sony\s+)?(?:play\s?station|ps)\s+(?:network|(?:network\s+)?store|psn)|psn(?:\s+store)?|(?:nintendo\s+)?(?:switch\s+(?:2\s+)?)?e-?shop|(?:microsoft\s+|xbox\s+){1,2}store|cd\s?keys|loaded|eneba|kinguin|g2a|gamivo|" \
-                  r"driffle|k4g|gamesplanet|instant[\s-]?gaming|(?:humble|fanatical|green\s?man\s?gaming|steam)(?:\s+(?:store|bundle))?"
+                  r"driffle|k4g|gamesplanet|gmg|ms\s+store|epic\s+games(?:\s+store)?|gog(?:\.com)?|battle\.net|ubisoft\s+(?:store|connect)|instant[\s-]?gaming|(?:humble|fanatical|green\s?man\s?gaming|steam)(?:\s+(?:store|bundle))?"
 _SHOP_FIELD_RE = re.compile(r"^[^\w\n]*(?:retailer|shop|store|merchant|(?:web)?site|seller|sold\s+by)[*_ ]*:[^\w\n]*([^\n]+)$", re.IGNORECASE | re.MULTILINE)
 _DOWNLOAD_SHOP_RE = re.compile(rf"(?:www\.|the\s+)?(?:official\s+)?(?:(?:{_DOWNLOAD_SHOPS}|store\.playstation)(?!\w)|(?:xbox|microsoft)(?:\.com)?(?:\s+(?:live|marketplace|games\s+store|uk))?$)", re.IGNORECASE)
 _AT_A_DOWNLOAD_SHOP_RE = re.compile(rf"(?:@|\b(?:at|from|via|on))\s*(?:the\s+)?(?:{_DOWNLOAD_SHOPS})\W*$", re.IGNORECASE)
@@ -79,6 +79,20 @@ _A_DISC_RE = re.compile(r"\b(?:physical(?!\s+(?:copies|versions|editions|games)\
 _NO_DISC_AT_ALL_RE = re.compile(r"\b(?:not?|nothing|never|nor|without|rather|instead|than|if)\b|n't\b")
 _CLAUSE_RE = re.compile(r"\s-\s|[,;:(]|\b(?:but|while|whereas|though)\b")
 _PRICE_RE = re.compile(r"(\b(?:was|rrp|rrp\s+of|save|saving|worth|from|usually|normally|than)\s+)?£\s?(\d+(?:\.\d\d)?)(\s+(?:off|less|cheaper|saving|under|below|rrp)\b)?")
+# An ordinary shop's code, in its own words: "Key lands in your inbox", "redeem it on the eShop". Only where nothing in the post speaks of a box, and not the code for an extra or a discount
+_SENT_RE = re.compile(
+    r"\b(?:(?:steam|gog|psn|xbox\s+live|e-?shop|digital)\s+(?:one|version|edition|copy|licen[cs]e)|(?:steam|gog|psn|play\s?station|xbox(?:\s+live)?|microsoft|nintendo|e-?shop|digital|download|redeem|activation)\s+"
+    r"(?:(?:download|redeem|redemption|store)\s+)?(?:keys?(?!\s*-?\s*cards?)|codes?|vouchers?|pins?|tokens?)|e-(?:keys?|codes?|vouchers?|delivery)|"
+    r"(?:keys?|codes?|vouchers?|pin|copy|sent|deliver(?:y|ed)|arrives?|comes?)\b.{0,50}\b(?:e-?mail(?:ed|s)?|inbox|electronically)|e-?mail(?:s|ed)?\b.{0,40}\b(?:keys?|codes?|vouchers?|pin)|"
+    r"(?:codes?|keys?)\s+for\s+the\s+(?:xbox|microsoft|play\s?station|ps)\s+store|activates?\s+(?:on|in|via)\s+steam|steam\s+activation|"
+    r"(?:codes?|keys?|downloads?)\b.{0,25}\b(?:on|from|in|into)\s+(?:the\s+)?(?:e-?shop|psn|steam|(?:ps|play\s?station|microsoft|xbox)\s+store)|(?:codes?|keys?)\b.{0,20}\b(?:not?|rather\s+than)\s+an?\s+(?:disc|cart(?:ridge)?|case|box)|"
+    r"(?:codes?|keys?)\b.{0,30}\bgames\s+(?:and|&)\s+software\s+library|"
+    r"redeem(?:ed|s)?\b.{0,40}\b(?:e-?shop|psn|(?:ps|play\s?station|microsoft|xbox)\s+store|steam|console|account|switch))\b")
+_AN_EXTRA_RE = re.compile(r"\b(?:bonus|dlc|expansions?|pass|upgrades?|soundtrack|costumes?|skins?|points?|xp|outfits?|suits?|armou?r|add-?ons?|in-game|items?|inside|insert|slip|leaflet|tucked|also|as\s+well|free|incl\w*|with\s+an?|"
+                          r"off|newsletter|sign\s?-?\s?up|discount|at\s+(?:the\s+)?(?:checkout|basket)|in\s+(?:the\s+)?basket|promo\w*|students?|cheaper|dearer)\b|%")
+_A_BOX_RE = re.compile(r"\b(?:discs?(?![\s-]*(?:less|free|drives?)\b)|cart(?:ridge)?s?|(?:game|key)[\s-]?cards?|boxed|(?:its|the|a)\s+(?:proper\s+)?box|sealed|steel\s?book|(?<!in )(?<!any )cases?|blu-?ray|dvds?|physical|"
+                       r"royal\s+mail|evri|dpd|postage|posted|post|dispatch\w*|shipped|parcel|click\s*(?:&|and|n)\s*collect|collect(?:ion)?|in\s?-?stores?|shelf)\b")
+_NOT_HERE_RE = re.compile(r"\b(?:not?|nothing|nobody|none|nowt|never|nor|without|rather|instead|than|if|(?:is|do|does|ca|wo|are)nt)\b|n't\b")
 _ONLY_IN_A_BOX_RE = re.compile(r"\bcollector'?s\s+edition\b|\bsteel\s?book\b")  # a "digital code" in the text of one is an extra. (A download shop's own is a download)
 _CONSOLE_NAMES = {"ps5": "PS5", "ps4": "PS4", "switch 2": "Switch 2", "switch": "Nintendo Switch", "xbox": "Xbox"}
 CONSOLES = frozenset(_CONSOLE_NAMES.values())
@@ -152,19 +166,29 @@ def _sold_as_a_download(title: str, text: str, url: str, sentences: list[str]) -
 
 
 def _called_a_download(sentences: list[str], price: float | None) -> bool:
+    sentences = [re.sub(r"\b(\d+)\s+quid\b", r"£\1", said) for said in sentences]
+
+    def clause(said: str, at: int, to: int) -> tuple[int, int]:
+        cuts = [m.span() for m in _CLAUSE_RE.finditer(said)]
+        return max((b for _, b in cuts if b <= at), default=0), min((a for a, _ in cuts if a >= to), default=len(said))
+
     def of_this_post(said: str, at: int, to: int, disc: bool = False) -> bool:
         """Not when that part of the sentence gives a price and the post's own is nowhere in the sentence (for a disc: not in that part): "Digital copy on PSN is £69.99"."""
-        cuts = [m.span() for m in _CLAUSE_RE.finditer(said)]
-        begin, end = max((b for _, b in cuts if b <= at), default=0), min((a for a, _ in cuts if a >= to), default=len(said))
+        begin, end = clause(said, at, to)
         asked = [{float(n) for before, n, behind in _PRICE_RE.findall(part) if not before and not behind} for part in (said, said[begin:end])]
         return not price or price in asked[1 if disc else 0] or not asked[1]
 
+    def a_box(rx: re.Pattern, none: re.Pattern) -> bool:
+        return any(not none.search(said[:m.start()]) and of_this_post(said, *m.span(), disc=True) for said in sentences for m in rx.finditer(said))
+
     only = [said for said in sentences if not _NOT_ONLY_RE.search(said)]
-    if any(_says(_THIS_IS_DIGITAL_RE, said) or any(_says(_ONLY_DIGITAL_RE, said[:m.end()]) and of_this_post(said, *m.span()) for m in _ONLY_DIGITAL_RE.finditer(said)) for said in only):
+    if any(_says(_THIS_IS_DIGITAL_RE, said[:m.end()]) and not _NOT_ONLY_RE.search(said, *clause(said, *m.span())) for said in sentences for m in _THIS_IS_DIGITAL_RE.finditer(said)) \
+            or any(_says(_ONLY_DIGITAL_RE, said[:m.end()]) and of_this_post(said, *m.span()) for said in only for m in _ONLY_DIGITAL_RE.finditer(said)):
         return True
-    if any(not _NO_DISC_AT_ALL_RE.search(said[:m.start()]) and of_this_post(said, *m.span(), disc=True) for said in sentences for m in _A_DISC_RE.finditer(said)):
-        return False
-    return any(not _DENIED_RE.search(said[:m.start()]) and of_this_post(said, *m.span()) for said in only for m in _DIGITAL_RE.finditer(said))
+    if not a_box(_A_DISC_RE, _NO_DISC_AT_ALL_RE) and any(not _DENIED_RE.search(said[:m.start()]) and of_this_post(said, *m.span()) for said in only for m in _DIGITAL_RE.finditer(said)):
+        return True
+    return any(not _NOT_HERE_RE.search(said[clause(said, *m.span())[0]:m.start()]) and of_this_post(said, *m.span()) for said in sentences if not _AN_EXTRA_RE.search(said) for m in _SENT_RE.finditer(said)) \
+        and not a_box(_A_BOX_RE, _NOT_HERE_RE)
 
 
 def _gear(own: str) -> bool:
@@ -291,7 +315,7 @@ def _only_digital(text: str) -> bool:
     """"Digital", "Nintendo Switch (Digital)": a download, whatever the field is called. Not "Physical / Digital"."""
     for _, rx in _PLATFORMS:
         text = rx.sub(" ", text)
-    return bool(re.fullmatch(r"\W*digital\W*", text))
+    return bool(re.fullmatch(r"\W*(?:digital|(?:psn|e-?shop|steam)\W+(?:digital|(?:download\s+)?(?:codes?|keys?)|download))\W*", text))
 
 
 def _platforms(text: str) -> set[str]:

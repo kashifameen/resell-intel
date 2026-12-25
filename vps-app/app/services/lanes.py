@@ -142,6 +142,7 @@ _DIGITAL_RE = _rx(
 # A console sold with a game to download, a record with an MP3 code: the box is what is sold
 _BOXED_RE = _rx(r"consoles?|controllers?|headsets?|vinyl|(?:\d\s?x?\s?)?lps?|blu-?ray|hard\s?(?:back|cover)")
 # Mostly a box too, but not when the title ends in "Digital Download" (as said_elsewhere.py writes behind a download shop's): "PS5 Hazelight Bundle"
+_TOLD_A_DOWNLOAD_RE = re.compile(r"(?<!\bwith)(?<!\band)(?<!\bplus)(?<!\bfree)(?<!\bbonus)(?<![+&])\s+digital\s+download$", re.IGNORECASE)
 _BOXED_AS_A_RULE_RE = _rx(r"(?:switch(?:\s?2)?|ps\s?5|xbox)(?!\w).*(?<!\w)bundle|steelbook|collector'?s\s+edition")
 # In such a bundle the game's name often stands between the two: "Switch 2 + Mario Kart World (Digital Download)"
 _CONSOLE_RE = _rx(r"switch\s?(?:2|oled|lite)|(?:ps|play\s?station)\s?5|xbox\s+series\s+[xs]|(?:meta|oculus)\s+quest|steam\s+deck|rog\s+(?:xbox\s+)?ally|legion\s+go")
@@ -237,9 +238,9 @@ def _in_a_box(before: str, price: float | None) -> bool:
 def never_worth(title: str, price: float | None = None, url: str = "") -> str:
     """Why nobody makes money on this one, whatever it costs and whoever posted it, or ""."""
     text, lane = (title or "").replace("’", "'"), held_lane(title, url)
-    only_a_download = text.lower().endswith(" digital download") and 0 < (price or 0) < NO_DOWNLOAD_FROM
+    only_a_download = 0 < (price or 0) < NO_DOWNLOAD_FROM and _TOLD_A_DOWNLOAD_RE.search(text) and not _HARDWARE_RE.search(text)
     if (code := _DIGITAL_RE.search(text)) and lane != BEAUTY_TECH and not _BOXED_RE.search(text) and (only_a_download or not _BOXED_AS_A_RULE_RE.search(text)) \
-            and not _COMES_WITH_RE.search(text[:code.start()]) and not _in_a_box(text[:code.start()], min(price, CONSOLES_FROM - 1) if only_a_download else price):
+            and (only_a_download or not _COMES_WITH_RE.search(text[:code.start()]) and not _in_a_box(text[:code.start()], price)):
         return DIGITAL
     if _CD_RE.search(text) and not _RECORD_RE.search(text) and not _SIGNED_RE.search(text):
         return NEVER
