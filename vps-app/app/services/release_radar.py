@@ -196,6 +196,7 @@ Return ONLY a raw JSON object:
 {{"releases": [{{"title": "exact product name", "product_type": "ETB / booster box / collection / set",
  "game": "Pokemon", "release_date": "YYYY-MM-DD", "retailer": "where to buy or pre-order in the UK",
  "buy_url": "UK retailer or pre-order page, else empty", "preorders_open": "YYYY-MM-DD, YYYY-MM-DDTHH:MM (UK time), open now, or unknown",
+ "availability": "in stock | sold out (no UK shop has it today) | not on sale yet | unknown",
  "rrp_gbp": 49.99,
  "est_resale_low_gbp": 70.0, "est_resale_high_gbp": 95.0, "hype": "high|medium|low",
  "reasons": {REASONS_SCHEMA}}}]}}"""
@@ -284,7 +285,10 @@ Return ONLY a raw JSON object:
             row.status = "open"
             row.created_at = datetime.now(timezone.utc)  # refreshed each run so the 7-day sweep keeps it
             row.est_profit_gbp, row.est_profit_high_gbp = self.raffles.profit(row), self.raffles.profit(row, high=True)
+            was_sold_out = row.recommendation == "restock"
             apply_verdict(row, item, bar)
+            if was_sold_out and row.recommendation == "enter" and read_preorder(item.get("preorders_open"))[0] == "open":
+                row.preorder_alert_at = None  # it can be bought again: the pre-order reminder tells it once more
             db.commit()
             db.refresh(row)
             db.expunge(row)

@@ -61,6 +61,16 @@ def _ensure_firebase_app(service_account_path: str) -> Any | None:
         return None
 
 
+def _android_alert():
+    """How every push arrives: loud, readable on a locked phone, and never "for this phone only", so the phone passes it on to a watch.
+    No collapse_key, so a burst of deals is never folded into one."""
+    from firebase_admin import messaging
+
+    return messaging.AndroidConfig(priority="high", notification=messaging.AndroidNotification(
+        channel_id="resell_deals_high", sound="default", default_vibrate_timings=True, visibility="public", local_only=False,
+        click_action="FCM_PLUGIN_ACTIVITY"))
+
+
 async def send_deal_notifications(
     deal: Deal,
     settings: Settings,
@@ -168,15 +178,7 @@ async def _send_fcm(
         "saturation": str(deal.saturation_label or ""),
     }
 
-    # IMPORTANT: No collapse_key on AndroidConfig so rapid deal bursts are never collapsed/throttled
-    android_cfg = messaging.AndroidConfig(
-        priority="high",
-        notification=messaging.AndroidNotification(
-            channel_id="resell_deals_high",
-            sound="default",
-            click_action="FCM_PLUGIN_ACTIVITY",
-        ),
-    )
+    android_cfg = _android_alert()
 
     stale_tokens: list[str] = []
     sent_any = False
@@ -241,10 +243,10 @@ async def send_test_fcm(
                 token=token,
                 notification=messaging.Notification(
                     title="Resell Intel UK — Test Push",
-                    body="Native Android FCM alerts are live! Tap to open the dashboard.",
+                    body="Phone alerts work. With the phone locked, this should reach your watch too.",
                 ),
                 data={"type": "test_alert", "report_url": settings.normalized_base_url},
-                android=messaging.AndroidConfig(priority="high"),
+                android=_android_alert(),
             )
             try:
                 messaging.send(msg, app=app)
@@ -562,7 +564,7 @@ async def send_admin_alert(
                         token=token,
                         notification=messaging.Notification(title=title[:120], body=body[:240]),
                         data={"type": "system_alert", "report_url": settings.normalized_base_url + "/settings"},
-                        android=messaging.AndroidConfig(priority="high"),
+                        android=_android_alert(),
                     ), app=app)
                     ok = True
                 except Exception as exc:
@@ -637,7 +639,7 @@ async def send_user_alert(
                         notification=messaging.Notification(title=title[:120], body=body[:240]),
                         data={"type": kind, "report_url": click_url, "cart_url": next((u for label, u in links if label == "Checkout"), ""),
                               "voucher_code": codes[0] if codes else ""},
-                        android=messaging.AndroidConfig(priority="high"),
+                        android=_android_alert(),
                     ), app=app)
                     ok = True
                 except Exception as exc:

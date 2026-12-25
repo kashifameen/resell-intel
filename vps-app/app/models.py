@@ -750,7 +750,7 @@ class Raffle(Base):
     ask_median_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
     valuation_state: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)  # pending/valued/failed
     source: Mapped[str] = mapped_column(String(16), default="discord", nullable=False, index=True)  # discord / radar
-    recommendation: Mapped[str] = mapped_column(String(8), default="", nullable=False)  # enter / maybe / skip
+    recommendation: Mapped[str] = mapped_column(String(8), default="", nullable=False)  # enter / maybe / skip / restock
     status: Mapped[str] = mapped_column(String(16), default="open", nullable=False, index=True)  # open / closed
     notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     preorder_state: Mapped[str] = mapped_column(String(16), default="", nullable=False)  # "open" / YYYY-MM-DD / YYYY-MM-DDTHH:MM (UK) / ""
