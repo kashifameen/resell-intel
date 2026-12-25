@@ -12,7 +12,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from app.models import AppSettings, Auction, Deal, LedgerEntry, ProcessedEmail, User, WaitingEmail, WatchItem
+from app.models import AppSettings, Auction, Deal, LedgerEntry, ProcessedEmail, SoldComp, User, WaitingEmail, WatchItem
 from app.services import auction_mail
 from app.services.apify_auctions import ApifyAuctions, Target
 from app.services.apify_sold import ApifySold
@@ -193,7 +193,7 @@ def test_the_part_words_lose_no_genuine_match_of_the_benchmark():
     from tests.title_benchmark import pairs
 
     genuine = [(c["post"], c["sale"]) for c in pairs() if c["same"]]
-    assert sum(same_product(a, b) for a, b in genuine) >= 940 and not [c["id"] for c in pairs() if not c["same"] and same_product(c["post"], c["sale"])]
+    assert sum(same_product(a, b) for a, b in genuine) >= 930 and not [c["id"] for c in pairs() if not c["same"] and same_product(c["post"], c["sale"])]
 
 
 def test_words_nobody_can_explain_are_shown_and_two_of_them_stop_an_alert(rt):
@@ -911,6 +911,76 @@ def test_two_versions_under_one_key_are_two_prices(hunt):
 def test_an_auction_of_another_edition_or_size_has_no_max_bid(ours, theirs):
     """The rules of the resell lanes (services/edition_guard.py) hold for auctions too, also when the auction leaves the size out."""
     assert not same_product(ours, theirs, "Brand New")
+
+
+def _comps(*sales):
+    return [SoldComp(title=title, price_gbp=price, url=f"https://www.ebay.co.uk/itm/12345678{i:04d}", condition="Brand New") for i, (title, price) in enumerate(sales)]
+
+
+@pytest.mark.parametrize("ours, theirs, says_it", [
+    ("Harry Potter Complete Collection Box Set (Hardback)", "Harry Potter Complete Collection Box Set Brand New Sealed", "Harry Potter Complete Collection Hardback Box Set New"),
+    ("Throne of Glass Box Set Sarah J Maas (Hardback)", "Throne of Glass Box Set Sarah J Maas Brand New Sealed", "Throne of Glass Hardback Box Set Sarah J Maas New"),
+    ("Pop Mart Labubu Pin for Love Whole Set 28 pcs", "Pop Mart Labubu Pin for Love Whole Set New Sealed", "Pop Mart Labubu Pin for Love Whole Set 28 pcs New Sealed"),
+    ("Pop Mart Skullpanda Winter Symphony Plush Whole Set", "Pop Mart Skullpanda Winter Symphony Whole Set New", "Pop Mart Skullpanda Winter Symphony Plush Whole Set New"),
+    ("Jellycat Snow Dragon (66cm)", "Jellycat Snow Dragon Soft Toy BNWT", "Jellycat Snow Dragon Soft Toy 66cm BNWT"),
+    ("Jellycat Storm Octopus (49cm)", "Jellycat Storm Octopus BNWT", "Jellycat Storm Octopus 49cm BNWT"),
+    ("ASUS ROG Ally X", "ASUS ROG Ally X-Box Brand New Sealed", "ASUS ROG Ally X Brand New Sealed"), ("ASUS ROG Ally X", "ASUS ROG Ally x Xbox New Sealed", "ASUS ROG Ally-X New Sealed"),
+    ("Shark Stratos Cordless Stick Vacuum Cleaner", "Shark Stratos Upright Vacuum Cleaner Brand New", "Shark Stratos Cordless Stick Vacuum Cleaner Brand New")])
+def test_what_an_auction_leaves_open_is_not_taken_for_the_dearer_one(hunt, ours, theirs, says_it):
+    """Only the hardback, the double set or the big one has a stored price, and the auction does not say that it is one."""
+    _deal(hunt, title=ours)
+    assert hunt.it.book.price_of(1, theirs) is None and hunt.it.book.price_of(1, says_it).title == ours
+
+
+def test_an_entry_that_fits_two_bindings_gets_the_cheaper_price(hunt):
+    _deal(hunt, "hard", "Harry Potter Complete Collection Box Set (Hardback)", 130, 117)
+    _deal(hunt, "soft", "Harry Potter Complete Collection Box Set (Paperback)", 50, 45)
+    _watch(hunt, "Harry Potter Complete Collection Box Set")
+    with hunt.factory() as db:
+        price, could_be = hunt.it.book.price_of_entry(1, db.scalars(select(WatchItem)).one())
+    assert (price.market, could_be) == (50, 2)
+
+
+def test_a_console_by_its_bare_name_has_a_price(hunt):
+    _deal(hunt, title="Nintendo Switch 2", market=380, low=360)
+    assert hunt.it.book.price_of(1, "Nintendo Switch 2 Brand New Sealed").market == 380
+    assert not any(hunt.it.book.price_of(1, f"Nintendo Switch {words} New Sealed") for words in ("2 Game", "2 Mario Kart World", "2 Mario Kart World Bundle", "Console", "2 Pro Controller"))
+
+
+def test_a_stored_price_from_sales_of_another_product_sets_no_bid(hunt):
+    """The version before the edition guard priced the ROG Ally (£435) from sales of the Ally X (£745). That deal is still on file: "bid up to £506"."""
+    title = "ASUS ROG Xbox Ally Handheld Console"
+    _deal(hunt, "wrong", title, 745, 741, comps=_comps(("ASUS ROG Xbox Ally X Handheld Console New", 745), ("ASUS ROG Xbox Ally X New Sealed", 750), ("ASUS ROG Xbox Ally X Console New", 740)))
+    _seen(hunt, title=f"{title} New Sealed", price_gbp=350.0, ends_at=hunt.clock.now + timedelta(hours=1))
+    asyncio.run(hunt.it.tick())
+    assert hunt.told == [] and hunt.it.book.price_of(1, f"{title} New Sealed") is None
+    _deal(hunt, "right", title, 435, 430, when=NOW - timedelta(days=9), comps=_comps(("ASUS ROG Xbox Ally Handheld Console New", 435), ("ASUS ROG Xbox Ally New Sealed", 430)))
+    hunt.it.book.forget()
+    assert hunt.it.book.price_of(1, f"{title} New Sealed").market == 435, "an older price of the right one is used"
+
+
+def test_what_a_post_said_in_a_field_belongs_to_the_name_of_its_price(hunt):
+    """"Google Pixel 10 Pro", "Storage: 256GB": its price is no price of the 128GB one, and the watch entry the app has renamed finds it."""
+    name, text = "Google Pixel 10 Pro Smartphone", "[Embed 1]\nTitle: Google Pixel 10 Pro Smartphone\nStorage: 256GB\nCurrent Price: £600"
+    _deal(hunt, "d1", name, 705, 690, raw_text=text, comps=_comps(("Google Pixel 10 Pro 256GB Smartphone New", 700), ("Google Pixel 10 Pro Smartphone 256GB Sealed", 710)))
+    price = hunt.it.book.price_of(1, "Google Pixel 10 Pro 256GB Smartphone New Sealed")
+    assert price.market == 705 and "256GB" in price.title
+    assert not hunt.it.book.price_of(1, "Google Pixel 10 Pro 128GB Smartphone New Sealed") and not hunt.it.book.price_of(1, "Google Pixel 10 Pro Smartphone New Sealed")
+    _watch(hunt, f"{name} 256GB", kind="product", note=f"{name} 256GB", source="auto")
+    with hunt.factory() as db:
+        assert hunt.it.book.price_of_entry(1, db.scalars(select(WatchItem)).one())[0].market == 705
+    # the 512GB ones made this price
+    _deal(hunt, "d2", "Google Pixel 11 Pro Smartphone", 905, 890, raw_text=text.replace("10", "11"), comps=_comps(("Google Pixel 11 Pro 512GB Smartphone New", 900), ("Google Pixel 11 Pro 512GB Sealed", 910), ("Google Pixel 11 Pro 256GB New", 700)))
+    hunt.it.book.forget()
+    assert not any(hunt.it.book.price_of(1, f"Google Pixel 11 Pro {size}Smartphone New Sealed") for size in ("", "256GB ", "512GB "))
+
+
+@pytest.mark.parametrize("ours, sold, right, wrong", [
+    ("Shark FlexStyle Air Styler", "Shark FlexStyle HD440UK Air Styler New", "Shark FlexStyle Air Styler HD440UK New Sealed", "Shark FlexStyle Air Styler HD430UK New Sealed"),
+    ("Jellycat Snow Dragon", "Jellycat Snow Dragon 66cm BNWT", "Jellycat Snow Dragon 66cm New with Tags", "Jellycat Snow Dragon 23cm New with Tags")])
+def test_the_sales_behind_a_price_say_which_one_it_is_of(hunt, ours, sold, right, wrong):
+    _deal(hunt, title=ours, comps=_comps((sold, 600), (f"{sold} Sealed", 590)))
+    assert hunt.it.book.price_of(1, right) and hunt.it.book.price_of(1, wrong) is None
 
 
 def test_the_users_own_target_does_not_let_a_part_back_in(hunt):

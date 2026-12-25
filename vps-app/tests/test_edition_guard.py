@@ -502,3 +502,18 @@ def test_the_rog_ally_and_the_ally_x_are_never_priced_together():
     assert {c.price_gbp for c in agreeing("ASUS ROG Xbox Ally", sold)} == {430, 420, 440}
     assert {c.price_gbp for c in agreeing("ASUS ROG Xbox Ally X", sold)} == {740, 735, 750}
     assert product_key("ASUS ROG Xbox Ally") != product_key("ASUS ROG Xbox Ally X")
+
+
+@pytest.mark.parametrize("post,sale,same", [
+    ("Pop Mart Skullpanda Winter Symphony Plush Whole Set (6 pcs)", "Pop Mart Skullpanda Winter Symphony Whole Set 6 Figures New", False),  # "6 figures" says how many and what
+    ("Pop Mart Skullpanda Winter Symphony Plush Whole Set (6 pcs)", "Pop Mart Skullpanda Winter Symphony 6 Figures Whole Set New", False),
+    ("Pop Mart Skullpanda Winter Symphony Plush Whole Set (6 pcs)", "Skullpanda Winter Symphony Full Set of 6 Figures Sealed Pop Mart", False),
+    ("Pop Mart Skullpanda Winter Symphony Figure Whole Set", "Pop Mart Skullpanda Winter Symphony Whole Set 6 Figures New", True),
+    ("ASUS ROG Ally X", "ASUS ROG Ally X-Box Brand New Sealed", False), ("ASUS ROG Ally X", "ASUS ROG Ally x Xbox New Sealed", False), ("ASUS ROG Ally X", "ASUS ROG Ally-X New Sealed", True),
+    ("Shark Stratos Cordless Stick Vacuum Cleaner", "Shark Stratos Upright Vacuum Cleaner Brand New", False), ("Shark Stratos Upright Vacuum Cleaner", "Shark Stratos Upright Vacuum New", True),
+    ("Shark Stratos Cordless Stick Vacuum Cleaner", "Shark Stratos Cordless Vacuum Cleaner New", True), ("Ninja Woodfire Electric BBQ Grill & Smoker", "Ninja Woodfire Electric Oven New", False),
+    ("Nintendo Switch 2", "Nintendo Switch 2 Brand New Sealed", True), ("Sony PlayStation 5", "Sony PlayStation 5 Brand New Sealed", True), ("Nintendo Switch 2", "Nintendo Switch 2 Game Brand New Sealed", False),
+    ("Nintendo Switch 2", "Nintendo Switch 2 Mario Kart World New", False), ("Nintendo Switch 2", "Nintendo Switch Brand New", False), ("Sony PlayStation 5", "Sony PlayStation 5 Pro New", False)])
+def test_two_machines_two_forms_and_a_bare_console(post, sale, same):
+    """Found when the auction hunter and these rules first ran together."""
+    assert matches(post, sale) == same

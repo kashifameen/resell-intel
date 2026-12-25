@@ -226,10 +226,10 @@ _SIZE_RES = tuple((name, _rx(words)) for name, words, _, _ in _SIZES)
 _LITTLE_RE = _rx(r"little")
 
 _WHOLE_RE = _rx(
-    r"(?:whole|full|complete|entire)\s+(?:sealed\s+)?(?:sets?|case|box|display|tray|carton|collection)(?:\s+(?:of\s+)?(?:(?:[4-9]|1\d|2\d)\s?(?:pcs|pieces|boxes|figures)|\d{1,2}))?|"
+    r"(?:whole|full|complete|entire)\s+(?:sealed\s+)?(?:sets?|case|box|display|tray|carton|collection)(?:\s+(?:of\s+)?(?:(?:[4-9]|1\d|2\d)\s?(?:pcs|pieces|boxes)|\d{1,2}))?|"
     r"sets?\s+of\s+(?:all\s+)?\d{1,2}|(?:box|case|pack|display|carton)\s+of\s+(?:[4-9]|1\d|2\d)|"
     r"sealed\s+(?:case|set|carton|display|tray|box\s+of\s+\d+)|display(?:\s+box)?(?!\s+(?:case|stand))|carton|"
-    r"(?:[4-9]|1\d|2\d)\s?-?\s?(?:x\s?)?(?:sealed\s+)?(?:blind\s+)?(?:box(?:es)?|packs?|pcs|pieces|figures?)(?:\s+set)?|"
+    r"(?:[4-9]|1\d|2\d)\s?-?\s?(?:x\s?)?(?:sealed\s+)?(?:blind\s+)?(?:(?:box(?:es)?|packs?|pcs|pieces)(?:\s+set)?|(?=figures?\b))|"
     r"\d{1,2}\s?/\s?(?:set|case|box)|sets?|cases?(?!\s+(?:for|cover))")
 _SET_COUNT_RE = re.compile(r"(?<![\w%])([4-9]|1\d|2\d)(?=\s?-?\s?(?:x\b|box|blind|sealed|pack|pcs|pieces|fig))|\bof\s+(?:all\s+)?(\d{1,2})\b|"
     r"(?:set|case|box|display|carton)\s+(\d{1,2})\b(?!\s?%)")
@@ -590,7 +590,7 @@ def _sizes_ml(text: str) -> set[int]:
     return found
 
 
-_ALLY_X_RE = re.compile(r"\brog\s+(?:xbox\s+)?ally\s?x(?!\w)")  # £740, and the ROG Ally £430: one letter, which no other rule compares
+_ALLY_X_RE = re.compile(r"\brog\s+(?:xbox\s+)?ally[\s-]?x(?!\w|[\s-]+(?:x[\s-]?)?box)")  # £740, and the ROG Ally £430: one letter, which no other rule compares
 
 
 def _ordinary_facts(r: _Reader, which: frozenset[str]) -> None:
@@ -1372,7 +1372,14 @@ def _short_for(word: str, title: str) -> set[str]:
 def by_name(title: str, sale: str) -> bool:
     """Is this a lane where the name alone decides? A console or a pad has model numbers and colours, which same_item.py knows about."""
     which = lanes_of(title) | lanes_of(sale)
-    return bool(which & BY_NAME) and not (GAME in which and ("hardware" in read(title, which).said or "hardware" in read(sale, which).said))
+    if not which & BY_NAME:
+        return False
+    if GAME not in which:
+        return True
+    a, b = read(title, which), read(sale, which)
+    if "hardware" in a.said | b.said:
+        return False
+    return which != {GAME} or bool({*a.words, *b.words} - (_CONSOLES - {"game", "bundle"}))  # "Nintendo Switch 2": the console itself, there is no name to compare
 
 
 def _beside(words: tuple[str, ...], name: tuple[str, ...]) -> Iterable[tuple[int, int]]:
@@ -1682,10 +1689,22 @@ _STRONG_FLANKERS = ("flanker:elixir", "flanker:absolu", "flanker:le parfum", "fl
 _NO_STRENGTH_RE = _rx(r"jo\s+malone|candles?|diffusers?|(?:body|hair|perfume)\s+(?:sprays?|mists?)")
 
 
+_NO_TOY = frozenset({"form:charm", "form:bag", "form:book", "form:key ring"})  # a Jellycat that comes in one size
+
+
 def _size(e: Edition) -> str:
     """The size a Jellycat's title gives, by name or by its height."""
     named = next((f[5:] for f in e.said if f.startswith("size:")), "")
     return named or next((name for name, _, low, high in _SIZES for n in e.of("height") if low <= int(n) <= high), "")
+
+
+def marks(title: str) -> frozenset[str]:
+    """What tells two machines, or two sizes of one Jellycat, apart although their names agree: "hd440", "size:small". Else nothing."""
+    which = lanes_of(title)
+    e = read(title, which)
+    if JELLYCAT in which and not e.said & _NO_TOY and (size := _size(e)):
+        return frozenset({f"size:{size}"})
+    return frozenset(e.of("code")) if BEAUTY_TECH in which else frozenset()
 
 
 @lru_cache(REMEMBER)
@@ -1718,7 +1737,7 @@ def undecided(title: str, sold_titles: Iterable[str]) -> str:
     name = set(mine.words).difference(*(_BOTH_WAYS[lane] for lane in which)) - mine.writers
     theirs = [e for t in sold if name <= set((e := read(t, which)).words) or same_name(title, t)]  # (a search also finds other things)
     fits = [read(t, which) for t in sold if same_name(title, t) and not other_edition(title, t)]
-    if JELLYCAT in which and not _size(mine) and not mine.said & {"form:charm", "form:bag", "form:book", "form:key ring"}:
+    if JELLYCAT in which and not _size(mine) and not mine.said & _NO_TOY:
         sizes = {_size(e) for e in theirs if not _some(e.said, "form:")} - {""}
         if len(sizes) > 1 or sizes and _ALWAYS_IN_SIZES_RE.search(_plain(title)):
             return "size"

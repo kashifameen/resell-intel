@@ -21,18 +21,21 @@ import re
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
+from statistics import median
 from threading import Lock
 from typing import Callable, Iterable
 
 from sqlalchemy import or_, select
 
-from app.models import Deal, LedgerEntry
+from app.models import Deal, LedgerEntry, SoldComp
 from app.schemas import SoldCompItem
-from app.services import card_games
+from app.services import card_games, edition_guard
+from app.services.lanes import JELLYCAT
 from app.services.lego import _NOT_THE_SET_RE, is_accessory, is_lego_set, number_in, sale_is_of
 from app.services.postage import with_postage
 from app.services.price_basis import VERIFIED
-from app.services.product_key import comparable, product_key
+from app.services.product_key import comparable, plain_title, product_key
+from app.services.said_elsewhere import told_height, told_title
 from app.services.same_item import _FUNKO_SPECIAL_RE, _PART_RE as _SPARE_PART_RE, _stem, _tokens, _unknown, _worn, is_card_product, is_multi, is_same_item, norm
 from app.services.valuation import FEW, STALE_DAYS
 from app.services.watchlist import term_matches
@@ -253,8 +256,15 @@ def same_product(ours: str, theirs: str, condition: str = "") -> bool:
         return False
     if "funko" in norm(ours) and _funko_sort(ours) != _funko_sort(theirs):
         return False  # the Chase has the number of the common one, and five times its price
+    if edition_guard.undecided(theirs, (ours,)) or _no_size_given(ours, theirs):
+        return False  # the hardback has a price, and the auction does not say that it is one
     sale = SoldCompItem(title=theirs, price_gbp=1.0, condition=condition)
     return is_same_item(ours, sale) and comparable(ours, theirs) and comparable(theirs, ours)
+
+
+def _no_size_given(ours: str, theirs: str) -> bool:
+    """"Jellycat Snow Dragon (66cm)", and an auction without a size: it is made in several, and the big one costs three times the small one."""
+    return any(m.startswith("size:") for m in edition_guard.marks(ours)) and not edition_guard.marks(theirs)
 
 
 _THEMES = {_stem(w) for w in """lego star wars technic icon creator expert idea harry potter wizarding marvel dc super hero heroe avenger ninjago city friend disney princess architecture botanical botanic speed champion minecraft jurassic
@@ -294,9 +304,30 @@ class KnownPrice:
     sold_30d: int | None = None
     category: str = ""
     words: frozenset[str] = frozenset()
+    marks: frozenset[str] = frozenset()  # the model numbers, or a Jellycat's sizes, that the sales behind it name
 
     def age_days(self, now: datetime) -> int:
         return max(0, (now - self.on).days)
+
+
+def _other_mark(known: KnownPrice, marks: frozenset[str]) -> bool:
+    """A price called "Shark FlexStyle", made from sales of the HD440UK, and an auction of the HD430UK."""
+    return bool(known.marks and marks) and not known.marks & marks
+
+
+def _name_behind(title: str, text: str, market: float, sales: list) -> tuple[str, frozenset[str]]:
+    told = plain_title(told_title(text)) if text else ""
+    name = told if told.lower().startswith(f"{title} ".lower()) else title  # "Google Pixel 10 Pro", and "Storage: 256GB" in a field
+    if (height := told_height(title, text)) and JELLYCAT in edition_guard.lanes_of(name):
+        name = f"{name} {height:g}cm"
+    titles = [sale.title for sale in sales]
+    if edition_guard.priced_from_another(name, titles):
+        return "", frozenset()
+    if name != title and sales:
+        paid = [s.price_gbp for s in sales if is_same_item(name, SoldCompItem(title=s.title, price_gbp=s.price_gbp, condition=s.condition or ""))]
+        if not paid or median(paid) < 0.95 * market:
+            return "", frozenset()  # the dearer sizes made that price
+    return name, frozenset().union(*map(edition_guard.marks, titles))
 
 
 def _best(prices: list[KnownPrice]) -> KnownPrice:
@@ -315,6 +346,7 @@ class PriceBook:
         self.session_factory, self._now = session_factory, now
         self._books: dict[int, tuple[datetime, list[KnownPrice], dict[str, list[KnownPrice]]]] = {}
         self._keys: dict[tuple[str, str], tuple[str, frozenset[str]]] = {}
+        self._told: dict[tuple[str, str, float], tuple[str, frozenset[str]]] = {}
         self._lock = Lock()
 
     def forget(self) -> None:
@@ -332,7 +364,7 @@ class PriceBook:
         since = self._now() - timedelta(days=STALE_DAYS)
         with self.session_factory() as db:
             deals = db.execute(
-                select(Deal.title, Deal.buy_url, Deal.value_market_gbp, Deal.value_low_gbp, Deal.comps_used, Deal.ingested_at, Deal.sold_30d_count, Deal.category)
+                select(Deal.id, Deal.title, Deal.buy_url, Deal.value_market_gbp, Deal.value_low_gbp, Deal.comps_used, Deal.ingested_at, Deal.sold_30d_count, Deal.category)
                 .where(Deal.ingested_at >= since, Deal.price_basis == VERIFIED, Deal.value_market_gbp > 0, Deal.value_low_gbp > 0, Deal.status != "passed",
                        ~Deal.model_used.like("Saved price%"),  # that deal's price is another one's, and older than the deal
                        Deal.bundle_items_json == "[]", or_(Deal.owner_user_id.is_(None), Deal.owner_user_id == user_id))
@@ -341,10 +373,29 @@ class PriceBook:
                 select(LedgerEntry.title, LedgerEntry.value_market_gbp, LedgerEntry.value_low_gbp, LedgerEntry.value_comps, LedgerEntry.valued_at, LedgerEntry.value_sold_30d)
                 .where(LedgerEntry.user_id == user_id, LedgerEntry.valued_at >= since, LedgerEntry.valued_at == LedgerEntry.value_checked_at,
                        LedgerEntry.value_market_gbp > 0, LedgerEntry.value_low_gbp > 0, LedgerEntry.value_comps > 0)).all()
-        for title, url, market, low, sales, on, sold_30d, category in deals:
-            yield self._known(title, url or "", market, low, sales, on, sold_30d, category or "")
+            told = self._what_was_sold(db, [(deal.id, deal.title, deal.value_market_gbp) for deal in deals])
+        for deal_id, title, url, market, low, sales, on, sold_30d, category in deals:
+            name, marks = told[(deal_id, title, market)]
+            if name:
+                yield replace(self._known(name, url or "", market, low, sales, on, sold_30d, category or ""), marks=marks)
         for title, market, low, sales, on, sold_30d in held:
             yield self._known(title, "", market, low, sales, on, sold_30d, "")
+
+    def _what_was_sold(self, db, deals: list[tuple[str, str, float]]) -> dict[tuple[str, str, float], tuple[str, frozenset[str]]]:
+        """What each deal's price is the price of: (the title with what the post said in a field, the marks of its sales), or ("", none)
+        when the sales were of another edition. A price from before a rule existed would set max bids for two months otherwise."""
+        new = [deal for deal in deals if deal not in self._told]
+        if len(self._told) > 4 * MOST_PRICES:
+            self._told, new = {}, deals
+        for i in range(0, len(new), 400):
+            ids = [deal_id for deal_id, _, _ in new[i:i + 400]]
+            texts = {deal_id: text for deal_id, text in db.execute(select(Deal.id, Deal.raw_text).where(Deal.id.in_(ids)))}
+            sales: dict[str, list[SoldComp]] = {}
+            for sale in db.execute(select(SoldComp.deal_id, SoldComp.title, SoldComp.price_gbp, SoldComp.condition).where(SoldComp.deal_id.in_(ids))):
+                sales.setdefault(sale.deal_id, []).append(sale)
+            for deal in new[i:i + 400]:
+                self._told[deal] = _name_behind(deal[1], texts.get(deal[0]) or "", deal[2], sales.get(deal[0], []))
+        return self._told
 
     def _known(self, title, url, market, low, sales, on, sold_30d, category) -> KnownPrice:
         key, words = self._key(title, url)
@@ -375,7 +426,8 @@ class PriceBook:
         prices, by_key = self._book(user_id)
         key, words = self._key(title)
         # one key can stand for several spellings, and not each of them passes: every title we have for it gets its turn
-        if ours := [p for p in by_key.get(key, ())[:MOST_TITLES] if same_product(p.title, title, condition)] if key else []:
+        marks = edition_guard.marks(title)
+        if ours := [p for p in by_key.get(key, ())[:MOST_TITLES] if same_product(p.title, title, condition) and not _other_mark(p, marks)] if key else []:
             if key.startswith("lego:"):
                 if _names_something_else(" ".join(dict.fromkeys(p.title for p in by_key[key][:MOST_TITLES])), title):
                     return None  # "LEGO 75192 Porg": one shop's title was no more than the number, another's says what the set is called
@@ -392,7 +444,7 @@ class PriceBook:
                 near.setdefault((p.key, p.title.lower()), []).append(p)
         fits: dict[str, list[KnownPrice]] = {}
         for (name, spelling), same in sorted(near.items(), key=lambda x: -len(x[1][0].words & words))[:80]:
-            if same_product(same[0].title, title, condition):
+            if same_product(same[0].title, title, condition) and (same := [p for p in same if not _other_mark(p, marks)]):
                 fits.setdefault(name or spelling, []).extend(same)
         found = [_best(sorted(same, key=lambda p: p.on, reverse=True)) for same in fits.values()]
         if not found:

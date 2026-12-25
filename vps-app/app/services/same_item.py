@@ -619,6 +619,14 @@ _IN_A_TOYS_NAME_RE = re.compile(r"\bpremium(?=\s+(?:electronic|role\s?play|colle
 # Ninja's have no other name)
 _KIND_OF_MACHINE = frozenset("""hair dryer hairdryer styler straightener multi air vacuum cleaner hoover vac electric toothbrush grill smoker bbq fan heater face skin clearance braun led therapy
     airstyler multistyler stick cordless""".split())
+# ... but these are two machines under one name, and two prices: "Shark Stratos Upright" and "Shark Stratos Cordless Stick", "Ninja Woodfire Grill" and "... Oven"
+_TWO_MACHINES = ((re.compile(r"\bupright\b"), re.compile(r"\b(?:stick|cordless|hand\s?held)\b")), (re.compile(r"\boven\b"), re.compile(r"\b(?:grill|smoker|bbq|barbecue)\b")))
+
+
+def _another_machine(a: str, b: str) -> bool:
+    return any(bool(one.search(x)) and not other.search(x) and bool(other.search(y)) and not one.search(y) for one, other in _TWO_MACHINES for x, y in ((a, b), (b, a)))
+
+
 _WITH_ITS_CASE_RE = re.compile(r"(?:\b(?:with|inc(?:l(?:udes|uding)?)?)\b|\bw/|[+&])\s*(?:(?:storage|travel|presentation|carry)\s+)?case\b", re.IGNORECASE)
 
 
@@ -690,6 +698,8 @@ def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None)
     if edition_guard.by_name(full, comp.title):
         return edition_guard.same_name(tidy_ends(_SHOP_TALK_RE.sub(" ", full)), comp.title)  # there every word is a product of its own
     machine = BEAUTY_TECH in edition_guard.lanes_of(full)
+    if machine and _another_machine(whole, b) and not (_models(full) and _same_model(full, sold)):
+        return False
     sold = without_chatter(sold[:400])  # "collect only", "never used"
     if machine and re.search(r"\bcase\b", full, re.IGNORECASE):
         title, sold = _WITH_ITS_CASE_RE.sub(" ", title), _WITH_ITS_CASE_RE.sub(" ", sold)
