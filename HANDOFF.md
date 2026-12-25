@@ -30,11 +30,16 @@ _Last updated: 24 Dec 2026, late evening (money upgrades on a branch, not merged
 
 **25 Dec, live (pull request 7, `60c97be`): a tap on a raffle or release alert opens that entry.** The user: "I got a notification for duskblood but when I clicked onto it, it went nowhere". The alert opened the top of `/raffles`. Now `/raffles?show=<id>#raffle-<id>` scrolls to the card, rings it, or says it has closed; ntfy gets an "Open shop page" button (`tests/test_raffle_alert_link.py`). Not done: the radar says "Buy" for a release its own note calls sold out. The suite: 3,015 pass.
 
-**25 Dec, on a branch (pull request): daily check of the posts blocked on 24 Dec** (920 posts, most blocked rightly; tests in `tests/test_triage_25_dec.py`):
+**25 Dec, live (pull request 8, `ecc5bd3`): daily check of the posts blocked on 24 Dec** (920 posts, most blocked rightly; tests in `tests/test_triage_25_dec.py`):
 - Shop titles carried web codes ("Pitch Black &amp;#8211; Elite Trainer Box"), so 8211 went into the eBay search and it found nothing: 11 card products of one shop. `normalizer.without_web_codes` reads them in every post; only codes closed with a semicolon, so links stay as they are.
 - "One Piece Two Legends" was read as two items; "LEGO Maleficent's and Cruella De Vil's Dresses" (43262) as clothes; everything from the chemist Boots as footwear, because of `/boots-` in the link. The footwear rule is the same for every other shop.
 - Seen and left: searches held back for proven channels and `restock-oos-monitor` (the user's own caps). Full-price posts of the "LEGO Deals Monitor" do not say LEGO in the title. The daily task's stored prompt still says "fast-forward main"; the rule above wins.
 - The suite: 3,024 pass.
+
+**25 Dec, on a branch (pull request): "Watch for restock", and alerts on the watch** (the user asked for both; `tests/test_watch_for_restock.py`):
+- A radar release no UK shop has today gets the verdict `restock` instead of Buy or Maybe (`raffles.sold_out_now`: the research's new `availability` field, else plain words such as "restock watch" or "sold out at every UK shop"; "pre-orders sold out in minutes" does not count). It stays on the watchlist and in shop matching, is not under "Pre-order now", and is told once more when the research says "open now" and it is a Buy again. Stored ones are put right at the start of the app.
+- Watch: the phone passes alerts on, the server cannot reach a watch itself. Every push now has the same settings as deal alerts (`notifier._android_alert`: the loud channel, never `local_only`). Steps per watch are on the Alerts and Settings pages (`partials/watch_help.html`). Which watch the user has is not known, and it has not been tried on one.
+- The suite: 3,039 pass.
 
 **Waiting for the user:** merge the pull request; set `OPEN_REGISTRATION=false` with a `REGISTRATION_INVITE_CODE`, `BACKUP_PASSPHRASE` and a new `NTFY_TOPIC` in the VPS `.env`; protect `main` on GitHub; say whether the daily triage task (`trig_013SCZd5PhmuGTkkSWNHsxEN`), whose instructions still say "fast-forward main", should open a pull request instead; optionally an Awin feed address.
 
