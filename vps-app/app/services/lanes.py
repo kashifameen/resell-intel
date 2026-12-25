@@ -139,8 +139,9 @@ _DIGITAL_RE = _rx(
     r"(?:keys?(?!\s*-?\s*cards?)|codes?|downloads?)|"
     r"digital\s+(?:downloads?|codes?|keys?|deluxe|copy|game)|download\s+(?:codes?|keys?)|e-?gift\s+(?:cards?|codes?)|windows\s+1\d\s+(?:\w+\s+){1,2}keys?")
 # A console sold with a game to download, a record with an MP3 code: the box is what is sold
-_BOXED_RE = _rx(r"consoles?|(?:switch(?:\s?2)?|ps\s?5|xbox)(?!\w).*(?<!\w)bundle|controllers?|headsets?|vinyl|(?:\d\s?x?\s?)?lps?|blu-?ray|steelbook|"
-                r"collector'?s\s+edition|hard\s?(?:back|cover)")
+_BOXED_RE = _rx(r"consoles?|controllers?|headsets?|vinyl|(?:\d\s?x?\s?)?lps?|blu-?ray|hard\s?(?:back|cover)")
+# Mostly a box too, but not when the title ends in "Digital Download" (as said_elsewhere.py writes behind a download shop's): "PS5 Hazelight Bundle"
+_BOXED_AS_A_RULE_RE = _rx(r"(?:switch(?:\s?2)?|ps\s?5|xbox)(?!\w).*(?<!\w)bundle|steelbook|collector'?s\s+edition")
 # In such a bundle the game's name often stands between the two: "Switch 2 + Mario Kart World (Digital Download)"
 _CONSOLE_RE = _rx(r"switch\s?(?:2|oled|lite)|(?:ps|play\s?station)\s?5|xbox\s+series\s+[xs]|(?:meta|oculus)\s+quest|steam\s+deck|rog\s+(?:xbox\s+)?ally|legion\s+go")
 _HARDWARE_RE = _rx(r"(?:rtx|gtx|rx)\s?\d{3,4}\w*|ryzen|core\s+(?:i\d|ultra)|ssd|micro\s?sd|racing\s+wheel|keyboard|laptop|headphones|ear\s?buds|airpods|beats\s+(?:studio|solo|fit)|"
@@ -235,7 +236,8 @@ def _in_a_box(before: str, price: float | None) -> bool:
 def never_worth(title: str, price: float | None = None, url: str = "") -> str:
     """Why nobody makes money on this one, whatever it costs and whoever posted it, or ""."""
     text, lane = (title or "").replace("’", "'"), held_lane(title, url)
-    if (code := _DIGITAL_RE.search(text)) and lane != BEAUTY_TECH and not _BOXED_RE.search(text) \
+    only_a_download = text.lower().endswith(" digital download") and 0 < (price or 0) < CONSOLES_FROM
+    if (code := _DIGITAL_RE.search(text)) and lane != BEAUTY_TECH and not _BOXED_RE.search(text) and (only_a_download or not _BOXED_AS_A_RULE_RE.search(text)) \
             and not _COMES_WITH_RE.search(text[:code.start()]) and not _in_a_box(text[:code.start()], price):
         return DIGITAL
     if _CD_RE.search(text) and not _RECORD_RE.search(text) and not _SIGNED_RE.search(text):

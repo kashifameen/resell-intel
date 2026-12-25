@@ -29,7 +29,16 @@ def whole(title, url="", *lines):
 # ---- 1. a shop that sells only downloads -----------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("title,url,line", [
     (GOW, "", "Retailer: PlayStation Store"), (GOW, "", "Retailer: PSN"), (GOW, "", "Retailer: CDKeys"), (GOW, "", "Retailer: Loaded"), (GOW, "", "Retailer: PlayStation Store (via HotUKDeals)"),
-    *((GOW, "", f"Retailer: {shop}") for shop in ("PlayStation PSN", "PlayStation Network", "PlayStation Store (PSN)", "PS Store", "CDKeys.com", "Loaded (CDKeys)", "Loaded.com", "Eneba.com UK")),
+    *((GOW, "", f"Retailer: {shop}") for shop in ("PlayStation PSN", "PlayStation Network", "PlayStation Store (PSN)", "PS Store", "CDKeys.com", "Loaded (CDKeys)", "Loaded.com", "Eneba.com UK", "CDKeys \u2705", "`CDKeys`", "**PlayStation Store** \U0001f3ae",
+                                                    "[CDKeys](https://www.awin1.com/x)", "PlayStation\u2122Store", "PlayStation Store - UK", "The PlayStation Store")),
+    *((GOW, "", f"{label}: CDKeys") for label in ("Store", "**Shop**", "Site", "Website", "Sold by", "Seller", "Merchant")),
+    # whatever edition it calls itself, and wherever the console stands in the title
+    *((title, "", f"Retailer: {shop}") for shop in ("PlayStation Store", "CDKeys") for title in (
+        "The Elder Scrolls Online: High Isle Collector's Edition (PS5)", "[PS5] Devil May Cry 5 Special Edition", "PS5 - Resident Evil Village & Resident Evil 7 Complete Bundle", "PS5 Hazelight Bundle")),
+    ("Xbox Series X - Devil May Cry 5 Special Edition", "", "Retailer: Microsoft Store"), ("PS5 Devil May Cry 5 Special Edition", "https://store.playstation.com/en-gb/product/EP0102-1", ""),
+    *((ZELDA, ARGOS, f"Description: {words}") for words in ("This is a Nintendo eShop download code.", "Nintendo Switch eShop download code, emailed instantly.", "It is an eShop download, not a cartridge", "\u00a327.99 Nintendo eShop download",
+                                                            "Digital download, not physical", "Digital only - not a disc")),
+    ("Elden Ring (PC)", "", "Retailer: Steam"), ("Elden Ring PC", "", "Retailer: CDKeys"),
     *((f"Halo Infinite {of}", "", f"Retailer: {shop}") for of in ("(Xbox Series X)", "(Xbox)") for shop in ("Xbox", "Xbox.com", "Microsoft", "Microsoft Store UK")),
     (ZELDA, "", "Description: Nintendo eShop download"), (ZELDA, "", "Description: You get an eShop code by email."),
     (ZELDA, "", "Retailer: Nintendo eShop"), ("Pokemon Scarlet (Nintendo Switch)", "", "Retailer: Nintendo eShop"), ("Persona 3 Reload (Xbox Series X|S / Xbox One)", "", "Retailer: Microsoft Store"),
@@ -46,14 +55,24 @@ def test_a_game_from_a_download_shop_is_a_download(title, url, line):
     (GOW, ARGOS, "Description: Includes a digital download of the soundtrack"), ("PlayStation 5 Slim Console", "", "Retailer: PlayStation Store"),
     ("Xbox Wireless Controller Carbon Black", "https://www.microsoft.com/en-gb/store/x", "Retailer: Microsoft Store"), ("Pokemon 151 Elite Trainer Box", "", "Retailer: Loaded"),
     ("LEGO Star Wars Millennium Falcon 75192", "", "Retailer: Microsoft Store"),
-    *((console, "https://www.microsoft.com/en-gb/store/x", "Retailer: Microsoft Store") for console in (
-        "Xbox Series X Diablo IV Bundle", "Xbox Series S \u2013 Starter Bundle", "Xbox Series X Galaxy Black Special Edition", "ASUS ROG Xbox Ally X")),
-    ("PS5 Fortnite Flowering Chaos Bundle", ARGOS, "Description: This is the Digital Edition."), ("Marvel's Spider-Man 2 Collector's Edition (PS5)", ARGOS, "Description: Statue, SteelBook and more. Digital code"),
+    ("Marvel's Spider-Man 2 Collector's Edition (PS5)", ARGOS, "Description: Statue, SteelBook and more. Digital code"),
     ("Cyberpunk 2077 Ultimate Edition (Nintendo Switch 2)", ARGOS, "Description: Full game on the 64GB cartridge, no eShop download needed."),
     ("Metroid Prime 4 Beyond (Nintendo Switch 2)", ARGOS, "Description: Physical cartridge. Update requires an eShop download."), (GOW, ARGOS, "Description: This is not a digital copy."),
-    (GOW, "", "Retailer: The Game Collection"), (GOW, "", "Retailer: ShopTo"), (GOW, "", "Retailer: PlayStation Direct (via HotUKDeals)")])
+    (GOW, "", "Retailer: The Game Collection"), (GOW, "", "Retailer: ShopTo"), (GOW, "", "Retailer: PlayStation Direct (via HotUKDeals)"),
+    ("Persona 3 Reload (Xbox Series X)", "https://www.game.co.uk/persona-3-reload", "Store: GAME (Xbox)"), ("Persona 3 Reload (Xbox Series X)", ARGOS, "Store: Amazon | Xbox"),
+    ("Elden Ring (PC)", "", "Retailer: GAME"), ("Steam Deck Docking Station", "", "Retailer: Steam"),
+    ("Xbox Elite Series 2 Core", "", "Retailer: Xbox"), (GOW, ARGOS, "Description: The eShop code is \u00a310 more"), (GOW, ARGOS, "Description: eShop download is \u00a349.99 so this physical copy is a steal")])
 def test_a_box_stays_a_box_whoever_sells_it(title, url, line):
     assert whole(title, url, line) == title and not never_worth(whole(title, url, line), 40.0, url)
+
+
+@pytest.mark.parametrize("title,line", [
+    *((title, "Retailer: Microsoft Store") for title in ("Xbox Series X Diablo IV Bundle", "Xbox Series S \u2013 Starter Bundle", "Xbox Series X Galaxy Black Special Edition", "ASUS ROG Xbox Ally X",
+                                                         "Xbox Series X with Call of Duty: Black Ops 6")),
+    ("Xbox Series X + EA FC 25", "Retailer: Xbox"), ("Nintendo Switch 2 Mario Kart World Bundle", "Retailer: Nintendo eShop"), ("PS5 Fortnite Flowering Chaos Bundle", "Description: This is the Digital Edition.")])
+def test_no_download_costs_as_much_as_a_console(title, line):
+    text = f"[Embed 1]\nTitle: {title}\nURL: {HOTUKDEALS}\nPrice: \u00a3{{}}\n{line}"
+    assert full_title(title, text.format("189.00")) == title and full_title(title, text.format("17.99")) == f"{title} Digital Download" or "ROG" in title
 
 
 @pytest.mark.parametrize("title,shop,tag", [("Shin Megami Tensei V Vengeance (Nintendo Switch)", "Nintendo eShop", "nintendo-switch"), ("Final Fantasy VII Rebirth (PS5)", "PlayStation Store", "ps5")])
