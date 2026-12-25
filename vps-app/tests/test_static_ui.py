@@ -44,7 +44,7 @@ def test_every_static_file_a_template_names_exists(client):
         assert reply.status_code == 200 and "immutable" in reply.headers["cache-control"], name
 
 
-@pytest.mark.parametrize("path", ["/", "/settings", "/alerts", "/ledger", "/holdings", "/watchlist", "/scan", "/raffles", "/analytics"])
+@pytest.mark.parametrize("path", ["/", "/settings", "/alerts", "/ledger", "/holdings", "/watchlist", "/auctions", "/scan", "/raffles", "/analytics"])
 def test_every_page_has_the_phone_bar_and_the_manifest(client, path):
     page = client.get(path).text
     assert 'id="tabBar"' in page and 'rel="manifest" href="/manifest.json"' in page

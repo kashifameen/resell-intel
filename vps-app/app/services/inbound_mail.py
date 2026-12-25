@@ -17,14 +17,14 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from email import message_from_bytes, policy
 from email.message import EmailMessage
-from email.utils import parseaddr
+from email.utils import parseaddr, parsedate_to_datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
 from app.models import User
-from app.services import mail_queue
+from app.services import auction_mail, mail_queue
 from app.services.order_importer import ImportResult, InboundEmail, already_read, html_to_text, storable
 from app.services.order_lines import says_a_price
 from app.services.user_state import utcnow
@@ -77,6 +77,25 @@ def message_text(msg: EmailMessage) -> str:
     return page if page and (says_a_price(page) > says_a_price(plain) or not plain.strip()) else plain
 
 
+def message_page(msg: EmailMessage) -> str:
+    part = msg.get_body(preferencelist=("html",))
+    try:
+        return (part.get_content() or "") if part is not None else ""
+    except (LookupError, UnicodeDecodeError):
+        return ""
+
+
+def message_date(msg: EmailMessage) -> datetime | None:
+    """When it was sent, in UTC: the database keeps no zone. From the header as it came, because the e-mail package turns eBay's old
+    "GMT-07:00" into "no zone known"."""
+    said = next((" ".join(str(v).split()) for k, v in msg.raw_items() if k.lower() == "date"), "")
+    try:
+        sent = parsedate_to_datetime(re.sub(r"\b(?:GMT|UTC)\s?([+-]\d{2}):?(\d{2})\b", r"\1\2", said[:200]))
+        return sent.astimezone(timezone.utc) if sent.tzinfo else sent.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def fallback_message_id(sender: str, subject: str, body: str) -> str:
     digest = hashlib.sha256(f"{sender}|{subject}|{body[:2000]}".encode("utf-8")).hexdigest()[:24]
     return f"<fwd-{digest}@inbound>"
@@ -90,9 +109,12 @@ def take_in(
     subject: str,
     body: str,
     message_id: str = "",
+    page: str = "",
+    sent_at: datetime | None = None,
 ) -> ImportResult | ForwardingVerification | int | None:
     """Record a forwarding-verification code, or put the receipt in the queue: its number there, to be read straight away. None when
-    there is no room, so that the sender keeps it."""
+    there is no room, so that the sender keeps it. ``page``: its HTML, which has the links of an eBay saved-search e-mail; one of those
+    goes to the auctions list instead, without any AI."""
     sender, subject, body, message_id = map(storable, (sender, subject, body, message_id))
     verification = detect_forwarding_verification(sender, subject, body)
     with session_factory() as db:
@@ -111,6 +133,9 @@ def take_in(
                          body_text=body, received_at=datetime.now(timezone.utc))
     if already_read(session_factory, user_id, email.internet_message_id):
         return ImportResult(skipped_duplicates=1)
+    new = auction_mail.take(session_factory, user_id, sender=sender, subject=subject, body=storable(page) or body, message_id=email.internet_message_id, received=sent_at)
+    if new is not None:
+        return ImportResult(processed=1, auctions=new)
     return mail_queue.keep(session_factory, user_id, email, tries=0, wait=mail_queue.BEING_READ)
 
 
@@ -153,14 +178,14 @@ class ForwardedReceiptHandler:
         sender = str(msg.get("From", "") or envelope.mail_from or "")
         subject = str(msg.get("Subject", "") or "")
         message_id = str(msg.get("Message-ID", "") or "")
-        body = message_text(msg)
+        body, page, sent_at = message_text(msg), message_page(msg), message_date(msg)
         full = False
         for rcpt in envelope.rcpt_tos:
             user_id = _user_id_for_rcpt(self.session_factory, rcpt, self.settings.forwarding_email_domain)
             if user_id is None:
                 continue
             try:
-                kept = take_in(self.session_factory, user_id, sender=sender, subject=subject, body=body, message_id=message_id)
+                kept = take_in(self.session_factory, user_id, sender=sender, subject=subject, body=body, message_id=message_id, page=page, sent_at=sent_at)
             except Exception:
                 logger.exception("A forwarded email of user %s could not be stored", user_id)
                 return "451 4.3.0 Could not be stored just now, please try again later"

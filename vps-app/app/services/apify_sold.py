@@ -61,13 +61,15 @@ class ApifySold:
         if data.get("month") != month:
             data = {"month": month, "results": 0, "day": day, "today": 0, "before_today": 0}
         if data.get("day") != day:
-            data.update(day=day, today=0, before_today=float(data.get("results", 0)))
+            data.update(day=day, today=0, before_today=float(data.get("results", 0)), auctions_today=0, auction_runs_today=0)
         return data
 
     def _save(self, data: dict[str, Any]) -> None:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps(data), encoding="utf-8")
+            part = self.path.with_suffix(".tmp")  # a half-written count would read as "nothing used yet"
+            part.write_text(json.dumps(data), encoding="utf-8")
+            part.replace(self.path)
         except OSError as exc:
             logger.warning("Could not record Apify usage: %s", exc)
 
@@ -93,6 +95,29 @@ class ApifySold:
         data = self._load()
         data["results"] = float(data["results"]) + n
         data["today"] = float(data["today"]) + n
+        self._save(data)
+
+    # ---- the auctions' share of it (services/apify_auctions.py) ----------------------------------------------
+    def auction_use(self) -> dict[str, Any]:
+        """Results that auctions took today and this month, and what is left of the whole allowance for today."""
+        data, plan = self._load(), self.allowance()
+        return {"today": int(data.get("auctions_today", 0)), "month": int(data.get("auctions_month", 0)), "runs_today": int(data.get("auction_runs_today", 0)),
+                "last_check": str(data.get("auction_check", "")),
+                "room": max(0, int(min(plan["month_cap"] - data["results"], plan["today_allowance"] - data["today"])))}
+
+    def take_for_auctions(self, results: int, runs: int = 0) -> bool:
+        """Count these results before they are asked for (or give some back: a negative number). False when that could not be written
+        down, and then nothing may be asked: a count that is not kept is no cap."""
+        data = self._load()
+        for name in ("results", "today", "auctions_today", "auctions_month"):
+            data[name] = max(0, data.get(name, 0) + results)
+        data["auction_runs_today"] = data.get("auction_runs_today", 0) + runs
+        self._save(data)
+        return self._load().get("auctions_today", 0) == data["auctions_today"]
+
+    def note_auction_check(self, slot: str) -> None:
+        data = self._load()
+        data["auction_check"] = slot
         self._save(data)
 
     # ---- lookup --------------------------------------------------------------------------------------------

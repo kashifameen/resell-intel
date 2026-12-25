@@ -303,6 +303,28 @@ def create_app(
                                    runtime_for=lambda db, user_id: get_or_create_runtime_settings(db, app_settings, user_id))
     holdings_check.log = search_log
 
+    async def _auction_alert(user_id: int, title: str, body: str, urgent: bool) -> bool:
+        return await _own_alert(user_id, title, body, "/auctions", "Auctions", "auction" if urgent else "auctions")
+
+    def _auction_limits() -> tuple[int, int]:
+        with session_factory() as db:
+            row = get_or_create_runtime_settings(db, app_settings)  # the main admin's: the Apify allowance is theirs
+            return row.auction_results_per_day, row.auction_checks_per_day
+
+    def _admins(db) -> list[int]:
+        from sqlalchemy import select
+
+        from app.models import User
+
+        return list(db.scalars(select(User.id).where(User.is_admin.is_(True)).order_by(User.id)))
+
+    from app.services.apify_auctions import ApifyAuctions
+    from app.services.auctions import AuctionHunter
+    from app.services.max_bid import PriceBook
+
+    auction_hunter = AuctionHunter(app_settings, session_factory, PriceBook(session_factory), ApifyAuctions(app_settings, apify_sold, _auction_limits),
+                                   runtime_for=lambda db, user_id: get_or_create_runtime_settings(db, app_settings, user_id), admins=_admins, alert=_auction_alert)
+
     async def _weekly_check() -> None:
         auto_watch.expire()
         await weekly_sweep.tick()
@@ -403,6 +425,7 @@ def create_app(
         await reddit_feed.start()
         await sold_compare.start()
         await holdings_check.start()
+        await auction_hunter.start()
         await backups.start()
         comps_api.start_trial()
         stockx_check.start()
@@ -424,6 +447,7 @@ def create_app(
             await reddit_feed.stop()
             await sold_compare.stop()
             await holdings_check.stop()
+            await auction_hunter.stop()
             await backups.stop()
             await stockx_check.stop()
             await comps_api.stop()
@@ -477,6 +501,7 @@ def create_app(
     application.state.auto_watch = auto_watch
     application.state.weekly_sweep = weekly_sweep
     application.state.holdings_check = holdings_check
+    application.state.auction_hunter = auction_hunter
     application.state.backups = backups
     application.state.reddit_feed = reddit_feed
     application.state.sold_compare = sold_compare
@@ -575,6 +600,7 @@ def create_app(
             "watchlist": watchlist.status(),
             "auto_watch": {**dict(auto_watch.stats), "weekly_check": weekly_sweep.status()},
             "holdings": holdings_check.status(),
+            "auctions": auction_hunter.status(),
             "backup": backups.health(),
             "price_history": price_history.status(),
             "page_prices": dict(application.state.page_prices.stats),
@@ -623,9 +649,11 @@ def create_app(
     from app.routers import analytics as analytics_router
 
     application.include_router(analytics_router.router)
+    from app.routers import auctions as auctions_router
     from app.routers import watchlist as watchlist_router
 
     application.include_router(watchlist_router.router)
+    application.include_router(auctions_router.router)
     application.include_router(oauth_mail.router)
     application.include_router(scan.router)
     application.include_router(raffles_router.router)

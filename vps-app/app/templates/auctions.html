@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}Auctions — Resell Intel UK{% endblock %}
+
+{% from "partials/money.html" import gbp %}
+{% from "partials/icons.html" import icon %}
+
+{% block content %}
+{% macro figure(label, name, note="") %}
+  <div class="rounded-lg bg-slate-950/60 px-3 py-2"><dt class="text-[11px] text-slate-400">{{ label }}</dt><dd data-figure="{{ name }}" class="font-mono text-slate-100">{{ caller() }}{% if note %}<span class="block font-sans text-[11px] text-slate-400">{{ note }}</span>{% endif %}</dd></div>
+{% endmacro %}
+
+{% macro hunt_row(h) %}
+  <li class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 p-3" data-hunt="{{ h.item.id }}">
+    <div class="min-w-0 flex-1 basis-56">
+      <div class="break-words text-sm font-semibold text-slate-100">{{ h.title }}</div>
+      <div class="mt-0.5 text-xs text-slate-400">
+        {% if h.bids and h.safe_total > 0 %}Bid and postage together: <span class="whitespace-nowrap">safe up to <strong data-safe-total class="font-mono text-sm text-emerald-300">{{ gbp(h.safe_total) }}</strong></span>, <span class="whitespace-nowrap">at most <span class="font-mono text-slate-200">{{ gbp(h.market_total) }}</span></span>
+        {% elif h.bids and h.market_total > 0 %}Bid and postage together: at most <span class="font-mono text-slate-200">{{ gbp(h.market_total) }}</span>. <span class="text-amber-200">No safe bid: a quarter of them sell for too little.</span>
+        {% elif h.bids %}<span class="text-amber-200">No bid leaves your minimum profit.</span>
+        {% elif h.own_target %}Your own target: <span class="font-mono text-slate-200">{{ gbp(h.own_target) }}</span>. No eBay sold price on file yet.
+        {% else %}No eBay sold price on file yet, so no max bid.{% endif %}
+        {% if h.price %}<span class="block">Sells for about {{ gbp(h.price.market) }} ({{ h.price.sales }} sale{{ '' if h.price.sales == 1 else 's' }}, {{ time_ago(h.price.on) }}){% if h.could_be > 1 %} · fits {{ h.could_be }} products, priced as the cheapest: {{ h.price.title[:60] }}{% elif h.price.title[:40] != h.title[:40] %} · if it is {{ h.price.title[:60] }}{% endif %}</span>{% endif %}
+      </div>
+    </div>
+    <div class="flex shrink-0 gap-2">
+      <a href="{{ h.url }}" target="_blank" rel="noopener noreferrer" class="btn" aria-label="Auctions for {{ h.title }} on eBay">Auctions {{ icon("open", 14) }}</a>
+      {% if h.typo_url %}<a href="{{ h.typo_url }}" target="_blank" rel="noopener noreferrer" class="btn" title="Searches for {{ h.typo_words }}" aria-label="Misspelt auctions for {{ h.title }} on eBay">Typos {{ icon("open", 14) }}</a>{% endif %}
+    </div>
+  </li>
+{% endmacro %}
+
+<div class="mx-auto max-w-4xl space-y-6">
+  <div class="flex flex-wrap items-end justify-between gap-3">
+    <div class="min-w-0">
+      <h1 class="text-xl font-extrabold tracking-tight text-white sm:text-2xl">Auctions</h1>
+      <p class="mt-1 text-sm text-slate-400">Brand-new eBay UK auctions still under what you can bid and make {{ gbp(runtime_settings.auction_min_profit_gbp) }} and {{ "%g"|format(runtime_settings.auction_min_roi_pct) }}% after all costs.</p>
+    </div>
+    <a href="/settings#auctions" class="btn">{{ icon("settings", 16) }} Setup and limits</a>
+  </div>
+
+  {% if apify and apify.enabled %}
+  <p class="text-xs text-slate-400" data-apify>Apify check: {{ apify.today_used }} of {{ apify.today_cap }} results used today, {{ apify.month_used }} this month.{% if apify.last_problem %} <span class="text-amber-200">{{ apify.last_problem }}.</span>{% endif %}</p>
+  {% endif %}
+
+  <section aria-label="Auctions under your max bid" class="space-y-3">
+    {% for x in looks %}
+    {% set a = x.row %}
+    <article id="auction-{{ a.id }}" data-auction class="glass-card rounded-2xl border p-4 {% if x.sleeper %}border-emerald-500/60{% else %}border-slate-800/90{% endif %}">
+      <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0">
+          <h2 class="break-words text-sm font-bold leading-snug text-white sm:text-base"><a href="{{ a.url }}" target="_blank" rel="noopener noreferrer" class="hover:text-emerald-300">{{ a.title }}{% if a.title_cut %}…{% endif %}</a></h2>
+          <p class="mt-0.5 text-xs text-slate-400">{% if x.ends %}Ends <strong class="text-slate-200" data-ends>{{ x.ends }}</strong> UK time{% else %}<span data-ends>The e-mail did not say when it ends</span>{% endif %} · seen {{ x.seen }}{% if a.source == "apify" %} by Apify{% else %} in your eBay e-mail{% endif %}</p>
+        </div>
+      </div>
+      {% if x.sleeper or x.signals or x.flags %}
+      <div class="mt-2 flex flex-wrap gap-1.5">
+        {% if x.sleeper %}<span class="badge badge-good" data-sleeper>Sleeper</span>{% endif %}
+        {% for s in x.signals %}<span class="badge badge-fair" data-signal>{{ s }}</span>{% endfor %}
+        {% for f in x.flags %}<span class="badge badge-weak !whitespace-normal" data-flag>{{ f }}</span>{% endfor %}
+      </div>
+      {% endif %}
+      <dl class="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
+        {% call figure("Bid now + postage", "total") %}{% if x.total is not none %}{{ gbp(a.price_gbp) }} + {% if x.postage == 0 %}free{% else %}{{ gbp(x.postage) }}{% if x.postage_guessed %}<span class="font-sans text-[11px] text-slate-400"> (guess)</span>{% endif %}{% endif %}{% else %}<span class="font-sans text-slate-400">Not said</span>{% endif %}{% endcall %}
+        {% call figure("Safe Max Bid" if x.bids else "Your own target", "safe") %}<strong class="{% if x.safe_bid > 0 and (a.price_gbp is none or a.price_gbp <= x.safe_bid) %}text-emerald-300{% else %}text-amber-200{% endif %}">{% if x.safe_bid > 0 %}{{ gbp(x.safe_bid) }}{% else %}None{% endif %}</strong>{% if x.bids and x.safe_bid > 0 %} <button type="button" data-copy-text="{{ '%.2f'|format(x.safe_bid) }}" class="ml-1 rounded border border-slate-700 px-1.5 py-0.5 font-sans text-[11px] text-slate-300 hover:text-white" aria-label="Copy the Safe Max Bid">Copy</button>{% endif %}{% endcall %}
+        {% call figure("Max Bid (market)", "market") %}{% if x.bids %}{{ gbp(x.market_bid) }}{% else %}—{% endif %}{% endcall %}
+        {% call figure("Profit at this bid", "profit") %}{% if x.profit is not none %}<strong class="{% if x.profit >= 0 %}text-emerald-300{% else %}text-rose-300{% endif %}">{{ gbp(x.profit) }}</strong> <span class="text-xs text-slate-400">safe {{ gbp(x.profit_safe) }}</span>{% else %}—{% endif %}{% endcall %}
+        {% call figure("Bids", "bids") %}{% if a.bids is not none %}{{ a.bids }}{% else %}<span class="font-sans text-slate-400">Not said</span>{% endif %}{% endcall %}
+        {% call figure("Seller", "seller") %}{% if a.seller_score is not none or a.seller_pct is not none %}{% if a.seller_score is not none %}{{ "{:,}".format(a.seller_score) }}{% endif %}{% if a.seller_pct is not none %} <span class="text-xs text-slate-400">{{ "%g"|format(a.seller_pct) }}%</span>{% endif %}{% else %}<span class="font-sans text-slate-400">Not said</span>{% endif %}{% endcall %}
+      </dl>
+      {% if x.bids %}
+      <details class="mt-2 text-xs text-slate-400">
+        <summary class="cursor-pointer hover:text-white">How the bid is worked out</summary>
+        <p class="mt-1.5 leading-relaxed">Priced as <strong class="text-slate-200">{{ a.product }}</strong>, from {{ a.sales }} eBay UK sale{{ '' if a.sales == 1 else 's' }}{% if a.priced_on %} read {{ time_ago(a.priced_on) }}{% endif %}.
+          Safe: {{ gbp(x.bids.safe.sold) }} (three in four sold for more) − {{ gbp(x.bids.safe.fee) }} eBay fee − {{ gbp(x.bids.safe.postage_out) }} to post it = {{ gbp(x.bids.safe.kept) }} kept. All in, you may pay {{ gbp(x.bids.safe.most) }}, less {{ gbp(x.postage) }} postage{% if x.postage_guessed %}, a guess because it was not said{% endif %}.
+          Market: the same from the usual price, {{ gbp(x.bids.market.sold) }}.</p>
+      </details>
+      {% endif %}
+      <div class="mt-3 flex flex-wrap gap-2">
+        <a href="{{ a.url }}" target="_blank" rel="noopener noreferrer" class="btn btn-go">Open on eBay {{ icon("open", 14) }}</a>
+        <form method="post" action="/auctions/{{ a.id }}/hide"><button class="btn btn-quiet">Hide</button></form>
+      </div>
+    </article>
+    {% else %}
+    <div class="glass-card rounded-2xl border border-slate-800/90 p-5 text-sm text-slate-300" data-empty>
+      <p class="font-semibold text-white">No auctions under your max bid right now.</p>
+      <p class="mt-1 text-slate-400">{% if by_email %}They come from eBay's own saved-search e-mails, forwarded to your address here. If you have not set those up yet, it takes about five minutes.{% elif by_apify %}They come from the Apify check, a few times a day. The e-mails from your eBay saved searches are switched off in Settings.{% else %}The auction hunter is switched off in Settings.{% endif %}</p>
+      <a href="/settings#auctions" class="btn mt-3">Open the setup guide</a>
+    </div>
+    {% endfor %}
+    <p class="text-xs text-slate-400">The app never opens eBay, so a bid is as old as the last e-mail or check. Look at the bid on eBay before you bid. eBay's Buyer Protection fee is already inside the bid you type.</p>
+    {% if left_out %}
+    <details class="text-xs text-slate-400">
+      <summary class="cursor-pointer hover:text-white">Left out: {{ left_out|sum(attribute=1) }}</summary>
+      <ul class="mt-1.5 list-disc space-y-0.5 pl-5">{% for why, n in left_out %}<li>{{ n }} × {{ why }}</li>{% endfor %}</ul>
+    </details>
+    {% endif %}
+  </section>
+
+  <section id="quick-hunt" class="scroll-mt-20 space-y-3" aria-label="Quick Hunt">
+    <div>
+      <h2 class="text-base font-bold text-white">Quick Hunt</h2>
+      <p class="mt-1 text-sm text-slate-400">Everything on your watchlist as an eBay search: brand new, auctions, UK only, ending soonest. Typos looks for sellers who misspelt the name, where fewer people bid.</p>
+    </div>
+    {% if hunts %}
+    <ul class="glass-card divide-y divide-slate-800/80 rounded-2xl border border-slate-800/90">{% for h in hunts[:first_hunts] %}{{ hunt_row(h) }}{% endfor %}</ul>
+    {% if hunts|length > first_hunts %}
+    <details>
+      <summary class="cursor-pointer text-sm font-semibold text-slate-300 hover:text-white">Show {{ hunts|length - first_hunts }} more</summary>
+      <ul class="glass-card mt-3 divide-y divide-slate-800/80 rounded-2xl border border-slate-800/90">{% for h in hunts[first_hunts:] %}{{ hunt_row(h) }}{% endfor %}</ul>
+    </details>
+    {% endif %}
+    {% else %}
+    <div class="glass-card rounded-2xl border border-slate-800/90 p-5 text-sm text-slate-400">Your watchlist is empty. <a href="/watchlist" class="text-emerald-300 underline">Add a set number or a product name</a> and its eBay search shows up here.</div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

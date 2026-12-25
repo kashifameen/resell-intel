@@ -177,6 +177,11 @@ class Settings(BaseSettings):
     apify_monthly_results: int = 1200
     apify_results_per_check: int = 5
     apify_min_buy_gbp: float = 10.0
+    # Live eBay UK auctions out of the same Apify allowance (services/apify_auctions.py). Off until switched on in Settings, where
+    # the results per day (20) and checks per day (2) are set too
+    apify_auctions_enabled: bool = False
+    apify_auction_actor: str = "topapi~ebay-listings-scraper"
+    auctions_enabled: bool = True  # match, score and announce the auctions that come in by e-mail
     deal_ai_enabled: bool = False  # channel posts are priced from eBay sales alone (user, 21 Dec); True = AI for the rest
     # eBay's robots.txt closes its search pages to robots, so they are left alone. True reads them again, through home
     ebay_page_reads: bool = False

@@ -602,6 +602,9 @@ async def send_admin_alert(
     return sent
 
 
+URGENT = {"watchlist", "auction"}  # an auction about to end is over by the time a quiet alert is seen; "auctions" is the daily list
+
+
 async def send_user_alert(
     settings: Settings,
     session_factory: sessionmaker[Session],
@@ -648,8 +651,8 @@ async def send_user_alert(
 
         sent = await asyncio.to_thread(_send)
     if settings.ntfy_base_url and topic_ok(topic := topic.strip("/")):
-        headers = {"Title": _ascii(title)[:120], "Priority": "5" if kind == "watchlist" else "4",
-                   "Tags": "eyes" if kind == "watchlist" else "tickets", "Click": _header_url(click_url)}
+        headers = {"Title": _ascii(title)[:120], "Priority": "5" if kind in URGENT else "4",
+                   "Tags": "eyes" if kind == "watchlist" else "hourglass" if kind in ("auction", "auctions") else "tickets", "Click": _header_url(click_url)}
         if links:
             headers["Actions"] = _ntfy_actions(links, codes)
         if settings.ntfy_token:
@@ -675,7 +678,7 @@ async def send_user_alert(
                 sent = await send_telegram_text(client, settings, text, what=kind) or sent
             if settings.discord_alerts_enabled:
                 sent = await send_discord_text(client, settings, title=title, body=body, links=links,
-                                               high=kind == "watchlist", what=kind) or sent
+                                               high=kind in URGENT, what=kind) or sent
         finally:
             if owns:
                 await client.aclose()

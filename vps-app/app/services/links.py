@@ -85,3 +85,16 @@ def uk_deep_links(deal) -> dict[str, str]:
         "vinted": "https://www.vinted.co.uk/catalog?" + urlencode({"search_text": q, "order": "price_low_to_high"}),
         "topcashback": "https://www.topcashback.co.uk/search/merchants/?s=" + quote_plus(retailer or q),
     }
+
+
+# ---- eBay auctions, for the user to open: the app itself never reads these pages ------------------------------------------
+AUCTION_FILTERS = {"LH_Auction": "1", "LH_ItemCondition": "1000", "LH_PrefLoc": "1", "_sop": "1"}  # auctions, Brand New, UK only, ending soonest
+MOST_WORDS = 100  # letters eBay takes in its search box
+
+
+def ebay_auctions_url(query: str, most: float = 0.0) -> str:
+    """Brand-new UK auctions ending soonest. ``most``: hide those already above this bid."""
+    params = {"_nkw": (query or "")[:MOST_WORDS], **AUCTION_FILTERS}
+    if most and most >= 1:
+        params["_udhi"] = f"{most:.0f}"
+    return "https://www.ebay.co.uk/sch/i.html?" + urlencode(params)
