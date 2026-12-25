@@ -51,6 +51,7 @@ from app.services.prefilter import is_hyped_offer
 from app.services.product_key import plain_title
 from app.services.product_memory import post_title
 from app.services.shop_list import known_shop
+from app.services.safe_web import split_url
 
 logger = logging.getLogger("resell-intel.raffles")
 LONDON = ZoneInfo("Europe/London")
@@ -198,6 +199,30 @@ def is_invite_text(text: str) -> bool:
                 if not _BEFORE_NO_RE.search(before) and not _AFTER_NO_RE.search(after):
                     return True
     return False
+
+
+INVITE_REPEAT_DAYS = 7  # as long as an entry without a closing time stays on the Raffles page
+_ASIN_RE = re.compile(r"/(?:dp|gp/product|gp/aw/d)/([A-Z0-9]{10})(?![A-Z0-9])", re.IGNORECASE)
+
+
+def _shop_page(url: str) -> str:
+    """The shop's page, however its address is written: Amazon has several for one product."""
+    parts = split_url(url or "")
+    host = (parts.hostname or "").lower().removeprefix("www.")
+    asin = _ASIN_RE.search(parts.path) if host.startswith("amazon.") else None
+    return f"{host}/{asin[1].upper()}" if asin else f"{host}{parts.path.rstrip('/')}".lower()
+
+
+def invitation_told(db: Session, lead: NormalizedLead, price: float | None) -> bool:
+    """The user was told of this very invitation in the last week, and it costs no less now. You can only ask once, so a monitor
+    that posts it every day has no news. The same product simply on sale is another matter, and never comes here."""
+    page = _shop_page(lead.canonical_url or "")
+    if not lead.by_invitation or "/" not in page.strip("/"):
+        return False
+    since = datetime.now(timezone.utc) - timedelta(days=INVITE_REPEAT_DAYS)
+    rows = db.execute(select(Raffle).where(Raffle.created_at >= since, Raffle.source != "radar", Raffle.notified_at.is_not(None))).scalars()
+    return any(_shop_page(r.entry_url) == page and is_invite_text(r.raw_text)
+               and not (price and r.retail_price_gbp and price < r.retail_price_gbp - 0.01) for r in rows)
 
 
 def invite_lead(payload: IngestPayload) -> NormalizedLead | None:

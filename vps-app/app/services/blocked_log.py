@@ -18,7 +18,7 @@ from app.models import BlockedPost
 
 logger = logging.getLogger(__name__)
 
-NOT_KEPT = {"not_watched", "ignored_channel", "duplicate_24h", "raffle"}
+NOT_KEPT = {"not_watched", "ignored_channel", "duplicate_24h", "raffle", "invitation_told"}
 KEEP_DAYS = 14
 PER_CHANNEL_REASON = 40  # different posts a day; the busiest scraper must not crowd out the rest
 PER_DAY = 3000

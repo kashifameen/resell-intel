@@ -368,7 +368,9 @@ class ProductMemory:
                 guild_name=lead.guild_name, channel_name=lead.channel_name, channel_id=lead.channel_id, raw_text=text,
                 posted_at=parse_posted(getattr(lead, "timestamp", "")),
                 buy_price_gbp=roi.buy_price_gbp, buy_url=shop or "", retailer=shop_name or known.retailer,
-                stock_urgency="Restock" if (same_shop or known_dead) else known.stock_urgency,
+                price_signal=(getattr(lead, "price_signal", "") or "")[:160],  # this post's own, not the earlier one's
+                # a draw or an invitation is not "back in stock"
+                stock_urgency="Check Stock" if getattr(lead, "kind", "") == "draw" else "Restock" if (same_shop or known_dead) else known.stock_urgency,
                 fee_pct_used=roi.fee_pct, fee_amount_gbp=roi.fee_amount_gbp, shipping_gbp=roi.shipping_gbp,
                 net_profit_gbp=roi.net_profit_gbp, net_roi_pct=roi.net_roi_pct, qualified=roi.qualified,
                 cashback_gbp=roi.cashback_gbp,
