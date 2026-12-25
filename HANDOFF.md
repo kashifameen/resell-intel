@@ -1,10 +1,14 @@
 # Handover: Resell Intel
 
-_Last updated: 25 Dec 2026, night (`main` with the auction hunter merged into the lanes branch, pull request 10). Update this file at the end of any session that changes things._
+_Last updated: 25 Dec 2026, 23:30 UTC (pull request 10, the new lanes, merged by the user and live). Update this file at the end of any session that changes things._
 
-## New resell lanes: pull request 10, `feat/new-resell-lanes-v2`. Live once the user has merged it (25 Dec 2026)
+## New resell lanes: live since 25 Dec, 23:03 UTC (pull request 10)
 
-Asked for on 24 Dec: price guards for eight new kinds of goods, calendars of scheduled drops, a check of the Discord channels, and what was left of the money upgrades. **The user's rules are the ones in the next section** (never push to `main`; no scrapers or evasion; new and sealed only; no cap, reserve or ceiling loosened; nothing private in this public repository). **State on 25 Dec, evening: on the branch only, with `main` up to pull request 12 (the auction hunter) merged into it; reviewed in eight rounds; the pull request is the user's to merge.**
+Asked for on 24 Dec: price guards for eight new kinds of goods, calendars of scheduled drops, a check of the Discord channels, and what was left of the money upgrades. **The user's rules are the ones in the next section** (never push to `main`; no scrapers or evasion; new and sealed only; no cap, reserve or ceiling loosened; nothing private in this public repository). **The user merged it on 25 Dec at 23:00 UTC (`c273ba2`; the version before it is `83691f7`).**
+
+**Checked live 22 minutes after the restart:** GitHub's tests green on `main`; Discord forwarder connected, posts coming in, queue empty, no pipeline error; the drop calendar read Super Rare Games and Mattel Creations without an error and lists 7 coming drops (the next opens 30 Dec, 15:00; 2 were told); the lanes' own search caps show in `search_guard`; no paid search was spent by the restart (132 of 136 used that day before and after). **Not seen working yet:** a lane post priced with a search of its own (`lanes_today` was empty, the day's searches were nearly gone) and an auction (no saved-search e-mail has come in, Apify auctions are off).
+- HotUKDeals has no tag `fragrance` (404). It rests for a day and is tried again; take it out of `DEAL_FEED_TAGS` or find the right name.
+- `shop_watch.last_run` stays empty until the first whole round is over, most of an hour after a restart. The "...: read" counts show that it works.
 
 **The lanes:** Jellycat, Pop Mart, Warhammer (with Black Library), special-edition books, vinyl, limited games, perfume, beauty tech (Dyson, Shark, Ninja, Oral-B and the like).
 
@@ -164,7 +168,7 @@ Finds brand-new UK eBay auctions that are under what the user can bid and still 
 - A deal priced from memory now carries its own post's note (`price_signal`), and a draw or invitation is never "Restock".
 - `test_stranger_input.py::test_a_hostile_post_is_read_at_once` measures time and can fail when the machine is busy; it passes on its own.
 
-**Waiting for the user:** merge the pull request of the new lanes (top of this file); set `OPEN_REGISTRATION=false` with a `REGISTRATION_INVITE_CODE`, `BACKUP_PASSPHRASE` and a new `NTFY_TOPIC` in the VPS `.env`; protect `main` on GitHub; put the new text into the daily triage task (`trig_013SCZd5PhmuGTkkSWNHsxEN`), so that it opens a pull request instead of pushing to `main`; optionally an Awin feed address.
+**Waiting for the user:** set up the eBay saved searches for the auctions tab (guide on that page); set `OPEN_REGISTRATION=false` with a `REGISTRATION_INVITE_CODE`, `BACKUP_PASSPHRASE` and a new `NTFY_TOPIC` in the VPS `.env`; protect `main` on GitHub; put the new text into the daily triage task (`trig_013SCZd5PhmuGTkkSWNHsxEN`), so that it opens a pull request instead of pushing to `main`; optionally an Awin feed address.
 
 ## v2 upgrade: merged into `main` on 24 Dec 2026
 
