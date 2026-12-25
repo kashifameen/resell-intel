@@ -61,6 +61,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("value_gbp", "FLOAT"),
             ("payout_gbp", "FLOAT"),
             ("sold_30d", "INTEGER"),
+            ("rrp_gbp", "FLOAT"),
             ("last_win_at", "DATETIME"),
             ("expires_at", "DATETIME"),
             ("dismissed", "BOOLEAN NOT NULL DEFAULT 0"),
@@ -75,6 +76,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("sold_30d_count", "INTEGER"),
             ("price_signal", "VARCHAR(160) NOT NULL DEFAULT ''"),
             ("seen_in", "VARCHAR(300) NOT NULL DEFAULT ''"),
+            ("cart_url", "VARCHAR(200) NOT NULL DEFAULT ''"),
             ("value_low_gbp", "FLOAT"),
             ("value_market_gbp", "FLOAT"),
             ("value_high_gbp", "FLOAT"),
@@ -128,6 +130,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("high_priority_on_stacked", "BOOLEAN NOT NULL DEFAULT 0"),
         ],
         "ledger_entries": [
+            ("printed_unit_gbp", "FLOAT"),
             ("sale_fees_gbp", "FLOAT"),
             ("sale_postage_gbp", "FLOAT"),
             ("sale_packaging_gbp", "FLOAT"),

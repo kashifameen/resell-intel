@@ -19,6 +19,7 @@ from app.services.safe_web import host_of
 
 TCG, TOYS, GAMES, VINYL = "tcg", "toys", "games", "vinyl"
 SHOP_GUILD = "Shop watchers"  # the "server" their posts come from
+MERCHANT_FEEDS = "Merchant feeds"  # the retailers' own affiliate files, counted as one more shop (services/merchant_feeds.py)
 SHOP_KINDS = ("new", "restock", "price-drop", "clearance")  # what a shop's posts can be, as in "shop-jadlam-restock"
 
 
@@ -30,6 +31,12 @@ class Shop:
     kind: str
     lists: tuple[tuple[str, int], ...]  # (collection, pages of 250 to read); "" is the shop's newest products
     sells: str
+    label: str = ""  # a record label's own shop, whose pressings are sold nowhere else: collectors search for them by this name
+
+    @property
+    def pages_only(self) -> bool:
+        """Its robots.txt rules out the product lists but not the sitemap and the product pages (services/vinyl_drops.py)."""
+        return not self.lists
 
 
 SHOPS: tuple[Shop, ...] = (
@@ -73,6 +80,11 @@ SHOPS: tuple[Shop, ...] = (
     Shop("Assai Records", "https://assai.co.uk", "shop_watch_assai", VINYL, (("assai-exclusives", 1),), "Signed and exclusive vinyl"),
     Shop("Crash Records", "https://www.crashrecords.co.uk", "shop_watch_crashrecords", VINYL, (("dinked-exclusive-editions", 1),),
          "Limited Dinked vinyl"),
+    # Labels that press their own numbered or limited editions (robots.txt read 24 Dec 2026, services/vinyl_drops.py)
+    Shop("Bad World", "https://bad-world.co.uk", "shop_watch_badworld", VINYL, (("", 1),), "Limited vinyl drops: told at once, no searches for new ones",
+         label="Bad World"),
+    Shop("Blood Records", "https://blood-records.co.uk", "shop_watch_bloodrecords", VINYL, (), "Numbered vinyl drops: told at once, no searches",
+         label="Blood Records"),
 )
 
 
@@ -81,7 +93,7 @@ def shop_channel(shop: str, kind: str) -> str:
     return f"shop-{re.sub(r'[^a-z0-9]+', '-', shop.lower()).strip('-')}-{kind}"
 
 
-_BUCKETS = {shop_channel(s.name, "new").removesuffix("-new") for s in SHOPS}
+_BUCKETS = {shop_channel(name, "new").removesuffix("-new") for name in (*(s.name for s in SHOPS), MERCHANT_FEEDS)}
 _KIND_RE = re.compile(rf"-(?:{'|'.join(SHOP_KINDS)})$")
 
 
@@ -89,6 +101,14 @@ def shop_bucket(channel: str) -> str:
     """"shop-jadlam" for all of Jadlam's posts; "" for any other channel, such as Discord's own #shop-disney-online."""
     name = _KIND_RE.sub("", channel or "")
     return name if name in _BUCKETS else ""
+
+
+_PAGES_ONLY = {host_of(s.base_url).removeprefix("www.") for s in SHOPS if s.pages_only}
+
+
+def product_data_allowed(url: str) -> bool:
+    """False where the shop's robots.txt asks robots to stay off "/products/<name>.js": only the page itself is read there."""
+    return host_of(url).removeprefix("www.") not in _PAGES_ONLY
 
 
 _NAMES = {host_of(s.base_url).removeprefix("www."): s.name for s in SHOPS}

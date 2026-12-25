@@ -48,7 +48,10 @@
   // While the app is open: the alert on the page, with the shop and the purchase form one tap away
   Push.addListener('pushNotificationReceived', (notification) => {
     const data = notification.data || {}, actions = [];
-    if (/^https:\/\//.test(data.buy_url || '')) actions.push({ label: 'Buy ↗', href: data.buy_url, outside: true, go: true });
+    const cart = /^https:\/\//.test(data.cart_url || '');
+    if (cart) actions.push({ label: 'Checkout ↗', href: data.cart_url, outside: true, go: true });
+    if (/^https:\/\//.test(data.buy_url || '')) actions.push({ label: 'Buy ↗', href: data.buy_url, outside: true, go: !cart });
+    if (data.voucher_code) actions.push({ label: 'Copy ' + data.voucher_code, copy: data.voucher_code });
     if (data.report_id) actions.push({ label: 'Log purchase', run: () => window.openInWindow('/log/' + encodeURIComponent(data.report_id), 'Log purchase') });
     else if (/^https:\/\//.test(data.report_url || '')) actions.push({ label: 'Open', href: data.report_url, outside: new URL(data.report_url).origin !== window.location.origin });
     if (reportOf(data)) actions.push({ label: 'Report', href: reportOf(data) });

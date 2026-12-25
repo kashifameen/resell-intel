@@ -38,6 +38,7 @@
   .btn-go { @apply border-emerald-500 bg-emerald-500 text-slate-950; }
   .btn-go:hover { @apply border-emerald-400 bg-emerald-400 text-slate-950; }
   .btn-gone { @apply text-slate-400 line-through; }
+  .btn-code { @apply border-dashed border-amber-400/70 bg-amber-400/10 text-amber-200; }
   .btn-on { @apply border-emerald-500/60 bg-emerald-500/15 text-emerald-200; }
   .btn-quiet { @apply border-transparent bg-transparent text-slate-400; }
   .btn-icon { @apply w-9 px-0; }

@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models import BacklogLead, Deal
-from app.services.link_checker import DEAD_STATUSES, LinkCheck, apply_check, classify_buy_link
+from app.services.link_checker import DEAD_STATUSES, LinkCheck, apply_check, classify_buy_link, for_deal
 from app.services.safe_web import safe_client
 
 logger = logging.getLogger("resell-intel.alert-speed")
@@ -96,6 +96,7 @@ async def still_buyable(deal: Deal, settings, session_factory: sessionmaker[Sess
     finally:
         if owns:
             await client.aclose()
+    result = for_deal(deal, result)
     if result.status in ("unknown", "skip"):
         stats["could_not_check"] += 1
         return True

@@ -26,6 +26,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models import WatchItem
+from app.services.checkout import cart_link_in, codes_line, voucher_codes
+from app.services.link_checker import unwrap_affiliate
 from app.services.fast_price import read_plain_post
 from app.services.lego import is_accessory
 from app.services.monitor_embed import MonitorPost, is_shop_url, read_monitor_post, retailer_name
@@ -38,7 +40,9 @@ logger = logging.getLogger("resell-intel.watchlist")
 MAX_ITEMS_PER_USER = 50
 REPEAT_HOURS = 12  # the same watch + the same page alerts once in this long
 AUTO_REPEAT_HOURS = 72  # an entry the app added stays quieter: the same page again only after this long, or cheaper
+RETIRING_REPEAT_HOURS = 14 * 24  # a clearance price on a set to hold can stand for weeks
 CHEAPER = 0.97  # by this much, or it is the same price
+AT_ONCE = 3  # more hits than this from one list: one message for all of them
 TOLD_MINUTES = 30  # a deal alert is held back this long after a watchlist alert that said the same
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 _PRICE_RE = re.compile(r"£\s*(\d[\d,]*(?:\.\d{1,2})?)")
@@ -93,6 +97,13 @@ class WatchHit:
     source: str = ""  # "" added by hand, else "auto" / "radar" / "release", or "unsold" for a new release that is on nobody's list
     profit_gbp: float | None = None  # expected at this price, on entries the app priced itself
     product_key: str = ""
+    cart_url: str = ""  # services/checkout.py: straight to the shop's checkout
+    codes: tuple[str, ...] = ()  # voucher codes the post names
+    rrp_gbp: float | None = None  # LEGO's own UK price, on a set that retires soon
+
+
+def _repeat_hours(source: str) -> int:
+    return RETIRING_REPEAT_HOURS if source == "retiring" else AUTO_REPEAT_HOURS if source else REPEAT_HOURS
 
 
 @dataclass
@@ -110,6 +121,7 @@ class _Item:
     last_price: float | None
     last_at: datetime | None
     expires_at: datetime | None
+    rrp: float | None = None
 
 
 def _utc(when: datetime | None) -> datetime | None:
@@ -121,9 +133,14 @@ class Watchlist:
                  notify: Callable[[WatchHit], Awaitable[Any]] | None = None, path: Path | None = None) -> None:
         self.session_factory = session_factory
         self.notify = notify
+        self.tell: Callable[[int, str, str], Awaitable[Any]] | None = None  # (user, title, body): one message about several hits (set in main.py)
+        self.muted: Callable[[WatchHit], bool] | None = None  # whether the user muted this product (set in main.py)
         self._items: list[_Item] | None = None
         self._loaded_at = 0.0
         self.auto_on: Callable[[], bool] = lambda: True  # the auto-watchlist's switch (set in main.py)
+        self.retiring_on: Callable[[], bool] = lambda: True  # the same for the LEGO sets that retire soon
+        self._by_key: dict[str, float] = {}  # product key -> the highest target of any entry the app priced or added by it
+        self._targets: dict[str, float] = {}  # product key -> the highest target of the app's own LEGO entries
         self._recent: dict[tuple[int, str], tuple[float, float | None]] = {}  # (entry, page) -> when it alerted, at what price
         self.path = path  # where that is kept for the app's own entries, so an update does not send them all again
         try:
@@ -147,12 +164,41 @@ class Watchlist:
             self._told.pop((hit.user_id, _page(hit.url), hit.product_key), None)
         return sent
 
+    async def send_all(self, hits: list[WatchHit], where: str) -> None:
+        """An alert for each, or one message for all of them when a whole list was read and more than a few of its products are
+        wanted: 40 alerts at once tell less than one."""
+        by_user: dict[int, list[WatchHit]] = {}
+        for hit in hits:
+            if not (hit.source and self.muted is not None and self.muted(hit)):
+                by_user.setdefault(hit.user_id, []).append(hit)
+        for user_id, mine in by_user.items():
+            if len(mine) <= AT_ONCE or self.tell is None:
+                for hit in mine:
+                    await self.send(hit)
+                continue
+            mine.sort(key=lambda h: (h.price_gbp or 0) - (h.rrp_gbp or h.was_price_gbp or h.price_gbp or 0))  # the most money off first
+            retiring = all(h.source == "retiring" for h in mine)
+            lines = [f"{h.title}: £{h.price_gbp or 0:.2f}" + (f" (RRP £{rrp:.2f})" if (rrp := h.rrp_gbp or h.was_price_gbp) else "") for h in mine[:5]]
+            if len(mine) > 5:
+                lines.append(f"and {len(mine) - 5} more on your watchlist")
+            if retiring:
+                lines.append("To hold until they have sold out, not quick flips.")
+            title = f"{len(mine)} retiring LEGO sets at your price at {where}" if retiring else f"{len(mine)} products on your watchlist at {where}"
+            try:
+                sent = await self.tell(user_id, title, "\n".join(lines)) is not False
+            except Exception as exc:
+                logger.warning("A watchlist message could not be sent: %s", exc)
+                sent = False
+            if not sent:  # the usual deal alerts for the same things are not held back
+                for hit in mine:
+                    self._told.pop((hit.user_id, _page(hit.url), hit.product_key), None)
+
     def _save_recent(self) -> None:
         if self.path is None:
             return
-        ours = {i.id for i in self._items or [] if i.source}
+        ours = {i.id: i.source for i in self._items or [] if i.source}
         kept = [[item, page, when, price] for (item, page), (when, price) in self._recent.items()
-                if item in ours and time.time() - when < AUTO_REPEAT_HOURS * 3600]
+                if item in ours and time.time() - when < _repeat_hours(ours[item]) * 3600]
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps(kept), encoding="utf-8")
@@ -182,15 +228,35 @@ class Watchlist:
                     rows = db.execute(select(WatchItem).where(WatchItem.active.is_(True))).scalars().all()
                     self._items = [_Item(r.id, r.user_id, r.kind, r.term, r.target_price_gbp, r.source, r.product_key, r.note,
                                          r.payout_gbp, _page(r.last_hit_url), r.last_hit_price_gbp, _utc(r.last_hit_at),
-                                         _utc(r.expires_at)) for r in rows if not r.dismissed]
+                                         _utc(r.expires_at), r.rrp_gbp) for r in rows if not r.dismissed]
+                    self._targets, self._by_key = {}, {}
+                    for i in self._items:
+                        if i.product_key:
+                            self._by_key[i.product_key] = max(i.target or 1e9, self._by_key.get(i.product_key, 0.0))
+                        if i.source and i.target and i.product_key.startswith("lego:"):
+                            self._targets[i.product_key] = max(i.target, self._targets.get(i.product_key, 0.0))
             except Exception as exc:
                 logger.debug("Could not load the watchlist: %s", exc)
                 self._items = self._items or []
             self._loaded_at = time.monotonic()
         return self._items
 
-    def check(self, text: str, urls: list[str], channel_name: str = "") -> list[WatchHit]:
-        """Hits for one post. Records each on its watch row; the caller sends the alerts."""
+    def waits_for(self, product: str, price: float) -> bool:
+        """One of the app's own LEGO entries wants this set at this price. A cheap question, for a shop's whole list."""
+        self._active()
+        return price <= self._targets.get(product, 0.0) + 0.005
+
+    def could_want(self, title: str, url: str, price: float, *, only_targets: bool = False) -> bool:
+        """Whether ``check`` is worth asking about this product. For files of thousands: changes nothing and reads only the title."""
+        for i in self._active():
+            if not i.product_key and (i.target is not None or not only_targets) and price <= (i.target or 1e9) + 0.005 \
+                    and term_matches(i.kind, i.term, title, title, [url]):
+                return True
+        return bool(self._by_key) and price <= self._by_key.get(product_key(title, url), 0.0) + 0.005
+
+    def check(self, text: str, urls: list[str], channel_name: str = "", *, only_targets: bool = False) -> list[WatchHit]:
+        """Hits for one post. Records each on its watch row; the caller sends the alerts. ``only_targets``: "tell me about anything
+        LEGO" says nothing about this one, and does not keep the app's own entry for it quiet either."""
         items = self._active()
         if not items:
             return []
@@ -214,6 +280,8 @@ class Watchlist:
         seen = title, price, was, url, shop
         for item in sorted(items, key=lambda i: bool(i.source)):  # the user's own first
             title, price, was, url, shop = seen
+            if only_targets and item.target is None:
+                continue
             if item.product_key:
                 if not product or item.product_key != product or not comparable(clear.title, item.title):
                     continue
@@ -222,7 +290,7 @@ class Watchlist:
             elif not term_matches(item.kind, item.term, title, text, urls) \
                     or (accessory and item.kind != "url" and not is_accessory(f"lego {item.term}")):
                 continue  # a £20 light kit "for LEGO 10274" is no sighting of set 10274
-            if item.source and (item.user_id in own or not self.auto_on()):
+            if item.source and (item.user_id in own or not self.auto_on() or (item.source == "retiring" and not self.retiring_on())):
                 continue
             if item.expires_at is not None and item.expires_at <= today:
                 continue
@@ -236,22 +304,22 @@ class Watchlist:
             key = (item.id, page or title.lower()[:80])
             when, before = self._recent.get(key, (0.0, None))
             cheaper = bool(item.source and before and price and price <= before * CHEAPER)
-            if now - when < (AUTO_REPEAT_HOURS if item.source else REPEAT_HOURS) * 3600 and not cheaper:
+            if now - when < _repeat_hours(item.source) * 3600 and not cheaper:
                 continue
             if item.source and page and page == item.last_page and item.last_at is not None \
-                    and today - item.last_at < timedelta(hours=AUTO_REPEAT_HOURS) \
+                    and today - item.last_at < timedelta(hours=_repeat_hours(item.source)) \
                     and item.last_price is not None and price > item.last_price * CHEAPER:
                 continue  # the deal it was added from, or one already alerted on, posted again at the same price
             self._recent[key] = (now, price)
             if len(self._recent) > 5000:
-                self._recent = {k: v for k, v in self._recent.items() if now - v[0] < AUTO_REPEAT_HOURS * 3600}
+                self._recent = {k: v for k, v in self._recent.items() if now - v[0] < RETIRING_REPEAT_HOURS * 3600}
             profit = round(item.payout - price, 2) if item.source and item.payout is not None and price else None
             item.last_page, item.last_price, item.last_at = page, price, today
             if profit is not None and page:
                 self._told[(item.user_id, page, product)] = (time.monotonic(), price)
                 self._told = {k: v for k, v in self._told.items() if time.monotonic() - v[0] < TOLD_MINUTES * 60}
             hits.append(WatchHit(item.id, item.user_id, item.term, item.target, title[:300], price, was, url, shop[:160], channel_name,
-                                 item.source, profit, product if profit is not None else ""))
+                                 item.source, profit, product if profit is not None else "", cart_link_in(text, unwrap_affiliate(url)), tuple(voucher_codes(text)), item.rrp))
         if any(h.source for h in hits):
             self._save_recent()
         if hits:
@@ -286,7 +354,11 @@ def hit_alert(hit: WatchHit) -> tuple[str, str]:
         return (f"NEW RELEASE, NO EBAY SALES YET: {hit.term[:60]} - {price}" + (f" at {hit.shop}" if hit.shop else ""),
                 "\n".join([hit.term, f"{hit.title}. These are asking prices, not sales: check before you buy", price,
                            f"Seen in #{hit.channel_name}"]))
-    title = f"{'NEW RELEASE ' if hit.source == 'release' else 'AUTO ' if hit.source else ''}WATCHLIST HIT: {hit.term[:40]} - {price}" + (f" at {hit.shop}" if hit.shop else "")
+    if hit.source == "drop":  # services/vinyl_drops.py
+        lines = [hit.term, f"{hit.title[:1].upper()}{hit.title[1:]}", "Made once and sold until it is gone. New, so there are no eBay sales to go by yet and "
+                 "no profit is promised", price if hit.price_gbp is not None else "", f"Seen in #{hit.channel_name}"]
+        return f"LIMITED VINYL: {hit.term[:70]}" + (f" - {price}" if hit.price_gbp is not None else ""), "\n".join(line for line in lines if line)
+    title = f"{'NEW RELEASE ' if hit.source == 'release' else 'RETIRING LEGO ' if hit.source == 'retiring' else 'AUTO ' if hit.source else ''}WATCHLIST HIT: {hit.term[:40]} - {price}" + (f" at {hit.shop}" if hit.shop else "")
     lines = [hit.title]
     if hit.profit_gbp is not None:
         lines.append(f"About £{hit.profit_gbp:.2f} profit at its last checked eBay price")
@@ -294,12 +366,17 @@ def hit_alert(hit: WatchHit) -> tuple[str, str]:
         lines.append("A launch draw at Topps UK, open for an hour at most: enter on its page")
     if hit.source == "release":
         lines.append("At about its UK retail price. A new release: check what it sells for before you buy a lot of them")
+    if hit.source == "retiring" and hit.rrp_gbp and hit.price_gbp:
+        lines.append(f"{(1 - hit.price_gbp / hit.rrp_gbp) * 100:.0f}% under its £{hit.rrp_gbp:.2f} UK retail price. LEGO says it retires soon: "
+                     "one to hold until it has sold out, not a quick flip")
     money = price
     if hit.target_price_gbp is not None:
         money += f" (your target £{hit.target_price_gbp:.2f})"
     if hit.was_price_gbp and hit.price_gbp and hit.was_price_gbp > hit.price_gbp:
         money += f" · RRP £{hit.was_price_gbp:.2f} ({(1 - hit.price_gbp / hit.was_price_gbp) * 100:.0f}% off)"
     lines.append(money)
+    if hit.codes:
+        lines.append(codes_line(list(hit.codes)))
     if hit.channel_name:
         lines.append(f"Seen in #{hit.channel_name}")
     return title, "\n".join(lines)

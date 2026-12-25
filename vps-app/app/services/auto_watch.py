@@ -10,6 +10,9 @@
   comes out, at its UK retail price, until 30 days after release. ``add_preordered`` does the same for the boxes Topps UK has
   already sold as a pre-order: its own page gives the price and the release date.
 
+* ``AutoWatch.add_retiring``: the LEGO sets LEGO itself says will retire soon, at 30% off their UK retail price
+  (services/retiring_lego.py). Kept for four months after LEGO last named them.
+
 The target price of the first two is what leaves the user's own minimum profit and ROI after fees, postage and packaging. An entry with no
 fresh win for 30 days removes itself. One the user removes stays away until it would have expired anyway.
 """
@@ -44,6 +47,9 @@ TRY_AGAIN_DAYS = 28
 AT_RRP = 1.05  # Topps UK often asks a little more on release day (2026 Topps Chrome Formula 1: £415 as a pre-order, then £435). Its
 #                own release-day draw is priced as a deal in any case; the radar corrects the retail price when it has moved more
 RELEASE_AHEAD_DAYS, RELEASE_KEPT_DAYS = 120, 30
+RETIRING_KEPT_DAYS = 120  # after LEGO last named the set: other shops clear theirs later
+MAX_RETIRING = 150  # beside MAX_AUTO_PER_USER, so that these never push out a winner
+BY_HAND_OR_FORECAST = ("", "release", "retiring")  # entries whose target does not come from real sales
 GROUPS = ("radar", "cards", "lego", "collectibles")
 WANTS_AN_HOUR = 3
 SILENT_HOURS = 3  # wait this long when the price service answers nothing at all
@@ -155,6 +161,46 @@ class AutoWatch:
             self.watchlist.invalidate()
         return added
 
+    def add_retiring(self, sets: list[dict[str, Any]]) -> int:
+        """Watch LEGO sets that retire soon at a price worth holding them for: [{number, title, rrp}]. Returns how many were
+        added. Never raises. An entry priced from real sales, or one of the user's own for the same set, stays as it is."""
+        if not self.settings.auto_watch_enabled or not sets:
+            return 0
+        now, added = _now(), 0
+        until = now + timedelta(days=RETIRING_KEPT_DAYS)
+        try:
+            with self.session_factory() as db:
+                for user in db.execute(select(User).where(User.is_admin.is_(True))).scalars().all():
+                    mine = db.execute(select(WatchItem).where(WatchItem.user_id == user.id)).scalars().all()
+                    by_key = {w.product_key: w for w in mine if w.source and w.product_key}
+                    by_hand = [w for w in mine if not w.source and (w.target_price_gbp is not None or w.product_key or w.kind != "keyword")]  # not just "lego"
+                    count = sum(1 for w in mine if w.source == "retiring" and not w.dismissed)
+                    for s in sorted(sets, key=lambda s: -s["rrp"]):
+                        product, target = f"lego:{s['number']}", round(s["rrp"] * (1 - self.settings.retiring_lego_off_pct / 100), 2)
+                        row = by_key.get(product)
+                        if row is not None and row.source != "retiring" and not row.dismissed:
+                            continue
+                        if row is not None and row.dismissed:
+                            row.expires_at = max(until, row.expires_at.replace(tzinfo=timezone.utc) if row.expires_at else until)
+                            continue  # the user took it off: not again while LEGO still lists it
+                        if any(self._covers(w, product, s["title"], s.get("url", ""), target) for w in by_hand):
+                            continue
+                        if row is None:
+                            if count >= MAX_RETIRING:
+                                continue  # no more new ones, but those that are watched stay up to date
+                            row = by_key[product] = WatchItem(user_id=user.id, kind="sku", term=f"LEGO {s['number']}", product_key=product, source="retiring")
+                            db.add(row)
+                            count, added = count + 1, added + 1
+                        row.note, row.rrp_gbp, row.target_price_gbp = s["title"][:200], s["rrp"], target
+                        row.last_win_at, row.expires_at = now, until
+                db.commit()
+        except Exception as exc:
+            logger.warning("Could not put the retiring LEGO sets on the watchlist: %s", exc)
+            return 0
+        self.stats["retiring_added"] += added
+        self.watchlist.invalidate()
+        return added
+
     def _drop_release(self, db, name: str) -> None:
         for row in db.execute(select(WatchItem).where(WatchItem.source == "release", WatchItem.dismissed.is_(False),
                                                       WatchItem.product_key == (product_key(plain_title(name)) or "?"))).scalars():
@@ -176,7 +222,7 @@ class AutoWatch:
         if only_new and not new:
             return 0
         if new:
-            self._make_room(db, [w for w in mine if w.source and not w.dismissed])
+            self._make_room(db, [w for w in mine if w.source not in ("", "retiring") and not w.dismissed])
             row = WatchItem(user_id=user.id, kind="product", term=title[:300], product_key=product, source="release")
             db.add(row)
         row.note, row.target_price_gbp = title[:200], target
@@ -214,14 +260,14 @@ class AutoWatch:
                 self.stats["removed_by_you_before"] += 1
                 continue
             if row is None:
-                self._make_room(db, [w for w in mine if w.source and not w.dismissed])
+                self._make_room(db, [w for w in mine if w.source not in ("", "retiring") and not w.dismissed])
                 row = WatchItem(user_id=user.id, kind="sku" if kind in ("lego", "model") else "product",
                                 term=(f"LEGO {code}" if kind == "lego" else code.upper() if kind == "model" else title)[:300],
                                 product_key=product, source=source)
                 db.add(row)
                 added += 1
-            elif source == "auto" or row.source == "release":
-                row.source = source  # a weekly find or a new release that has since sold for real
+            elif source == "auto" or row.source in ("release", "retiring"):
+                row.source = source  # a weekly find, a new release or a retiring set that has since sold for real
             row.note, row.value_gbp, row.payout_gbp, row.target_price_gbp, row.sold_30d = title[:200], value, payout, target, sold_30d
             row.last_win_at, row.expires_at = now, now + timedelta(days=self.settings.auto_watch_days)
             if source == "auto" or not row.last_hit_at:  # so the deal it came from does not set it off again straight away
@@ -248,7 +294,7 @@ class AutoWatch:
         product = product_key(title, url)
         with self.session_factory() as db:
             return bool(product) and db.execute(select(WatchItem.id).where(
-                WatchItem.product_key == product, WatchItem.source.not_in(("", "release")), WatchItem.dismissed.is_(False)).limit(1)).first() is not None
+                WatchItem.product_key == product, WatchItem.source.not_in(BY_HAND_OR_FORECAST), WatchItem.dismissed.is_(False)).limit(1)).first() is not None
 
     @staticmethod
     def _make_room(db, entries: list[WatchItem]) -> None:
@@ -317,7 +363,7 @@ class WeeklySweep:
         there can be hundreds to compare with the recent deals."""
         found = {**self.shop_targets(), **self._radar_targets()}
         with self.session_factory() as db:
-            watched = set(db.execute(select(WatchItem.product_key).where(WatchItem.product_key != "", WatchItem.source != "release")).scalars().all())
+            watched = set(db.execute(select(WatchItem.product_key).where(WatchItem.product_key != "", WatchItem.source.not_in(("release", "retiring")))).scalars().all())
         by_group: dict[str, list[tuple[str, dict[str, Any]]]] = {g: [] for g in GROUPS}
         for radar in (True, False):  # the radar knows its own products: for those, only the recent deals count
             fresh = [(key, t) for key, t in found.items() if (t["group"] == "radar") == radar and key not in self.state["tried"] and key not in watched]

@@ -130,7 +130,7 @@ def test_the_alert_says_both_profits(app, client):
     put(app)
     alert = build_deal_alert(deal(), "https://x/r", user_id=1)
     text = "\n".join(alert.lines)
-    assert "Raw profit £35.50 (36% ROI)" in text and "Stacked profit £39.50 (41% ROI) with JamDoughnut 4%" in text
+    assert "Raw profit £35.50 (36% ROI) · Stacked profit £39.50 (41% ROI) with JamDoughnut 4%" in text  # side by side
     assert "+£36" in alert.headline or "+£35" in alert.headline  # the headline stays on the raw figure
 
 
@@ -142,7 +142,9 @@ def test_card_and_report_show_both(app, client):
     assert "£35.50" in page and "Raw profit" not in page and "data-stacked-net" not in page
     put(app)
     page = client.get("/?view=all").text
-    assert "Raw profit" in page and "£39.50</span> stacked (41.1%): JamDoughnut 4%" in page
+    raw, stacked = page.index("data-raw-net"), page.index("data-stacked-net")
+    assert raw < stacked and "</dl>" not in page[raw:stacked]  # side by side, in one row of figures
+    assert "Raw profit" in page and "Stacked</dt>" in page and "£39.50" in page and "Stacked (41.1% ROI) with JamDoughnut 4%" in page
     report = client.get("/reports/st-1").text
     assert "Raw Net Profit" in report and "Stacked Net Profit" in report and "£39.50" in report and "£35.50" in report
     assert "£4.00 cashback expected" in report

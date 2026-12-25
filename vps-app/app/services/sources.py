@@ -17,7 +17,7 @@ from app.config import Settings
 from app.models import SourceSwitch
 from app.services.raffles import LONDON
 from app.services.search_guard import DISCORD, HOTUKDEALS, REDDIT, WEEKLY_CHECK
-from app.services.shop_list import SHOPS, shop_channel
+from app.services.shop_list import MERCHANT_FEEDS, SHOPS, shop_channel
 
 logger = logging.getLogger("resell-intel.sources")
 
@@ -51,6 +51,9 @@ SOURCES: tuple[Source, ...] = (
     Source("radar_feed_enabled", "Release radar", "Upcoming releases from the daily research list."),
     Source("reddit_enabled", "Reddit (official API)", "New posts in the subreddits you list. Needs your own free Reddit API keys.", "reddit_client_id,reddit_client_secret",
            channel=REDDIT),
+    Source("affiliate_feeds_enabled", "Retailers' affiliate feeds", "The product files that Currys, Argos, John Lewis, Very, Zavvi and others give their "
+           "affiliates (Awin and similar). Prices 30% under other shops go on to an eBay check, within the shops' daily share. Needs your own feed address.",
+           "affiliate_feed_urls", channel=shop_channel(MERCHANT_FEEDS, "new")),
     *(_shop_source(shop) for shop in SHOPS),
     Source("shop_watch_magicmadhouse", "Magic Madhouse", "New product pages, checked against your watchlist only (its public list has no prices).",
            group=SHOP_GROUP),
@@ -59,6 +62,8 @@ SOURCES: tuple[Source, ...] = (
            "without a fresh win. Uses no extra searches.", group=WATCH),
     Source("weekly_sweep_enabled", "Weekly release check", "Prices up to 18 current LEGO, sealed card and collectible releases a week and watches "
            "the ones selling well above retail. Needs the auto-watchlist on.", group=WATCH, channel=WEEKLY_CHECK),
+    Source("retiring_lego_enabled", "Retiring LEGO sets", "LEGO's own list of sets it is about to stop making, read once a week. Each is watched at 30% off its UK "
+           "retail price, to hold until it has sold out. Uses no searches. Needs the auto-watchlist on.", group=WATCH),
     Source("telegram_alerts_enabled", "Telegram alerts", "Deal alerts in your Telegram chat.", "telegram_bot_token,telegram_chat_id", ALERTS),
     Source("discord_alerts_enabled", "Discord webhook alerts", "Deal alerts in your own Discord server.", "discord_webhook_url", ALERTS),
 )

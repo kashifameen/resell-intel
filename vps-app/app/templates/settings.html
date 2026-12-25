@@ -485,9 +485,9 @@
       {% set es = ebay_fetch.stats %}
       <p class="mt-1.5 text-slate-400">
         <span class="font-semibold text-slate-300">eBay sold searches:</span>
-        {% if ebay_fetch.online %}going via your home connection (Proxmox).{% elif fs.ebay_paused_seconds %}<span class="text-amber-200">paused for {{ (fs.ebay_paused_seconds / 60)|round|int }} min after eBay showed a captcha at home; using the VPS meanwhile.</span>{% else %}from the VPS directly (home connection not polling).{% endif %}
-        Last hour: {{ es.get('home_ok', 0) }} via home{% if es.get('home_bot_check') %} ({{ es.home_bot_check }} blocked){% endif %},
-        {{ es.get('direct_ok', 0) }} direct{% if es.get('direct_bot_check') or es.get('direct_http_error') %} ({{ es.get('direct_bot_check', 0) + es.get('direct_http_error', 0) }} blocked){% endif %}{% if es.get('home_timeout') %}, {{ es.home_timeout }} timed out{% endif %}.
+        {% if not ebay_fetch.reading %}eBay asks robots to stay out of its search pages, so sold prices come from CompsAPI and Apify only.{% elif ebay_fetch.online %}going via your home connection (Proxmox).{% elif fs.ebay_paused_seconds %}<span class="text-amber-200">paused for {{ (fs.ebay_paused_seconds / 60)|round|int }} min after eBay showed a captcha at home; using the VPS meanwhile.</span>{% else %}from the VPS directly (home connection not polling).{% endif %}
+        {% if ebay_fetch.reading %}Last hour: {{ es.get('home_ok', 0) }} via home{% if es.get('home_bot_check') %} ({{ es.home_bot_check }} blocked){% endif %},
+        {{ es.get('direct_ok', 0) }} direct{% if es.get('direct_bot_check') or es.get('direct_http_error') %} ({{ es.get('direct_bot_check', 0) + es.get('direct_http_error', 0) }} blocked){% endif %}{% if es.get('home_timeout') %}, {{ es.home_timeout }} timed out{% endif %}.{% endif %}
       </p>
       {% endif %}
       {% if bulk_reanalyze %}

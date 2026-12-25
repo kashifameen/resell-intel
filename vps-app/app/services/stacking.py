@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -27,12 +28,13 @@ CACHE_SECONDS = 60
 _DROP_WORDS = {"the", "uk", "co", "com", "ltd", "limited", "plc", "store", "shop", "online", "official", "partners", "and", "toys", "pc", "world", "gb"}
 _TLDS = {"co", "uk", "com", "net", "org", "eu", "shop", "store", "io", "www", "gb"}
 _ALIASES = {"ms": "marksspencer", "marksandspencer": "marksspencer", "jl": "johnlewis", "waitrosejohnlewis": "johnlewis", "sainsburystu": "sainsburys",
-            "tuclothing": "sainsburys", "bandm": "bm", "bq": "diy", "smythstoys": "smyths", "smyth": "smyths", "hof": "houseoffraser", "amzn": "amazon"}
+            "tuclothing": "sainsburys", "bandm": "bm", "bq": "diy", "smythstoys": "smyths", "smythssuperstores": "smyths", "smyth": "smyths", "hof": "houseoffraser", "amzn": "amazon"}
 
 
 def shop_key(name: str) -> str:
     """One key for "Argos", "argos.co.uk", "https://www.argos.co.uk/product/1" and "Argos UK"."""
-    text = (name or "").strip().lower().replace("'", "").replace("’", "")
+    text = "".join(c for c in unicodedata.normalize("NFKD", re.sub("[™®©]", "", name or "")) if not unicodedata.combining(c))  # "Pokémon Center"
+    text = text.strip().lower().replace("'", "").replace("’", "")
     if "://" in text or re.fullmatch(r"[\w-]+(?:\.[\w-]+)+", text):
         host = host_of(text if "://" in text else f"//{text}").split(".")
         words = [w for w in host if w not in _TLDS][-1:]
@@ -108,7 +110,7 @@ class Discounts:
             row = db.execute(select(AppSettings.default_cashback_pct, AppSettings.high_priority_on_stacked)
                              .where(AppSettings.user_id == who)).first()
             rates = db.execute(select(RetailerDiscount).where(RetailerDiscount.user_id == who)).scalars()
-            book = _Book({r.shop_key: Rate(r.shop, r.gift_pct, r.gift_via, r.cashback_pct, r.cashback_via) for r in rates},
+            book = _Book({shop_key(r.shop) or r.shop_key: Rate(r.shop, r.gift_pct, r.gift_via, r.cashback_pct, r.cashback_via) for r in rates},
                          float(row[0] or 0) if row else 0.0, bool(row[1]) if row else False, time.monotonic())
         with self._lock:
             self._books[user_id or 0] = book
@@ -161,6 +163,6 @@ def stack_of(deal: Any, user_id: int | None = None, best_exit: bool = False) -> 
 
 
 def stack_line(deal: Any, user_id: int | None = None) -> str:
-    """"With JamDoughnut 4%: £18.40 (37% ROI)", for an alert."""
+    """"Stacked profit £18.40 (37% ROI) with JamDoughnut 4%", which an alert says beside the raw profit."""
     found = stack_of(deal, user_id, best_exit=True)
     return f"Stacked profit £{found.net:.2f} ({found.roi:.0f}% ROI) with {found.label}" if found and found.saving > 0 else ""

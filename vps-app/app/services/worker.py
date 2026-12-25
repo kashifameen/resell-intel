@@ -331,7 +331,7 @@ _REANALYZE_KEEP = {"live_market_json", "vinted_price_gbp", "before_move_json",
     "id", "owner_user_id", "guild_name", "channel_name", "channel_id", "raw_text", "ingested_at", "posted_at", "status",
     "actual_buy_gbp", "actual_sell_gbp", "realized_profit_gbp", "notified_at",
     "link_status", "link_status_detail", "link_checked_at", "link_dead_since", "link_dead_strikes", "link_unknown_streak",
-    "also_at_json", "price_signal", "seen_in",
+    "also_at_json", "price_signal", "seen_in", "cart_url",
 }
 
 
@@ -776,15 +776,15 @@ class DealWorkerPool:
 
     def _put_back(self, lead: NormalizedLead) -> None:
         """A shop's listing that never got its search goes back in the shop watchers' queue."""
-        shop_watch = getattr(self, "shop_watch", None)
-        if shop_watch is not None:
-            shop_watch.put_back(list(lead.urls or []))
+        for watcher in (getattr(self, "shop_watch", None), getattr(self, "merchant_feeds", None)):
+            if watcher is not None and watcher.put_back(list(lead.urls or [])):
+                return
 
     def _checked(self, lead: NormalizedLead) -> None:
         """Tell the shop watchers their listing had its check, unless its search failed and is about to be tried again."""
-        shop_watch = getattr(self, "shop_watch", None)
-        if shop_watch is not None and is_strict(lead.channel_name) and (lead.retried or not lead.lookup_failed):
-            shop_watch.finished(list(lead.urls or []))
+        for watcher in (getattr(self, "shop_watch", None), getattr(self, "merchant_feeds", None)):
+            if watcher is not None and is_strict(lead.channel_name) and (lead.retried or not lead.lookup_failed):
+                watcher.finished(list(lead.urls or []))
 
     def _leave_for_claude(self, lead: NormalizedLead) -> None:
         backlog = getattr(self, "backlog", None)
@@ -827,8 +827,8 @@ class DealWorkerPool:
         scanner, deal = getattr(self, "raffle_scanner", None), None
         if lead.twin is not None:
             lead.twin.kind, closes = "draw", parse_closes_at(lead.unified_text)
-            lead.twin.price_signal = "🎟️ Launch draw: enter on the shop's page" + (
-                f" before {closes.astimezone(LONDON):%H:%M on %-d %b}" if closes else ". Winning is not certain")
+            lead.twin.price_signal = ("🎟️ By invitation: ask for one on the shop's page, it is free" if lead.by_invitation else "🎟️ Launch draw: enter on the shop's page") + (
+                f" before {closes.astimezone(LONDON):%H:%M on %-d %b}" if closes else ". You pay only if you are chosen" if lead.by_invitation else ". Winning is not certain")
             lead.twin.price_signal += preorder_note(lead.unified_text)
             deal = await self.process_lead(lead.twin)
             self.stats["raffle_priced_on_ebay" if deal else "raffle_no_ebay_price"] += 1

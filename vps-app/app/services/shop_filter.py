@@ -116,7 +116,8 @@ def score(product: dict, kind: str, event: str, *, usual: float | None = None, o
     if not points:
         return 0
     if kind == VINYL:
-        return points - 20 + (10 if _SIGNED_RE.search(title) else 0) if (limited or _SIGNED_RE.search(title) or off_pct >= 30) else 0
+        rare = _SIGNED_RE.search(title) or "numbered" in (product.get("pressing") or "")
+        return points - 20 + (10 if rare else 0) if (limited or rare or product.get("pressing") or off_pct >= 30) else 0
     card_box = is_release_box(title)
     if kind == TCG or card_box or (_SEALED_RE.search(title) and not lego):
         known = card_box or bool(_BIG_NAMES_RE.search(title))

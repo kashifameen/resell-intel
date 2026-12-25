@@ -19,6 +19,7 @@ from app.routers import pwa as pwa_router
 from app.routers import raffles as raffles_router
 from app.services.inbound_mail import InboundSMTPServer
 from app.services.mail_queue import MailQueue
+from app.services.checkout import cart_link, codes_of
 from app.services.code_price import code_note
 from app.services.model_check import model_note
 from app.services.links import ebay_sold_query_url, ebay_sold_url, marketplace_from_url
@@ -143,22 +144,37 @@ def create_app(
         return await send_user_alert(
             app_settings, session_factory, user_id=hit.user_id, topic=topic, title=title, body=body,
             click_url=hit.url or app_settings.normalized_base_url + "/watchlist", kind="watchlist",
-            links=[("Buy", hit.url), ("eBay sold", _sold_query_url(hit.term if not hit.term.lower().startswith("http") else hit.title)),
+            codes=list(hit.codes),
+            links=[("Checkout", hit.cart_url), ("Buy", hit.url), ("eBay sold", _sold_query_url(hit.term if not hit.term.lower().startswith("http") else hit.title)),
                    ("My watchlist", app_settings.normalized_base_url + "/watchlist")],
             also_admin_channels=is_admin,
         )
 
     async def _holding_alert(user_id: int, title: str, body: str, sure: bool) -> bool:
-        """A holding reached the price its owner wants: to their own phone, and the shared alert channels when it is the main admin."""
+        """A holding reached the price its owner wants."""
+        return await _own_alert(user_id, title, body, "/holdings", "My holdings", "holding")
+
+    async def _many_hits_alert(user_id: int, title: str, body: str) -> bool:
+        return await _own_alert(user_id, title, body, "/watchlist#retiring" if "retiring LEGO" in title else "/watchlist", "My watchlist", "watchlist")
+
+    async def _own_alert(user_id: int, title: str, body: str, path: str, label: str, kind: str) -> bool:
+        """To one user's own phone, and the shared alert channels when it is the main admin."""
         with session_factory() as db:
             rt = get_or_create_runtime_settings(db, app_settings, user_id)
             is_admin = user_id == get_admin_user_id(db)
             topic = (rt.ntfy_topic or "").strip() or (app_settings.ntfy_topic if is_admin else "")
-        page = app_settings.normalized_base_url + "/holdings"
+        page = app_settings.normalized_base_url + path
         return await send_user_alert(app_settings, session_factory, user_id=user_id, topic=topic, title=title, body=body, click_url=page,
-                                     kind="holding", links=[("My holdings", page)], also_admin_channels=is_admin)
+                                     kind=kind, links=[(label, page)], also_admin_channels=is_admin)
 
     watchlist = Watchlist(session_factory, notify=_watch_alert, path=Path(app_settings.version_file_path).with_name("watchlist_alerts.json"))
+    watchlist.tell = _many_hits_alert
+
+    def _muted_hit(hit) -> bool:
+        with session_factory() as db:
+            return is_muted(db, hit.user_id, hit.title, hit.url)
+
+    watchlist.muted = _muted_hit
 
     raffle_scanner = RaffleScanner(app_settings, session_factory, research_engine, notify=_raffle_alert)
     worker_pool.raffle_scanner = raffle_scanner
@@ -179,7 +195,7 @@ def create_app(
     free_screener.backlog = claude_backlog
     from app.services import ebay_uk as _ebay_uk
 
-    _ebay_uk.DIRECT_FALLBACK = app_settings.ebay_direct_fallback
+    _ebay_uk.PAGE_READS, _ebay_uk.DIRECT_FALLBACK = app_settings.ebay_page_reads, app_settings.ebay_direct_fallback
     apify_sold = ApifySold(app_settings)
     _ebay_uk.APIFY = apify_sold
     from app.services.compsapi import CompsApi
@@ -265,6 +281,18 @@ def create_app(
     worker_pool.watchlist, worker_pool.auto_watch = watchlist, auto_watch
     claude_backlog.watchlist, claude_backlog.auto_watch = watchlist, auto_watch
     release_radar.auto_watch = topps_launches.auto_watch = auto_watch
+    from app.services.merchant_feeds import MerchantFeeds
+
+    merchant_feeds = worker_pool.merchant_feeds = MerchantFeeds(
+        app_settings, session_factory, _feed_handle, price_history, search_guard, watchlist=watchlist, known_which=worker_pool.product_memory.knows_which,
+        forget=lambda payload: forget_shop_post(session_factory, payload))
+    from app.services.vinyl_drops import VinylDrops
+
+    shop_watch.drops = VinylDrops(app_settings, session_factory, _watch_alert)
+    from app.services.retiring_lego import RetiringLego
+
+    retiring_lego = release_radar.retiring = RetiringLego(app_settings, auto_watch, watchlist)
+    watchlist.retiring_on = lambda: app_settings.retiring_lego_enabled
     weekly_sweep = WeeklySweep(app_settings, session_factory, auto_watch, search_guard, worker_pool, lambda: shop_watch.weekly_targets(),
                                known_which=worker_pool.product_memory.knows_which)
 
@@ -279,6 +307,7 @@ def create_app(
         await weekly_sweep.tick()
 
     shop_watch.weekly_check, shop_watch.weekly_wants = _weekly_check, weekly_sweep.wants
+    merchant_feeds.weekly_wants = weekly_sweep.wants
     reddit_feed = RedditFeed(app_settings, _feed_handle)
     from app.services.sold_compare import SoldCompare
 
@@ -367,6 +396,8 @@ def create_app(
         await forwarder_monitor.start()
         await deal_feeds.start()
         await topps_launches.start()
+        await retiring_lego.start()
+        await merchant_feeds.start()
         await shop_watch.start()
         await reddit_feed.start()
         await sold_compare.start()
@@ -386,6 +417,8 @@ def create_app(
             await freeze_watch.stop()
             await deal_feeds.stop()
             await topps_launches.stop()
+            await retiring_lego.stop()
+            await merchant_feeds.stop()
             await shop_watch.stop()
             await reddit_feed.stop()
             await sold_compare.stop()
@@ -455,6 +488,8 @@ def create_app(
     application.state.analytics = Analytics(session_factory, search_guard, search_log)
     application.state.deal_feeds = deal_feeds
     application.state.topps_launches = topps_launches
+    application.state.retiring_lego = retiring_lego
+    application.state.merchant_feeds = merchant_feeds
     application.state.free_screener = free_screener
     application.state.raffle_scanner = raffle_scanner
     application.state.release_radar = release_radar
@@ -469,6 +504,8 @@ def create_app(
     application.state.templates.env.globals["ebay_sold_url"] = ebay_sold_url
     application.state.templates.env.globals["ebay_sold_query_url"] = ebay_sold_query_url
     application.state.templates.env.globals["code_note"] = code_note
+    application.state.templates.env.globals["cart_link"] = cart_link
+    application.state.templates.env.globals["codes_of"] = codes_of
     application.state.templates.env.globals["model_note"] = model_note
     application.state.templates.env.globals["price_basis"] = price_basis
     application.state.templates.env.globals["link_badge"] = link_badge
@@ -532,6 +569,8 @@ def create_app(
             "product_memory": dict(worker_pool.product_memory.stats),
             "deal_feeds": deal_feeds.status(),
             "topps_launches": topps_launches.status(),
+            "retiring_lego": retiring_lego.status(),
+            "merchant_feeds": merchant_feeds.status(),
             "watchlist": watchlist.status(),
             "auto_watch": {**dict(auto_watch.stats), "weekly_check": weekly_sweep.status()},
             "holdings": holdings_check.status(),

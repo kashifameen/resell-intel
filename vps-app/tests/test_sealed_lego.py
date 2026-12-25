@@ -47,7 +47,7 @@ def test_ai_reading_of_used_lego_is_dropped():
 def test_lego_priced_on_new_sales_only(monkeypatch):
     seen = []
 
-    async def fake_get(url, client, headers):
+    async def fake_get(url, client):
         seen.append(url)
         return 200, "<html></html>", "home"
 

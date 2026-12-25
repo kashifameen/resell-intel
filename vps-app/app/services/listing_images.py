@@ -11,10 +11,10 @@ from urllib.parse import urljoin
 import httpx
 
 from app.services.safe_web import host_of, is_safe_public_url, read_page, safe_client
+from app.services.user_agent import PAGE_READER
 
 logger = logging.getLogger("resell-intel.images")
 
-USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 SUPPORTED_MIME = {"image/jpeg", "image/png", "image/webp", "image/heic", "image/heif", "image/gif"}
 # Marketplace listing pages whose og:image is the seller's own photo (worth fetching when Discord had none)
 OG_IMAGE_HOSTS = ("vinted.co.uk", "vinted.com", "ebay.co.uk", "ebay.com", "depop.com", "facebook.com")
@@ -52,7 +52,7 @@ async def _download(client: httpx.AsyncClient, url: str, max_bytes: int) -> List
     if not is_safe_public_url(url):
         return None
     try:
-        page = await read_page(client, url, {"User-Agent": USER_AGENT, "Accept": "image/*"}, max_bytes=max_bytes)
+        page = await read_page(client, url, {"User-Agent": PAGE_READER, "Accept": "image/*"}, max_bytes=max_bytes)
     except httpx.HTTPError as exc:
         logger.debug("Image download failed for %s: %s", url[:80], exc)
         return None
@@ -70,7 +70,7 @@ async def find_og_image(client: httpx.AsyncClient, page_url: str) -> str:
     if not is_safe_public_url(page_url) or not any(host == h or host.endswith("." + h) for h in OG_IMAGE_HOSTS):
         return ""
     try:
-        page = await read_page(client, page_url, {"User-Agent": USER_AGENT, "Accept-Language": "en-GB,en;q=0.9"})
+        page = await read_page(client, page_url, {"User-Agent": PAGE_READER, "Accept-Language": "en-GB,en;q=0.9"})
     except httpx.HTTPError:
         return ""
     if page.status_code != 200:

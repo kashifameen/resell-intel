@@ -1669,3 +1669,17 @@ def test_settings_says_when_a_shop_is_paused(app, client, guard, history):
     watch.refused_until["Jadlam"] = datetime(2099, 1, 5, 14, 30, tzinfo=timezone.utc).timestamp()
     page = client.get("/settings").text
     assert "paused by the shop" in page and "Mon 14:30" in page and page.count("paused by the shop") == 1
+
+
+def test_a_find_with_a_basket_link_gets_its_search_too(app, guard, history):
+    """Found in review: the queue read the shop's name from the last field of the post. Since that is the basket link, as with every
+    real Shopify product, the find was thrown away."""
+    def real(product):
+        return {**product, "variants": [{**v, "id": 51449454788706} for v in product["variants"]]}
+
+    shop = Shop(app, guard, history)
+    shop.read(real(lego(price=100)))
+    sent, = shop.read(real(lego(price=65)))
+    assert sent[0] == "shop-jadlam-price-drop" and shop.watch.waiting == {} and guard.today(sent[0]) == 0
+    (_, item), = shop.watch.out.values()
+    assert [f.name for f in item.payload.embeds[0].fields][-1] == "Cart"

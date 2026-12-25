@@ -24,7 +24,7 @@ from app.services.normalizer import (
     normalize_ingest_payload,
     why_excluded,
 )
-from app.services.raffles import raffle_lead
+from app.services.raffles import invite_lead, raffle_lead
 from app.services.worker import get_or_create_runtime_settings
 
 logger = logging.getLogger("resell-intel.ingest")
@@ -34,7 +34,7 @@ from app.services.card_box import is_release_box
 from app.services.claude_backlog import lead_priority
 from app.services.lego import post_is_accessory
 from app.services.monitor_embed import read_monitor_post
-from app.services.prefilter import is_bulky, is_hype, is_sold_out, no_margin_at_rrp
+from app.services.prefilter import is_bulky, is_hyped_offer, is_sold_out, no_margin_at_rrp
 from app.services.product_memory import post_title
 
 router = APIRouter(prefix="/api", tags=["ingest"])
@@ -217,7 +217,7 @@ def _priced_twin(db, payload: IngestPayload):
     price that at once. None when it does not, or when that offer has been priced already today."""
     lead, _ = normalize_ingest_payload(payload)
     post = read_monitor_post(lead.unified_text, list(lead.urls or [])) if lead is not None else None
-    if post is None or not (post.title and post.price and post.product_url and is_hype(post.title)):
+    if post is None or not (post.title and post.price and post.product_url and is_hyped_offer(post.title, post.product_url, lead.unified_text)):
         return None
     return lead if claim_lead_if_new(db, lead) else None
 
@@ -243,7 +243,7 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
 
         # Raffles/ballots have no buy price yet: route them before the price/chatter/channel filters.
         # Shoes/tickets are excluded inside raffle_lead; channels skipped by name (shoes, chat...) or by the admin stay out.
-        raffle = None if shop_post else raffle_lead(payload)
+        raffle = None if shop_post else raffle_lead(payload) or invite_lead(payload)
         if raffle is not None:
             _, why = picker.decide(payload.channel_id, payload.channel_name, payload.category_name)
             if why.startswith("skip") or why == "skipped by admin":
@@ -341,7 +341,8 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             free_only = free_only or "searches_kept_for_better_posts"  # most of the day's searches go to posts more likely to pay
     if free_only and not settings.deal_ai_enabled and comps_api is not None and (
             comps_api.has_spare()
-            or (post is not None and (is_hype(post.title) or is_release_box(post.title)) and comps_api.paid_plan)):
+            or (post is not None and (is_hyped_offer(post.title, post.product_url or "", lead.unified_text) or is_release_box(post.title))
+                and comps_api.paid_plan)):
         # weaker channels are priced on arrival too, while the searches let out so far today allow it. A hyped post always goes
         # to the worker: if it may not be searched for now, that is written down and the hourly check gets it
         free_only = ""

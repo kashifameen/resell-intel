@@ -213,6 +213,7 @@ class Deal(Base):
     also_at_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     price_signal: Mapped[str] = mapped_column(String(160), default="", nullable=False)  # services/price_history.py
     seen_in: Mapped[str] = mapped_column(String(300), default="", nullable=False)  # other sources that posted it too
+    cart_url: Mapped[str] = mapped_column(String(200), default="", nullable=False)  # learnt from the shop's page: services/checkout.py
 
     # services/market_check.py: usual new-condition price on Vinted UK, and what is for sale on eBay UK right now
     vinted_price_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -372,6 +373,7 @@ class LedgerEntry(Base):
     sku: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     quantity_bought: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     actual_buy_gbp: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)  # per unit
+    printed_unit_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # ... before the order's voucher and delivery (order e-mails)
     cashback_earned_gbp: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)  # total
     target_exit_platform: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     order_number: Mapped[str] = mapped_column(String(120), default="", nullable=False)
@@ -639,11 +641,12 @@ class WatchItem(Base):
     last_hit_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
     last_hit_shop: Mapped[str] = mapped_column(String(160), default="", nullable=False)
     # filled in on entries the app added by itself (services/auto_watch.py)
-    source: Mapped[str] = mapped_column(String(8), default="", nullable=False)  # "" by hand / auto / radar / release
+    source: Mapped[str] = mapped_column(String(8), default="", nullable=False)  # "" by hand / auto / radar / release / retiring
     product_key: Mapped[str] = mapped_column(String(120), default="", nullable=False)
     value_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # what it sells for on eBay UK
     payout_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # that, less fees, postage and packaging
     sold_30d: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rrp_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # LEGO's own UK price, on a set that retires soon
     last_win_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True, nullable=True)
     dismissed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # removed by the user until it expires

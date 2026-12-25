@@ -91,8 +91,8 @@ class Settings(BaseSettings):
     admin_emails: str = ""  # comma-separated: existing accounts to make admin too (.env on the VPS only)
     admin_display_name: str = "Admin"
     registration_invite_code: str = ""
-    # Public sign-up (no invite code). Set OPEN_REGISTRATION=false to go back to invite-only.
-    open_registration: bool = True
+    # Who may sign up: only people with the invite code above. OPEN_REGISTRATION=true lets anyone in.
+    open_registration: bool = False
 
     # Microsoft OAuth2 (Sign in with Microsoft + Outlook/Hotmail order sync)
     ms_client_id: str = ""
@@ -178,6 +178,8 @@ class Settings(BaseSettings):
     apify_results_per_check: int = 5
     apify_min_buy_gbp: float = 10.0
     deal_ai_enabled: bool = False  # channel posts are priced from eBay sales alone (user, 21 Dec); True = AI for the rest
+    # eBay's robots.txt closes its search pages to robots, so they are left alone. True reads them again, through home
+    ebay_page_reads: bool = False
     ebay_direct_fallback: bool = False  # try eBay from the VPS when home can't: eBay refuses datacenter IPs
     ebay_client_id: str = ""
     ebay_client_secret: str = ""
@@ -247,6 +249,15 @@ class Settings(BaseSettings):
     auto_watch_days: int = 30  # without a fresh win, an entry removes itself after this long
     weekly_sweep_enabled: bool = True
     weekly_sweep_targets: int = 18  # products checked a week, one eBay search each
+    # Retailers' own affiliate product files, Awin and the like (services/merchant_feeds.py). The addresses hold your key
+    affiliate_feeds_enabled: bool = False
+    affiliate_feed_urls: str = ""  # one or more, separated by a space
+    affiliate_feed_hours: int = 12  # between two reads of the same file
+    affiliate_feed_max_mb: int = 150  # of a packed file; a bigger one is not read
+    # LEGO's own list of sets about to retire, read once a week (services/retiring_lego.py). No paid searches
+    retiring_lego_enabled: bool = True
+    retiring_lego_off_pct: float = 30.0  # the target price is this far under the UK retail price
+    retiring_lego_min_rrp_gbp: float = 20.0  # below that, postage and fees eat what a retired set gains
     # New shops and the weekly release check are held tighter still, and never touch the reserve
     shop_search_cap: int = 5  # an hour, for each shop
     shop_search_cap_all: int = 10  # an hour, for all the unproven shops together
@@ -277,6 +288,8 @@ class Settings(BaseSettings):
     shop_watch_recordstore: bool = True
     shop_watch_assai: bool = True
     shop_watch_crashrecords: bool = True
+    shop_watch_badworld: bool = True
+    shop_watch_bloodrecords: bool = True
     shop_watch_magicmadhouse: bool = True
     shop_watch_interval_minutes: int = 60
     # Reddit through its official API only (services/reddit_feed.py). Off until you add your own free keys.

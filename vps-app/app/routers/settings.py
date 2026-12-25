@@ -108,7 +108,7 @@ def _render_settings(
             "link_check_message": link_check_message,
             "link_check_status": request.app.state.link_checker.status() if hasattr(request.app.state, "link_checker") else None,
             "forwarder_status": request.app.state.forwarder_monitor.status() if hasattr(request.app.state, "forwarder_monitor") else None,
-            "ebay_fetch": {"online": request.app.state.remote_fetch.online, "stats": request.app.state.remote_fetch.stats()} if hasattr(request.app.state, "remote_fetch") else None,
+            "ebay_fetch": {"online": request.app.state.remote_fetch.online, "reading": request.app.state.settings.ebay_page_reads, "stats": request.app.state.remote_fetch.stats()} if hasattr(request.app.state, "remote_fetch") else None,
             "bulk_reanalyze": getattr(request.app.state, "bulk_reanalyze", None),
             "comps_searches": request.app.state.comps_api.status() if user.is_admin and hasattr(request.app.state, "comps_api") else None,
             "search_guard": request.app.state.search_guard.status() if user.is_admin and hasattr(request.app.state, "search_guard") else None,

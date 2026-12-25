@@ -20,7 +20,7 @@ from app.services.postage import with_postage
 from app.services.product_key import comparable, product_key
 from app.services.tax import uk_day
 
-_COPIED = ("user_id", "deal_id", "title", "retailer", "sku", "actual_buy_gbp", "target_exit_platform", "order_number", "bought_at", "source",
+_COPIED = ("user_id", "deal_id", "title", "retailer", "sku", "actual_buy_gbp", "printed_unit_gbp", "target_exit_platform", "order_number", "bought_at", "source",
            "target_sell_gbp", "target_roi_pct", "value_gbp", "value_low_gbp", "value_market_gbp", "value_high_gbp", "value_comps", "value_sold_30d",
            "value_confidence", "value_note", "valued_at", "value_checked_at")
 
@@ -183,7 +183,7 @@ def undo(db, entry: LedgerEntry) -> int:
         e.actual_sell_gbp = e.sold_at = e.realized_profit_gbp = e.sale_fees_gbp = e.sale_postage_gbp = e.sale_packaging_gbp = None
         e.sale_group = ""
         home = db.get(LedgerEntry, e.split_from_id) if e.split_from_id else None
-        if home is not None and home.user_id == e.user_id and not home.is_sold and home.actual_buy_gbp == e.actual_buy_gbp:
+        if home is not None and home.user_id == e.user_id and not home.is_sold and home.actual_buy_gbp == e.actual_buy_gbp and home.order_number == e.order_number:
             home.quantity_bought += e.quantity_bought
             home.cashback_earned_gbp = round((home.cashback_earned_gbp or 0.0) + (e.cashback_earned_gbp or 0.0), 2)
             db.delete(e)
