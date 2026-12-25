@@ -1,8 +1,8 @@
 # Handover: Resell Intel
 
-_Last updated: 25 Dec 2026, evening (eBay auction hunter on a branch, not merged). Update this file at the end of any session that changes things._
+_Last updated: 25 Dec 2026, evening (eBay auction hunter: pull request 12). Update this file at the end of any session that changes things._
 
-## eBay auction hunter: on `feat/ebay-auction-hunter`, NOT on `main` (25 Dec 2026)
+## eBay auction hunter: pull request 12, `feat/ebay-auction-hunter` (25 Dec 2026). Live once the user has merged it
 
 Finds brand-new UK eBay auctions that are under what the user can bid and still make at least £15 and 25% (both in Settings). The user's rules for it: no eBay scraping, no disguise, no CompsAPI searches, never past the 1,200 Apify results a month.
 
@@ -24,9 +24,9 @@ Finds brand-new UK eBay auctions that are under what the user can bid and still 
 - An auction for something with no stored sold price is left out, unless it matches a watchlist entry with the user's own target price.
 - eBay's Buyer Protection fee is already inside the bid a buyer types ([eBay](https://ebay.co.uk/help/buying/paying-items/buyer-protection-fee?id=5594)), so it is not taken off again.
 - `/health` → `auctions`: counts and the Apify share, no product names.
-- Pull request 10 (`feat/new-resell-lanes-v2`, another session) also changes price guards and may conflict with this branch.
+- Pull request 10 (`feat/new-resell-lanes-v2`, another session) also changes price guards. It conflicts with this branch in `HANDOFF.md`, `notifier.py` and the built `app.css` (build that again with `ui/build.sh`): whichever is merged second needs that fixed first.
 - Tests: **3,457 pass** (412 of them in `tests/test_auctions.py`). Two independent reviews, each finding checked by a second reader: about 30 real problems in the first, 22 in the second, all fixed with a test, except the two wordings above. The fixes after the second review were tested but not reviewed again.
-- **Next:** the user looks at it and decides about a pull request; after merging, save the searches from the setup guide on eBay and forward the first alert; then switch Apify on and look at `/health` → `auctions` → `apify` (`last_problem`, `found`) after its first check.
+- **Next:** the user merges pull request 12; then save the searches from the setup guide on eBay and forward the first alert; then switch Apify on and look at `/health` → `auctions` → `apify` (`last_problem`, `found`) after its first check.
 
 ## Money upgrades: live since 25 Dec (pull requests 6 to 11)
 
