@@ -102,7 +102,7 @@ def test_the_notice_says_what_is_known_and_no_more(app, launch, monkeypatch):  #
     hit, = told
     title, body = hit_alert(hit)
     assert title == "LIMITED EDITION: Metroid Prime 4: Beyond Collector's Edition - £89.99 at Nintendo"
-    assert body.splitlines() == ["Metroid Prime 4: Beyond Collector's Edition", "No sales yet, value unknown. A limited edition by its title: look at what it asks elsewhere before you buy",
+    assert body.splitlines() == ["Metroid Prime 4: Beyond Collector's Edition", "No sales yet, value unknown. A limited edition by its title: check what other sellers ask for it before you buy",
                                  "£89.99", "Seen in #nintendo-uk"]
     assert hit.profit_gbp is None and "profit" not in body.lower() and "HIGH" not in title + body and "%" not in body
     assert alerts == [] and raffles == [] and len(launch.queries) <= 2  # the search it gets like any other post, and no more

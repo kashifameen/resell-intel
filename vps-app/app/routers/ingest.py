@@ -38,6 +38,7 @@ from app.services.lego import post_is_accessory
 from app.services.monitor_embed import read_monitor_post
 from app.services.prefilter import is_bulky, is_hyped_offer, is_sold_out, no_margin_at_rrp, old_price
 from app.services.product_memory import post_title
+from app.services.said_elsewhere import full_title
 
 router = APIRouter(prefix="/api", tags=["ingest"])
 
@@ -327,7 +328,8 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             _price_in_hash(payload, lead, post)
         page_prices = getattr(app.state, "page_prices", None)
         if page_prices is not None and post is not None:  # before the claim: a repeat at another price is news for the card
-            page_prices.note(post.product_url, post.title, post.price, parse_posted(payload.timestamp))
+            named = full_title(post.title, lead.unified_text, post.product_url) or post.title  # as its deal is called: with the size
+            page_prices.note(post.product_url, named, post.price, parse_posted(payload.timestamp))
         if not claim_lead_if_new(db, lead):
             worker_pool.stats["ingest_duplicate_24h"] += 1
             return {"status": "ignored", "reason": "duplicate_24h"}
@@ -348,7 +350,8 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
         price_drop = False
         history = getattr(app.state, "price_history", None)
         if history is not None and post is not None and post.product_url and post.price:
-            signal = history.observe(post.product_url, post.title, post.retailer, post.price, post.was_price, shop_post=shop_post)
+            told = full_title(post.title, lead.unified_text, post.product_url)  # "Size: 24cm": the price check asks for it by this name too
+            signal = history.observe(post.product_url, told or post.title, post.retailer, post.price, post.was_price, shop_post=shop_post, unclear=not told)
             if signal is not None:
                 lead.price_signal = signal.text[:160]
                 price_drop = signal.strong  # this shop, or the others, normally charge far more: worth a proper look

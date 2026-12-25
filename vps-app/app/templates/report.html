@@ -208,7 +208,7 @@
     </div>
     {% else %}
     <p data-logged-for="{{ deal.id }}" hidden class="mt-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[13px] text-emerald-100">Purchase saved. <a href="/holdings" class="font-semibold underline">See it in Holdings</a></p>
-    <p class="mt-3 text-[13px] text-slate-400">The form is filled in from this deal{% if stack and stack.saving %}, with £{{ "%.2f"|format(stack.saving) }} cashback expected{% endif %}.</p>
+    <p class="mt-3 text-[13px] text-slate-400">The form is filled in from this deal.{% if stack and stack.saving %} The £{{ "%.2f"|format(stack.saving) }} cashback expected is one tap there: it counts only once you add it.{% endif %}</p>
     <div class="mt-3 grid gap-2 sm:grid-cols-2">
       <a href="/log/{{ deal.id }}" data-window-title="Log purchase" class="btn btn-go">{{ icon("plus", 16) }} Log purchase</a>
       <a href="/listing/deal/{{ deal.id }}" data-window-title="Your eBay listing" class="btn">Prep eBay Listing</a>
@@ -364,7 +364,7 @@
 <section class="glass-card mt-6 rounded-2xl border border-slate-800/90 p-5">
   <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
     <h2 class="text-[15px] font-bold text-white">Sales &amp; Price History (Verified Sold Comps)</h2>
-    {% if deal.sell_through_velocity %}<span class="badge badge-good">Velocity: {{ deal.sell_through_velocity }}</span>{% endif %}
+    {% if deal.sell_through_velocity %}<span class="badge badge-good max-w-full whitespace-normal">Velocity: {{ deal.sell_through_velocity }}</span>{% endif %}
   </div>
 
   {% set ns = namespace(verified=0) %}

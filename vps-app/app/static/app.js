@@ -234,8 +234,17 @@
     const out = form.querySelector('[data-log-sum]'), cashback = form.elements.cashback_earned_gbp;
     const each = Number(form.elements.actual_buy_gbp.value), units = Number(form.elements.quantity_bought.value) || 1;
     if (out) out.textContent = each >= 0 ? '£' + (each * units - (Number(cashback.value) || 0)).toFixed(2) : '';
-    if (cashback.dataset.each) cashback.placeholder = (cashback.dataset.each * units).toFixed(2) + ' expected';
+    if (!cashback.dataset.each) return;
+    const expected = (cashback.dataset.each * units).toFixed(2), sum = form.querySelector('[data-cashback-sum]');
+    cashback.placeholder = expected + ' expected';
+    if (sum) sum.textContent = expected;
   }
+  document.addEventListener('click', function (event) {
+    const button = event.target.closest('[data-use-cashback]');
+    if (!button) return;
+    button.form.elements.cashback_earned_gbp.value = button.querySelector('[data-cashback-sum]').textContent;
+    logSums(button.form);
+  });
 
   // A deal's card as the server drew it again, in place of the one on the page
   window.swapCard = function (card, html) {

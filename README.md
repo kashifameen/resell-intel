@@ -287,6 +287,19 @@ Valuation JSON (in a fenced `json` block): `{"valuations": [{"id": 12, "title": 
 ### 🔭 Release Radar (opportunities outside the Discord groups)
 **Default: daily Claude research import (no Gemini spend).** A scheduled Claude Code task researches the web once a day for UK card and collectible releases due in the next 90 days (Pokémon incl. Pokémon Center exclusives, One Piece, Lorcana, MTG, strongly hyped LEGO), when UK pre-orders open, and open UK raffles/ballots, then POSTs them to `POST /api/radar/import` with header `X-API-Key: <INGEST_SECRET>` (the same key the forwarder uses). Body: `{"origin": "...", "sources": [{"title","url"}], "releases": [...]}`; each release has `title, product_type, game, release_date (YYYY-MM-DD), retailer, buy_url, preorders_open, rrp_gbp, est_resale_low_gbp, est_resale_high_gbp, hype, reasons[]`; an open raffle adds `"kind": "raffle"`, `entry_url` and `closes_at` (ISO date-time, UK time if no offset). Releases land under **🔭 Upcoming hype releases**, raffles in the raffles list ("found on the web"). Both are de-duplicated across runs, get the free eBay UK asking-price check, the **Enter / Maybe / Skip** verdict worked out from the profit maths with reasons, and the usual push when profit clears your bar. Past dates and non-http(s) links are dropped.
 
+**Drops at a set time** go in the same JSON as `"drops"`; they show under **Coming drops** and give a phone message the evening before and 15 minutes before they open (`services/drop_calendar.py`):
+
+```json
+{"drops": [{"lane": "warhammer", "kind": "book", "title": "Fire Caste", "edition": "Special Edition",
+            "opens": "2027-01-13T15:00", "price_gbp": 45, "url": "", "limited_words": "while stocks last"}]}
+```
+
+- `lane`: `warhammer`, `book`, `popmart`, `jellycat`, `vinyl`, `game`, `fragrance`, `beauty_tech`, `diecast`, `doll` or `collectible`. `kind`: `book`, `box`, ... in plain words.
+- `opens`: UK time, or the day alone when the hour is not known. Today to 120 days ahead. `url`: the shop's own page, or `""`.
+- Optional: `shop`, `time_stated` (`false` for a guessed hour), `run_size`, `per_customer`, `members_only`. `null` for what is not known.
+- Only limited, special, signed or numbered things at a shop the app knows give a message, the rest is only listed. Of Warhammer only special-edition Black Library books do; army sets and battleforces are listed, everything else is left out.
+- The same drop needs the same title every day. What does not fit is left out and counted in `/health` → `drop_calendar`.
+
 **Key-free feed (what the daily run uses):** instead of calling the endpoint, the run can write the same JSON into a ```json block in GitHub issue #3 (`RADAR_FEED_REPO` / `RADAR_FEED_ISSUE`). Only repo collaborators can edit an issue's text. The app polls it every 5 minutes (`RADAR_FEED_POLL_SECONDS`) with an ETag, so an unchanged check is a free 304. It imports whenever the issue's `updated_at` changes, so picks land within about 5 minutes of the run. `RADAR_FEED_ISSUE=0` turns the feed off. `/health` → `radar.feed`.
 
 **Optional built-in Gemini radar** (`RADAR_ENABLED=true`): once a week (`RADAR_INTERVAL_HOURS`, 168) one grounded `GEMINI_RESEARCH_MODEL` search (~$0.05) does the same research inside the app. Its cost is measured and runs are spaced out to stay under 15% of the month's AI budget (`RADAR_BUDGET_SHARE`). The admin gets a **Run radar now** button. Either way these are unreleased, so **no sold prices are used**. Runs and imports are recorded in `radar_runs`. `/health` → `radar` (`mode`: `import` or `gemini`).

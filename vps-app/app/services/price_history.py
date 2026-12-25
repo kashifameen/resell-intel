@@ -132,15 +132,16 @@ class PriceHistory:
 
     # ---- one post --------------------------------------------------------------------------------------------
     def observe(self, url: str, title: str, shop: str, price: float | None, was_price: float | None = None,
-                now: datetime | None = None, shop_post: bool = False) -> PriceSignal | None:
-        """Record this price for its page and say whether it is a drop or a clearance. Never raises."""
+                now: datetime | None = None, shop_post: bool = False, unclear: bool = False) -> PriceSignal | None:
+        """Record this price for its page and say whether it is a drop or a clearance. ``unclear``: the post contradicts its title, so the
+        price is no other shop's price for that product. Never raises."""
         key = page_key(url)
         if not key or not price or price <= 0:
             return None
         now, shop = now or datetime.now(timezone.utc), known_shop(url) or shop
         mixed = key in self.mixed
         try:
-            product = "" if mixed else product_key(title, url)
+            product = "" if mixed or unclear else product_key(title, url)
             with self.session_factory() as db:
                 earlier = db.execute(
                     select(PricePoint).where(PricePoint.key == key, PricePoint.seen_at >= now - timedelta(days=WINDOW_DAYS))

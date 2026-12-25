@@ -64,6 +64,11 @@ def ebay_sold_url(deal, *, price_band: bool = True) -> str:
     return "https://www.ebay.co.uk/sch/i.html?" + urlencode(params)
 
 
+def ebay_on_sale_url(query: str) -> str:
+    """What sellers on eBay UK ask for a new one now, the cheapest with postage first: for something that has no sales yet."""
+    return "https://www.ebay.co.uk/sch/i.html?" + urlencode({"_nkw": (query or "")[:100], "LH_ItemCondition": "1000", "LH_BIN": "1", "LH_PrefLoc": "1", "_sop": "15"})
+
+
 def ebay_sold_query_url(query: str, unit_price: float = 0.0) -> str:
     """eBay UK sold search for one bundle item, banded around the price we quote for it."""
     params = {"_nkw": (query or "")[:100], "LH_Sold": "1", "LH_Complete": "1", "LH_PrefLoc": "1", "_sop": "13"}

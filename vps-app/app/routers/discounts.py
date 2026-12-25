@@ -39,7 +39,9 @@ async def save_discount(request: Request, shop: str = Form(...), gift_pct: str =
         raise HTTPException(status_code=400, detail="Please give a gift-card or cashback percentage.")
     with request.app.state.session_factory() as db:
         rows = list(db.execute(select(RetailerDiscount).where(RetailerDiscount.user_id == user.id).order_by(RetailerDiscount.id)).scalars())
-        row, *twice = [r for r in rows if (shop_key(r.shop) or r.shop_key) == key] or [None]
+        same = [r for r in rows if (shop_key(r.shop) or r.shop_key) == key]
+        row = next((r for r in same if r.shop.lower() == shop.lower()), None) or next((r for r in same if r.shop_key == key), None)
+        twice = [r for r in same if r is not row]
         gift_via, cashback_via, notes = " ".join(gift_via.split())[:40], " ".join(cashback_via.split())[:40], []
         for other in twice:  # "The Perfume Shop" and "theperfumeshop.com" were two lines until 24 Dec: what only the other one says is kept
             if other.gift_pct and not gift:
@@ -53,7 +55,7 @@ async def save_discount(request: Request, shop: str = Form(...), gift_pct: str =
             db.delete(other)
         db.flush()
         if row is None:
-            if len(rows) >= MAX_SHOPS:
+            if len(rows) - len(twice) >= MAX_SHOPS:
                 raise HTTPException(status_code=400, detail=f"That is the most shops the table can hold ({MAX_SHOPS}).")
             row = RetailerDiscount(user_id=user.id, shop_key=key)
             db.add(row)

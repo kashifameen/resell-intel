@@ -2,6 +2,8 @@
 
 In the resell lanes that one word is the price, and the sold prices are looked for with the title alone (services/edition_guard.py). So it is
 put behind the title. Where it contradicts the title ("100ml", and "Size: 50ml") nobody knows what is sold, and no price is right.
+What the word would only repeat stays out of it: every sale would have to say it too ("Platform: PS5" of a headset, "Size: 40cm" of a toy that
+comes in one size).
 """
 
 from __future__ import annotations
@@ -11,9 +13,10 @@ from typing import Iterable
 
 from app.services import card_games
 from app.services.card_box import is_card_product
-from app.services.edition_guard import _PLATFORMS, _plain, _size, _sizes_ml, lanes_of, read
+from app.services.edition_guard import _COLOURS, _CONSOLES, _HARDWARE_RE, _PLATFORMS, _plain, _size, _sizes_ml, lanes_of, read
 from app.services.lanes import BOOK, FRAGRANCE, GAME, JELLYCAT, POPMART, VINYL, other_goods
 from app.services.monitor_embed import _TITLE_RE, first_shop_url
+from app.services.same_item import MEMORY_GB, ONE_STORAGE_RE, storages
 
 
 def _rx(words: str) -> re.Pattern:
@@ -21,23 +24,36 @@ def _rx(words: str) -> re.Pattern:
 
 
 # "**Size**: 50ml", and what stands on the lines below it when a monitor lists several
-_FIELD_RE = re.compile(r"^[^\w\n]*(?:product\s+)?(sizes?|variants?|variations?|options?|types?|format|binding|styles?|editions?|version|platform|console)\b[*_ ]*:[*_ ]*"
-                       r"(.+(?:\n(?![^\n:]{1,40}:|\[embed).+)*)", re.IGNORECASE | re.MULTILINE)
+_FIELD_RE = re.compile(r"^[^\w\n]*(?:(?:product|available|in[\s-]?stock|selected)\s+)?(size|variant|variation|option|type|format|binding|style|edition|version|platform|console|"
+                       r"volume|capacity|storage)(?:s|\(s\))?(?!\w)[*_ ]*:[*_ ]*(.+(?:\n(?![^\n:]{1,40}:|\[embed).+)*)", re.IGNORECASE | re.MULTILINE)
 _EMBED_RE = re.compile(r"^\[Embed \d+\]$", re.MULTILINE)
-_ABOUT_RE = re.compile(r"^\s*Description:\s*(.+(?:\n(?![^\n:]{1,40}:|\[Embed).+)*)", re.IGNORECASE | re.MULTILINE)
+_LABELLED_RE = re.compile(r"^[^\n:]{1,40}:(?!//)")  # "Price: £12"
+_SPOKEN_RE = re.compile(r"^[^\w\n]*(?:description|footer|condition|notes?|details?|info|about)[*_ ]*:", re.IGNORECASE)  # its value is said in words
 _BINDINGS = (("Hardback", _rx(r"hard\s?-?\s?(?:back|cover)")), ("Paperback", _rx(r"paper\s?-?\s?back|mass\s+market")))
-_FORMATS = (("CD", _rx(r"cds?|compact\s+discs?")), ("Vinyl LP", _rx(r"vinyl|(?:\d\s?x?\s?)?lps?")), ("Cassette", _rx(r"cassettes?")), ("Blu-ray", _rx(r"dvds?|blu\s?-?\s?ray|4k")))
+_FORMATS = (("CD", _rx(r"cds?|compact\s+discs?")), ("Vinyl LP", _rx(r"vinyl|(?:\d\s?x?\s?)?lps?")), ("Cassette", _rx(r"cassettes?")), ("Blu-ray", _rx(r"blu\s?-?\s?ray")),
+            ("4K", _rx(r"4k(?:\s+(?:ultra\s*hd|uhd))?|uhd|ultra\s+hd")), ("DVD", _rx(r"dvds?")))
 _FORMS = (("Figure", _rx(r"figures?|figurines?")), ("Plush", _rx(r"plush|vinyl\s+face|pendants?|key\s?chains?")))
 _HOW_MANY = (("Single Box", _rx(r"single(?:\s+(?:blind\s+)?box)?|(?:1|one)\s+(?:blind\s+)?box|random")), ("Whole Set", _rx(
     r"(?:whole|full|complete)\s+set|set\s+of\s+\d+|(?:whole|full|sealed)\s+(?:case|box|display)")))
 _JELLY_SIZES = tuple((name.title(), _rx(words)) for name, words in (("really big", r"really\s+big"), ("huge", "huge"), ("large", "large"), ("medium", "medium"), ("small", "small"), ("tiny", "tiny")))
-_TESTER_RE = _rx(r"(?<!free )(?<!with )(?<!with a )(?<!plus )(?<!and )testers?(?!\s+included)|unboxed|(?:no|without(?:\s+an?|\s+the)?)\s+(?:cap|lid|box)|plain\s+(?:white\s+)?box|white\s+box")
+_TESTER_RE = _rx(r"testers?(?!\s+(?:\w+\s+)?included|\s+(?:vials?|samples?|cards?|strips?))|unboxed|(?:no|without(?:\s+an?|\s+the)?)\s+(?:cap|lid|(?:outer\s+|retail\s+)?box)|plain\s+(?:white\s+)?box")
+_WHITE_BOX_RE = _rx(r"white\s+box")  # in a sentence that may be Creed's own box
 _REFILL_RE, _GIFT_SET_RE = _rx(r"refills?"), _rx(r"gift\s?-?\s?sets?|coffret")
 _NO_DISC_RE = _rx(r"code\s+in\s+(?:an?\s+|the\s+)?box|no\s+(?:physical\s+)?(?:game\s+)?(?:disc|cartridge)|download\s+code\s+only")
-_CODE_RE, _KEY_CARD_RE = _rx(r"(?:download|digital)(?:\s+(?:code|download|edition|copy))?"), _rx(r"game\s?-?\s?key\s?-?\s?cards?")
+_CODE_RE, _KEY_CARD_RE = _rx(r"(?:download|digital)\s+(?:deluxe|code|download|edition|copy|version)|download"), _rx(r"game\s?-?\s?key\s?-?\s?cards?")
 _PACK_RE, _BOX_RE = re.compile(r"^\W*(?:single\s+|1\s?x?\s+)?(?:[a-z]+\s+){0,2}packs?\W*$"), _rx(r"box(?:es)?|cases?|display")
 _CM_RE = re.compile(r"^\W*(\d{1,3}(?:\.\d)?)\s?cm\W*$")
+_HEIGHTS_RE = re.compile(r"(?<![\w.])(\d{1,3}(?:\.\d)?)\s?(?:(cms?\b)|(?:\"|”|in(?:ch(?:es)?)?\b))")
+_COOKWARE_RE = _rx(r"casseroles?|cocottes?|(?:sauce|frying|fry|saute|grill)?\s?pans?|(?:stock|cooking)?\s?pots?|dutch\s+oven|woks?|skillets?|roasters?|tagines?|dish(?:es)?|griddles?|mirrors?|rugs?|clocks?")
 _ANOTHER_ONE_RE = re.compile(r"\b(?:also|other|available\s+(?:in|as)|both|or)\b")  # "Also available in paperback" is not this one
+_THIS_STORAGE_RE = re.compile(r"(?<![\w.])\d{1,4}\s?(?:gb|tb)(?=\s+(?:model|version|variant|storage|edition|capacity)\b)")
+_SERIES_X_RE = _rx(r"xbox\s+series\s+x")  # nearly always 1TB, and half the sellers leave it out
+# What a "Platform" is only what it fits: beside _HARDWARE_RE, whose words are safe in the name of a game
+_GEAR_RE = _rx(r"wireless|wired|bluetooth|steel\s?series|razer|turtle\s+beach|logitech|thrustmaster|hyper\s?x|corsair|seagate|sandisk|western\s+digital|wd|crucial|kingston|nacon|scuf|"
+               r"8bitdo|power\s?a|hori|astro\s+a\d0|sennheiser|jbl|pulse\s+(?:elite|explore|3d)|racing\s+(?:seat|cockpit|pedals?)|pedals?|remote\s+player|disc\s+drive|console\s+covers?|"
+               r"(?:ps|play\s?station)\s?5\s+(?:slim|pro|disc|digital|\+)|series\s+[xs]\s+(?:1tb|2tb|512gb|digital|console)|[a-z]{1,3}\d{3,}\w*")
+_DENIED_RE = re.compile(r"\b(?:not?|never|isn'?t|aren'?t|nor|than|instead\s+of)\s+(?:(?:an?|the|any|just|as|from|with|of|sold|this|is|it's)\s+){0,3}$")
+_ALONG_RE = re.compile(r"(?:\b(?:incl\w*|with|plus|free|bonus)\b|[+&])(?:\s+[\w'.-]+){0,4}\s*$|\band\s+(?:an?\s+)?$|(?<![\w.])\d(?:\.\d)?\s?ml\s+$")  # "Includes a 1.7ml tester"
 
 
 def _in_link(title: str, url: str) -> str:
@@ -48,10 +64,35 @@ def _in_link(title: str, url: str) -> str:
     return next((part for part in parts if len(words & set(part.split())) >= min(2, len(words)) > 0), "")
 
 
+def _says(rx: re.Pattern, text: str) -> bool:
+    """Is it said, and not denied? "Full retail box, not a tester", "Includes a 1.7ml tester"."""
+    return any(not _DENIED_RE.search(text[:m.start()]) and not ("tester" in m[0] and _ALONG_RE.search(text[:m.start()])) for m in rx.finditer(text))
+
+
 def _told(facts: Iterable[tuple[str, re.Pattern]], *sources: str) -> set[str]:
     """What the first of these places that says anything says."""
     facts = tuple(facts)
-    return next((found for text in sources if (found := {name for name, rx in facts if rx.search(text)})), set())
+    return next((found for text in sources if (found := {name for name, rx in facts if _says(rx, text)})), set())
+
+
+def _this_embed(title: str, text: str) -> str:
+    """The embed with the title and the message above it, not what a second product's embed says."""
+    parts = _EMBED_RE.split(text or "")
+    named = [part for part in parts[1:] if _TITLE_RE.search(part)]
+    if not named:
+        return (text or "")[:4000]
+    return (f"{parts[0].strip()[:1000]}\n\n{named[0]}" if len(named) == 1 else named[0])[:4000]
+
+
+def _sentences(text: str) -> list[str]:
+    """What the post says in words, wherever it stands: every paragraph of the description, the message above it, the footer."""
+    lines = (_SPOKEN_RE.sub("", line) if _SPOKEN_RE.match(line) else "" if _LABELLED_RE.match(line) else line for line in text.split("\n"))
+    return [said for line in lines for part in re.split(r"(?<=[.!?;])\s+", re.sub(r"https?://\S+", " ", line)) if (said := _plain(part))]
+
+
+def _gear(own: str) -> bool:
+    """A console or something for it, no game: its "Platform" is only what it fits, and a "Digital" one has no disc drive."""
+    return bool(_HARDWARE_RE.search(own) or _GEAR_RE.search(own)) or not set(re.findall(r"[a-z0-9]+", own)) - _CONSOLES - _COLOURS - {"edition", "standard", "new", "the"}
 
 
 def full_title(title: str, text: str, url: str = "") -> str:
@@ -60,10 +101,11 @@ def full_title(title: str, text: str, url: str = "") -> str:
     if not title:
         return ""
     url = url or first_shop_url(text)
-    text = next((part for part in _EMBED_RE.split(text or "") if _TITLE_RE.search(part)), text or "")[:4000]  # not what a second product's embed says
-    fields = [(label.lower(), _plain(value)) for label, value in _FIELD_RE.findall(text)]
-    said = " | ".join(value for label, value in fields if label not in ("platform", "console"))
-    about = " ".join(_plain(part) for part in _ABOUT_RE.findall(text))
+    text = _this_embed(title, text)
+    raw = [(label.lower(), value) for label, value in _FIELD_RE.findall(text)]
+    fields = [(label, _plain(value)) for label, value in raw]
+    picked = re.findall(r"[?&](?:variant|size|option)=([^&#]*[a-z][^&#]*)", url, re.IGNORECASE)  # "?variant=50ml"; a shop's own number says nothing
+    said = " | ".join([value for label, value in fields if label not in ("platform", "console")] + [_plain(re.sub(r"[-_+]|%20", " ", one)) for one in picked])
     link, which, own = _in_link(title, url), lanes_of(title), _plain(title)
     more: list[str] = []
 
@@ -73,12 +115,16 @@ def full_title(title: str, text: str, url: str = "") -> str:
             more.extend(told)
         return not (len(told) == 1 and mine and not told & mine)
 
-    if (is_card_product(title) or card_games.is_card_game(title)) and _BOX_RE.search(own) and "pack" not in own and any(_PACK_RE.search(value) for _, value in fields):
-        return ""  # "Hobby Box", and "Variant: Hobby Pack"
+    if (is_card_product(title) or card_games.is_card_game(title)) and _BOX_RE.search(own) and "pack" not in own:
+        picked = [_plain(one) for label, value in raw if label in ("size", "variant", "variation", "option") for one in re.split(r"[|,;/\n]", value) if one.strip()]
+        if len(picked) == 1 and _PACK_RE.search(picked[0]):
+            return ""  # "Hobby Box", and "Variant: Hobby Pack". ("Type: Booster Packs" is where the shop keeps it)
     if other_goods(title):
         return title
+    sentences = _sentences(text)
+    about = " | ".join(sentences)
     if not agrees(_told(_BINDINGS, said, "paperback" if "/paperback/" in url.lower() else "hardback" if "/hardback/" in url.lower() else link,
-                        about if BOOK in which and not _ANOTHER_ONE_RE.search(about) else ""), _told(_BINDINGS, own)):
+                        " | ".join(s for s in sentences if not _ANOTHER_ONE_RE.search(s)) if BOOK in which else ""), _told(_BINDINGS, own)):
         return ""
     if BOOK in which and re.search(r"\bsigned\b", own) and "bookplate" not in own and re.search(r"\bbook\s?plate", f"{said} {about}"):
         more.append("Bookplate")
@@ -89,19 +135,31 @@ def full_title(title: str, text: str, url: str = "") -> str:
             return ""
         if len(told) == 1 and not sizes:
             more.append(f"{told.pop()}ml")
-        for name, rx, places in (("Tester", _TESTER_RE, f"{said} | {about} | {link}"), ("Refill", _REFILL_RE, f"{said} | {link}"), ("Gift Set", _GIFT_SET_RE, f"{said} | {link}")):
-            if rx.search(places) and not rx.search(own):
+        for name, rx, places in (("Tester", _TESTER_RE, f"{said} | {about} | {link}"), ("Tester", _WHITE_BOX_RE, f"{said} | {link}"), ("Refill", _REFILL_RE, f"{said} | {link}"),
+                                 ("Gift Set", _GIFT_SET_RE, f"{said} | {link}")):
+            if _says(rx, places) and not rx.search(own):
                 more.append(name)
-    if not which & {GAME, BOOK, POPMART, FRAGRANCE, JELLYCAT} and not agrees(_told(_FORMATS, " | ".join(
-            value for label, value in fields if label == "format" or VINYL in which), link if VINYL in which else ""), _told(_FORMATS, own)):
-        return ""
-    if platforms := {name for label, value in fields if label in ("platform", "console") for name in _platforms(value)}:
-        if not agrees(platforms, _platforms(own)):
+    if not which & {GAME, BOOK, POPMART, FRAGRANCE, JELLYCAT}:
+        told, mine = _told(_FORMATS, " | ".join(value for label, value in fields if label == "format" or VINYL in which), link if VINYL in which else ""), _told(_FORMATS, own)
+        if told == {"4K"} and "Blu-ray" in mine or told == {"Blu-ray"} and "4K" in mine:  # a 4K disc is a Blu-ray too
+            more.extend(told - {"Blu-ray"} - mine)
+        elif not agrees(told, mine):
             return ""
-    if GAME in which:
-        if _KEY_CARD_RE.search(f"{said} | {about} | {link}") and not _KEY_CARD_RE.search(own):
+    gear = _gear(own)
+    if not gear and not which & {BOOK, VINYL, JELLYCAT, POPMART, FRAGRANCE}:
+        platforms, mine = {name for label, value in fields if label in ("platform", "console") for name in _platforms(value)}, _platforms(own)
+        if not (platforms == {"Nintendo Switch"} and "Switch 2" in mine) and not agrees(platforms, mine):  # ("Switch 2 Edition" of a Switch game)
+            return ""
+    if GAME in which and gear:
+        # a PS5 without a disc drive costs less, and an Xbox Series S never has one
+        if re.search(r"(?:ps|play\s?station)\s?5\b", own) and not re.search(r"\b(?:digital|disc|portal|controller|headset|earbuds|dualsense|drive|covers?)\b", own) \
+                and any(re.fullmatch(r"\W*(?:all\s?-?\s?)?digital(?:\s+(?:edition|version|console))?\W*", value) for label, value in fields if label not in ("platform", "console")):
+            more.append("Digital Edition")
+    elif GAME in which:
+        if _says(_KEY_CARD_RE, f"{said} | {about} | {link}") and not _KEY_CARD_RE.search(own):
             more.append("Game-Key Card")
-        elif (_NO_DISC_RE.search(f"{said} | {about} | {link}") or _CODE_RE.search(said)) and not re.search(r"\b(?:code|download|digital)\b", own):
+        elif (_says(_NO_DISC_RE, f"{said} | {about} | {link}") or _says(_CODE_RE, said) or "bundle" not in own and any(
+                re.fullmatch(r"\W*digital\W*", value) for label, value in fields if label in ("format", "type"))) and not re.search(r"\b(?:code|download|digital)\b", own):
             more.append("Code in Box")
     if POPMART in which:
         e = read(title, which)
@@ -113,8 +171,14 @@ def full_title(title: str, text: str, url: str = "") -> str:
             return ""
     if JELLYCAT in which and not agrees(_told(_JELLY_SIZES, said, link), {_size(read(title, which)).title()} - {""}):
         return ""
-    if not which and not re.search(r"\d\s?cm\b", own) and (cm := {m[1] for label, value in fields if label == "size" and (m := _CM_RE.search(value))}) and len(cm) == 1:
-        more.append(f"{cm.pop()}cm")  # a casserole of 18cm or 28cm
+    if (not which or which == {GAME} and gear) and ((mine := storages(own)) or not ONE_STORAGE_RE.search(own) and not _SERIES_X_RE.search(own)):
+        told = storages(" ".join(value for label, value in fields if label not in ("platform", "console"))) or storages(" ".join(_THIS_STORAGE_RE.findall(about)))
+        if told and mine and (max(told) > MEMORY_GB) != (max(mine) > MEMORY_GB):  # one of the two is its memory
+            told, mine = (told, set()) if max(told) > MEMORY_GB else (set(), mine)
+        if not agrees(*({f"{n // 1000}TB" if n >= 1000 else f"{n}GB" for n in named} for named in (told, mine))):
+            return ""  # the 128GB phone has not the price of the 256GB one
+    if not which and (cm := told_height(title, text)) and _COOKWARE_RE.search(own):
+        more.append(f"{cm:g}cm")  # a casserole of 18cm or 28cm
     return " ".join([title, *dict.fromkeys(more)])
 
 
@@ -122,6 +186,25 @@ def told_title(text: str) -> str:
     """``full_title`` of a whole post. "" when it has no title, or contradicts it."""
     found = _TITLE_RE.search(text or "")
     return full_title(found.group(1).strip(), text) if found else ""
+
+
+def contradicts_itself(text: str) -> bool:
+    """"Whole Set" in the title, and "Variant: Single Box" below it: whatever its sales are of, no price is the post's."""
+    return bool(_TITLE_RE.search(text or "")) and not told_title(text)
+
+
+def told_height(title: str, text: str) -> float:
+    """"Size: 40cm" of a post whose title gives no size: 40.0, else 0. Most sellers leave it out, so it is not asked of a sale (``other_height``)."""
+    if _HEIGHTS_RE.search(_plain(title)):
+        return 0.0
+    cm = {float(m[1]) for label, value in _FIELD_RE.findall(_this_embed(title, text)) if label.lower() == "size" and (m := _CM_RE.search(_plain(value)))}
+    return cm.pop() if len(cm) == 1 else 0.0
+
+
+def other_height(cm: float, title: str) -> bool:
+    """Does this title name a size, and not the one the post gave? Within an inch it is the same."""
+    named = [float(n) * (1 if metric else 2.54) for n, metric in _HEIGHTS_RE.findall(_plain(title))]
+    return bool(cm and named) and all(abs(n - cm) > 2.6 for n in named)
 
 
 def _platforms(text: str) -> set[str]:

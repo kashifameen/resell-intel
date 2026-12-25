@@ -128,7 +128,7 @@ def create_app(
                 logging.getLogger("resell-intel.main").exception("Raffle alert failed for user %s", user.id)
         return sent
 
-    from app.services.links import ebay_sold_query_url as _sold_query_url
+    from app.services.links import ebay_on_sale_url, ebay_sold_query_url as _sold_query_url
     from app.services.mutes import is_muted
     from app.services.watchlist import Watchlist, hit_alert
     from app.models import User
@@ -147,7 +147,8 @@ def create_app(
             click_url=hit.url or app_settings.normalized_base_url + "/watchlist",
             kind="limited" if hit.source == "limited" else "watchlist",  # nobody knows what it is worth: not as loud as a hit
             codes=list(hit.codes),
-            links=[("Checkout", hit.cart_url), ("Buy", hit.url), ("eBay sold", _sold_query_url(hit.term if not hit.term.lower().startswith("http") else hit.title)),
+            links=[("Checkout", hit.cart_url), ("Buy", hit.url), ("eBay now", ebay_on_sale_url(hit.term)) if hit.source in ("limited", "unsold", "drop")  # nothing sold yet
+                   else ("eBay sold", _sold_query_url(hit.term if not hit.term.lower().startswith("http") else hit.title)),
                    ("My watchlist", app_settings.normalized_base_url + "/watchlist")],
             also_admin_channels=is_admin,
         )

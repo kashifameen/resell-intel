@@ -1,8 +1,71 @@
 # Handover: Resell Intel
 
-_Last updated: 24 Dec 2026, late evening (money upgrades on a branch, not merged). Update this file at the end of any session that changes things._
+_Last updated: 25 Dec 2026 (new resell lanes on a branch, not merged). Update this file at the end of any session that changes things._
 
-## Money upgrades: on `feat/v2-money-upgrades`, NOT on `main` (24 Dec 2026)
+## New resell lanes: on `feat/new-resell-lanes-v2`, NOT on `main` (25 Dec 2026)
+
+Asked for on 24 Dec: price guards for eight new kinds of goods, calendars of scheduled drops, a check of the Discord channels, and what was left of the money upgrades. **The user's rules are the ones in the next section** (never push to `main`; no scrapers or evasion; new and sealed only; no cap, reserve or ceiling loosened; nothing private in this public repository). **State on 25 Dec: on the branch only, reviewed twice, the pull request is the user's to merge.**
+
+**The lanes:** Jellycat, Pop Mart, Warhammer (with Black Library), special-edition books, vinyl, limited games, perfume, beauty tech (Dyson, Shark, Ninja, Oral-B and the like).
+
+| Part | What it does | Where |
+|---|---|---|
+| Edition guard | Decides for each lane what makes two titles different products: signed, numbered, sprayed edges, slipcase, binding, volume, whole set or one box, size, bag charm, pressing, Collector's/Steelbook/Deluxe, platform, ml, EDP/EDT/Parfum, tester, gift set, model number. One-sided facts count too. The key of a product (`product_key`) carries the edition | `services/edition_guard.py`, called from `same_item.py`, `product_key.py`, `product_memory.py`, `claude_backlog.py` |
+| Said elsewhere | "Size: 50ml", "Format: Paperback", "/paperback/" in the post's fields, description or link are added to the title before anything is priced. If they contradict it: no price | `services/said_elsewhere.py` |
+| No price when the post leaves it open | `leaves_out` (a perfume without ml, `lane_no_size_given`), `undecided` (the sales hold two editions and the post does not say which): no guess | `edition_guard.py`, `fast_price.py` |
+| Few searches of their own | Lane posts of channels that are not proven get at most a few searches an hour and a day (`LANE_SEARCH_CAPS`, `LANE_SEARCH_CAP_ALL=6/24`), paid out of the spare 40%, never out of the reserve. 6% of a day (8 searches) is set aside for them. One search a post; what it found is remembered for 7 days (1 day for hyped things) | `services/search_guard.py`, `services/lanes.py` |
+| A free look first | Lane posts that cannot sell for more are left out without a search: `lane_no_edge` (no limited edition, no old price, no discount), `lane_accessory`, `lane_sample`, `lane_copy`, `digital_code`, `lane_never_sells`. Proven channels skip the "no edge" test. A refusal leaves the offer free for the next channel | `lanes.why_not_worth`, `/health` → `search_guard` (`lanes_today`), `/api/blocked` |
+| Drop calendar | "Coming drops" on `/raffles`, an alert the evening before and one 15 minutes before. Sources: Super Rare Games, Mattel Creations UK, and a `"drops"` list in the radar's research JSON (issue #3). Warhammer: only limited Black Library books alert, army sets and battleforces are listed, the rest is dropped. No searches, no AI, no profit promised | `services/drop_calendar.py`, table `drops`, three switches in Settings → sources, `/health` → `drop_calendar` |
+| Limited, no sales yet | A limited edition at a known shop that nobody has sold yet gives one plain notice "value unknown": at most 6 a day, 2 of them kept for collector's editions, never HIGH PRIORITY | `services/new_release.py` |
+| Routing | New words that open a channel, names of channels that hide what they are, HotUKDeals tags shark, ninja, oral-b, fragrance, warhammer, vinyl. A tag that is not found rests for a day | `channel_picker.py`, `deal_feeds.py` |
+| Raffles | "No raffle, straight to basket" is an ordinary offer and is priced as one; a raffle that names a price goes both ways | `raffles.py`, `ingest._priced_twin` |
+| Order e-mails | Warhammer/Games Workshop as one shop, "£12.00 x6", instalment rows, gift cards, points and deposits. A line that does not add up is marked "please check" | `order_lines.py`, `order_importer.py` |
+| Cashback | One-tap example rates (Argos 4%, John Lewis 5%, Currys 3%), marked "check today's rate". The stacked profit is in watch-list alerts too, and the purchase form has it one tap away. HIGH PRIORITY stays on the raw profit | `stacking.py`, `routers/discounts.py` |
+| Postage | Large and medium parcels for Ninja, coffee, vacuum cleaners, fans, cast iron, big Warhammer boxes, hardback and vinyl box sets | `services/postage.py` |
+| Setup script | `scripts/init_github.sh` no longer pushes to `main` and no longer names the user (both are still in the public history) | `tests/test_v2_lockdown.py` |
+
+**The benchmark** (`.venv/bin/python tests/title_benchmark.py`): about 3,500 pairs of a shop's title and an eBay title (985 before this branch), **0 wrong matches**. About 86% of the genuine sales in it are kept; of the 98 price cases with a right price 95 land in the band, and all 12 without a right sale get no price.
+- **What to expect of new titles.** The blind exams were written by somebody who had not seen the rules, and scored before any rule was changed for them (scores at the top of `tests/title_benchmark.py`). The first three let through 0 wrong matches in 291 near misses and found 24 of 69, 33 of 60 and 41 of 100 genuine sales. So the guard is safe and strict: in messy titles it misses many genuine sales, which costs data points or the price, not money.
+- A wrong match sets a wrong price, a missed sale only costs one. In doubt stay strict. Before a rule is loosened, lay every post beside every sale of its lane and read what is newly accepted: that found faults the pairs did not (Percy Jackson for Heroes of Olympus).
+- Words that must never be waved through when only one title has them: a name after "by" that is no known writer, binding, signed/numbered, how many, figure/plush/charm, for whom, tester/refill/empty, perfume strength, colour, size, exclusives, region.
+
+**What the daily research task has to look up now.** The release and raffle radar (issue #3) can carry a `"drops"` list, and **its stored text does not ask for one yet: until it does, Warhammer, the book shops and Pop Mart are not on the calendar at all.** Add this to it (the format is in README, "Release Radar"):
+1. Warhammer: what the Sunday Preview announced (Sundays about 18:00 UK, for sale the next Saturday 10:00; special-edition books often on a Wednesday 15:00). Only Black Library special or limited editions, army sets and battleforces. Search results and shops' pages, never warhammer-community.com itself, which is closed to AI readers.
+2. Books: the next signed, numbered or exclusive editions of Goldsboro Books, The Broken Binding and Illumicrate, with the opening time and whether only members may buy.
+3. Pop Mart UK: launches of whole sets and limited figures (The Monsters/Labubu, Skullpanda, Crybaby) with a stated date.
+4. Same title every day for the same drop, no guessed hours (`"time_stated": false` when it is a guess), `null` for what is not known, nothing without a date. `"kind": "book"` is what makes a Black Library book alert. The lane is one of `warhammer`, `book`, `popmart`, `jellycat`, `vinyl`, `game`, `diecast`, `doll`, `collectible`; any other word and the entry is left out.
+
+**Which sources may be read** (24 and 25 Dec, `robots.txt` first, plain requests):
+- Read: Super Rare Games, Mattel Creations UK, Bad World, Blood Records (site map and product pages), LEGO.com's last-chance page.
+- Not read: Warhammer Community (its `robots.txt` closes the site to AI readers; the Sunday preview therefore comes only through the research list, and a reader was not built), warhammer.com (captcha), Wayland Games (403), Lost In Cult (429), Nintendo Store UK (its notice forbids it), HMV, iam8bit, Special Reserve, Red Art, Signature Edition; Limited Run, Strictly Limited and Fangamer do not sell in pounds.
+- Neither drop reader has run against the live shops from the VPS yet: 15 minutes after a deploy look at `/health` → `drop_calendar`.
+
+**The Discord channels** (read-only, 24 Dec; the names stay out of this file): no channel at all for Pop Mart, Goldsboro, The Broken Binding, Illumicrate or FairyLoot; the ones for Jellycat, Warhammer, Wayland, Magic Madhouse and Waterstones exist and are watched, and posted nothing in seven days. So the lanes live from HotUKDeals tags, the drop calendar and the discount channels. Three busy release channels are skipped only because they stand in a chat category: Settings → channels has a Watch button for them (`/api/channels` lists what is skipped by posts).
+
+**Newsletters into the watch list: assessed, not built. Advice: skip for now.** No forwarded newsletter has ever arrived, so there is nothing to test with. It needs a second way of reading mail (links and picture texts instead of receipts), a check of the sender, and watch entries for goods that are no cards. About $0.0006 a mail. Look at it again when two real mails of each shop are there.
+
+**Good to know**
+- `KEYS_FLAG` v4 gives products their new keys once at the first start: mutes, watch entries and price points move along. A few lane products the weekly check tried before may be searched once more.
+- The shops' share of a day now also leaves alone the 10% kept for proven channels. New listings of our own shops wait in the queue while their lane is full instead of being given up.
+- An alert title that ended in a blank was refused by ntfy's library and never sent (also on `main`): `notifier._header_title`.
+- Ninja air fryers stay out as bulky (the user's rule). £30 profit needs roughly £35 → £80 or £50 → £97: ordinary Jellycats, single blind boxes and book-box books cannot get there.
+- Perfume goes by Royal Mail inside the UK only: 150 ml a bottle, 4 a parcel, over the counter; not Evri or InPost. eBay forbids testers and decants.
+- Known and left: `research.py`'s AI way can pay for a search outside the guard, only with `deal_ai_enabled` (off). A Ninja CREAMi post without a model number is priced from whatever model the sales name. A post that leaves the binding open gets no price when every sale says hardback. A server with its own `DEAL_FEED_TAGS` in `.env` does not get the new tags.
+- Tests: 4,494 pass, 1 skipped (it needs the `discord` package, which only the bot has).
+- The phone alert names the profit on eBay, the same as the card. Another place to sell is a line of its own, and Vinted only when it has sales of its own. HIGH PRIORITY and the push bar still look at the best exit as before, which for Vinted without sales is eBay's price without fees: worth a decision.
+- An order whose lines do not come to the printed total is marked on `/ledger` and `/holdings` until "Done" is pressed (`mail_queue.to_check`).
+- An invitation or raffle whose estimate failed is told at once and valued again twice (`raffles.TRIED_AGAIN`).
+- Reviews: two rounds by several independent readers. What they found (45 things in the first round, smaller ones in the second) is fixed with tests, except what "Known and left" names.
+
+**Checklist for the user, in this order**
+1. Merge the pull request (a merge to `main` deploys at once). Protect `main` on GitHub (Settings → Branches) if that is not done yet.
+2. VPS `.env`: `OPEN_REGISTRATION=false` with a `REGISTRATION_INVITE_CODE`, a `BACKUP_PASSPHRASE`, a new `NTFY_TOPIC`. If it has its own `DEAL_FEED_TAGS`, add `shark,ninja,oral-b,fragrance,warhammer,vinyl` or remove the line. Nothing else is needed: `LANE_SEARCH_CAPS` and `LANE_SEARCH_CAP_ALL` have good defaults.
+3. Change the text of the daily research task as above, and of the daily triage task, whose text still says "fast-forward main".
+4. Settings → discounts: tap the example rates (Argos 4%, John Lewis 5%, Currys 3%) and check them against today's. Optional: an Awin feed address under Settings → Integrations.
+5. Settings → channels: switch on the skipped release channels you want.
+6. 15 minutes after the deploy: `/health` → `drop_calendar`, `search_guard.lanes_today`, `merchant_feeds`, `retiring_lego`.
+
+## Money upgrades: merged into `main` on 25 Dec 2026 (pull request 6)
 
 **The user's rules, still in force:** never push, merge or deploy to `main`; work on a branch and open a pull request, and the user merges it. Brand-new or sealed retail only. `robots.txt` and honest names everywhere. The search gate, daily reserve and caps stay as they are. No keys, passwords or e-mail addresses in this public repository. Where a section below says otherwise ("fast-forward `main`"), it is out of date.
 
@@ -30,13 +93,13 @@ _Last updated: 24 Dec 2026, late evening (money upgrades on a branch, not merged
 
 **25 Dec, live (pull request 7, `60c97be`): a tap on a raffle or release alert opens that entry.** The user: "I got a notification for duskblood but when I clicked onto it, it went nowhere". The alert opened the top of `/raffles`. Now `/raffles?show=<id>#raffle-<id>` scrolls to the card, rings it, or says it has closed; ntfy gets an "Open shop page" button (`tests/test_raffle_alert_link.py`). Not done: the radar says "Buy" for a release its own note calls sold out. The suite: 3,015 pass.
 
-**25 Dec, on a branch (pull request): daily check of the posts blocked on 24 Dec** (920 posts, most blocked rightly; tests in `tests/test_triage_25_dec.py`):
+**25 Dec, live (pull request 8, `ecc5bd3`): daily check of the posts blocked on 24 Dec** (920 posts, most blocked rightly; tests in `tests/test_triage_25_dec.py`):
 - Shop titles carried web codes ("Pitch Black &amp;#8211; Elite Trainer Box"), so 8211 went into the eBay search and it found nothing: 11 card products of one shop. `normalizer.without_web_codes` reads them in every post; only codes closed with a semicolon, so links stay as they are.
 - "One Piece Two Legends" was read as two items; "LEGO Maleficent's and Cruella De Vil's Dresses" (43262) as clothes; everything from the chemist Boots as footwear, because of `/boots-` in the link. The footwear rule is the same for every other shop.
 - Seen and left: searches held back for proven channels and `restock-oos-monitor` (the user's own caps). Full-price posts of the "LEGO Deals Monitor" do not say LEGO in the title. The daily task's stored prompt still says "fast-forward main"; the rule above wins.
 - The suite: 3,024 pass.
 
-**Waiting for the user:** merge the pull request; set `OPEN_REGISTRATION=false` with a `REGISTRATION_INVITE_CODE`, `BACKUP_PASSPHRASE` and a new `NTFY_TOPIC` in the VPS `.env`; protect `main` on GitHub; say whether the daily triage task (`trig_013SCZd5PhmuGTkkSWNHsxEN`), whose instructions still say "fast-forward main", should open a pull request instead; optionally an Awin feed address.
+**Waiting for the user:** set `OPEN_REGISTRATION=false` with a `REGISTRATION_INVITE_CODE`, `BACKUP_PASSPHRASE` and a new `NTFY_TOPIC` in the VPS `.env`; protect `main` on GitHub; say whether the daily triage task (`trig_013SCZd5PhmuGTkkSWNHsxEN`), whose instructions still say "fast-forward main", should open a pull request instead; optionally an Awin feed address.
 
 ## v2 upgrade: merged into `main` on 24 Dec 2026
 

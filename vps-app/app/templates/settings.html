@@ -209,7 +209,7 @@
       </div>
     </div>
     {% else %}
-    <p class="text-xs text-slate-500">Shared Discord channel filters: <span class="font-mono text-slate-400">{{ global_ignored_channels }}</span> (managed by the admin).</p>
+    <p class="text-xs text-slate-500">Shared Discord channel filters: <span class="break-words font-mono text-slate-400">{{ global_ignored_channels|replace(",", ", ") }}</span> (managed by the admin).</p>
     {% endif %}
 
     <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-4">
@@ -339,6 +339,7 @@
       {% for logged, mails in unread_mail.given_up|groupby('logged') %}
       <strong>{% if logged %}In your ledger, but the prices do not add up. Please check the quantity and price of {{ 'this order' if mails|length == 1 else 'these orders' }}:{% else %}Could not be read. Please log {{ 'this order' if mails|length == 1 else 'these orders' }} by hand:{% endif %}</strong>
       {{ unread(mails[:5]) }}
+      {% if logged %}<p class="mt-1">Change them under <a href="/holdings" class="font-semibold underline">Holdings</a>, “Target and details” of the marked item.</p>{% endif %}
       {% if mails|length > 5 %}
       <details class="mt-1.5"><summary class="cursor-pointer font-semibold">{{ mails|length - 5 }} more</summary>{{ unread(mails[5:]) }}</details>
       {% endif %}

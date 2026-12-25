@@ -62,7 +62,7 @@ RAFFLE_RE = re.compile(
 )
 # "No raffle, first come first served", "Raffle: no": the shop says that there is none. The "no" has to be about the raffle itself: "Do not miss
 # the raffle", "Now or never: raffle" and "Not FCFS: raffle" are raffles. "Raffles & drops" with nothing after it is what a group calls itself
-_NO_RAFFLE_RE = re.compile(r"\b(?:no(?:\s+(?:longer|more))?|not|never|without|isn'?t|won'?t|instead\s+of|rather\s+than|scrapped|cancelled|(?<!not\s)(?<!n't\s)(?:skip|avoid))\s+"
+_NO_RAFFLE_RE = re.compile(r"\b(?:no(?:\s+(?:longer|more))?|not|never|without|isn'?t|won'?t|instead\s+of|rather\s+than|scrapped|cancelled|(?<!not\s)(?<!n't\s)(?<!\bdont\s)(?<!\bcant\s)(?:skip|avoid))\s+"
                            r"(?:\w+\s+n?or\s+)?(?:(?:going\s+to\s+)?be\s+|need\s+to\s+(?:enter\s+)?)?(?:(?:a|an|any|the|this)\s+)?$", re.IGNORECASE)
 _RAFFLE_NO_RE = re.compile(r"^\s*(?::|-|=)?\s*(?:no|none|n/a|false)\W*$|^(?:\s*(?:&|and|\+|/|,)\s*(?:drops|releases|restocks|deals|monitors|alerts))+\W*$", re.IGNORECASE)
 _ENTER_RE = re.compile(r"enter\s+(?:now|here|via)", re.IGNORECASE)
@@ -95,7 +95,7 @@ def _says_raffle(text: str, channel: str = "") -> bool:
     """Raffle words about this product: not the group's own name, not "no ballot this time", and "Enter via the app" beside a price only
     next to a word of winning or in a raffle channel. When in doubt it is a raffle: its priced twin is checked on eBay all the same
     (routers/ingest.py), and a draw taken for an ordinary deal is told as "buy now", or thrown away when it names no price."""
-    text = text.replace("’", "'")
+    text = re.sub(r"\bno\.\s*(?=\d)", "no ", text.replace("’", "'"), flags=re.IGNORECASE)  # "Raffle No. 3 is open" is one sentence
     for line in text.splitlines():
         if _NOT_THE_POST_RE.match(line.strip()):
             continue
@@ -288,9 +288,11 @@ def expected_profit(raffle: Raffle) -> float | None:
 
 
 def free_to_ask(raffle: Raffle) -> bool:
-    """An invitation to buy something highly hyped whose price nobody gave. There is no profit to show, but asking costs nothing
-    and is over soon, so it is told all the same."""
-    return raffle.est_profit_gbp is None and raffle.hype == "high" and raffle.valuation_state == "valued" and is_invite_text(raffle.raw_text)
+    """An invitation to buy something highly hyped whose price nobody gave, or whose estimate did not come. There is no profit to show, but
+    asking costs nothing and is over soon, so it is told all the same."""
+    if raffle.est_profit_gbp is not None or (raffle.source or "") == "radar" or not is_invite_text(raffle.raw_text):
+        return False
+    return raffle.hype == "high" if raffle.valuation_state == "valued" else is_hyped_offer(raffle.title or "", raffle.entry_url or "", raffle.raw_text or "")
 
 
 def profit_range(raffle: Raffle) -> str:
@@ -298,6 +300,7 @@ def profit_range(raffle: Raffle) -> str:
     return f"£{low:.0f} to £{high:.0f}" if high is not None and high >= low + 5 and (raffle.source or "") != "radar" else f"£{low:.0f}"
 
 
+TRIED_AGAIN = ("retry", "retry2")  # an estimate that failed (a timeout, an unreadable answer) is asked for twice more, 15 minutes apart
 RECOMMENDATIONS = {"enter": "Enter", "maybe": "Maybe", "skip": "Skip"}
 
 
@@ -343,6 +346,16 @@ class RaffleScanner:
     def _bump(self, key: str) -> None:
         self.stats[key] = self.stats.get(key, 0) + 1
 
+    def _not_valued(self, raffle: Raffle, *, budget: bool = False) -> None:
+        """No estimate this time. A try that was held back by the AI ceiling is not counted."""
+        tries = [*TRIED_AGAIN, "failed"]
+        state = raffle.valuation_state or ""
+        if budget:
+            raffle.valuation_state = state if state in TRIED_AGAIN else "pending"
+        else:
+            raffle.valuation_state = tries[tries.index(state) + 1] if state in TRIED_AGAIN else tries[0]
+        self._bump("valuation_deferred_budget" if budget else "valuation_failed")
+
     # -- extraction (cheap model) ---------------------------------------------------------------------------
     async def extract(self, lead: NormalizedLead) -> dict[str, Any]:
         prompt = f"""You read UK Discord posts about RAFFLES / BALLOTS / DRAWS and INVITATION-ONLY SALES for new product releases.
@@ -365,8 +378,7 @@ Post:
     # -- valuation (one grounded call; NO sold prices) ------------------------------------------------------
     async def value(self, raffle: Raffle, query: str) -> None:
         if not self.engine.can_search():
-            raffle.valuation_state = "pending"
-            self._bump("valuation_deferred_budget")
+            self._not_valued(raffle, budget=True)
             return
         asks_line = (
             f"eBay UK currently has {raffle.ask_count} Buy-It-Now listings; median ASKING price £{raffle.ask_median_gbp:.2f} "
@@ -394,21 +406,18 @@ Return ONLY a raw JSON object:
                 model=self.settings.gemini_research_model, prompt=prompt, use_search=True
             )
         except AIBudgetExceeded:
-            raffle.valuation_state = "pending"
-            self._bump("valuation_deferred_budget")
+            self._not_valued(raffle, budget=True)
             return
         except Exception as exc:
             logger.info("Raffle valuation failed for %r: %s", raffle.title, exc)
-            raffle.valuation_state = "failed"
-            self._bump("valuation_failed")
+            self._not_valued(raffle)
             return
         from app.services.research import extract_json_object
 
         try:
             data = extract_json_object(text)
         except ValueError:
-            raffle.valuation_state = "failed"
-            self._bump("valuation_failed")
+            self._not_valued(raffle)
             return
         if unpriced and (found := _num(data.get("uk_retail_price_gbp"))):
             raffle.retail_price_gbp = found
@@ -478,7 +487,13 @@ Return ONLY a raw JSON object:
             data = {"title": plain_title(post.title), "retailer": post.retailer, "retail_price_gbp": post.price, "entry_url": post.product_url,
                     "release_date": preorder_out(lead.unified_text)}
         else:
-            data = await self.extract(lead)
+            try:
+                data = await self.extract(lead)
+            except Exception as exc:
+                if not lead.by_invitation:
+                    raise
+                logger.info("An invitation could not be read by the AI: %s", exc)  # what it is for stands in the post
+                data = {"title": post_title(lead.unified_text) or " ".join(URL_REGEX.sub(" ", lead.unified_text).split())[:200]}
         if not data.get("is_raffle", True) or not str(data.get("title") or "").strip():
             self._bump("not_a_raffle")
             return None
@@ -514,12 +529,12 @@ Return ONLY a raw JSON object:
         return raffle
 
     async def revalue_pending(self) -> int:
-        """Value raffles that were deferred for budget, once search allowance is released."""
+        """Value raffles that were deferred for budget, once search allowance is released, and those whose estimate failed."""
         done = 0
         now = datetime.now(timezone.utc)
         with self.session_factory() as db:
             rows = db.execute(
-                select(Raffle).where(Raffle.status == "open", Raffle.valuation_state == "pending").limit(5)
+                select(Raffle).where(Raffle.status == "open", Raffle.valuation_state.in_(("pending", *TRIED_AGAIN))).limit(5)
             ).scalars().all()
             for raffle in rows:
                 if not self.engine.can_search():
@@ -739,6 +754,9 @@ def raffle_alert_text(raffle: Raffle, kind: str = "") -> tuple[str, str]:
         resale = f" Est. resale £{raffle.est_resale_low_gbp:.0f}–£{raffle.est_resale_high_gbp or raffle.est_resale_low_gbp:.0f}." if raffle.est_resale_low_gbp else ""
         return title, (f"{raffle.retailer or 'UK retailer'}: ask for an invitation on its page. It is free, and you pay only if you are chosen. "
                        f"No price was given: look at it first.{resale} {(raffle.hype or 'unknown').capitalize()} hype.{_why(raffle)}")
+    if invite and not raffle.est_resale_low_gbp:
+        return title, (f"{raffle.retailer or 'UK retailer'}: ask for an invitation on its page. It is free, and you pay only if you are chosen. "
+                       f"Retail £{raffle.retail_price_gbp:.2f}. What it resells for could not be looked up yet: check before you buy.")
     body = (
         (f"{raffle.retailer or 'UK retailer'}: ask for an invitation on its page. It is free, and you pay only if you are chosen. Retail "
            if invite else f"{raffle.retailer or 'UK retailer'} raffle, retail ") + f"£{raffle.retail_price_gbp or 0:.2f}. "

@@ -31,13 +31,16 @@ from app.models import User
 from app.schemas import NormalizedLead, SoldCompItem
 from app.services.alert_tier import HIGH
 from app.services.card_box import is_release_box
+from app.services.checkout import cart_link_in, voucher_codes
 from app.services.edition_guard import _HARDWARE_RE
 from app.services.fast_price import read_plain_post
 from app.services.lanes import BOOK, GAME, JELLYCAT, POPMART, VINYL, WARHAMMER, lane_of, never_worth
+from app.services.link_checker import unwrap_affiliate
 from app.services.monitor_embed import MonitorPost, read_monitor_post
 from app.services.mutes import is_muted, key_of
 from app.services.postage import with_postage
 from app.services.product_key import plain_title, product_key
+from app.services.said_elsewhere import full_title
 from app.services.same_item import is_same_item
 from app.services.search_guard import DEAD_END, OVER_CAP, RESERVED
 from app.services.shop_list import is_known_name
@@ -131,6 +134,11 @@ def value_unknown(lead: NormalizedLead) -> str:
     return "" if lead.not_priced == DEAD_END else "eBay UK not checked, value unknown"
 
 
+def _checkout(lead: NormalizedLead, post: MonitorPost) -> dict[str, Any]:
+    """The basket link and the voucher codes of the post: what is gone in minutes should not cost a second look for them."""
+    return {"cart_url": cart_link_in(lead.unified_text, unwrap_affiliate(post.product_url)), "codes": tuple(voucher_codes(lead.unified_text))}
+
+
 class NewReleaseAlert:
     def __init__(self, settings: Settings, session_factory: sessionmaker[Session], history: Any,
                  notify: Callable[[WatchHit], Awaitable[Any]]) -> None:
@@ -168,7 +176,8 @@ class NewReleaseAlert:
         when, told = self._told.get(product, (0.0, 0.0))
         if not product or (time.time() - when < REPEAT_HOURS * 3600 and post.price >= told * 0.98):
             return ""
-        asks = sorted(a["price"] for a in self.history.asks(title, post.retailer or ""))  # shops the app knows: a stranger's page proves nothing
+        whole = plain_title(full_title(post.title, lead.unified_text, post.product_url))  # with what stands below it
+        asks = sorted(a["price"] for a in self.history.asks(whole, post.retailer or "")) if whole else []  # shops the app knows: a stranger's page proves nothing
         if len(asks) < MIN_SHOPS:
             return ""
         found = f"{len(asks)} other UK shops ask £{asks[0]:.0f} to £{asks[-1]:.0f}"
@@ -177,7 +186,7 @@ class NewReleaseAlert:
             sent = await self._tell(WatchHit(
                 item_id=0, user_id=user_id, term=title, target_price_gbp=None, title=f"{found}. At £{asks[0]:.0f} it makes about £{profit:.0f}",
                 price_gbp=post.price, was_price_gbp=None, url=post.product_url, shop=post.retailer or "", channel_name=lead.channel_name,
-                source="unsold")) or sent
+                source="unsold", **_checkout(lead, post))) or sent
         if sent:
             self._told[product] = (time.time(), post.price)
         return found if sent else ""
@@ -217,7 +226,7 @@ class NewReleaseAlert:
             for user_id in self._who_wants(title, post.product_url):
                 sent = await self._tell(WatchHit(
                     item_id=0, user_id=user_id, term=title, target_price_gbp=None, title=title, price_gbp=post.price, was_price_gbp=None, url=post.product_url,
-                    shop=post.retailer, channel_name=lead.channel_name, source="limited", note=said)) or sent
+                    shop=post.retailer, channel_name=lead.channel_name, source="limited", note=said, **_checkout(lead, post))) or sent
         finally:
             if not sent:
                 self._limited.pop(key, None)  # nobody heard of it, so it does not count

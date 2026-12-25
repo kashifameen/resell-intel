@@ -15,6 +15,7 @@
     <div class="mt-2 grid grid-cols-2 gap-3">
       <label>Cashback £ (all units)<input type="number" inputmode="decimal" step="0.01" min="0" name="cashback_earned_gbp" {% if stack and stack.saving %}data-each="{{ '%.2f'|format(stack.saving) }}" {% endif %}placeholder="{{ '%.2f expected'|format(stack.saving) if stack and stack.saving else '0.00' }}" class="field mt-1 font-mono text-white" /></label>
       <label>Order number<input name="order_number" maxlength="120" autocomplete="off" class="field mt-1 text-white" /></label>
+      {% if stack and stack.saving %}<p class="col-span-2 flex flex-wrap items-center gap-2"><button type="button" data-use-cashback class="btn"><span>Use £<span data-cashback-sum>{{ '%.2f'|format(stack.saving) }}</span></span></button><span>{{ stack.label }}. Not counted until it is in the field.</span></p>{% endif %}
       <label class="col-span-2">Sell on<select name="target_exit_platform" class="field mt-1 text-white">{% for p in exit_platforms %}<option value="{{ p }}" {% if p == deal.best_exit_platform %}selected{% endif %}>{{ p }}</option>{% endfor %}</select></label>
     </div>
   </details>

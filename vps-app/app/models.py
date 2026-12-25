@@ -748,7 +748,7 @@ class Raffle(Base):
     sources_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     ask_count: Mapped[int | None] = mapped_column(Integer, nullable=True)  # eBay active listings (asking, not sold)
     ask_median_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
-    valuation_state: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)  # pending/valued/failed
+    valuation_state: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)  # pending/valued/retry/retry2/failed
     source: Mapped[str] = mapped_column(String(16), default="discord", nullable=False, index=True)  # discord / radar
     recommendation: Mapped[str] = mapped_column(String(8), default="", nullable=False)  # enter / maybe / skip
     status: Mapped[str] = mapped_column(String(16), default="open", nullable=False, index=True)  # open / closed

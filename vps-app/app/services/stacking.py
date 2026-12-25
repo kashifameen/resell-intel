@@ -197,7 +197,7 @@ def stack_of(deal: Any, user_id: int | None = None, best_exit: bool = False) -> 
 
 def stack_line(deal: Any, user_id: int | None = None) -> str:
     """"Stacked profit £18.40 (37% ROI) with JamDoughnut 4%", which an alert says beside the raw profit."""
-    found = stack_of(deal, user_id, best_exit=True)
+    found = stack_of(deal, user_id)
     return f"Stacked profit £{found.net:.2f} ({found.roi:.0f}% ROI) with {found.label}" if found and found.saving > 0 else ""
 
 

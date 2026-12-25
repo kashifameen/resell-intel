@@ -30,7 +30,10 @@ _NUMBER_RE = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+")
 _COUNT_FIRST_RE = re.compile(r"^\s*(\d{1,2})\s*[x×]\s+(?=\D)", re.IGNORECASE)
 _COUNT_LAST_RE = re.compile(r"\s+(?:[x×]\s*(\d{1,2})|\(?\s*(?:qty|quantity)\s*[:.]?\s*(\d{1,2})\s*\)?)\s*$", re.IGNORECASE)
 _QTY_RE = re.compile(r"\b(?:qty|quantity)\b\s?[:.]?\s?(\d{1,4})\b(?![.,]\d)(\s?£\s?[\d,]+\.\d\d)?", re.IGNORECASE)
-_TIMES_RE = re.compile(r"(?<!\d)(?<!\d\s)((?<![a-z])x|×)\s?(\d{1,2})(?=\s?$|\s?£)(\s?£\s?[\d,]+\.\d\d)?", re.IGNORECASE)
+_TIMES_RE = re.compile(r"((?<!\d)(?<!\d\s)(?<![a-z])x|×)\s?(\d{1,2})(?=\s?$|\s?£)(\s?£\s?[\d,]+\.\d\d)?", re.IGNORECASE)
+_SIZE_BEFORE_RE = re.compile(r"(\d{1,3})\s?$")
+# "-£350.00", "Trade-in £350.00": what is taken off is never what the product costs. "LEGO 75367 - £399.99" is a price
+_TAKEN_OFF_RE = re.compile(r"(?:(?:^|\s)[-−–]|^[-−–]\s|(?:\bsaved?|\bsavings?|\bdiscount|\btrade[\s-]?in(?:\svalue)?)\s?[:−–-]?\s?)$", re.IGNORECASE)
 _TABLE_ROW_RE = re.compile(r"(?:^|\s)(\d{1,2})\s£\s?([\d,]+\.\d\d)\s£\s?([\d,]+\.\d\d)(?!\d)")
 _SUBTOTAL_RE = re.compile(r"\b(?:sub[\s-]?total|items?\s(?:sub\s?total|total)|goods\s+total|total\s+(?:for\s+)?items)\b([^£\d\n]{0,40})\n?\s?£\s?([\d,]+\.\d\d)\b", re.IGNORECASE)
 _LINE_TOTAL_RE = re.compile(r"\b(?:item|line)\s+total\b[^£\d\n]{0,12}£\s?([\d,]{1,7}\.\d\d)(?!\d)", re.IGNORECASE)  # Waterstones: "Quantity: 3", "Price: £25.00", "Item total: £60.00"
@@ -160,7 +163,7 @@ def _not_the_pack(line: Line) -> Line:
     if line.quantity > 1 and line.printed and line.printed != line.quantity and line.quantity in line.numbers:
         if any(abs(price - whole) < 0.02 for p in line.prices for price in (p, line.printed * p)):
             return replace(line, quantity=line.printed, unit=whole / line.printed)
-    elif line.quantity > 1 and not line.printed and line.quantity in line.pack:
+    elif line.quantity > 1 and not line.printed and line.quantity in line.pack and _named_count(line.title)[1] != line.quantity:  # "Case of 6 × 6" is six
         if any(abs(p - whole) < 0.02 for p in line.prices) and not any(abs(p - line.unit) < 0.01 for p in line.prices):
             return replace(line, quantity=1, unit=whole)
     return line
@@ -305,7 +308,7 @@ def _with_count(line: Line, first_too: bool, counts_with_x: bool, rows: list[str
     own = text[:foot.start()] if (foot := _FOOT_RE.search(text, max(text.find("£"), 0))) else text
     labelled = {int(m[1]) for m in _QTY_RE.finditer(text)}
     named = {int(n) for n in re.findall(r"(?:(?<![a-z])x|×)\s?(\d{1,2})\b", line.title, re.IGNORECASE)}  # "Booster Packs x36" is the product's own name
-    times = [m for row in rows for m in _TIMES_RE.finditer(row) if int(m[2]) not in named and (m[1] == "×" or int(m[2]) <= 10)]
+    times = [m for row in rows for m in _TIMES_RE.finditer(row) if int(m[2]) not in named and (m[1] == "×" or int(m[2]) <= 10) and not _is_size(m, line.title)]
     first = _COUNT_FIRST_RE.match(rows[0]) if first_too else None
     table = [(int(m[1]), money(m[2]), money(m[3])) for m in _TABLE_ROW_RE.finditer(text) if abs(int(m[1]) * money(m[2]) - money(m[3])) < 0.02]
     table += [(int(m[2]), money(m[1]), money(m[3])) for m in _PRICE_COUNT_TOTAL_RE.finditer(text) if abs(int(m[2]) * money(m[1]) - money(m[3])) < 0.02]
@@ -314,7 +317,7 @@ def _with_count(line: Line, first_too: bool, counts_with_x: bool, rows: list[str
     before = {int(n) for n in re.findall(r"^\s*(\d{1,2})\s*[x×]\s", rows[0], re.IGNORECASE)}  # "3 x 3 x Booster Packs" may well be three
     line = replace(line, numbers=frozenset(int(n) for n in re.findall(r"(?<![\d.,£])\d{1,3}(?![\d.,])", rows[0])),
                    pack=frozenset(int(m[1] or m[2] or m[3]) for m in _PACK_RE.finditer(f"{rows[0]}\n{line.title}")) - before,
-                   prices=tuple(dict.fromkeys(money(p) for p in re.findall(r"£\s?[\d,]{1,9}(?:\.\d\d)?", own))))
+                   prices=tuple(dict.fromkeys(money(m[0]) for row in own.split("\n") for m in re.finditer(r"£\s?[\d,]{1,9}(?:\.\d\d)?", row) if not _TAKEN_OFF_RE.search(row[:m.start()]))))
     counts = labelled or {n for n, _, _ in table} or {int(m[2]) for m in times} or ({int(first[1])} if first else set())
     if len(counts) != 1:
         return replace(line, pack=frozenset()) if counts else line
@@ -330,6 +333,12 @@ def _with_count(line: Line, first_too: bool, counts_with_x: bool, rows: list[str
         if prices := re.findall(r"£\s?[\d,]+\.\d\d", rows[0]) or re.findall(r"^\s*£\s?[\d,]+\.\d\d\s*$", "".join(rows[1:2])):
             priced.append((count, 0.0, money(prices[-1])))
     return replace(line, printed=count, priced=tuple(priced))
+
+
+def _is_size(m: re.Match, title: str) -> bool:
+    """"Cushion 45 × 45" is a size, "Case of 6 × 6" and "LEGO 42172 × 2" are a name that ends in a number and then the count."""
+    before = _SIZE_BEFORE_RE.search(m.string[:m.start()])
+    return before is not None and not re.search(rf"(?<!\d){before[1]}$", title.strip()) and not re.search(r"\d{4}\s?$", m.string[:m.start()])
 
 
 def _in_parts(rows: list[str], n: int) -> bool:

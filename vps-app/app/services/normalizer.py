@@ -665,6 +665,11 @@ _BY_THE_SHOE_RE = re.compile(  # with a shoe maker's name on it, but no shoe
     r"\b(?:figures?|figurines?|plush|dolls?|toys?(?!\s+story)|funko|building\s+(?:set|toy|kit)|puzzle|jigsaw|poster|print|book|key\s?(?:rings?|chains?)|jibbitz|charms?|laces|insoles?|cleaner|cleaning|"
     r"polish|protector|spray|care\s+kit|eau\s+de|ed[tpc]|\d+\s?ml|fragrance|perfume|after\s?shave|deodorant|shower|gift\s+set|towels?|bottle|ball|balls)\b", re.IGNORECASE)
 _LEGO_SET_RE = re.compile(r"\blego\b.*\b\d{5}\b|\b\d{5}\b.*\blego\b", re.IGNORECASE)  # "LEGO Nike Dunk 43008" is made of bricks
+# "Vans x One Piece Old Skool", "adidas x LEGO Ultraboost DNA": a collaboration that names only the model. "LEGO adidas Superstar" is the set
+_COLLABORATION_RE = re.compile(
+    r"^(?!\W*lego\b).*\b(?:old\s+skool|sk8-?\s?(?:hi|low|mid)|slip-?\s?on|chuck\s+(?:70|taylor)|all\s+star\s+(?:hi|low|ox)|ultra\s?boost|nmd|superstar|samba|gazelle|campus|spezial|"
+    r"stan\s+smith|forum\s+(?:low|mid|hi)|rs-?\s?x|speedcat|club\s+c|instapump|gel-?\s?(?:lyte|kayano|nimbus|1130)|air\s+(?:force|max|jordan|presto)|(?:sb\s+)?dunk|cortez|"
+    r"new\s+balance\s+(?:\w+\s+){0,2}\d{3,4}r?)\b", re.IGNORECASE | re.DOTALL)
 _CHEMIST_RE = re.compile(r"(?:\b(?:at|from|in|via|exclusive\s+to)\s+|@\s?|£\s?[\d.,]+\s+)boots\b|\bboots(?:\.com|\s+(?:the\s+)?(?:uk\b(?!\s*(?:sizes?|\d))|chemist|pharmacy|advantage|opticians|exclusive))", re.IGNORECASE)
 _SHOE_SITE_RE = re.compile(r"(?:^|\.)(?:drmartens|timberland|crocs|ugg|birkenstock|skechers|clarks|hunterboots|sorelfootwear|sorel)\.(?:co\.uk|com|eu)$")
 
@@ -674,7 +679,7 @@ def _by_a_shoe_maker(title: str) -> bool:
     title = _CHEMIST_RE.sub(" ", title[:300])
     if not _SHOE_MAKER_RE.search(title) or _LEGO_SET_RE.search(title) or _BY_THE_SHOE_RE.search(title) or _NOT_SHOES_RE.search(title) or _SIZED_CLOTHES_RE.search(title):
         return False
-    return bool(_SHOE_WORD_RE.search(title) or _ONLY_SHOES_RE.search(title))
+    return bool(_SHOE_WORD_RE.search(title) or _ONLY_SHOES_RE.search(title) or _COLLABORATION_RE.search(title))
 
 
 def _on_a_shoe_site(urls: list[str]) -> bool:
@@ -699,6 +704,7 @@ def _shoe_link(url: str, at_boots: bool = False) -> bool:
     return bool(_SHOE_LINK_RE.search(path))
 
 # The post says that the chemist sells it: "/boots-wash-bag-10385120" then names the shop, not footwear
+_WORN_FROM_BOOTS_RE = re.compile(r"\b(?:well(?:y|ies|ingtons?)|trainers|sneakers?|sandals?|loafers?|shoes|slippers?|flip-?\s?flops?|espadrilles?|plimsolls?|clogs)\b", re.IGNORECASE)
 _SOLD_BY_BOOTS_RE = re.compile(r"^\s*(?:Retailer:\s*Boots\s*$|URL:\s*https?://(?:www\.)?boots\.com/)", re.IGNORECASE | re.MULTILINE)
 
 
@@ -715,6 +721,8 @@ def is_footwear_post(text: str, urls: list[str]) -> bool:
     named = _CHEMIST_RE.sub(" ", title)
     if _SOLD_BY_BOOTS_RE.search(text or ""):
         named = re.sub(r"^\s*boots\b", " ", named, flags=re.IGNORECASE)  # "Boots Hot Water Bottle", its own brand
+        if _WORN_FROM_BOOTS_RE.search(named) and not _BY_THE_SHOE_RE.search(named) and not _NOT_SHOES_RE.search(named):
+            return True  # "Scholl Pescura Heel Sandals". Not its insoles, shoe spray or slipper socks
     no_shoe = not _SHOE_WORD_RE.search(named) and not _SHOE_MAKER_RE.search(title)
     if no_shoe and _SOLD_BY_BOOTS_RE.search(text or ""):
         return False

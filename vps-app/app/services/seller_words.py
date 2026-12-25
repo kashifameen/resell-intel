@@ -48,7 +48,7 @@ _RULES = tuple((re.compile(rx), ours) for rx, ours in (
     (r"\b(\d\dmm\b.*?\b(?:aluminium|aluminum|titanium|steel))\s+case\b", r"\1"),  # a watch's own case
     (r"\b(?:in|with|inc|including)\s+(?:a\s+|its\s+)?(?:carry(?:ing)?|storage)\s+case\b(?=.*)", " carrycase "),
     (r"\bwi-fi\b", "wifi"), (r"\b(pro|platinum|fe|buds|now|deck|[a-z]\d{1,2}|iphone\s?\d{1,2})\+(?!\w)|\b(deck)\s\+(?!\s*\w)", r"\1\2 plus"), (r"\bgo\s?pro\s+hero\s?(\d+)", r"gopro hero \1"), (r"\bgo\s+pro\b", "gopro"),
-    (r"\b(buds|fold|flip|watch|pixel|mini)(\d{1,2})\b", r"\1 \2"), (r"\bcam\b", "camera"), (r"\bvideo\s+(?=doorbells?\b)", " "), (r"^\W*100\s?(?:%|percent\b)", "100percent"), (r"\bvac\b|\bvacuum\s+cleaner\b", "vacuum"),
+    (r"\b(buds|fold|flip|watch|pixel|mini|pro)(\d{1,2})\b", r"\1 \2"), (r"\bcam\b", "camera"), (r"\bvideo\s+(?=doorbells?\b)", " "), (r"^\W*100\s?(?:%|percent\b)", "100percent"), (r"\bvac\b|\bvacuum\s+cleaner\b", "vacuum"),
     (r"\bhero\s+(?:\d+k?\s+)?sensor\b|\bworld[\s-]+class\b|\b(?:pc|windows)\s*(?:[/,&+]|and\b)?\s*mac\b", " "),
     (r"\blightspeed\b(?=.*\bsuperlight\b)|(?<=superlight)(.*?)\blightspeed\b", r"\1"),  # every one of these mice is
     # makers and names that sellers leave out or run together
@@ -164,6 +164,12 @@ def misspelt(word: str, others: set[str] | frozenset[str]) -> str:
         if other.isalpha() and len(other) >= 7 and other[0] == word[0] and _distance(word, other, 2) <= (2 if max(len(word), len(other)) >= 9 else 1):
             return other
     return ""
+
+
+def one_letter_off(word: str, other: str) -> bool:
+    """One letter added, dropped, changed or swapped, and not the first. Too weak for products: only for the names of people and brands
+    (edition_guard ``_name_misspelt``)."""
+    return min(len(word), len(other)) > 3 and word[0] == other[0] and word.isalpha() and other.isalpha() and _distance(word, other, 1) == 1
 
 
 # ---- what a private seller says about the parcel, the home and the reason for selling --------------------------------------------------

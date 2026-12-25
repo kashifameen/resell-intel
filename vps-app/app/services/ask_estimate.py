@@ -26,6 +26,7 @@ from typing import Any
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
 from app.services import card_games
 from app.services.card_box import is_release_box
+from app.services.edition_guard import leaves_out
 from app.services.fast_price import DOUBT_MARKUP, MAX_MARKUP
 from app.services.lego import may_be_accessory, names_lego_set
 from app.services.monitor_embed import read_monitor_post, retailer_name
@@ -35,6 +36,7 @@ from app.services.prefilter import is_hype
 from app.services.price_basis import ASK_ESTIMATE, ASK_LABEL
 from app.services.price_history import page_key
 from app.services.product_key import plain_title
+from app.services.said_elsewhere import full_title
 from app.services.valuation import judge, money, put_on
 
 logger = logging.getLogger("resell-intel.ask-estimate")
@@ -108,9 +110,13 @@ class AskEstimator:
                 + ". Nobody has paid this yet: check eBay before buying.")
         return Ask(*(round(x, 2) for x in (low, market, high, cheapest)), shops=shops, rrp=rrp, tier=tier, note=note)
 
-    def second_opinion(self, title: str, shop: str, value: float) -> tuple[float, str]:
-        """For a price from only two sales: the same price, or a lower one when shops have it in stock for less."""
+    def second_opinion(self, title: str, shop: str, value: float, bare: str = "") -> tuple[float, str]:
+        """For a price from only two sales: the same price, or a lower one when shops have it in stock for less.
+
+        ``bare``: the title without what a field of the post says ("24cm"), which not every shop's post has."""
         rows = self.history.asks(title, shop, days=MAX_AGE_DAYS)
+        if len(rows) < MIN_SHOPS and bare and bare != title:
+            rows += [r for r in self.history.asks(bare, shop, days=MAX_AGE_DAYS) if r["shop"] not in {known["shop"] for known in rows}]
         if len(rows) < MIN_SHOPS:
             return value, ""
         asks = sorted(r["price"] for r in rows)
@@ -134,7 +140,10 @@ class AskEstimator:
         post = read_monitor_post(lead.unified_text or "", list(lead.urls or []))
         if post is None or not (post.price and post.title and post.product_url):
             return None
-        title = plain_title(post.title)
+        title = plain_title(full_title(post.title, lead.unified_text or "", post.product_url))
+        if not title or leaves_out(title):  # "Format: CD" of a record, a "Series 90" figure: the other shops may sell another one
+            self.stats["unclear_edition"] += 1
+            return None
         shop = post.retailer or retailer_name(post.product_url)
         sales = list(lead.few_sales or [])
         ask = self.estimate(title, shop, sales, was_price=post.was_price)

@@ -19,7 +19,8 @@ Where the dates come from:
 
   ``opens`` is UK time: "2026-12-30T15:00", or the day alone. ``url`` is the shop's own page or "". Optional: ``time_stated`` (false
   for a guessed hour), ``run_size``, ``per_customer``, ``members_only``, ``shop``. Whatever does not fit is left out. A drop should have the
-  same title every day; where only an author or a series is added to it, it is still known (``_same_drop``).
+  same title every day; where only an author or a series is added to it, it is still known, as long as it opens at the same time
+  (``_same_drop``).
 
 A shop is asked at most once in eight minutes: its robots.txt first and then daily, one short list an hour, and at most five product
 pages an hour, each only for a new product we want and once more on the day before it opens. A shop that refuses is left alone.
@@ -331,23 +332,33 @@ def _name_words(lane: str, title: str, edition: str = "") -> set[str]:
 
 # One word more that makes it another thing: "Hades II", "Hades Collector's Edition", "Fire Caste signed"
 _ANOTHER_RE = re.compile(r".*\d.*|i{1,3}|i?v|vi{1,3}|i?x|signed|numbered|deluxe|collectors?|ultimate|premium|limited|special|exclusive|steelbook|bundle|box|set|slipcased?|leather|"
-                         r"standard|gold|silver|black|white|red|blue|green|pink|purple|chrome|soundtrack|vinyl|artbook|audiobook|expansion|remastered|remake|amiibo|figure|statue|controller|case|pin|print")
+                         r"standard|gold|silver|black|white|red|blue|green|pink|purple|chrome|soundtrack|vinyl|zoetrope|picture|splatter|marbled?|anniversary|omnibus|plush|pendants?|magnets?|artbook|audiobook|expansion|remastered|remake|amiibo|figure|statue|controller|case|pin|print")
 _BY_RE = re.compile(r"(?<=\w)\s+by\s+.*", re.IGNORECASE)
 SAME_WITHIN = timedelta(days=7)  # two entries that far apart are two drops, unless their names are the same
+_PRODUCT_PAGE_RE = re.compile(r"/(?:products?|book)/[^/?#]", re.IGNORECASE)
 
 
 def _same_drop(row: Drop, found: dict[str, Any]) -> bool:
-    """An AI writes the research list anew each day: "Fire Caste", "Fire Caste by Peter Fehervari" and "Fire Caste (Peter Fehervari)" are one book."""
+    """An AI writes the research list anew each day: "Fire Caste", "Fire Caste by Peter Fehervari" and "Fire Caste (Peter Fehervari)" are one book.
+
+    A name that is only alike never moves a drop to another time: "Hollow Knight" on Tuesday and "Hollow Knight Silksong" next Monday are two.
+    A second row costs a message, but one row for two drops costs an opening."""
     if row.source != RESEARCH or row.lane != found["lane"] or shop_key(row.shop) != shop_key(found["shop"]) \
             or abs(moment(row.opens_at_uk) - moment(found["opens_at_uk"])) > SAME_WITHIN:
         return False
-    if row.lane != lanes.WARHAMMER and row.url and found["url"] and page_key(row.url) != page_key(found["url"]):
-        return False  # a page each. Games Workshop's news is another page every day
+    times = row.opens_at_uk, found["opens_at_uk"]
+    one_time = times[0] == times[1] or times[0][:10] == times[1][:10] and not (row.time_stated and found["time_stated"])
+    if row.lane != lanes.WARHAMMER and row.url and found["url"]:  # Games Workshop's news is another page every day
+        if page_key(row.url) != page_key(found["url"]):
+            return False  # a page each
+        if one_time and _PRODUCT_PAGE_RE.search(found["url"]):
+            return True  # "Quicksilver (Special Edition)", and the next day "(Signed Special Edition)" on the same product's page
     names = [(row.title, row.edition), (found["title"], found["edition"])]
     if sum(bool(_BY_RE.search(title)) for title, _ in names) == 1:  # only one of the two names the author: "Stand by Me" is not "Stand by You"
         names = [(_BY_RE.sub("", title), edition) for title, edition in names]
     one, other = (_name_words(found["lane"], *name) for name in names)
-    return one == other or len(one & other) >= 2 and (one <= other or other <= one) and not any(_ANOTHER_RE.fullmatch(word) for word in one ^ other)
+    shared = 1 if row.lane in (lanes.WARHAMMER, lanes.BOOK) else 2  # "Longshot" and "Longshot (Rob Young)": many books have one word for a name
+    return one == other or one_time and len(one & other) >= shared and (one <= other or other <= one) and not any(_ANOTHER_RE.fullmatch(word) for word in one ^ other)
 
 
 class _Unfit(ValueError):
@@ -485,6 +496,20 @@ def full_name(drop: Drop) -> str:
     return f"{drop.title} ({drop.edition})" if drop.edition else drop.title
 
 
+def _cut(text: str, most: int) -> str:
+    return text if len(text) <= most else f"{text[:most].rsplit(' ', 1)[0].rstrip(' ,.:;-–(')}…"
+
+
+def short_name(drop: Drop, most: int) -> str:
+    """The name for a line with room for about this many letters. The edition says what is sold, so it is the title that is cut."""
+    name = full_name(drop)
+    if len(name) <= most:
+        return name
+    title, edition = m.groups() if (m := re.fullmatch(r"(.*\S)\s*\(([^()]+)\)", name)) else (name, "")
+    edition = _cut(edition, most * 2 // 3)
+    return f"{_cut(title, most - len(edition) - 3)} ({edition})" if edition else _cut(title, most)
+
+
 def _price(drop: Drop) -> str:
     return f"£{drop.price_gbp:.2f}" if drop.price_gbp else ""
 
@@ -520,7 +545,7 @@ def message(drops: list[Drop], now: datetime, *, soon: bool, before: dict[int, s
         lines = [name, f"{'On sale' if soon and now >= moment(opens) and 'T' in opens else 'Goes on sale'} {when_label(opens)} UK time at {first.shop}"
                  + (f" (it was {when_label(was)})" if was and not soon else ""),
                  _hour_note(first), " · ".join([_price(first) or "Price not given", *terms(first)]), NO_PROMISE]
-        return f"{head}: {name[:70]}" + (f" - {_price(first)}" if first.price_gbp else ""), "\n".join(line for line in lines if line), first.url
+        return f"{head}: {short_name(first, 70)}" + (f" - {_price(first)}" if first.price_gbp else ""), "\n".join(line for line in lines if line), first.url
     times = {d.opens_at_uk for d in drops}
     if soon:
         title = f"{len(drops)} DROPS " + (f"OPEN AT {first.opens_at_uk[11:]}" if len(times) == 1 and "T" in first.opens_at_uk else "OPEN NOW OR SOON")
@@ -528,7 +553,7 @@ def message(drops: list[Drop], now: datetime, *, soon: bool, before: dict[int, s
         title = f"{len(drops)} DROPS COMING, THE FIRST {when_label(first.opens_at_uk).upper()}"
     lines = [("New time, " if not soon and (before or {}).get(d.id) else "") + when_label(d.opens_at_uk)
              + ("" if d.time_stated or "T" not in d.opens_at_uk else " (usual hour)") + ": "
-             + ", ".join([full_name(d)[:70], *([_price(d)] if d.price_gbp else []), *terms(d)]) for d in drops[:LISTED]]
+             + ", ".join([short_name(d, 110), *([_price(d)] if d.price_gbp else []), *terms(d)]) for d in drops[:LISTED]]
     more = [f"and {len(drops) - LISTED} more"] if len(drops) > LISTED else []
     return title, "\n".join([*lines, *more, NO_PROMISE]), ""
 

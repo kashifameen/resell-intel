@@ -373,6 +373,7 @@ def recheck_brandless_once(session_factory: sessionmaker[Session], settings: Set
 
 # v2: card games have one spelling. v3: services/seller_words.py. v4: a signed copy or 50ml has a key of its own (services/edition_guard.py)
 KEYS_FLAG = "product_keys_v4.done"  # raise it whenever product_key() names a product differently
+KEYS_LOOKED_AT = 400  # of the newest stored prices, at each start: after a roll-back the flag is there, and the older version wrote names of its own
 
 
 def rekey_products(session_factory: sessionmaker[Session], settings: Settings) -> dict:
@@ -393,9 +394,11 @@ def rekey_products(session_factory: sessionmaker[Session], settings: Settings) -
                 held.add((row.user_id, new))
                 counts["watched"] += 1
         counts["muted"] = rename_keys(db)
-        if not flag.exists():  # worked out again a few at a time, by PriceHistory.fill_in_keys
-            counts["prices"] = db.execute(update(PricePoint).where(or_(*(PricePoint.product_key.startswith(kind) for kind in ("name:", "model:"))))
-                                          .values(product_key=None)).rowcount
+        named = or_(*(PricePoint.product_key.startswith(kind) for kind in ("name:", "model:")))
+        newest = db.execute(select(PricePoint.title, PricePoint.product_key).where(named).order_by(PricePoint.id.desc()).limit(KEYS_LOOKED_AT)).all()
+        if not flag.exists() or any(product_key(title) != known for title, known in set(map(tuple, newest)) if len(title) < 300):
+            # worked out again a few at a time, by PriceHistory.fill_in_keys
+            counts["prices"] = db.execute(update(PricePoint).where(named).values(product_key=None)).rowcount
         db.commit()
     try:
         flag.parent.mkdir(parents=True, exist_ok=True)

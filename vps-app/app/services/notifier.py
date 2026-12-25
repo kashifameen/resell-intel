@@ -6,6 +6,7 @@ import asyncio
 import html
 import logging
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,7 @@ from app.services.link_checker import link_badge
 from app.services.model_check import caution
 from app.services.alert_speed import age_text, is_stale, stock_confirmed
 from app.services.links import ebay_sold_url
-from app.services.payouts import VINTED, best_exit_summary
+from app.services.payouts import STOCKX, VINTED, best_exit_summary
 from app.services.price_basis import ASK_ESTIMATE, ASK_LABEL
 from app.services.sales_speed import sales_line
 from app.services.valuation import range_line
@@ -342,14 +343,21 @@ def _stock_line(deal: Deal) -> str:
     return {"Restock": "Back in stock", "Hot list": "Posted as in stock"}.get(urgency, urgency) or "Not confirmed"
 
 
-def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High ROI Flip", user_id: int | None = None) -> DealAlert:
-    """Name, price, RRP, estimated profit and stock in four short lines, plus buy and eBay-sold links. The profit is the raw one;
-    with a gift card or cashback at this shop (of ``user_id``, or of whoever prices the shared deals) the stacked one follows."""
-    tier = alert_tier(deal)
-    net = deal.best_exit_net_gbp if deal.best_exit_net_gbp is not None else deal.net_profit_gbp
-    roi = deal.best_exit_roi_pct if deal.best_exit_roi_pct is not None else deal.net_roi_pct
+def _elsewhere(deal: Deal, user_id: int | None) -> str:
+    """"Best on Vinted UK: +£28.50 / 63% ROI" when it has sold there for more. Without sales of its own the figure for Vinted is eBay's price."""
+    if deal.best_exit_net_gbp is None or not (deal.best_exit_platform == STOCKX or deal.best_exit_platform == VINTED and deal.vinted_price_gbp):
+        return ""
     stack = stack_of(deal, user_id, best_exit=True)
-    if stack is not None:
+    return best_exit_summary(deal.best_exit_platform, *((stack.raw_net, stack.raw_roi) if stack else (deal.best_exit_net_gbp, deal.best_exit_roi_pct)))
+
+
+def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High ROI Flip", user_id: int | None = None) -> DealAlert:
+    """Name, price, RRP, estimated profit and stock in four short lines, plus buy and eBay-sold links. The profit is the raw one on
+    eBay, the same as on the card; with a gift card or cashback at this shop (of ``user_id``, or of whoever prices the shared deals) the
+    stacked one follows, and another place to sell it only when that has sales of its own."""
+    tier = alert_tier(deal)
+    net, roi = deal.net_profit_gbp, deal.net_roi_pct
+    if (stack := stack_of(deal, user_id)) is not None:
         net, roi = stack.raw_net, stack.raw_roi
     stale = is_stale(deal)
     check_first, model_warning = caution(deal)
@@ -365,16 +373,17 @@ def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High R
     price_line = f"Buy £{deal.buy_price_gbp:.2f} at {deal.retailer}"
     if rrp:
         price_line += f" · RRP £{rrp:.2f} ({(1 - deal.buy_price_gbp / rrp) * 100:.0f}% off)"
-    sells = deal.vinted_price_gbp if deal.best_exit_platform == VINTED and deal.vinted_price_gbp else deal.avg_sold_price_gbp
     lines = [
         deal.title[:120],
         price_line,
         (f"Raw profit £{net:.2f} ({roi:.0f}% ROI) · {stacked}" if (stacked := stack_line(deal, user_id)) else f"Est. profit £{net:.2f} ({roi:.0f}% ROI)")
-        + f" · sells about £{sells:.2f}" + (f" on {deal.best_exit_platform}" if deal.best_exit_platform else ""),
+        + f" · sells about £{deal.avg_sold_price_gbp:.2f} on eBay UK",
         f"Stock: {_stock_line(deal)}" + (f" · posted {age_text(deal.posted_at)}" if deal.posted_at else "") + (f" · {tier.why}" if tier.why else ""),
     ]
     if worth := range_line(deal):
         lines.append(worth)
+    if elsewhere := _elsewhere(deal, user_id):
+        lines.append(elsewhere)
     if deal.price_basis == ASK_ESTIMATE:
         lines.append(f"⚠ {ASK_LABEL}: shop prices, not real sales")
     if sales := sales_line(deal):
@@ -416,7 +425,9 @@ async def _post_ntfy(client: httpx.AsyncClient, url: str, body: str, headers: di
 
 
 def _ascii(text: str) -> str:
-    return text.replace("£", "GBP ").encode("ascii", "ignore").decode("ascii")
+    """"Pokémon" as "Pokemon", and plain dashes, quotes and dots for the printed ones."""
+    text = text.replace("£", "GBP ").translate({ord(c): plain for chars, plain in (("‐‑‒–—−", "-"), ("‘’´", "'"), ("“”", '"'), ("×", "x"), ("…", "...")) for c in chars})
+    return unicodedata.normalize("NFD", text).encode("ascii", "ignore").decode("ascii")
 
 
 def _header_title(text: str, most: int) -> str:

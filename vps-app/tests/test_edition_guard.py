@@ -23,7 +23,7 @@ from app.services.purchase_match import is_of
 from app.services.same_item import adds_something, agreeing, is_multi, other_version, search_words
 from app.services.worker import build_deal_from_analysis
 from test_stranger_input import took
-from app.services.seller_words import without_chatter
+from app.services.seller_words import one_letter_off, without_chatter
 from title_benchmark import matches
 
 OTHER = [  # one title says something that the other does not: each pair is two prices
@@ -175,6 +175,25 @@ def test_two_editions_never_share_a_key(title, other):
     assert not comparable(title, other)
 
 
+@pytest.mark.parametrize("both,one", [
+    ("God of War + God of War Ragnarok", "God of War Ragnarok"), ("God of War Ragnarok + God of War (PS4)", "God of War Ragnarok (PS4)"),
+    ("Red Dead Redemption & Red Dead Redemption 2 (PS4)", "Red Dead Redemption 2 (PS4)")])
+def test_two_games_in_one_listing_have_a_key_of_their_own(both, one):
+    assert "" != product_key(both) != product_key(one) != "" and not comparable(both, one)
+
+
+def test_one_product_that_says_a_word_twice_keeps_its_key():
+    assert "twoinone" not in product_key("Topps UEFA Champions League & UEFA Europa League 2025/26 Hobby Box") != ""
+
+
+def test_a_wrong_letter_counts_only_in_names_of_people_and_brands():
+    assert one_letter_off("dean", "deane") and one_letter_off("robbin", "robin") and one_letter_off("herrera", "herrara")
+    assert not one_letter_off("dean", "bean") and not one_letter_off("yarros", "yaros1") and not one_letter_off("maas", "marsh")
+    for post, sale in (("Pop Mart Dimoo Forest Night Series Blind Box", "Pop Mart Dimoo Forest Light Series Blind Box"), ("Burberry Her Petals Eau de Parfum 50ml", "Burberry Her Petal's EDP Petalz 50ml"),
+                       ("Olivia Dean - Messy (Vinyl LP)", "Olivia Dean Messi Vinyl LP New"), ("Sylvia Plath - Ariel (Paperback)", "Sylvia Plath Arial paperback new")):
+        assert not matches(post, sale), sale
+
+
 def test_the_key_of_a_long_title_still_names_the_edition():
     long = "The Extraordinarily Adventurous Chronicle Of Seventeen Perambulating Lighthouse Keepers And Remarkable Granddaughters Hardback"
     plain, signed = product_key(long), product_key(f"{long} Signed FairyLoot")
@@ -316,6 +335,22 @@ def test_a_post_that_does_not_say_which_one_gets_no_price(monkeypatch):
     ("Necron Battleforce: Hypercrypt Legion", "40k Necrons Hypercrypt Legion battleforce christmas box new & sealed"), ("Age of Sigmar: Skaventide", "Warhammer AoS Skaventide launch box Stormcast v Skaven new sealed"),
     ("THE MONSTERS - Exciting Macaron Vinyl Face Blind Box", "Labubu V1 Exciting Macaron pop mart blind box, 100% genuine, scratch code intact"),
     ("Wet Leg - Moisturizer (Vinyl LP)", "Wet Leg MOISTURIZER vinyl LP Domino 2025 new & sealed"),
+    # what the thing plainly is, and the kind of book it is
+    ("Butter - Asako Yuzuki (Paperback)", "Asako Yuzuki Butter paperbck crime thriller bnew"), ("Dungeon Crawler Carl by Matt Dinniman (Hardback)", "Dungeon Crawler Carl Matt Dinniman hardbck litrpg progression fantasy"),
+    ("The Assassin's Blade - Sarah J. Maas (Paperback)", "Assassins Blade Sarah J Maas Throne of Glass prequel paperback new"),
+    ("Citadel Base: Leadbelcher (12ml)", "Citadel base leadbelcher 12ml pot of paint games workshop new"), ("Tyranids: Norn Emissary", "Nids Norn Emissary tyranid monster 40k new sealed"),
+    ("Jellycat Bashful Bunny - Medium", "Jellycat bashful bunny rabbit medium new swing tags"), ("Amuseables Horatio Pistachio", "Jellycat Horatio Pistachio nut amuseable new tagged"),
+    ("DIMOO Shapes in Nature Series Figures Blind Box", "Dimoo shapes in nature popmart blind box sealed foil bag unopened"),
+    ("Paramore - Paramore (Vinyl LP)", "Paramore self-titled album vinyl LP new sealed"), ("Fontaines D.C. - Romance (1LP)", "Fontaines DC Romance single LP 12 inch new"),
+    ("Donkey Kong Country Returns HD (Switch)", "DK Country Returns HD nintendo switch new sealed"), ("Yves Saint Laurent L'Homme Eau de Toilette 100ml", "YSL l homme edt 100ml new sealed"),
+    ("BaByliss 9000 Cordless Straightener", "babyliss 9000 cordless hair straightners new boxed"), ("Philips Lumea IPL 9000", "Philips Lumea 9000 IPL hair remover new boxed"),
+    ("Omnilux Contour Face LED Mask", "Omnilux Contour LED face mask red light therapy new"), ("NuFACE Trinity+ Starter Kit", "nuface trinity plus starter kit new sealed"),
+    ("Dyson Airstrait Straightener", "Dyson Airstrait Hair Straightener and Dryer new"), ("Fourth Wing by Rebecca Yarros (Hardback)", "Fourth Wing Rebecca Yarros hardback The Empyrean & unread new"),
+    ("Jellycat Fuddlewuddle Puppy Medium", "Jellycat Fuddlewuddle Puppy 23cm new"), ("HUGO BOSS Boss Bottled Eau de Toilette 100ml", "Hugo Boss Bottled EDT 100ml"),
+    # a person's or a brand's name with one wrong letter
+    ("The Let Them Theory - Mel Robbins (Hardback)", "Let Them Theory by Mel Robins hard back self help book brand new"), ("Olivia Dean - The Art of Loving (Vinyl LP)", "Olivia Deane art of loving LP new"),
+    ("Phoebe Bridgers - Punisher (Vinyl LP)", "Phoebe Bridges Punisher vinyl LP new"), ("Clair Obscur: Expedition 33 (PS5)", "Expedition 33 ps5 clair obscure new sealed"),
+    ("Chanel Coco Mademoiselle Eau de Parfum 100ml", "Channel Coco Mademoiselle edp 100ml new sealed"),
     # what is in the box
     ("Silent Hill f - Collector's Edition (PS5)", "Silent Hill F Collectors Edition PS5 + figure, art book & steelbook new sealed"),
     ("Ninja Woodfire Pro XL Electric BBQ Grill & Smoker OG850UK", "Ninja OG850UK woodfire pro xl bbq brand new boxed collect only")])
@@ -340,6 +375,31 @@ def test_a_sellers_own_words_are_no_other_product(post, sale):
     ("Minishoot' Adventures Special Edition (Nintendo Switch 2) - Super Rare Games", "Minishoot' Adventures Nintendo Switch 2 Super Rare Games standard sealed"),
     ("Escentric Molecules Molecule 01 100ml", "Escentric Molecules Escentric 01 EDT 100ml New Boxed"), ("Chanel No 5 Eau de Parfum 100ml", "Chanel No 5 L'Eau EDT 100ml New Sealed"),
     ("Shark PowerDetect Cordless Vacuum", "Shark PowerDetect Clean & Empty Cordless Vacuum New Sealed"), ("ghd Gold Hair Straightener", "ghd Max Styler Hair Straightener New Sealed"),
+    ("The Hunger Games - Suzanne Collins (Hardback)", "Suzanne Collins Hunger Games prequel hardback new"), ("Throne of Glass - Sarah J. Maas (Hardback)", "Throne of Glass prequel Sarah J Maas hardback new"),
+    ("Alchemised - SenLinYu (Hardback)", "SenLinYu Alchemised Dark Fantasy Art hardback new"), ("The Let Them Theory - Mel Robbins (Hardback)", "Let Them Theory Mel Robbins self help journal new"),
+    ("Citadel Base: Leadbelcher (12ml)", "Citadel Base Paint Set Leadbelcher 12ml new"), ("Space Marines: Assault Intercessors", "Space Marines Assault Intercessors paint set new sealed"),
+    ("Death Korps of Krieg", "Death Korps of Krieg infantry new"), ("Solar Auxilia - Legions Imperialis", "Legions Imperialis Solar Auxilia Infantry new"), ("Orks: Ghazghkull Thraka", "Ork Warboss Ghazghkull 40k new"),
+    ("HIRONO Shelter Series Figures Blind Box", "Hirono Shelter Series blind box foil bag only"), ("THE MONSTERS - Have a Seat Vinyl Plush Blind Box", "Labubu sanrio have a seat blind box popmart"),
+    ("Jellycat Bashful Dragon Medium", "jellycat bashful dragon medium no swing tag"), ("Jellycat Bashful Dragon Medium", "jellycat bashful dragon medium swing tag missing"),
+    ("Jellycat Amuseables Tulip", "Jellycat Amuseables Tulip flower pot new"), ("Jellycat Fancy Carp", "Jellycat Fancy Fish new"), ("Jellycat Amuseables Sourdough", "Jellycat Amuseables Bread Loaf new"),
+    ("The Cure - Disintegration (Vinyl LP)", "The Cure self titled vinyl LP new"), ("Weezer - Weezer (Blue Album) Vinyl", "Weezer self titled green album vinyl new"),
+    ("The Cure - Close To Me (LP)", 'The Cure Close To Me 12" single LP new'), ("The Cure - Songs of a Lost World (2LP)", "The Cure Songs of a Lost World single LP vinyl new"),
+    ("Olivia Dean - The Art of Loving (Vinyl LP)", "Olivia Deane Messy vinyl LP new"), ("Charli xcx - Brat (Vinyl)", "Charlie Puth Brat vinyl new"), ("Pink Floyd - Animals (Vinyl LP)", "Pinks Floyd Animals pink vinyl LP new"),
+    ("Creed Aventus Eau de Parfum 100ml", "Creed Aventus Cologne edp 100ml new"), ("Carolina Herrera Good Girl Eau de Parfum 80ml", "Carolina Herrara Very Good Girl edp 80ml new"),
+    ("BaByliss 9000 Cordless Straightener", "BaByliss 9000 cordless hair curler new"), ("Philips Lumea IPL 9000", "Philips Lumea 9000 IPL replacement attachment hair removal new"),
+    ("NuFACE Trinity+ Starter Kit", "NuFACE Trinity Starter Kit New"), ("Therabody Theragun Mini", "Theragun Mini 2nd Gen Therabody New Sealed"), ("Foreo Luna Mini", "Foreo Luna Mini EU plug new"), ("Braun Silk-expert Pro 5 IPL", "braun silk expert pro5 gen 2 ipl hair removal boxed new"),
+    ("Jellycat Odell Octopus - Medium", "Odell the octopus by Jellycat 23cm purple soft toy new w/ tags"), ("HUGO BOSS Boss Bottled Eau de Toilette 100ml", "Hugo Boss Bottled Night EDT 100ml"),
+    ("God of War + God of War Ragnarok", "God of War Ragnarok"),
+    # a second thing of the lane sold with it
+    ("BaByliss 9000 Cordless Straightener", "BaByliss 9000 cordless straightener and hair dryer set new"), ("BaByliss 9000 Cordless Straightener", "BaByliss 9000 cordless hair straightener and dryer new"),
+    ("Philips Lumea IPL 9000", "Philips Lumea 9000 IPL hair remover and trimmer new"), ("Ninja CREAMi NC300UK", "Ninja Creami NC300UK and Ninja Creami Deluxe NC501UK new"),
+    ("Shark CryoGlow LED Face Mask FW312UK", "Shark CryoGlow LED mask FW312UK new & Oral-B iO5 toothbrush"), ("Amuseables Croissant", "Jellycat amuseables croissant and cake new"),
+    ("Sunrise on the Reaping - Suzanne Collins (Hardback)", "Sunrise on the Reaping & Hunger Games Suzanne Collins hardback new"),
+    ("Sunrise on the Reaping - Suzanne Collins (Hardback)", "The Hunger Games and Sunrise on the Reaping Suzanne Collins hardback new"),
+    ("Sunrise on the Reaping & The Hunger Games - Suzanne Collins (Hardback)", "Sunrise on the Reaping Suzanne Collins hardback new"),
+    ("Hello Beautiful - Ann Napolitano (Hardback)", "Hello Beautiful Ann Napolitano hardback new + Legends & Lattes by Travis Baldree"),
+    ("Ghost of Yotei - Collector's Edition - PS5", "Ghost of Yotei PS5 Collectors Ed. w/ mask + stand new & Resident Evil Requiem Steelbook Edition"),
+    ("Warhammer The Old World: Grand Cathay Army Set", "Warhammer Old World Grand Cathay Army Box New + The Emperor's Children Army Set"),
     ("Dyson V8 Cordless Vacuum Cleaner", "Dyson V8 Absolute Cordless Vacuum Cleaner New Sealed"), ("Shark Stratos Cordless Vacuum Cleaner", "Shark Stratos Corded Upright Vacuum Cleaner New Boxed")])
 def test_the_word_that_matters_is_not_taken_for_chatter(post, sale):
     assert not matches(post, sale) and not matches(sale, post)
@@ -373,6 +433,8 @@ def test_chatter_never_takes_a_part_of_the_name(title, left):
     "signed ", "1/", "limited to ", "by a. ", "by rebecca ", "box set of 6 ", "(book ", "100ml ", "pour homme ", "black & ", "red vinyl ", "2 x ", "with map & ", "including a ",
     "for labubu ", "eau de ", "warhammer 40,000 ", "jellycat little ", "dyson hd07uk ", "pop mart whole set ", " ", "-", "((", "é", "A.B.", "waterstones vol 1-", "9999999999 ",
     "collector with ", "collector vinyl ", "collectors ed ps5 with a + b & ", "from harrods ", "purchased from ", "beetlejuice ", "illustrated by ", "r f k ", "'s a ", "book 1 ", "with box and card & ",
+    "& the hunger games ", "blood and ash & ", "ed & edition ", "and a dryer ", "nc300uk + ", "+ space marines ", "croissant and cake ", "foil bag sealed ", "swing tag ", "- mel robins ", "self titled ", "single lp ", "citadel base paint ", "led mask light therapy ", "straightners hair ", "trinity+ ", "gen 2 ",
+    "+ god of war ", "hunger games prequel ", "dark fantasy ", "l homme ", "ipl hair removal ", "x - x ", "dk ",
     "skaven v ", "30 k ", "clean and empty ", "co anda ", "oral b io ", "kids racing ", "read ", "\t"])
 def test_a_strangers_title_cannot_hold_it_up(bit):
     for start in ("", "Jellycat ", "Pop Mart Labubu ", "Warhammer ", "Waterstones ", "Vinyl LP ", "Dior Sauvage EDP 100ml ", "PS5 ", "Dyson "):

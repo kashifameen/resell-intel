@@ -58,6 +58,9 @@ _HEAVY_RE = re.compile(
 _LIGHT_PART_RE = re.compile(  # and what is sold for them
     r"\b(?:blast|cups?|mugs?|lids?|pints?|tubs?|pods?|capsules?|descal\w+|cleaning\s+(?:tablets?|kit)|filters?(?!\s+coffee)|batter(?:y|ies)|attachments?|accessor\w+|replacement|spares?|brush(?:\s+head)?s?|"
     r"chargers?|carafes?|recipes?|cook\s?books?|mix|toys?|knobs?|liners?|sticker|tampers?|milk\s+frothers?|jugs?)\b", re.IGNORECASE)
+_SMALL_THING_RE = re.compile(  # and what fits in one hand, whoever makes it
+    r"\b(?:hand[\s-]+(?:blender|mixer|held\s+(?:blender|fan))s?|(?:handheld|personal|pocket|neck|mini)\s+fans?|chill\s?pill|(?:portable|mini|personal)\s+blenders?|kni(?:fe|ves)|scissors|"
+    r"mini\s+(?:\w+\s+){0,2}(?:casseroles?|cocottes?|dutch\s+ovens?|pots?|skillets?)|stoneware|aeropress|v60|chemex|french\s+press|cafeti[eè]res?|moka|bialetti|bodum|hario|pour[\s-]?over|smart\s+scale|playmobil|playsets?)\b", re.IGNORECASE)
 _COMES_WITH_RE = re.compile(r"\s(?:with|w/|incl?\.?|includ(?:es|ing)|plus|and|&|\+)\s|[,(|]", re.IGNORECASE)  # "Coffee Machine with Milk Frother" is a machine
 _BATTLE_BOX_RE = re.compile(r"\b(?:leviathan|skaventide|indomitus|hivestorm|age\s+of\s+darkness|cursed\s+city|dominion|battle\s?force|army\s+(?:set|box)|launch\s+box|(?:ultimate|introductory|starter)\s+(?:starter\s+)?set)\b", re.IGNORECASE)
 _BOX_SET_RE = re.compile(r"\b(?:box(?:ed)?\s?-?\s?sets?|(?:complete|full)\s+(?:set|series|collection)|(?:[4-9]|1\d)[\s-]+(?:books?|hardbacks?|volumes?))\b", re.IGNORECASE)
@@ -69,7 +72,7 @@ _NOT_THE_THING_RE = re.compile(r"\b(?:controller|charger|case\s+for|cover|stand|
 
 def _resell_size(title: str) -> str:
     """"large", "medium" or "" for the things of the resell lanes (services/lanes.py) that no small-parcel label carries."""
-    if _HEAVY_RE.search(title) and not _LIGHT_PART_RE.search(_COMES_WITH_RE.split(title)[0]) and not re.search(r"\bblu-?ray\b|\bbook\b", title, re.IGNORECASE):
+    if _HEAVY_RE.search(title) and not _SMALL_THING_RE.search(title) and not _LIGHT_PART_RE.search(_COMES_WITH_RE.split(title)[0]) and not re.search(r"\bblu-?ray\b|\bbook\b", title, re.IGNORECASE):
         return "large"
     which = lanes(title)
     if JELLYCAT in which and re.search(r"\breally\s+(?:really\s+)?big\b", title, re.IGNORECASE):

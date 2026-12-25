@@ -31,6 +31,7 @@ from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.price_basis import AI_FOUND, VERIFIED, classify_single, realistic_of, verified_median
 from app.services.release_radar import feed_payload
 from app.services.research import LeadAnalysis, SaturationResult, calculate_uk_roi
+from app.services.said_elsewhere import contradicts_itself
 
 logger = logging.getLogger("resell-intel.backlog")
 
@@ -160,7 +161,7 @@ class ClaudeBacklog:
         """
         if not self.settings.backlog_enabled:
             return False
-        if is_backlog_junk(f"{query} {(lead.unified_text or '')[:600]}", buy_price):
+        if is_backlog_junk(f"{query} {(lead.unified_text or '')[:600]}", buy_price) or contradicts_itself(lead.unified_text or ""):
             self.junk_skipped += 1
             return False
         if est_profit is None and self._priority(lead.channel_name, query, lead.unified_text or "", buy_price) < self.settings.backlog_min_priority:
@@ -306,16 +307,21 @@ class ClaudeBacklog:
                 title=str(c.get("title") or "")[:300],
                 url=_url(c.get("url")),
             ))
-        from app.services.edition_guard import by_name, lanes_of, other_edition, undecided
+        from app.services.edition_guard import by_name, lanes_of, one_kind, other_edition, undecided
         from app.services.postage import with_postage
         from app.services.product_key import plain_title
         from app.services.product_memory import post_title
-        from app.services.said_elsewhere import told_title
+        from app.services.said_elsewhere import other_height, told_height, told_title
         from app.services.same_item import is_same_item
 
+        if contradicts_itself(row.raw_text or ""):
+            logger.info("Claude's valuation of %s left out: the post says two things about what it sells", title[:80])
+            return None
         # The signed copy's sales say nothing about the ordinary one, whoever found them. The shop's own title decides, not Claude's
         shop_title = plain_title(told_title(row.raw_text or "") or post_title(row.raw_text or "")) or row.search_query or title
-        same = [c for c in comps if not other_edition(shop_title, c.title) and (not by_name(shop_title, c.title) or is_same_item(shop_title, c))]
+        height = told_height(shop_title, row.raw_text or "")
+        same = [c for c in comps if not other_edition(shop_title, c.title) and not other_height(height, c.title) and (not by_name(shop_title, c.title) or is_same_item(shop_title, c))]
+        same = one_kind(shop_title, same, comps)  # ("Throne of Glass Box Set", and all but one of its sales are of the hardback one)
         needed = 2 if len(same) < len(comps) or lanes_of(shop_title) else 0  # in the resell lanes a stated average alone is no proof
         if other_edition(shop_title, title) or len(same) < needed or undecided(shop_title, [c.title for c in same]):
             logger.info("Claude's valuation of %s left out: it is about another edition (%d of %d sales fit)", shop_title[:80], len(same), len(comps))

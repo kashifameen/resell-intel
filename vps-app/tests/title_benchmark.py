@@ -1,6 +1,6 @@
 """The offline price benchmark: does a sold eBay title show what a shop's product sells for, and is the price then right?
 
-* ``fixtures/title_pairs.json``: almost 1,000 pairs of a UK shop's title and an eBay UK title, each labelled twice by readers who had not
+* ``fixtures/title_pairs.json``: over 3,600 pairs of a UK shop's title and an eBay UK title, each labelled twice by readers who had not
   seen the code, and kept only where both agreed. "unseen-1" and "unseen-2" were written after the rules. Scored before any rule was
   changed for them, they gave 7 wrong matches in 180 (47 of 81 genuine sales kept), then 5 in 198 (53 of 90): that is what to expect
   of titles nobody has tried yet. Every one of those is fixed now, so the score below is of titles the rules know.
@@ -10,9 +10,15 @@
   "lanes-unseen-1" (170) and "lanes-unseen-2" (150) are exams of the lanes, written by somebody who had not seen the rules. Their first
   scores: 0 wrong matches of 101 other products with only 24 of 69 genuine sales kept, and 0 of 90 with 33 of 60. So the rules were safe and
   much too strict, and have been widened since. The four rounds of "lanes-own" written for that, each scored before a rule was changed for
-  it: 0 wrong of 89 with 25 of 88 kept (before the widening), then 3 of 96 with 46 of 60, 0 of 109 with 19 of 25, 2 of 62 with 34 of 50. That
-  is what to expect of new titles, though these were written by the author of the rules: about three genuine sales in four are found, and one
-  near miss in seventy gets through.
+  it: 0 wrong of 89 with 25 of 88 kept (before the widening), then 3 of 96 with 46 of 60, 0 of 109 with 19 of 25, 2 of 62 with 34 of 50.
+  "lanes-unseen-3" (200) is the third exam, again by somebody who had not seen the rules, taken after the widening. Its first score: 0 wrong of
+  100 other products, and only 41 of 100 genuine sales kept.
+  "lanes-unseen-4" (160) is the fourth and last, again blind, taken after the third had been learnt from. Its first score, which is also today's,
+  because no rule was changed for it: 0 wrong of 96 other products, 49 of 64 genuine sales kept. Most of the 15 missed have a misspelt name.
+  What to expect of new titles: between four and eight genuine sales in ten are found at first sight, fewer the messier they are written. (That
+  exam 3 stands at 68 of 100 now is because its words are known now.) Near misses let through: 0 of 387 in the four blind exams, 5 of 267 in
+  the author's own rounds since the widening. So a price is seldom made of the wrong sales, and often of fewer sales than there are, or there is
+  none.
 * ``fixtures/valuation_cases.json``: 110 lists of sales with the band in which a careful reseller would price the item. The 40 "lane-..." ones
   are of the resell lanes; in 12 of them ("none_right") no sale is of the product, and the right answer is no price at all. First score: all
   12 without a price, and of the other 28 22 in the band, 5 without a price, 1 too low.
@@ -133,7 +139,7 @@ def score_prices(cases: list[dict]) -> dict:
 def report() -> str:
     lines, cases = [], pairs()
     lanes = sorted({c["category"] for c in cases if of_the_lanes(c)})
-    parts = [("all", cases), *((n, [c for c in cases if c["set"] == n]) for n in ("first", "unseen-1", "unseen-2", "lanes-dev", "lanes-own", "lanes-unseen-1", "lanes-unseen-2")),
+    parts = [("all", cases), *((n, [c for c in cases if c["set"] == n]) for n in ("first", "unseen-1", "unseen-2", "lanes-dev", "lanes-own", "lanes-unseen-1", "lanes-unseen-2", "lanes-unseen-3", "lanes-unseen-4")),
              *((lane, [c for c in cases if of_the_lanes(c) and c["category"] == lane]) for lane in lanes)]
     for name, part in parts:
         if part:

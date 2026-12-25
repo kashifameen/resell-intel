@@ -11,8 +11,10 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter, defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from itertools import islice
 from threading import Lock
 
 from sqlalchemy import select
@@ -21,7 +23,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.models import Deal, Raffle, SoldComp
 from app.schemas import SoldCompItem
 from app.services.alert_speed import parse_posted
-from app.services.edition_guard import by_name, priced_from_another, same_name, says_more
+from app.services.edition_guard import by_name, priced_from_another, same_name, says_more, without_asides
+from app.services.fast_price import MAX_MARKUP
 from app.services.gems import is_gem
 from app.services.lego import may_be_accessory
 from app.services.monitor_embed import (branded_title, first_shop_url, names_brand, post_brand, read_monitor_post, retailer_name,
@@ -32,13 +35,15 @@ from app.services.price_basis import ASK_ESTIMATE
 from app.services.product_key import plain_title
 from app.services.research import calculate_uk_roi
 from app.services.safe_web import host_of
-from app.services.said_elsewhere import told_title
-from app.services.same_item import _SHOP_TALK_RE, adds_something, is_same_item, kind_conflict, name_length, other_version, tidy_ends, title_tokens
+from app.services.said_elsewhere import other_height, told_height, told_title
+from app.services.same_item import (_FUNKO_SPECIAL_RE, _SHOP_TALK_RE, adds_something, is_same_item, kind_conflict, name_length, other_version, tidy_ends,
+                                    title_tokens)
 
 WINNER_DAYS = 7  # a stored sold value is reused for this long
 LOSER_HOURS = 48
 ASK_HOURS = 24  # priced from other shops for want of sales: by tomorrow there may be some
 VERIFIED_DAYS = 14  # priced from real eBay sales: win or lose, reused for longer (instant, and no lookup)
+MOST_ALIKE = 8  # deals of one product looked at, newest first
 REPEAT_HOURS = 6  # the same shop at the same price inside this window is the same post again
 _TITLE_RE = re.compile(r"^\s*Title:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
 
@@ -94,8 +99,13 @@ _POKEMON_CENTER_RE = re.compile(r"\bpok[eé]mon\s+cent(?:er|re)\b", re.IGNORECAS
 
 
 def _another_on_the_radar(radar: str, title: str) -> bool:
-    """All the radar's words are in "Combat Patrol: Chaos Space Marines" too, and the Pokémon Center's own box is worth twice the ordinary one."""
+    """All the radar's words are in "Combat Patrol: Chaos Space Marines" too, and the Pokémon Center's own box is worth twice the ordinary one.
+    Nor is the ordinary one what the radar valued as a display, a chase, a "Collector's Edition", the Japanese or the hardback one."""
     if bool(_POKEMON_CENTER_RE.search(radar)) != bool(_POKEMON_CENTER_RE.search(title)):
+        return True
+    if adds_something(title, radar) or says_more(title, radar):
+        return True
+    if "funko" in radar.lower() and set(_FUNKO_SPECIAL_RE.findall(radar.lower())) != set(_FUNKO_SPECIAL_RE.findall(title.lower())):
         return True
     return by_name(radar, title) and not same_name(_name_alone(radar), _name_alone(title))
 
@@ -110,6 +120,7 @@ class Name:
 
     @classmethod
     def of(cls, title: str, brand: str) -> "Name":
+        title = without_asides(title)  # one shop's "(Game Card)" is no other game
         name = _name_alone(title)
         return cls(title, brand, title_tokens(name), title_tokens(without_brand(name, brand)) if brand else title_tokens(name))
 
@@ -198,14 +209,17 @@ class ProductMemory:
         return out
 
     @staticmethod
-    def _find(text: str, recent: list[tuple[str, tuple]] | dict[frozenset[str], list]) -> str:
-        """The id of the newest recent deal for this post's product, or "". ``recent`` may come from ``_by_numbers``."""
+    def _finds(text: str, recent: list[tuple[str, tuple]] | dict[frozenset[str], list]) -> Iterator[str]:
+        """The ids of the recent deals for this post's product, newest first. ``recent`` may come from ``_by_numbers``."""
         wanted = Name.of(told_title(text), post_brand(text))
         if len(wanted.words) < 3:
-            return ""
+            return
         if isinstance(recent, dict):
             recent = recent.get(_numbers(wanted.words), [])
-        return next((deal_id for deal_id, names in recent for known in names if wanted.is_same(known)), "")
+        yield from (deal_id for deal_id, names in recent if any(wanted.is_same(known) for known in names))
+
+    def _find(self, text: str, recent: list[tuple[str, tuple]] | dict[frozenset[str], list]) -> str:
+        return next(self._finds(text, recent), "")
 
     @staticmethod
     def _by_numbers(recent: list[tuple[str, tuple]]) -> dict[frozenset[str], list]:
@@ -222,6 +236,29 @@ class ProductMemory:
             return None
         found = self._find(text, self._recent(db))
         return db.get(Deal, found) if found else None  # only the match is loaded in full
+
+    @staticmethod
+    def _of_another(text: str, known: Deal) -> bool:
+        """Is the stored price one of another edition (from before the edition guard, or the sales of a gift set), or of the same thing told otherwise?"""
+        told, theirs = told_title(text), told_title(known.raw_text) or known.title
+        height = told_height(post_title(text), text)
+        return priced_from_another(told, [c.title for c in known.comps]) or says_more(told, theirs) or height != told_height(post_title(known.raw_text), known.raw_text) \
+            or any(other_height(height, c.title) for c in known.comps)
+
+    def _match_told_alike(self, db: Session, text: str) -> Deal | None:
+        """The newest deal whose price is good for this post. Two shops write one book with and without "Hardback": each finds its own again,
+        or every one of their posts would be a paid search."""
+        if len(title_tokens(post_title(text))) < 3:
+            return None
+        other = False
+        for found in islice(self._finds(text, self._recent(db)), MOST_ALIKE):
+            known = db.get(Deal, found)
+            if known is not None and not self._of_another(text, known):
+                return known
+            other = True
+        if other:
+            self.stats["priced_from_another_edition"] += 1  # it is priced anew
+        return None
 
     @staticmethod
     def _radar_rows(db: Session) -> list[Raffle]:
@@ -267,6 +304,9 @@ class ProductMemory:
         if price > float(raffle.retail_price_gbp) * 1.10:
             self.stats["radar_over_retail"] += 1
             return MemoryResult("skip", why="on the release radar, but priced above retail")
+        if float(raffle.est_resale_low_gbp) > price * MAX_MARKUP:
+            self.stats["radar_too_good"] += 1
+            return None  # a guess from before the release does not prove four times the price: sales have to
         runtime = with_postage(runtime, raffle.title, price)
         roi = calculate_uk_roi(
             buy_price_gbp=price, avg_sold_price_gbp=float(raffle.est_resale_low_gbp),
@@ -333,11 +373,7 @@ class ProductMemory:
         if not price:
             return None
         with self.session_factory() as db:
-            known = self._match(db, text)
-            told = told_title(text)
-            if known is not None and (priced_from_another(told, [c.title for c in known.comps]) or says_more(told, told_title(known.raw_text) or known.title)):
-                self.stats["priced_from_another_edition"] += 1
-                known = None  # from before the edition guard, or the sales of a gift set: it is priced anew
+            known = self._match_told_alike(db, text)
             if known is None:
                 raffle = self._radar_match(db, text)
                 return self._from_radar(db, raffle, lead, runtime, price, shop, text, shop_name) if raffle is not None else None

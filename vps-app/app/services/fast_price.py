@@ -30,8 +30,9 @@ from app.services.postage import with_postage
 from app.services.prefilter import is_hype, old_price
 from app.services.price_basis import ASK_ESTIMATE, ASK_LABEL, VERIFIED, WIDE_SPREAD, classify_single, is_verified_url
 from app.services.product_key import plain_title
-from app.services.said_elsewhere import full_title
-from app.services.same_item import agreeing, is_multi, is_same_item, names_product, same_count, same_items, search_words, title_tokens  # noqa: F401
+from app.services.said_elsewhere import full_title, other_height, told_height
+from app.services.same_item import (agreeing, is_multi, is_same_item, names_product, of_one_storage, of_several_kinds, same_count, same_items, search_words,
+                                    title_tokens)  # noqa: F401
 from app.services.research import LeadAnalysis, SaturationResult, calculate_uk_roi
 from app.services.sales_speed import LABELS as SPEED_LABELS
 from app.services.sales_speed import count_text, rating, sold_in_30_days
@@ -132,6 +133,7 @@ class FastPrice:
             self.stats["not_priced_too_cheap"] += 1  # not worth a search, and the home route can take 15 s
             return None
         # what decides the price in a resell lane may stand beside the title: "Size: 50ml", "Tester, no cap", "/paperback/" (said_elsewhere.py)
+        bare, height = post.title, told_height(post.title, text)
         told = full_title(post.title, text, shop)
         if not told:  # "100ml" in the title, "Size: 50ml" below it
             lead.not_priced = UNSAID
@@ -205,8 +207,9 @@ class FastPrice:
             lead.sold_query = query  # the AI route reuses these results
 
         def usable_of(found: list) -> list:
-            return [c for c in found if c.price_gbp > 0 and is_verified_url(c.url) and (not maker or sold_as(c.title, maker))
-                    and same_count(shop_title, c.title)]  # a box of 100 packs is not a box of 50
+            # a box of 100 packs is not a box of 50, a 25cm toy no 40cm one, and the 256GB phone not what a post without a size may be
+            return of_one_storage(post.title, [c for c in found if c.price_gbp > 0 and is_verified_url(c.url) and (not maker or sold_as(c.title, maker))
+                                               and same_count(shop_title, c.title) and not other_height(height, c.title)])
 
         usable = usable_of(comps)
         matches = agreeing(post.title, usable)[:30]  # newest first
@@ -258,6 +261,9 @@ class FastPrice:
                                             few=lead.few_sales if lead.too_few_sales and not lead.no_profit else None)
 
         two_agree = len(matches) == 2 and max(c.price_gbp for c in matches) <= min(c.price_gbp for c in matches) * 1.25
+        if len(matches) < MIN_MATCHES and not two_agree and of_several_kinds(post.title, usable):
+            dead_end(UNSAID)  # enough was sold, so what other shops ask does not settle it either
+            return None
         if len(matches) < MIN_MATCHES and not two_agree:
             lead.too_few_sales, lead.few_sales = True, matches
             dead_end("not_priced_few_matches")
@@ -269,7 +275,7 @@ class FastPrice:
         worth = value_sales(post.title, matches)
         value, asked_elsewhere = worth.price, ""
         if len(matches) < MIN_MATCHES and self.asks is not None:
-            value, asked_elsewhere = self.asks.second_opinion(post.title, post.retailer or retailer_name(shop), worth.price)
+            value, asked_elsewhere = self.asks.second_opinion(post.title, post.retailer or retailer_name(shop), worth.price, bare=bare)
         if _too_spread(prices):
             dead_end("not_priced_odd_prices")
             return None

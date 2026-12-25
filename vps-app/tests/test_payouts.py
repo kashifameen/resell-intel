@@ -87,7 +87,7 @@ async def test_alerts_include_best_exit_and_fcm_is_non_collapsible(test_settings
         id="be1", title="Lego Rivendell", retailer="Argos", buy_url="", buy_price_gbp=300.0, avg_sold_price_gbp=420.0,
         fee_pct_used=13.0, fee_amount_gbp=54.6, shipping_gbp=4.5, net_profit_gbp=60.9, net_roi_pct=20.3, qualified=True,
         category="lego_toys", best_exit_platform="Vinted UK", best_exit_net_gbp=120.0, best_exit_roi_pct=40.0,
-        saturation_label="Moderate",
+        saturation_label="Moderate", vinted_price_gbp=420.0,
     )
 
     sent_msgs = []
@@ -112,5 +112,6 @@ async def test_alerts_include_best_exit_and_fcm_is_non_collapsible(test_settings
     msg = sent_msgs[0]
     assert msg.android.collapse_key is None and msg.android.priority == "high"
     assert msg.data["best_exit_summary"] == "Best on Vinted UK: +£120.00 / 40% ROI"
-    assert "Est. profit £120.00 (40% ROI)" in msg.notification.body and "on Vinted UK" in msg.notification.body
-    assert any("Est. profit £120.00 (40% ROI)" in b and "on Vinted UK" in b for b in ntfy_bodies)
+    for body in (msg.notification.body, *ntfy_bodies):  # the profit on eBay, as on the card; Vinted beside it, because it has sold there
+        assert "Est. profit £60.90 (20% ROI) · sells about £420.00 on eBay UK" in body
+    assert "Best on Vinted UK: +£120.00 / 40% ROI" in ntfy_bodies[0]

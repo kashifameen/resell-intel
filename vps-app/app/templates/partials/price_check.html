@@ -1,0 +1,14 @@
+{# On Ledger and Holdings: orders from e-mails whose lines do not come to the printed total (services/mail_queue.py to_check) #}
+{% if price_check and price_check.orders %}
+<div data-price-check class="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-3 text-xs text-amber-100">
+  <strong>{{ 'The prices of this order do' if price_check.orders|length == 1 else 'The prices of these orders do' }} not add up. Please check the quantity and price:</strong>
+  <ul class="mt-1.5 list-disc space-y-1 pl-4">{% for m in price_check.orders[:5] %}<li class="break-words">{% if m.link %}<a href="{{ m.link }}" class="font-semibold underline">{{ m.subject }}</a>{% else %}{{ m.subject }}{% endif %} · {{ m.day }}</li>{% endfor %}</ul>
+  {% if price_check.orders|length > 5 %}<p class="mt-1">and {{ price_check.orders|length - 5 }} more, listed in <a href="/settings#mail" class="underline">Settings</a></p>{% endif %}
+  <p class="mt-1.5">Change them under Holdings, “Target and details” of the marked item.</p>
+  <form method="post" action="/settings/order-emails/done" class="mt-2">
+    <input type="hidden" name="ids" value="{{ price_check.orders[:5]|map(attribute='id')|join(',') }}">
+    <input type="hidden" name="back" value="/{{ active_nav }}">
+    <button type="submit" class="btn">Done, they are right now</button>
+  </form>
+</div>
+{% endif %}

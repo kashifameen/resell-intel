@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.models import User, WaitingEmail
+from app.models import LedgerEntry, User, WaitingEmail
 
 logger = logging.getLogger("resell-intel.mail-queue")
 
@@ -79,6 +81,25 @@ def subjects(db: Session, user_id: int) -> dict[str, list]:
             "given_up": [{"id": r.id, "subject": s, "sender": (r.sender.split("<")[0].strip(' "') or r.sender.strip(" <>"))[:60], "day": f"{_aware(r.received_at):%-d %b}",
                           "logged": r.internet_message_id.startswith(LOOK)}
                          for s, r in named if r.next_try_at is None]}
+
+
+def to_check(db: Session, user_id: int) -> dict[str, Any]:
+    """For the Ledger and Holdings pages: the orders whose prices do not add up, where to put each right, and the ids of their lines."""
+    orders = [m for m in subjects(db, user_id)["given_up"] if m["logged"]]
+    if not orders:
+        return {"orders": [], "lines": set()}
+    mails = {message.removeprefix(LOOK): number for number, message in db.execute(
+        select(WaitingEmail.id, WaitingEmail.internet_message_id).where(WaitingEmail.user_id == user_id, WaitingEmail.internet_message_id.startswith(LOOK)))}
+    lines: dict[int, list[tuple[bool, int]]] = {}
+    for number, message, sold_at in db.execute(select(LedgerEntry.id, LedgerEntry.internet_message_id, LedgerEntry.sold_at)
+                                               .where(LedgerEntry.user_id == user_id, LedgerEntry.internet_message_id.is_not(None))):
+        order_id = mails.get(message) or mails.get(re.sub(r"#\d+$", "", message))  # the second product of an order has "#1" behind it
+        if order_id:
+            lines.setdefault(order_id, []).append((sold_at is not None, number))
+    for order in orders:
+        sold, first = min(lines.get(order["id"], [(True, 0)]))
+        order["link"] = f"/holdings#holding-{first}" if not sold else f"/ledger#ledger-{first}" if first else ""
+    return {"orders": orders, "lines": {number for found in lines.values() for _, number in found}}
 
 
 def forget_given_up(db: Session, user_id: int, ids: list[int]) -> None:
