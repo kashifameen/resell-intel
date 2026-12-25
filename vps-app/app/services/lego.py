@@ -27,7 +27,7 @@ _LEGO_RE = re.compile(r"\blegos?\b", re.IGNORECASE)
 _GAME_RE = re.compile(r"\b(?:ps\s?[345]|playstation\s?[345]|xbox|(?:nintendo\s+)?switch(?:\s+2)?\s+(?:game|edition)|pc\s+game)\b", re.IGNORECASE)
 _NUMBER_RE = re.compile(r"(?<![\w.,£$€#/])(\d{4,6})(?:-1)?(?![\w%]|[.,]\d)(?!\s*(?:pcs?|pieces?|parts|bricks|piece)\b)", re.IGNORECASE)
 _SLUG_RE = re.compile(r"(?<![a-z0-9])(\d{5})(?![a-z0-9])", re.IGNORECASE)
-_TITLE_RE = re.compile(r"^\s*(?:\*\*)?Title:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
+_TITLE_RE = re.compile(r"^[^\S\n]*(?:\*\*)?Title:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
 _LABELLED_RE = re.compile(r"\b(?:set|model|item|product)\s*(?:no|num|number|#)\.?\s*[:#]?\s*(\d{4,6})\b", re.IGNORECASE)
 _NOT_THE_SET_RE = re.compile(
     r"\b(?:light(?:ing)?\s+(?:kit|set)|led\s+(?:kit|light)|display\s+(?:stand|case)|instructions?|manual|box\s+only|empty\s+box|"

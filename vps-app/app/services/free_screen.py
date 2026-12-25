@@ -28,7 +28,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
 logger = logging.getLogger("resell-intel.free_screen")
 
-_TITLE_LINE_RE = re.compile(r"^\s*title\s*:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
+_TITLE_LINE_RE = re.compile(r"^[^\S\n]*title\s*:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
 _NOISE_RE = re.compile(
     r"<(?:@[!&]?|#|a?:\w+:)\d+>|@everyone|@here|\[embed \d+\]|\b(?:restock(?:ed)?|live|now|in\s+stock|deal|price|only|"
     r"was|rrp|at|for|from|new|hot|cheap|bargain|sale|clearance|off|link|buy|grab|quick|alert|ping)\b",

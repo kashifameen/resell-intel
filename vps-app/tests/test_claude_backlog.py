@@ -229,11 +229,13 @@ def test_cautious_resale_and_cheap_posts_skip_lookups(app):
     assert screener.stats["too_cheap_to_check"] == 1 and screener.status()["last_hour"] == 0
 
 
-def test_sold_results_are_cached_for_repeat_posts():
+def test_sold_results_are_cached_for_repeat_posts(monkeypatch):
     import httpx
 
     from app.services import ebay_uk
 
+    monkeypatch.setattr(ebay_uk, "PAGE_READS", True), monkeypatch.setattr(ebay_uk, "DIRECT_FALLBACK", True)  # not whatever the app made before this left
+    monkeypatch.setattr(ebay_uk, "COMPSAPI", None)
     calls = []
     def handler(request):
         calls.append(str(request.url))

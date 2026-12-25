@@ -19,7 +19,7 @@
         {% elif h.bids %}<span class="text-amber-200">No bid leaves your minimum profit.</span>
         {% elif h.own_target %}Your own target: <span class="font-mono text-slate-200">{{ gbp(h.own_target) }}</span>. No eBay sold price on file yet.
         {% else %}No eBay sold price on file yet, so no max bid.{% endif %}
-        {% if h.price %}<span class="block">Sells for about {{ gbp(h.price.market) }} ({{ h.price.sales }} sale{{ '' if h.price.sales == 1 else 's' }}, {{ time_ago(h.price.on) }}){% if h.could_be > 1 %} · fits {{ h.could_be }} products, priced as the cheapest: {{ h.price.title[:60] }}{% elif h.price.title[:40] != h.title[:40] %} · if it is {{ h.price.title[:60] }}{% endif %}</span>{% endif %}
+        {% if h.price %}<span class="block">Sells for about {{ gbp(h.price.market) }} ({{ h.price.sales }} sale{{ '' if h.price.sales == 1 else 's' }}, {{ time_ago(h.price.on) }}){% if h.could_be > 1 %} · fits {{ h.could_be }} products, priced as the cheapest: {{ h.price.title[:60] }}{{ ', ' ~ h.price.size if h.price.size }}{% elif h.price.title[:40] != h.title[:40] %} · if it is {{ h.price.title[:60] }}{{ ', ' ~ h.price.size if h.price.size }}{% elif h.price.size and h.price.size not in h.title %} · the {{ h.price.size }} one{% endif %}</span>{% endif %}
       </div>
     </div>
     <div class="flex shrink-0 gap-2">

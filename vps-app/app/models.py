@@ -808,7 +808,7 @@ class Raffle(Base):
     sources_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     ask_count: Mapped[int | None] = mapped_column(Integer, nullable=True)  # eBay active listings (asking, not sold)
     ask_median_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
-    valuation_state: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)  # pending/valued/failed
+    valuation_state: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)  # pending/valued/retry/retry2/failed
     source: Mapped[str] = mapped_column(String(16), default="discord", nullable=False, index=True)  # discord / radar
     recommendation: Mapped[str] = mapped_column(String(8), default="", nullable=False)  # enter / maybe / skip / restock
     status: Mapped[str] = mapped_column(String(16), default="open", nullable=False, index=True)  # open / closed
@@ -829,6 +829,40 @@ class Raffle(Base):
             return [{**d, "url": web_link(str(d.get("url") or ""))} for d in data if isinstance(d, dict)] if isinstance(data, list) else []
         except ValueError:
             return []
+
+
+class Drop(Base):
+    """Something that goes on sale at a set time: a numbered game, a members' car, a special-edition book (services/drop_calendar.py)."""
+
+    __tablename__ = "drops"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    key: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)  # what it is, never when: a date that moves is the same drop
+    lane: Mapped[str] = mapped_column(String(16), default="", nullable=False)
+    title: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    edition: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    shop: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    url: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    image: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    price_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    opens_at_uk: Mapped[str] = mapped_column(String(16), index=True, nullable=False)  # the clock on a UK wall: "2026-12-30T15:00", or the day alone
+    time_stated: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # False: the hour is the usual one, or not known
+    run_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    per_customer: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    members_only: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    alerts: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)  # False: on the page, but no message about it
+    source: Mapped[str] = mapped_column(String(16), default="", nullable=False)  # superrare / mattel / research
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    dated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)  # when this opening time was learned
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)  # when its page or the list last said so
+    # Which opening time each of its two messages was about, so that a restart repeats nothing and a new date is told again
+    told_for: Mapped[str] = mapped_column(String(16), default="", nullable=False)
+    told_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    soon_for: Mapped[str] = mapped_column(String(16), default="", nullable=False)
+
+    @validates("url", "image")
+    def _only_links(self, key: str, value: str | None) -> str:
+        return web_link(value)
 
 
 class RadarRun(Base):

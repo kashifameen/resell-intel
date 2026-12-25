@@ -34,6 +34,8 @@ from app.services.monitor_embed import MonitorPost, is_shop_url, read_monitor_po
 from app.services.product_key import comparable, product_key
 from app.services.product_memory import post_title
 from app.services.safe_web import split_url
+from app.services.said_elsewhere import full_title
+from app.services.stacking import hit_line
 
 logger = logging.getLogger("resell-intel.watchlist")
 
@@ -100,6 +102,7 @@ class WatchHit:
     cart_url: str = ""  # services/checkout.py: straight to the shop's checkout
     codes: tuple[str, ...] = ()  # voucher codes the post names
     rrp_gbp: float | None = None  # LEGO's own UK price, on a set that retires soon
+    note: str = ""  # what is known about its value, on a limited edition (services/new_release.py)
 
 
 def _repeat_hours(source: str) -> int:
@@ -252,7 +255,7 @@ class Watchlist:
             if not i.product_key and (i.target is not None or not only_targets) and price <= (i.target or 1e9) + 0.005 \
                     and term_matches(i.kind, i.term, title, title, [url]):
                 return True
-        return bool(self._by_key) and price <= self._by_key.get(product_key(title, url), 0.0) + 0.005
+        return bool(self._by_key) and price <= self._by_key.get(product_key(full_title(title, "", url), url), 0.0) + 0.005
 
     def check(self, text: str, urls: list[str], channel_name: str = "", *, only_targets: bool = False) -> list[WatchHit]:
         """Hits for one post. Records each on its watch row; the caller sends the alerts. ``only_targets``: "tell me about anything
@@ -273,7 +276,9 @@ class Watchlist:
         hits: list[WatchHit] = []
         now = time.time()
         clear = self._clear_post(text, urls) if any(i.product_key for i in items) else None
-        product = product_key(clear.title, clear.product_url) if clear is not None else ""
+        # with the size or console a field or the link names, as the deal the entry came from has it. "" when that contradicts the title
+        name = full_title(clear.title, text, clear.product_url) if clear is not None else ""
+        product = product_key(name, clear.product_url) if name else ""
         today = datetime.now(timezone.utc)
         own: set[int] = set()  # users whose own entry already covers this post
         accessory = is_accessory(title)
@@ -283,9 +288,9 @@ class Watchlist:
             if only_targets and item.target is None:
                 continue
             if item.product_key:
-                if not product or item.product_key != product or not comparable(clear.title, item.title):
+                if not product or item.product_key != product or not comparable(name, item.title):
                     continue
-                title, price, was = clear.title, clear.price, clear.was_price
+                title, price, was = name, clear.price, clear.was_price
                 url, shop = clear.product_url, clear.retailer or retailer_name(clear.product_url)
             elif not term_matches(item.kind, item.term, title, text, urls) \
                     or (accessory and item.kind != "url" and not is_accessory(f"lego {item.term}")):
@@ -352,8 +357,12 @@ def hit_alert(hit: WatchHit) -> tuple[str, str]:
     price = f"£{hit.price_gbp:.2f}" if hit.price_gbp is not None else "price not shown"
     if hit.source == "unsold":  # services/new_release.py
         return (f"NEW RELEASE, NO EBAY SALES YET: {hit.term[:60]} - {price}" + (f" at {hit.shop}" if hit.shop else ""),
-                "\n".join([hit.term, f"{hit.title}. These are asking prices, not sales: check before you buy", price,
-                           f"Seen in #{hit.channel_name}"]))
+                "\n".join(line for line in (hit.term, f"{hit.title}. These are asking prices, not sales: check before you buy", price,
+                                            codes_line(list(hit.codes)), f"Seen in #{hit.channel_name}") if line))
+    if hit.source == "limited":  # services/new_release.py: no profit is named, because nobody knows it
+        return (f"LIMITED EDITION: {hit.term[:70]} - {price}" + (f" at {hit.shop}" if hit.shop else ""),
+                "\n".join(line for line in (hit.term, f"{hit.note}. A limited edition by its title: check what other sellers ask for it before you buy", price, hit_line(hit),
+                                            codes_line(list(hit.codes)), f"Seen in #{hit.channel_name}") if line))
     if hit.source == "drop":  # services/vinyl_drops.py
         lines = [hit.term, f"{hit.title[:1].upper()}{hit.title[1:]}", "Made once and sold until it is gone. New, so there are no eBay sales to go by yet and "
                  "no profit is promised", price if hit.price_gbp is not None else "", f"Seen in #{hit.channel_name}"]
@@ -375,6 +384,8 @@ def hit_alert(hit: WatchHit) -> tuple[str, str]:
     if hit.was_price_gbp and hit.price_gbp and hit.was_price_gbp > hit.price_gbp:
         money += f" · RRP £{hit.was_price_gbp:.2f} ({(1 - hit.price_gbp / hit.was_price_gbp) * 100:.0f}% off)"
     lines.append(money)
+    if stacked := hit_line(hit):
+        lines.append(stacked)
     if hit.codes:
         lines.append(codes_line(list(hit.codes)))
     if hit.channel_name:

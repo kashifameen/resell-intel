@@ -142,8 +142,8 @@ pytest tests -n 4 -q
 
 ## V2.2: Multi-User, Payout Matrix, HMRC Ledger, Order Sync & Shelf Scanner
 
-### Upgrade checklist (before pushing to `main`)
-Add to the VPS `vps-app/.env` (see `.env.example`):
+### Upgrade checklist (before merging a pull request into `main`)
+Nothing is pushed to `main` directly: work goes on a branch, and the owner merges its pull request. The VPS installs what `main` holds within minutes, so first add to its `vps-app/.env` (see `.env.example`):
 
 | Variable | Purpose |
 |---|---|
@@ -208,7 +208,7 @@ The forwarder doesn't poll: it holds a live Discord connection and forwards each
 - **Catch-up:** it remembers the last forwarded message per channel (`state.json`). After a restart or reconnect it reads back up to 50 missed messages per channel (skipping anything over 6 h old). The VPS's 24 h dedup drops repeats.
 - **Edits:** when a monitor edits a post within 15 min to add a photo, link or £ price, the edit is forwarded too.
 - **Heartbeat:** every 60 s it reports to `/api/forwarder/heartbeat`. `/health` → `discord` and Settings → App Version show connected/offline, messages received in the last hour and the latest one. If heartbeats stop for 15 min the admin gets a push (ntfy + Android), and another when it's back.
-- The forwarder runs on the Proxmox LXC and checks `main` every 5 minutes. It is updated and restarted only when `lxc-forwarder/forwarder.py` or its `requirements.txt` changed, and only if the new file loads; a push that changes the app alone leaves it running. A change copied in by hand is replaced by `main`'s version at the next check, unless you pause `discord-forwarder-updater.timer`. To copy one in and restart:
+- The forwarder runs on the Proxmox LXC and checks `main` every 5 minutes. It is updated and restarted only when `lxc-forwarder/forwarder.py` or its `requirements.txt` changed, and only if the new file loads; a merge that changes the app alone leaves it running. A change copied in by hand is replaced by `main`'s version at the next check, unless you pause `discord-forwarder-updater.timer`. To copy one in and restart:
   `pct push <ctid> lxc-forwarder/forwarder.py /opt/discord-forwarder/forwarder.py && pct exec <ctid> -- systemctl restart discord-forwarder`
 
 Both models use `GEMINI_API_KEY` (Google AI Studio). The old `GEMINI_MODEL` / `GEMINI_REPORT_MODEL` names still work as fallbacks; `gemini-4-neon` is refused and the default used.
@@ -287,6 +287,19 @@ Valuation JSON (in a fenced `json` block): `{"valuations": [{"id": 12, "title": 
 ### 🔭 Release Radar (opportunities outside the Discord groups)
 **Default: daily Claude research import (no Gemini spend).** A scheduled Claude Code task researches the web once a day for UK card and collectible releases due in the next 90 days (Pokémon incl. Pokémon Center exclusives, One Piece, Lorcana, MTG, strongly hyped LEGO), when UK pre-orders open, and open UK raffles/ballots, then POSTs them to `POST /api/radar/import` with header `X-API-Key: <INGEST_SECRET>` (the same key the forwarder uses). Body: `{"origin": "...", "sources": [{"title","url"}], "releases": [...]}`; each release has `title, product_type, game, release_date (YYYY-MM-DD), retailer, buy_url, preorders_open, rrp_gbp, est_resale_low_gbp, est_resale_high_gbp, hype, reasons[]`; an open raffle adds `"kind": "raffle"`, `entry_url` and `closes_at` (ISO date-time, UK time if no offset). Releases land under **🔭 Upcoming hype releases**, raffles in the raffles list ("found on the web"). Both are de-duplicated across runs, get the free eBay UK asking-price check, the **Enter / Maybe / Skip** verdict worked out from the profit maths with reasons, and the usual push when profit clears your bar. Past dates and non-http(s) links are dropped.
 
+**Drops at a set time** go in the same JSON as `"drops"`; they show under **Coming drops** and give a phone message when first heard of (or the evening before, if that is more than three weeks ahead) and 15 minutes before they open (`services/drop_calendar.py`):
+
+```json
+{"drops": [{"lane": "warhammer", "kind": "book", "title": "Fire Caste", "edition": "Special Edition",
+            "opens": "2027-01-13T15:00", "price_gbp": 45, "url": "", "limited_words": "while stocks last"}]}
+```
+
+- `lane`: `warhammer`, `book`, `popmart`, `jellycat`, `vinyl`, `game`, `fragrance`, `beauty_tech`, `diecast`, `doll` or `collectible`. `kind`: `book`, `box`, ... in plain words.
+- `opens`: UK time, or the day alone when the hour is not known. Today to 120 days ahead. `url`: the shop's own page, or `""`.
+- Optional: `shop`, `time_stated` (`false` for a guessed hour), `run_size`, `per_customer`, `members_only`. `null` for what is not known.
+- Only limited, special, signed or numbered things at a shop the app knows give a message, the rest is only listed. Of Warhammer only special-edition Black Library books do; army sets and battleforces are listed, everything else is left out.
+- The same drop needs the same title every day. What does not fit is left out and counted in `/health` → `drop_calendar`.
+
 **Key-free feed (what the daily run uses):** instead of calling the endpoint, the run can write the same JSON into a ```json block in GitHub issue #3 (`RADAR_FEED_REPO` / `RADAR_FEED_ISSUE`). Only repo collaborators can edit an issue's text. The app polls it every 5 minutes (`RADAR_FEED_POLL_SECONDS`) with an ETag, so an unchanged check is a free 304. It imports whenever the issue's `updated_at` changes, so picks land within about 5 minutes of the run. `RADAR_FEED_ISSUE=0` turns the feed off. `/health` → `radar.feed`.
 
 **Optional built-in Gemini radar** (`RADAR_ENABLED=true`): once a week (`RADAR_INTERVAL_HOURS`, 168) one grounded `GEMINI_RESEARCH_MODEL` search (~$0.05) does the same research inside the app. Its cost is measured and runs are spaced out to stay under 15% of the month's AI budget (`RADAR_BUDGET_SHARE`). The admin gets a **Run radar now** button. Either way these are unreleased, so **no sold prices are used**. Runs and imports are recorded in `radar_runs`. `/health` → `radar` (`mode`: `import` or `gemini`).
@@ -329,7 +342,7 @@ Every `LINK_CHECK_MINUTES` (default 30) the app opens up to `LINK_CHECK_BATCH` d
 Anyone can open the live feed and `/reports/<id>` without an account. Guests see only the shared Discord feed (never other people's scans) and can try the cashback calculator. Nothing they do is saved. Watch/Bought/Pass, the ledger, `/scan`, alerts and settings send them to **Sign up**, and they return to the page they were on afterwards. Sign-up needs `REGISTRATION_INVITE_CODE` (none set = closed) and has a hidden honeypot field to catch bots. `OPEN_REGISTRATION=true` lets anyone in without a code. `/health` reports `gemini_configured` (true/false only), so you can confirm the Gemini key is loaded without exposing it.
 
 ### Signed APK via GitHub Actions
-`.github/workflows/android-release.yml` builds and signs the APK on GitHub's runners on every push to `main` that touches `android-app/`, on manual **Run workflow**, and on `v*` tags. A tag push also attaches the APK to a GitHub Release. Add these repository secrets once (Settings → Secrets and variables → Actions), running the commands from the machine that holds the release keystore:
+`.github/workflows/android-release.yml` builds and signs the APK on GitHub's runners whenever a merge into `main` touches `android-app/`, on manual **Run workflow**, and on `v*` tags. A tag push also attaches the APK to a GitHub Release. Add these repository secrets once (Settings → Secrets and variables → Actions), running the commands from the machine that holds the release keystore:
 
 ```bash
 gh secret set ANDROID_KEYSTORE_BASE64 --repo kashifameen/resell-intel < <(base64 -w0 android-app/release-keystore.jks)

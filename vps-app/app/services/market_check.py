@@ -120,7 +120,7 @@ class MarketCheck:
         known = ebay_uk.is_cached(query)
         count_sales = self._count_missing(deal) and (known or self._room(deal) >= 3)
         if self.guard is not None:
-            self.guard.note(deal.channel_name or "", 2 + (count_sales and not known))
+            self.guard.note(deal.channel_name or "", 2 + (count_sales and not known), title=deal.title, url=deal.buy_url or "")
         if self.log is not None:
             self.log.add(deal.channel_name or "", deal.title, 2 + (count_sales and not known), "last_look", deal_id=deal.id)
 
@@ -150,7 +150,7 @@ class MarketCheck:
 
     @staticmethod
     def _count_missing(deal: Deal) -> bool:
-        return deal.sold_30d_count is None and deal.stock_urgency != "Hot list"
+        return deal.sold_30d_count is None and deal.stock_urgency != "Hot list" and not (deal.price_basis_note or "").startswith("On the release radar")
 
     async def _sold_30d(self, deal: Deal, query: str, wanted: bool = True) -> int | None:
         """Recent sales of a winner nobody counted yet. A new release has none to count, and no match at all says more

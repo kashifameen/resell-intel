@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.models import User, WaitingEmail
+from app.models import LedgerEntry, User, WaitingEmail
 
 logger = logging.getLogger("resell-intel.mail-queue")
 
@@ -26,6 +28,7 @@ SHOWN_FOR = timedelta(days=30)  # how long the subject of one that is given up s
 BEING_READ = timedelta(minutes=10)  # not taken twice; one that was being read when the app stopped is taken again after this
 MOST = 200  # for one user
 LONGEST = 20_000  # letters of the text; the reader looks at the first 14,000
+LOOK = "look:"  # before the Message-ID of an order that is in the ledger, but whose lines do not add up to its total
 
 
 def _now() -> datetime:
@@ -61,14 +64,42 @@ def keep(session_factory: sessionmaker[Session], user_id: int, email, *, tries: 
         return row.id
 
 
+def ask_for_a_look(db: Session, user_id: int, email, what: str) -> None:
+    """The order was read and logged, but its prices or quantities may be wrong: say so where the orders that were never read are named.
+    The caller commits."""
+    db.add(WaitingEmail(user_id=user_id, internet_message_id=f"{LOOK}{email.internet_message_id.strip()}"[:512], sender=(email.sender or "")[:300], subject=what[:300],
+                        body="", received_at=_aware(email.received_at), tries=1, next_try_at=None, given_up_at=_now()))
+
+
 def subjects(db: Session, user_id: int) -> dict[str, list]:
-    """For the user's Settings page: the subjects of what is still being tried, and the e-mails to be logged by hand."""
-    rows = db.execute(select(WaitingEmail.id, WaitingEmail.subject, WaitingEmail.sender, WaitingEmail.received_at, WaitingEmail.next_try_at, WaitingEmail.tries)
+    """For the user's Settings page: the subjects of what is still being tried, and the e-mails to be logged by hand (or to be checked,
+    when they are ``logged`` already)."""
+    rows = db.execute(select(WaitingEmail.id, WaitingEmail.internet_message_id, WaitingEmail.subject, WaitingEmail.sender, WaitingEmail.received_at, WaitingEmail.next_try_at, WaitingEmail.tries)
                       .where(WaitingEmail.user_id == user_id).order_by(WaitingEmail.received_at.desc())).all()
     named = [(r.subject.strip() or "(no subject)", r) for r in rows]
     return {"waiting": [s for s, r in named if r.next_try_at is not None and r.tries],
-            "given_up": [{"id": r.id, "subject": s, "sender": (r.sender.split("<")[0].strip(' "') or r.sender.strip(" <>"))[:60], "day": f"{_aware(r.received_at):%-d %b}"}
+            "given_up": [{"id": r.id, "subject": s, "sender": (r.sender.split("<")[0].strip(' "') or r.sender.strip(" <>"))[:60], "day": f"{_aware(r.received_at):%-d %b}",
+                          "logged": r.internet_message_id.startswith(LOOK)}
                          for s, r in named if r.next_try_at is None]}
+
+
+def to_check(db: Session, user_id: int) -> dict[str, Any]:
+    """For the Ledger and Holdings pages: the orders whose prices do not add up, where to put each right, and the ids of their lines."""
+    orders = [m for m in subjects(db, user_id)["given_up"] if m["logged"]]
+    if not orders:
+        return {"orders": [], "lines": set()}
+    mails = {message.removeprefix(LOOK): number for number, message in db.execute(
+        select(WaitingEmail.id, WaitingEmail.internet_message_id).where(WaitingEmail.user_id == user_id, WaitingEmail.internet_message_id.startswith(LOOK)))}
+    lines: dict[int, list[tuple[bool, int]]] = {}
+    for number, message, sold_at in db.execute(select(LedgerEntry.id, LedgerEntry.internet_message_id, LedgerEntry.sold_at)
+                                               .where(LedgerEntry.user_id == user_id, LedgerEntry.internet_message_id.is_not(None))):
+        order_id = mails.get(message) or mails.get(re.sub(r"#\d+$", "", message))  # the second product of an order has "#1" behind it
+        if order_id:
+            lines.setdefault(order_id, []).append((sold_at is not None, number))
+    for order in orders:
+        sold, first = min(lines.get(order["id"], [(True, 0)]))
+        order["link"] = f"/holdings#holding-{first}" if not sold else f"/ledger#ledger-{first}" if first else ""
+    return {"orders": orders, "lines": {number for found in lines.values() for _, number in found}}
 
 
 def forget_given_up(db: Session, user_id: int, ids: list[int]) -> None:

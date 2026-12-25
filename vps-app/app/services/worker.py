@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from weakref import WeakValueDictionary
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
@@ -37,12 +38,13 @@ from app.services.card_box import box_min_roi
 from app.services.fast_price import read_plain_post
 from app.services.search_guard import DEAD_END, OVER_CAP, RESERVED, is_strict
 from app.services.gems import is_gem
+from app.services.lanes import NO_EDGE, UNSAID
 from app.services.new_release import NO_ANSWER
-from app.services.mutes import users_who_muted
+from app.services.mutes import is_muted, users_who_muted
 from app.services.monitor_embed import first_shop_url, honest_retailer, is_shop_url, read_monitor_post, retailer_name
-from app.services.product_memory import post_title
+from app.services.product_memory import REPEAT_DRAW, post_title
 from app.services.lego import names_lego_set, number_in_post
-from app.services.raffles import LONDON, parse_closes_at, preorder_note, profit_range
+from app.services.raffles import LONDON, SALES_SAY_NO, _shop_page, _told_name, invitation_told, parse_closes_at, preorder_note, profit_range
 from app.services.valuation import judge_deal
 from app.services.payouts import FeeConfig as _FeeConfig, compute_payout_matrix as _compute_payout_matrix
 from app.services.research import MarketResearchEngine, calculate_uk_roi
@@ -604,6 +606,7 @@ class DealWorkerPool:
         # LIFO guarantees brand-new Discord drops jump straight to the front instead of waiting behind older spikes
         self.queue: asyncio.LifoQueue[NormalizedLead] = asyncio.LifoQueue(maxsize=1000)
         self._tasks: list[asyncio.Task] = []
+        self._draw_pages: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._running = False
         # Since boot: ingest outcomes + analysis results, shown on /health (no log access needed)
         self.stats: Counter = Counter()
@@ -694,9 +697,9 @@ class DealWorkerPool:
                 ours = is_strict(lead.channel_name)  # a shop watcher's listing: nobody needs to look at it by hand
                 if ours and (lead.lookup_failed or lead.not_priced in (OVER_CAP, RESERVED)):
                     self._put_back(lead)
-                elif lead.not_priced in (OVER_CAP, RESERVED):
+                elif lead.not_priced in (OVER_CAP, RESERVED, NO_EDGE, UNSAID):
                     with self.session_factory() as db:
-                        leave_for_others(db, lead)  # a proven channel may still search for the same offer
+                        leave_for_others(db, lead)  # a proven channel may still search for the same offer, or a post that says more about it
                 heads_up, told = getattr(self, "new_release", None), ""
                 if heads_up is not None and not ours and lead.kind == "deal" and lead.not_priced in NO_ANSWER:
                     told = await heads_up.consider(lead)
@@ -788,7 +791,7 @@ class DealWorkerPool:
 
     def _leave_for_claude(self, lead: NormalizedLead) -> None:
         backlog = getattr(self, "backlog", None)
-        if backlog is None:
+        if backlog is None or lead.kind == "draw":  # the raffle scanner keeps that post, and the hourly check would tell it as an ordinary deal
             return
         from app.services.free_screen import parse_price, search_phrase
 
@@ -822,7 +825,24 @@ class DealWorkerPool:
                     deal.notified_at = stored.notified_at
         return deal
 
+    def _page_lock(self, lead: NormalizedLead) -> asyncio.Lock:
+        """One draw or invitation at a time for each page of a shop."""
+        return self._draw_pages.setdefault(_shop_page(lead.canonical_url), asyncio.Lock()) if lead.canonical_url else asyncio.Lock()
+
     async def _raffle(self, lead: NormalizedLead) -> None:
+        """Two monitors post one invitation in the same second: the second one waits, and is left out when the first was told."""
+        async with self._page_lock(lead):
+            with self.session_factory() as db:
+                if invitation_told(db, lead, lead.shown_price or None):
+                    self.stats["invitation_told_meanwhile"] += 1
+                    return
+                people = db.scalars(select(User.id)).all()
+                if lead.by_invitation and people and all(is_muted(db, who, _told_name(lead.unified_text), lead.canonical_url or "") for who in people):
+                    self.stats["invitation_muted"] += 1  # nobody would hear of it, so it costs no estimate and leaves no card
+                    return
+            await self._draw(lead)
+
+    async def _draw(self, lead: NormalizedLead) -> None:
         """A raffle or launch draw. When the post names a hyped product and its price, eBay's sales are asked first."""
         scanner, deal = getattr(self, "raffle_scanner", None), None
         if lead.twin is not None:
@@ -830,16 +850,45 @@ class DealWorkerPool:
             lead.twin.price_signal = ("🎟️ By invitation: ask for one on the shop's page, it is free" if lead.by_invitation else "🎟️ Launch draw: enter on the shop's page") + (
                 f" before {closes.astimezone(LONDON):%H:%M on %-d %b}" if closes else ". You pay only if you are chosen" if lead.by_invitation else ". Winning is not certain")
             lead.twin.price_signal += preorder_note(lead.unified_text)
+            lead.twin.shown_price, lead.twin.repeat_price = lead.shown_price, lead.repeat_price
             deal = await self.process_lead(lead.twin)
             self.stats["raffle_priced_on_ebay" if deal else "raffle_no_ebay_price"] += 1
+            if lead.twin.not_priced == REPEAT_DRAW:
+                return
+            saved = lead.twin.saved_sales
+            if saved is not None and scanner is not None and (not lead.repeat_price or scanner.worth_entering(saved)):  # (no second card to say "a loss")
+                deal = saved
+        if scanner is not None and lead.repeat_price and deal is None:
+            if lead.twin is None or lead.twin.not_priced not in SALES_SAY_NO and not lead.twin.lookup_failed:  # (eBay is asked again in 30 seconds)
+                await scanner.price_known(lead)
+            return
         if scanner is None:
             return
         found = scanner.priced(lead, deal) if deal is not None else await scanner.process(lead)
+        if deal is not None:
+            await scanner.tell_priced(found, deal)
         self.stats["raffle_ok" if found else "raffle_skipped"] += 1
+        if found is None and lead.twin is not None and not lead.twin.no_profit and lead.twin.not_priced != DEAD_END:
+            self._leave_for_claude(lead.twin.model_copy(update={"kind": "deal", "price_signal": ""}))  # no raffle after all: an ordinary offer
         if found is None or not found.notified_at:  # nobody was told: keep it for the daily check of what was left out
             title = found.title if found else post_title(lead.unified_text)
             self.blocked.add(lead.channel_name, "raffle_no_alert" if found else "raffle_unclear", title, lead.unified_text,
                              f"{found.recommendation or 'no verdict'}, profit {profit_range(found)}" if found else "")
+
+    async def _draw_again(self, lead: NormalizedLead) -> Deal | None:
+        """The second eBay lookup of a draw whose first one had failed: its card on the Raffles page does not know what it sells for."""
+        scanner = getattr(self, "raffle_scanner", None)
+        async with self._page_lock(lead):
+            if scanner is not None and scanner.told_with_profit(lead):
+                lead.not_priced = REPEAT_DRAW
+                deal = None
+            else:
+                deal = await self.process_lead(lead)
+            if scanner is not None:
+                await scanner.priced_later(lead, deal or lead.saved_sales)
+                if lead.repeat_price and deal is None and lead.not_priced not in (REPEAT_DRAW, *SALES_SAY_NO):
+                    await scanner.price_known(lead)  # no sales there after all
+        return deal
 
     async def _worker_loop(self, worker_id: int) -> None:
         while self._running:
@@ -852,7 +901,7 @@ class DealWorkerPool:
                 if getattr(lead, "kind", "deal") == "raffle":
                     await self._raffle(lead)
                     continue
-                deal = await self.process_lead(lead)
+                deal = await (self._draw_again(lead) if lead.kind == "draw" else self.process_lead(lead))
                 self._checked(lead)
                 if deal is None:
                     self.stats["analysis_skipped"] += 1

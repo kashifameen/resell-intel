@@ -12,13 +12,14 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from app.models import AppSettings, Auction, Deal, LedgerEntry, ProcessedEmail, User, WaitingEmail, WatchItem
+from app.models import AppSettings, Auction, Deal, LedgerEntry, ProcessedEmail, SoldComp, User, WaitingEmail, WatchItem
 from app.services import auction_mail
 from app.services.apify_auctions import ApifyAuctions, Target
 from app.services.apify_sold import ApifySold
 from app.services.auctions import AuctionHunter, hunt_words, look_at, off_peak, saved_searches, why_left_out
 from app.services.links import ebay_auctions_url
 from app.services.max_bid import PriceBook, bids_for, extra_words, less_than_the_product, max_bid, same_product
+from app.services.product_key import product_key
 from app.services.typo_hunt import typo_query
 from app.services.worker import get_or_create_runtime_settings
 from tests.conftest import login, register_user
@@ -193,7 +194,7 @@ def test_the_part_words_lose_no_genuine_match_of_the_benchmark():
     from tests.title_benchmark import pairs
 
     genuine = [(c["post"], c["sale"]) for c in pairs() if c["same"]]
-    assert sum(same_product(a, b) for a, b in genuine) >= 289 and not [c["id"] for c in pairs() if not c["same"] and same_product(c["post"], c["sale"])]
+    assert sum(same_product(a, b) for a, b in genuine) >= 930 and not [c["id"] for c in pairs() if not c["same"] and same_product(c["post"], c["sale"])]
 
 
 def test_words_nobody_can_explain_are_shown_and_two_of_them_stop_an_alert(rt):
@@ -899,7 +900,205 @@ def test_two_versions_under_one_key_are_two_prices(hunt):
     with hunt.factory() as db:
         both = db.scalars(select(WatchItem).order_by(WatchItem.id)).all()
         assert [hunt.it.book.price_of_entry(1, w)[0].market for w in both] == [430, 740]
-    assert hunt.it.book.price_of(1, "ASUS ROG Xbox Ally Handheld New Sealed").market == 430
+    assert hunt.it.book.price_of(1, "ASUS ROG Xbox Ally Handheld New Sealed").market == 430 and hunt.it.book.price_of(1, "ASUS ROG Xbox Ally X Handheld New Sealed").market == 740
+
+
+@pytest.mark.parametrize("ours, theirs", [
+    ("Creed Aventus Eau de Parfum 100ml", "Creed Aventus Eau de Parfum New Sealed"), ("Creed Aventus Eau de Parfum 100ml", "Creed Aventus EDP 50ml New Sealed"), ("Creed Aventus Eau de Parfum 100ml", "Creed Aventus EDP 100ml Tester New"),
+    ("Dior Sauvage Eau de Parfum 100ml", "Dior Sauvage EDT 100ml New Sealed"), ("Apple iPad Air with M3 chip 128GB", "Apple iPad Air with M3 chip 256GB New Sealed"), ("Apple iPad Air with M3 chip 128GB", "Apple iPad Air with M3 chip New Sealed"),
+    ("Fourth Wing by Rebecca Yarros Signed Special Edition", "Fourth Wing Rebecca Yarros Hardback New"), ("Elden Ring Nightreign PS5", "Elden Ring Nightreign PS5 Digital Code New"), ("Dyson Supersonic Nural Hair Dryer", "Dyson Supersonic Hair Dryer New Sealed"),
+    ("Taylor Swift The Life of a Showgirl Signed Vinyl", "Taylor Swift The Life of a Showgirl Vinyl New Sealed"), ("Jellycat Bashful Bunny Beige Really Big", "Jellycat Bashful Beige Bunny Medium New"),
+    ("Pop Mart Labubu The Monsters Big Into Energy Series Whole Set", "Pop Mart Labubu The Monsters Big Into Energy Series Whole Set 2 pcs New")])
+def test_an_auction_of_another_edition_or_size_has_no_max_bid(ours, theirs):
+    """The rules of the resell lanes (services/edition_guard.py) hold for auctions too, also when the auction leaves the size out."""
+    assert not same_product(ours, theirs, "Brand New")
+
+
+def _comps(*sales):
+    return [SoldComp(title=title, price_gbp=price, url=f"https://www.ebay.co.uk/itm/12345678{i:04d}", condition="Brand New") for i, (title, price) in enumerate(sales)]
+
+
+@pytest.mark.parametrize("ours, theirs, says_it", [
+    ("Harry Potter Complete Collection Box Set (Hardback)", "Harry Potter Complete Collection Box Set Brand New Sealed", "Harry Potter Complete Collection Hardback Box Set New"),
+    ("Throne of Glass Box Set Sarah J Maas (Hardback)", "Throne of Glass Box Set Sarah J Maas Brand New Sealed", "Throne of Glass Hardback Box Set Sarah J Maas New"),
+    ("Pop Mart Labubu Pin for Love Whole Set 28 pcs", "Pop Mart Labubu Pin for Love Whole Set New Sealed", "Pop Mart Labubu Pin for Love Whole Set 28 pcs New Sealed"),
+    ("Pop Mart Skullpanda Winter Symphony Plush Whole Set", "Pop Mart Skullpanda Winter Symphony Whole Set New", "Pop Mart Skullpanda Winter Symphony Plush Whole Set New"),
+    ("Jellycat Snow Dragon (66cm)", "Jellycat Snow Dragon Soft Toy BNWT", "Jellycat Snow Dragon Soft Toy 66cm BNWT"),
+    ("Jellycat Storm Octopus (49cm)", "Jellycat Storm Octopus BNWT", "Jellycat Storm Octopus 49cm BNWT"),
+    ("ASUS ROG Ally X", "ASUS ROG Ally X-Box Brand New Sealed", "ASUS ROG Ally X Brand New Sealed"), ("ASUS ROG Ally X", "ASUS ROG Ally x Xbox New Sealed", "ASUS ROG Ally-X New Sealed"),
+    ("ASUS ROG Ally X", "ASUS ROG Ally Boxed New", "ASUS ROG Ally X Boxed New Sealed"), ("ASUS ROG Ally X", "ASUS ROG Ally X Box Sealed", "ASUS ROG Ally X - Boxed & Sealed New"),
+    ("ASUS ROG Ally", "ASUS ROG Ally X Box Sealed", "ASUS ROG Ally Boxed New"),
+    ("Black Library Eisenhorn The Omnibus Hardback", "Black Library Eisenhorn The Omnibus New", "Black Library Eisenhorn The Omnibus Hardback New"),
+    ("Black Library Siege of Terra Saturnine Hardback", "Black Library Siege of Terra Saturnine New", "Black Library Siege of Terra Saturnine Hardback New"),
+    ("Shark Stratos Cordless Stick Vacuum Cleaner", "Shark Stratos Vacuum Cleaner New", "Shark Stratos Cordless Stick Vacuum Cleaner New"),
+    ("Shark Stratos Cordless Stick Vacuum Cleaner", "Shark Stratos Upright Vacuum Cleaner Brand New", "Shark Stratos Cordless Stick Vacuum Cleaner Brand New")])
+def test_what_an_auction_leaves_open_is_not_taken_for_the_dearer_one(hunt, ours, theirs, says_it):
+    """Only the hardback, the double set or the big one has a stored price, and the auction does not say that it is one."""
+    _deal(hunt, title=ours)
+    assert hunt.it.book.price_of(1, theirs) is None and hunt.it.book.price_of(1, says_it).title == ours
+
+
+def test_an_entry_that_fits_two_bindings_gets_the_cheaper_price(hunt):
+    _deal(hunt, "hard", "Harry Potter Complete Collection Box Set (Hardback)", 130, 117)
+    _deal(hunt, "soft", "Harry Potter Complete Collection Box Set (Paperback)", 50, 45)
+    _watch(hunt, "Harry Potter Complete Collection Box Set")
+    with hunt.factory() as db:
+        price, could_be = hunt.it.book.price_of_entry(1, db.scalars(select(WatchItem)).one())
+    assert (price.market, could_be) == (50, 2)
+
+
+def test_a_console_by_its_bare_name_has_a_price(hunt):
+    _deal(hunt, title="Nintendo Switch 2", market=380, low=360)
+    assert hunt.it.book.price_of(1, "Nintendo Switch 2 Brand New Sealed").market == 380
+    assert not any(hunt.it.book.price_of(1, f"Nintendo Switch {words} New Sealed") for words in ("2 Game", "2 Mario Kart World", "2 Mario Kart World Bundle", "Console", "2 Pro Controller"))
+
+
+def test_a_stored_price_from_sales_of_another_product_sets_no_bid(hunt):
+    """The version before the edition guard priced the ROG Ally (£435) from sales of the Ally X (£745). That deal is still on file: "bid up to £506"."""
+    title = "ASUS ROG Xbox Ally Handheld Console"
+    _deal(hunt, "wrong", title, 745, 741, comps=_comps(("ASUS ROG Xbox Ally X Handheld Console New", 745), ("ASUS ROG Xbox Ally X New Sealed", 750), ("ASUS ROG Xbox Ally X Console New", 740)))
+    _seen(hunt, title=f"{title} New Sealed", price_gbp=350.0, ends_at=hunt.clock.now + timedelta(hours=1))
+    asyncio.run(hunt.it.tick())
+    assert hunt.told == [] and hunt.it.book.price_of(1, f"{title} New Sealed") is None
+    _deal(hunt, "right", title, 435, 430, when=NOW - timedelta(days=9), comps=_comps(("ASUS ROG Xbox Ally Handheld Console New", 435), ("ASUS ROG Xbox Ally New Sealed", 430)))
+    hunt.it.book.forget()
+    assert hunt.it.book.price_of(1, f"{title} New Sealed").market == 435, "an older price of the right one is used"
+
+
+def test_what_a_post_said_in_a_field_belongs_to_the_name_of_its_price(hunt):
+    """"Google Pixel 10 Pro", "Storage: 256GB": its price is no price of the 128GB one, and the watch entry the app has renamed finds it."""
+    name, text = "Google Pixel 10 Pro Smartphone", "[Embed 1]\nTitle: Google Pixel 10 Pro Smartphone\nStorage: 256GB\nCurrent Price: £600"
+    _deal(hunt, "d1", name, 705, 690, raw_text=text, comps=_comps(("Google Pixel 10 Pro 256GB Smartphone New", 700), ("Google Pixel 10 Pro Smartphone 256GB Sealed", 710)))
+    price = hunt.it.book.price_of(1, "Google Pixel 10 Pro 256GB Smartphone New Sealed")
+    assert price.market == 705 and "256GB" in price.title
+    assert not hunt.it.book.price_of(1, "Google Pixel 10 Pro 128GB Smartphone New Sealed") and not hunt.it.book.price_of(1, "Google Pixel 10 Pro Smartphone New Sealed")
+    _watch(hunt, f"{name} 256GB", kind="product", note=f"{name} 256GB", source="auto")
+    with hunt.factory() as db:
+        assert hunt.it.book.price_of_entry(1, db.scalars(select(WatchItem)).one())[0].market == 705
+    # the 512GB ones made this price
+    _deal(hunt, "d2", "Google Pixel 11 Pro Smartphone", 905, 890, raw_text=text.replace("10", "11"), comps=_comps(("Google Pixel 11 Pro 512GB Smartphone New", 900), ("Google Pixel 11 Pro 512GB Sealed", 910), ("Google Pixel 11 Pro 256GB New", 700)))
+    hunt.it.book.forget()
+    assert not any(hunt.it.book.price_of(1, f"Google Pixel 11 Pro {size}Smartphone New Sealed") for size in ("", "256GB ", "512GB "))
+
+
+@pytest.mark.parametrize("ours, sold, right, wrong", [
+    ("Shark FlexStyle Air Styler", "Shark FlexStyle HD440UK Air Styler New", "Shark FlexStyle Air Styler HD440UK New Sealed", "Shark FlexStyle Air Styler HD430UK New Sealed"),
+    ("Jellycat Snow Dragon", "Jellycat Snow Dragon 66cm BNWT", "Jellycat Snow Dragon 66cm New with Tags", "Jellycat Snow Dragon 23cm New with Tags")])
+def test_the_sales_behind_a_price_say_which_one_it_is_of(hunt, ours, sold, right, wrong):
+    _deal(hunt, title=ours, comps=_comps((sold, 600), (f"{sold} Sealed", 590)))
+    assert hunt.it.book.price_of(1, right) and hunt.it.book.price_of(1, wrong) is None
+
+
+def _toy(hunt, deal_id="d1", name="Jellycat Amuseable Birthday Cake", field="", market=60, **over):
+    """A Jellycat whose sellers leave the size out, as most do."""
+    text = f"[Embed 1]\nTitle: {name}\nSize: {field}\nCurrent Price: £30" if field else ""
+    _deal(hunt, deal_id, name, market, market - 5, raw_text=text, comps=over.pop("comps", _comps((f"{name} BNWT", market), (f"{name} New with Tags", market - 2), (f"{name} Soft Toy New", market + 2))), **over)
+    hunt.it.book.forget()
+    return lambda title: getattr(hunt.it.book.price_of(1, title), "market", None)
+
+
+def test_a_dragon_that_does_not_say_how_big_it_is_does_not_get_the_big_ones_price(hunt):
+    name = "Jellycat Snow Dragon"
+    price = _toy(hunt, name=name, market=600, comps=_comps((f"{name} 66cm BNWT", 600), (f"{name} 66cm BNWT Sealed", 590), (f"{name} BNWT", 610)))
+    assert price(f"{name} Soft Toy BNWT") is None and price(f"{name} 66cm Soft Toy BNWT") == 600 and price(f"{name} 23cm BNWT") is None
+    # the small one's price is never too high for one that names no size
+    price = _toy(hunt, name="Jellycat Sun Dragon", market=25, deal_id="d2", comps=_comps(("Jellycat Sun Dragon 18cm BNWT", 25), ("Jellycat Sun Dragon 18cm New", 26)))
+    assert price("Jellycat Sun Dragon BNWT") == 25
+
+
+def test_a_size_in_a_field_that_no_seller_repeats_keeps_the_price(hunt):
+    """It is a price of that size: for an auction that says it, and for the entry of the post. One that says nothing may be a smaller one."""
+    name = "Jellycat Amuseable Birthday Cake"
+    price = _toy(hunt, field="24cm")
+    assert price(f"{name} 24cm BNWT New") == 60 and price(f"{name} 40cm BNWT New") is None and price(f"{name} BNWT New") is None
+    _watch(hunt, name, kind="product", note=name, product_key=product_key(name))
+    entry = lambda: hunt.factory().scalars(select(WatchItem)).one()  # noqa: E731
+    found = hunt.it.book.price_of_entry(1, entry())
+    assert (found[0].market, found[0].cm, found[1]) == (60, "24cm", 1)
+    # one seller who does name it agrees, and one who names another does not
+    price = _toy(hunt, field="24cm", deal_id="d2", market=61, when=NOW, comps=_comps((f"{name} BNWT", 61), (f"{name} 24cm New", 62), (f"{name} New with Tags", 60)))
+    assert price(f"{name} 24cm BNWT New") == 61
+    price = _toy(hunt, field="24cm", deal_id="d3", market=120, when=NOW + timedelta(minutes=1), comps=_comps((f"{name} BNWT", 61), (f"{name} 40cm New", 120), (f"{name} 40cm BNWT", 121)))
+    assert price(f"{name} 24cm BNWT New") == 61, "the 40cm ones made that price"
+    # two sizes on file: each auction gets its own, and the entry the cheaper one
+    price = _toy(hunt, field="40cm", deal_id="d4", market=121, when=NOW + timedelta(minutes=2))
+    assert price(f"{name} BNWT New") is None and price(f"{name} 40cm BNWT New") == 121 and price(f"{name} 24cm BNWT New") == 61
+    found = hunt.it.book.price_of_entry(1, entry())
+    assert (found[0].market, found[1]) == (61, 2), "the cheaper size, as for any entry that could be several"
+
+
+def test_a_small_ones_price_is_never_too_high(hunt):
+    name = "Jellycat Amuseable Birthday Cake"
+    price = _toy(hunt, field="18cm", market=25, when=NOW - timedelta(days=1))
+    assert price(f"{name} BNWT New") == price(f"{name} 18cm New") == 25
+    price = _toy(hunt, "d2", market=60, when=NOW)  # and one of which nobody says a size
+    assert price(f"{name} BNWT New") == price(f"{name} 18cm New") == 25
+
+
+@pytest.mark.parametrize("name, words", [(name, words) for name in ("Jellycat Amuseable Birthday Cake", "Jellycat Snow Dragon", "Jellycat Storm Octopus", "Jellycat Bashful Beige Bunny", "Jellycat Fuddlewuddle Lion")
+                                         for words in ("", " Soft Toy", " Plush", " - Selfridges")])
+@pytest.mark.parametrize("small", [" (18cm)", " 18cm", ", Small", " Soft Toy, Small", "field", "sales"])
+def test_a_big_ones_price_goes_to_no_auction_that_names_no_size(hunt, name, words, small):
+    """Whatever the shops write behind the name, and whether or not we know that there is a small one."""
+    _toy(hunt, "small", f"{name}{'' if small in ('field', 'sales') else small}", field="18cm" if small == "field" else "", market=25, when=NOW - timedelta(days=1),
+         comps=_comps((f"{name} 18cm BNWT", 25), (f"{name} 18cm New with Tags", 24), (f"{name} 18cm Soft Toy New", 26)) if small == "sales" else [])
+    price = _toy(hunt, "big", f"{name}{words}", field="40cm", market=121, when=NOW,
+                 comps=_comps((f"{name} BNWT", 121), (f"{name} New with Tags", 119), (f"{name} Soft Toy New", 123)))
+    for said in ("BNWT", "Soft Toy New", "New with Tags", "Plush BNWT", ""):
+        assert price(f"{name} {said}") in (None, 25), said
+    assert price(f"{name} 40cm BNWT") == 121
+
+
+def test_a_soother_or_a_bathrobe_bear_is_no_size_of_the_toy(hunt):
+    for i, (title, market) in enumerate((("Jellycat Bashful Beige Bunny Soother", 22), ("Jellycat Bashful Beige Bunny Medium", 28), ("Jellycat Bashful Beige Bunny Small", 18), ("Jellycat Bartholomew Bear Bathrobe", 35),
+                                         ("Jellycat Bartholomew Bear Large", 60), ("Jellycat Bartholomew Bear Huge", 110))):
+        price = _toy(hunt, f"d{i}", title, market=market, comps=[])
+    assert price("Jellycat Bashful Beige Bunny Soother BNWT") == 22 and price("Jellycat Bartholomew Bear Bathrobe New with Tags") == 35
+    entry = WatchItem(user_id=1, kind="product", term="Jellycat Bartholomew Bear Bathrobe", note="Jellycat Bartholomew Bear Bathrobe", product_key=product_key("Jellycat Bartholomew Bear Bathrobe"))
+    found = hunt.it.book.price_of_entry(1, entry)
+    assert (found[0].market, found[1]) == (35, 1)
+
+
+def test_an_entry_typed_by_hand_gets_the_cheaper_size_or_is_told_which_one_it_is(hunt):
+    name = "Jellycat Amuseable Birthday Cake"
+    typed = lambda term: hunt.it.book.price_of_entry(1, WatchItem(user_id=1, kind="keyword", term=term, note="", product_key=""))  # noqa: E731
+    _toy(hunt, "big", name, field="40cm", market=121, when=NOW)
+    assert all((found[0].market, found[0].cm, found[1]) == (121, "40cm", 1) for found in map(typed, (name, "birthday cake", "jellycat cake")))
+    _toy(hunt, "small", f"{name} (18cm)", market=25, when=NOW - timedelta(days=1), comps=[])
+    assert all((found[0].market, found[1]) == (25, 2) for found in map(typed, (name, "birthday cake", "jellycat cake")))
+
+
+def test_a_set_priced_from_figures_is_no_price_of_a_plush_set(hunt):
+    name = "Pop Mart Skullpanda Winter Symphony"
+    _deal(hunt, title=f"{name} Whole Set", market=110, low=105, comps=_comps((f"{name} Whole Set 6 Figures New", 110), (f"{name} Whole Set of 6 Figures New Sealed", 111), (f"{name} 6 Figures Whole Set New", 109)))
+    price = lambda title: getattr(hunt.it.book.price_of(1, title), "market", None)  # noqa: E731
+    assert price(f"{name} Plush Whole Set New") is None and price(f"{name} Whole Set New") == 110
+
+
+def test_one_seller_of_pendants_who_counts_figures_changes_nothing(hunt):
+    name = "Pop Mart Labubu Big Into Energy Plush Whole Set"
+    _deal(hunt, title=name, market=150, low=149, comps=_comps((f"{name} New Sealed", 150), (f"{name} of 6 New", 149), (f"{name} New", 151), (f"{name} 6 Figures New", 150)))
+    assert hunt.it.book.price_of(1, f"{name} New Sealed").market == 150
+
+
+@pytest.mark.parametrize("army", ["Space Marines", "Orks", "Necrons"])
+def test_a_codex_is_a_hardback_whether_it_says_so_or_not(hunt, army):
+    _deal(hunt, title=f"Warhammer 40,000 Codex {army} (HB)", market=45, low=44)
+    assert hunt.it.book.price_of(1, f"Games Workshop Warhammer 40k Codex {army} New Sealed").market == 45
+
+
+def test_new_sales_of_a_deal_count_although_the_price_is_the_same(hunt):
+    """"Re-analyse" keeps the deal and often finds the same median. What was remembered of the old sales stayed until the app started again."""
+    title, clean = "ASUS ROG Xbox Ally Handheld Console", _comps(("ASUS ROG Xbox Ally Console New", 435), ("ASUS ROG Xbox Ally New Sealed", 435))
+    _deal(hunt, "d1", title, 435, 430, comps=[*_comps(("ASUS ROG Xbox Ally Console New", 435), ("ASUS ROG Xbox Ally X New", 745))])
+    assert hunt.it.book.price_of(1, f"{title} New Sealed") is None
+    with hunt.factory() as db:
+        deal = db.get(Deal, "d1")
+        deal.comps.clear()
+        deal.comps.extend(clean)
+        db.commit()
+    hunt.clock.now += timedelta(minutes=11)
+    assert hunt.it.book.price_of(1, f"{title} New Sealed").market == 435
 
 
 def test_the_users_own_target_does_not_let_a_part_back_in(hunt):
@@ -1258,3 +1457,139 @@ def test_health_has_counts_and_the_apify_share_but_no_products(app, client, hunt
     said = client.get("/health").json()["auctions"]
     assert said["tracked"] == 1 and said["apify"]["today_cap"] == 20 and said["apify"]["enabled"] is False and {"today_used", "month_used"} <= set(said["apify"])
     assert "Falcon" not in json.dumps(said) and "75192" not in json.dumps(said)
+
+
+# ---- found by a comparison of about 2,000 made-up auctions with 300 made-up deals -----------------------------------------
+@pytest.mark.parametrize("ours, theirs, genuine", [
+    ("Warhammer 40,000 Leviathan Box Set", "Warhammer 40k Leviathan Book New", "Warhammer 40k Leviathan Box Set New Sealed"),
+    ("Warhammer 40,000 Leviathan Box Set", "Warhammer 40k Leviathan Miniatures New", "Games Workshop Warhammer 40k Leviathan Miniatures Box Set New"),
+    ("Warhammer Age of Sigmar Skaventide", "Warhammer Age of Sigmar Skaventide Book New", "Warhammer Age of Sigmar Skaventide Box Set New"),
+    ("Broken Realms: Morathi (Hardback)", "Warhammer Age of Sigmar Broken Realms Morathi Paperback Book New", "Warhammer Age of Sigmar Broken Realms Morathi Hardback Book New"),
+    ("Warhammer 40,000 Space Marines Combat Patrol", "Warhammer 40k Combat Patrol Space Marines Book New", "Warhammer 40k Combat Patrol Space Marines Miniatures New"),
+    ("DJI Osmo Pocket 3", "DJI Osmo Pocket 3 Wireless Microphone New", "DJI Osmo Pocket 3 with Mic New"),
+    ("DJI Osmo Pocket 3", "DJI Mic 2 Osmo Pocket 3 New", "DJI Osmo Pocket 3 New Sealed"),
+    ("Sennheiser Momentum 4 Wireless Headphones", "Sennheiser Momentum True Wireless 4 New Sealed", "Sennheiser Momentum 4 Wireless Over-Ear Headphones Black New"),
+    ("Sennheiser Momentum True Wireless 4 Earbuds", "Sennheiser Momentum 4 Wireless Over-Ear Headphones New", "Sennheiser Momentum True Wireless 4 New Sealed"),
+    ("Sony WF-1000XM5 Wireless Headphones", "Sony WH-1000XM5 Wireless Headphones New", "Sony WF-1000XM5 True Wireless Earbuds New"),
+    ("LEGO Pokemon 72153 Venusaur, Charizard and Blastoise", "LEGO Pokemon 72153 Charizard New", "LEGO 72153 Pokemon Venusaur Charizard Blastoise New"),
+    ("LEGO Pokemon 72153 Venusaur, Charizard and Blastoise", "LEGO Pokemon 72153 Venusaur New", "LEGO Pokemon 72153 New Sealed"),
+    ("LEGO BrickHeadz 40547 Obi-Wan Kenobi & Darth Vader", "LEGO BrickHeadz 40547 Darth Vader New", "LEGO BrickHeadz 40547 Obi Wan Kenobi and Darth Vader New"),
+])
+def test_what_shares_the_name_and_costs_a_part_of_it(ours, theirs, genuine):
+    assert not same_product(ours, theirs) and same_product(ours, genuine)
+
+
+@pytest.mark.parametrize("ours, genuine", [
+    ("LEGO Technic 42151 Bugatti Bolide, Car Model Kit, Gift for Boys and Girls", "LEGO Technic 42151 Bugatti Bolide New"),
+    ("LEGO Harry Potter 76419 Hogwarts Castle and Grounds", "LEGO 76419 Hogwarts Castle New Sealed"),
+    ("LEGO Dungeons & Dragons 21348 Red Dragon's Tale", "LEGO Ideas 21348 Red Dragons Tale New"),
+    ("LEGO Pokémon 40911 Mini Pokémon Center (2,500 LEGO Insiders Points + Any Purchase)", "LEGO Pokemon 40911 Mini Pokemon Center Insiders GWP New Sealed"),
+])
+def test_a_set_with_a_long_name_is_no_set_of_several(ours, genuine):
+    assert same_product(ours, genuine)
+
+
+def test_one_shop_that_names_all_three_models_is_enough(hunt):
+    _deal(hunt, "d1", "LEGO Pokemon 72153", 600, 560)
+    _deal(hunt, "d2", "LEGO Pokemon 72153 Venusaur, Charizard and Blastoise", 600, 560)
+    hunt.it.book.forget()
+    assert hunt.it.book.price_of(1, "LEGO Pokemon 72153 Charizard New") is None and hunt.it.book.price_of(1, "LEGO Pokemon 72153 New Sealed").market == 600
+
+
+@pytest.mark.parametrize("name, field, said, other", [("Garmin Fenix 8", "51mm", "51mm AMOLED", "43mm AMOLED"), ("Apple Watch Series 11", "46mm", "46mm GPS", "42mm GPS"),
+                                                      ("Garmin Fenix 8", "", "51mm AMOLED", "47mm")])
+def test_a_watch_whose_size_stands_in_a_field_is_not_the_price_of_every_size(hunt, name, field, said, other):
+    price = _toy(hunt, name=name, field=field, market=780, comps=_comps((f"{name} {said} New", 780), (f"{name} {said} New Sealed", 770), (f"{name} New", 790)))
+    assert price(f"{name} {said} New") == 780 and price(f"{name} {other} New") is None
+    price = _toy(hunt, "d2", name, field=other[:4], market=600, when=NOW, comps=_comps((f"{name} {other} New", 600), (f"{name} {other} New Sealed", 610)))
+    assert price(f"{name} {said} New") == 780 and price(f"{name} {other} New") == 600
+
+
+# ---- found by the last comparison with the live version ---------------------------------------------------------------------
+@pytest.mark.parametrize("ours, genuine", [
+    ("LEGO Creator 3in1 31109 Pirate Ship, Inn & Skull Island", "LEGO Creator 31109 Pirate Ship Brand New Sealed"),
+    ("LEGO Creator 3in1 31129 Majestic Tiger, Panda & Koi Fish", "LEGO 31129 Majestic Tiger BNIB"),
+    ("LEGO City 60337 Express Passenger Train, Remote Control, Bluetooth", "LEGO City 60337 Express Passenger Train New Sealed"),
+    ("LEGO Friends 42639 Andrea's Modern Mansion, Doll House, Mini-Dolls", "LEGO Friends 42639 Andrea's Modern Mansion Brand New Sealed"),
+    ("LEGO Star Wars 75337 AT-TE Walker, Commander Cody, Droids", "LEGO Star Wars 75337 AT-TE Walker New Sealed"),
+    ("LEGO Minecraft 21265 The Crafting Table, Steve, Alex, Creeper", "LEGO Minecraft Crafting Table 21265 BNIB"),
+    ("LEGO Disney Stitch 43249, Lilo & Stitch", "LEGO Disney 43249 Stitch New Sealed"),
+    ("LEGO Icons 10355 Blacktron Renegade + Imperial Dropship & Coin", "LEGO Icons 10355 Blacktron Renegade New Sealed"),
+    ("LEGO BrickHeadz 40495 Harry, Hermione, Ron & Hagrid", "LEGO Brickheadz Harry Potter 40495 New Sealed"),
+    ("LEGO Pokémon Iconic Trainer Moments Poké Ball 72154 Set for Adults, Display Model Kit, Pikachu & Eevee Figures, 2386 pieces", "LEGO Pokemon 72154 Iconic Trainer Moments Poke Ball 2386pcs New Sealed"),
+    ("Warhammer Age of Sigmar Skaventide", "Warhammer Age of Sigmar Skaventide Model Kit New"),
+    ("LEGO BrickHeadz 40547 Obi-Wan Kenobi & Darth Vader", "LEGO BrickHeadz 40547 Obi-Wan & Darth Vader New Sealed"),
+    ("Apple AirPods Pro 3 Wireless Headphones", "Apple AirPods Pro 3 In-Ear Headphones New Sealed"),
+    ("Bowers & Wilkins Pi8 Headphones", "Bowers & Wilkins Pi8 True Wireless Headphones New"),
+    ("DJI Osmo Pocket 3 Creator Combo", "DJI Osmo Pocket 3 Creator Combo Camera & Mic 2 New"),
+    ("DJI Osmo Pocket 3", "DJI Osmo Pocket 3 (Mic 2 Included) New"),
+    ("Turtle Beach Stealth 700 Gen 3 Wireless Gaming Headset Xbox", "Turtle Beach Stealth 700 Gen 3 Wireless Xbox Gaming Headset Noise Cancelling Mic New"),
+    ("Warhammer 40k Arks of Omen: Angron", "Warhammer 40k Arks of Omen Angron Book New"),
+    ("Warhammer 40k Imperial Armour Compendium", "Warhammer 40k Imperial Armour Compendium Book New"),
+    ("Warhammer 40,000 Core Rulebook 10th Edition Hardback", "Warhammer 40k 10th Edition Core Rulebook Hardback BNIB"),
+    ("Warhammer Age of Sigmar Core Rules 4th Edition", "Warhammer Age of Sigmar Core Rules 4th Edition New"),
+    ("Jellycat Odell Octopus - Little", "Jellycat Odell Octopus Little BNWT"),
+    ("Jellycat Odell Octopus Little", "Jellycat Little Odell Octopus BNWT"),
+    ("Jellycat Amuseable Nordic Spruce Christmas Tree Little", "Jellycat Amuseable Nordic Spruce Christmas Tree Little New with Tags"),
+    ("Fleetwood Mac Rumours Vinyl LP", "Fleetwood Mac Rumours LP Vinyl Brand New MINT"),
+    ("Mario Kart World Nintendo Switch 2", "Mario Kart World Nintendo Switch 2 New Sealed Mint"),
+    ("Thrustmaster T248 Racing Wheel PS5", "Thrustmaster T248 PS5 New Sealed"),
+])
+def test_ordinary_words_that_took_a_price_away(ours, genuine):
+    assert same_product(ours, genuine)
+
+
+@pytest.mark.parametrize("ours, theirs", [
+    ("Warhammer 40,000: Leviathan", "Warhammer 40k Leviathan Miniatures New"),
+    ("Warhammer Age of Sigmar: Skaventide", "Warhammer Age of Sigmar Skaventide Miniatures New"),
+    ("Warhammer Quest Cursed City", "Warhammer Quest Cursed City Miniatures New"),
+    ("Warhammer 40,000 Kill Team: Hivestorm", "Warhammer 40k Kill Team Hivestorm Miniatures New"),
+    ("Warhammer 40,000 Core Rulebook 10th Edition Hardback", "Warhammer 40k 9th Edition Core Rulebook Hardback New"),
+    ("Warhammer 40,000 Core Rulebook 10th Edition", "Warhammer 40k 10th Edition Datacards New"),
+    ("Warhammer 40,000 Core Rulebook 10th Edition", "Warhammer Age of Sigmar Core Rulebook 4th Edition New"),
+    ("Bose QuietComfort Ultra", "Bose QuietComfort Ultra Earbuds New"),
+    ("LEGO BrickHeadz 40495 Harry, Hermione, Ron & Hagrid", "LEGO BrickHeadz 40495 Hagrid BNIB"),
+    ("LEGO Pokemon 72153 Venusaur, Charizard and Blastoise Building Kit for Adults", "LEGO Pokemon 72153 Charizard New"),
+    ("DJI Osmo Pocket 3 Creator Combo", "DJI Osmo Pocket 3 Creator Combo Mic New"),
+    ("Sennheiser Momentum 4 Wireless", "Sennheiser Momentum True Wireless 4 New Sealed"),
+    ("Fleetwood Mac Rumours Vinyl LP", "Fleetwood Mac Rumours Vinyl LP New Mint Green Vinyl"),
+])
+def test_and_those_that_still_do(ours, theirs):
+    assert not same_product(ours, theirs)
+
+
+@pytest.mark.parametrize("small", ["Jellycat Snow Dragon (23cm)", "Jellycat Snow Dragon Small"])
+def test_one_seller_who_says_66cm_is_enough(hunt, small):
+    name = "Jellycat Snow Dragon"
+    price = _toy(hunt, name=name, market=600, comps=_comps(*((f"{name} 66cm BNWT", 600),) * 2, *((f"{name} BNWT", 600),) * 5))
+    assert price(f"{name} BNWT") is None and price(f"{name} 66cm BNWT") == 600
+    _deal(hunt, "d2", small, 48, 44)
+    hunt.it.book.forget()
+    assert price(f"{name} BNWT") in (None, 48)
+    for kind in ("keyword", "product"):
+        entry = WatchItem(user_id=1, kind=kind, term=name, note=name if kind == "product" else "", product_key=product_key(name) if kind == "product" else "")
+        found = hunt.it.book.price_of_entry(1, entry)
+        assert (found[0].market, found[1]) == (48, 2), kind
+
+
+def test_the_page_says_which_size_a_price_is_of(hunt):
+    name = "Jellycat Snow Dragon"
+    _toy(hunt, name=name, market=600, comps=_comps(*((f"{name} 66cm BNWT", 600),) * 3))
+    entry = WatchItem(user_id=1, kind="product", term=name, note=name, product_key=product_key(name))
+    assert hunt.it.book.price_of_entry(1, entry)[0].size == "really big"
+    _deal(hunt, "d2", "Jellycat Storm Octopus (23cm)", 30, 27)
+    hunt.it.book.forget()
+    assert hunt.it.book.price_of(1, "Jellycat Storm Octopus 23cm BNWT").size == "", "the title says it"
+
+
+def test_the_price_of_the_size_an_auction_names_comes_first(hunt):
+    name = "Garmin Fenix 8"
+    price = _toy(hunt, "old", name, market=650, when=NOW - timedelta(days=20), comps=[])
+    price = _toy(hunt, "new", name, field="51mm", market=780, when=NOW - timedelta(days=2), comps=_comps((f"{name} 51mm New", 780), (f"{name} 51mm AMOLED New", 779)))
+    assert price(f"{name} 51mm New") == 780 and price(f"{name} 43mm New") == 650
+
+
+def test_a_watch_post_whose_sales_are_of_another_size_has_no_price(hunt):
+    name = "Garmin Fenix 8"
+    price = _toy(hunt, name=name, field="43mm", market=720, comps=_comps((f"{name} 51mm AMOLED New", 780), (f"{name} 47mm New", 720), (f"{name} 43mm New", 620)))
+    assert price(f"{name} 43mm New") is None and price(f"{name} 51mm New") is None

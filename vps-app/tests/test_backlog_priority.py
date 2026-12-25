@@ -18,7 +18,8 @@ def _lead(n: int, text: str, channel: str = "50-70-discount") -> NormalizedLead:
 
 @pytest.mark.parametrize("text,junk", [
     ("A CAUSE D UN ASSASSINAT - BLU-RAY £17.80", True),
-    ("Harry Potter paperback box set £25", True),
+    ("Harry Potter paperback £5", True),
+    ("Harry Potter paperback box set £25", False),  # a box set of books is not any paperback (resell lanes, 24 Dec)
     ("Vitamin D3 capsules 365 pack £12", True),
     ("Dune Part Two 4K Blu-ray Steelbook limited edition £30", False),
     ("LEGO 75375 Millennium Falcon £59.99", False),

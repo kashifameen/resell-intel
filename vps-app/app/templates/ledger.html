@@ -19,6 +19,7 @@
   </div>
 </div>
 
+{% include "partials/price_check.html" %}
 <section class="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Totals">
   <div class="glass-card rounded-2xl border border-slate-800/90 p-4">
     <div class="text-[11px] font-semibold text-slate-400">Capital Tied Up</div>
@@ -174,6 +175,7 @@
       </div>
     </div>
     <p class="mt-2 text-xs text-slate-300"><span class="font-mono">{{ e.quantity_bought }} × {{ gbp(e.actual_buy_gbp) }}</span>{% if e.cashback_earned_gbp %} less <span class="font-mono">{{ gbp(e.cashback_earned_gbp) }}</span> cashback{% endif %}{% if e.is_sold %} · sold {{ uk_day(e.sold_at).strftime('%-d %b %Y') }} for <span class="font-mono">{{ gbp(e.actual_sell_gbp) }}</span>{% if e.quantity_bought > 1 %} each{% endif %}{% if e.target_exit_platform %} on {{ e.target_exit_platform }}{% endif %}{% elif e.target_exit_platform %} · to sell on {{ e.target_exit_platform }}{% endif %}</p>
+    {% if e.id in price_check.lines %}<p class="mt-1.5"><span data-check-price class="badge badge-weak">⚠ Check price and quantity</span></p>{% endif %}
     {% if e.split_from_id or e.sale_group %}<p class="mt-1 text-[11px] text-slate-400">{% if e.sale_group %}One sale, taken from more than one purchase: the oldest first.{% else %}Part of a bigger purchase.{% endif %}</p>{% endif %}
     <div class="mt-3 flex flex-wrap items-start gap-2">
       {% if not e.is_sold %}

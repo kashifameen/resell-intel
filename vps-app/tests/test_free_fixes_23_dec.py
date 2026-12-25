@@ -287,7 +287,7 @@ def test_makers_with_everyday_or_odd_names_count_too(lane, maker, title, theirs,
 
 @pytest.mark.parametrize("maker,title,sale", [
     ("Nintendo", "Mario Kart World Switch 2 Game", "Mario Kart World Nintendo Switch 2 Game Sealed"), ("Nintendo", "Pokemon Legends Z-A Switch 2", "Pokemon Legends Z-A Switch 2 New Sealed"),
-    ("Games Workshop", "Warhammer 40k Space Marines Combat Patrol", "Warhammer 40k Space Marines Combat Patrol New"),
+    ("Games Workshop", "Warhammer 40k Space Marines Battleforce", "Warhammer 40k Space Marines Battleforce New"),  # an ordinary box at full price is not searched for
     ("Wizards of the Coast", "Magic The Gathering Final Fantasy Play Booster Box", "Magic The Gathering Final Fantasy Play Booster Box Sealed"),
     ("The North Face", "Men's Denali Fleece Jacket", "North Face Mens Denali Fleece Jacket Black L BNWT"),
     ("Jack And Jones", "Slim Glenn Stretch Jeans", "Jack & Jones Mens Slim Glenn Stretch Jeans"),
@@ -494,7 +494,7 @@ def test_what_proven_channels_did_not_need_is_not_wasted_at_midnight(day):
     for minute in range(20 * 60, 24 * 60, 2):
         day.clock.now = datetime(2026, 12, 24, tzinfo=timezone.utc) + timedelta(minutes=minute)
         day.search(f"hype-{minute % 97}", HYPED)
-    assert day.api.left_today() <= 8 + day.guard.shops_now() + 1  # only the box and shop searches are left
+    assert day.api.left_today() <= 8 + day.guard.shops_now() + day.guard.lanes_now() + 1  # only the box, shop and resell-lane searches are left
 
 
 def test_the_shops_keep_their_slice_on_a_busy_day(day):

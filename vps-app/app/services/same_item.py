@@ -14,11 +14,12 @@ from typing import Sequence
 
 from app.schemas import SoldCompItem
 from app.services.card_box import KIND_WORDS, box_search, is_card_product, kind_of_box, one_spelling, other_box, without_box_count, years
-from app.services import card_games
+from app.services import card_games, edition_guard
 from app.services.lego import is_accessory
 from app.services.model_check import mentions, model_numbers
 from app.services.monitor_embed import fold
-from app.services.seller_words import NOISE, SUFFIXES, deck_by_name, misspelt, one_spelling as seller_spelling
+from app.services.lanes import BEAUTY_TECH
+from app.services.seller_words import NOISE, SUFFIXES, deck_by_name, misspelt, one_spelling as seller_spelling, without_chatter
 from app.services.valuation import FULL_WEIGHT_DAYS, HARD_LOW, age_in_days
 
 _STOP = {"the", "a", "an", "and", "of", "for", "with", "in", "new", "sealed", "uk", "english", "pokemon", "pokémon",
@@ -269,7 +270,17 @@ def _names_no_set(word: str) -> bool:
 
 
 def search_words(title: str, limit: int = 6, by_name: bool = False) -> str:
-    """The words that name the product, for a search where every word must be in the listing's title."""
+    """The words that name the product, for a search where every word must be in the listing's title.
+
+    In the resell lanes with what tells its edition apart ("100ml", "signed", "fairyloot"), even out of a bracket: the first 60 sales
+    of "Fourth Wing" are all of the ordinary one. ``by_name``: a wider net for the second search."""
+    title = edition_guard.without_asides(title)
+    facts = " ".join(edition_guard.search_facts(title, most=1 if by_name else 2)).split()
+    name = edition_guard.search_name(title) or _name_words(title, limit, by_name).split()
+    return " ".join([*name, *(w for w in facts if w not in name)])
+
+
+def _name_words(title: str, limit: int, by_name: bool) -> str:
     if not by_name and (models := _models(title)):  # "philips xp9407": the model number names it better than the shop's description
         before = _plain(title).split(models[0])[0]
         words = [w for w in re.findall(r"\b[a-z]{2,}\b", before) if w not in _STOP | _DESCRIBES | _FILLER | _TIERS]
@@ -327,7 +338,7 @@ def _wired(text: str) -> bool | None:
 
 
 def is_multi(title: str) -> bool:
-    return bool(_MULTI_RE.search(title or ""))
+    return bool(_MULTI_RE.search(title or "")) and bool(_MULTI_RE.search(edition_guard.one_thing(title)))
 
 
 _COUNTS_RE = re.compile(r"\b(\d{1,3})\s*x?\s*-?\s*(?:(?:booster|sealed|sticker|card)\s+)*(?:packs?|packets?|pks?|boosters)\b|\b(?:packs?|set|box|bundle|lot|case)\s+of\s+(\d{1,3})\b"
@@ -389,8 +400,8 @@ def other_version(title: str, other: str) -> bool:
         sums, others = ({a or b for a, b in _MONEY_RE.findall(t)} for t in (title, other))
         if (sums or others) and not sums & others:
             return True
-    if _other_shape(title, other):
-        return True
+    if _other_shape(title, other) or edition_guard.other_edition(title, other):
+        return True  # (signed, 50ml, the whole set: whichever of the two says it)
     title, other = _WITHOUT_RE.sub(" ", title), _WITHOUT_RE.sub(" ", other)
     return any(which.search(title) and which.search(other) and bool(says.search(title)) != bool(says.search(other)) for which, says in _VERSION_OF)
 
@@ -433,7 +444,7 @@ def adds_something(title: str, other: str, said: str = "") -> bool:
     ``said``: the shop's whole title, when ``title`` is only the part of it that names the product."""
     a, b = norm(title), norm(other)
     whole = norm(said) if said else a
-    if other_box(title, other) or card_games.other_form(title, other) or _kinds(b) - _kinds(a) - _kinds(whole) or is_multi(a) != is_multi(b):
+    if other_box(title, other) or card_games.other_form(title, other) or edition_guard.other_edition(said or title, other) or _kinds(b) - _kinds(a) - _kinds(whole) or is_multi(a) != is_multi(b):
         return True
     if _extras(b) - _extras(a) - _extras(whole) - _not_extra(a, b) or not same_count(title, other):
         return True
@@ -596,15 +607,91 @@ def _needed(want: frozenset[str] | set[str], got: frozenset[str], a: str, b: str
     return want
 
 
+# In a long title one word may be missing from the sale, but none of these: they are what makes it dearer
+_TELLS_EDITIONS = frozenset("""signed autographed numbered limited special exclusive deluxe collector collectors anniversary ultimate premium complete definitive gold steelbook
+    refurbished refurb pro max plus ultra mini xl se edge elite lite slim bundle set gift kit duo twin case refill tester zoetrope hardback hardcover paperback""".split())
+
+# ... but not in a toy's long official name, of which there is no plain version
+_IN_A_TOYS_NAME_RE = re.compile(r"\bpremium(?=\s+(?:electronic|role\s?play|collectible)\b)|\bcollector'?s?(?=\s+(?:doll|figure)s?\b)")
+
+
+# What kind of machine it is, which each seller calls something else: "ghd Chronos Styler" is the "Chronos Hair Straightener". (Not "fryer" or "blender":
+# Ninja's have no other name)
+_KIND_OF_MACHINE = frozenset("""hair dryer hairdryer styler straightener multi air vacuum cleaner hoover vac electric toothbrush grill smoker bbq fan heater face skin clearance braun led therapy
+    airstyler multistyler stick cordless""".split())
+# ... but these are two machines under one name, and two prices: "Shark Stratos Upright" and "Shark Stratos Cordless Stick", "Ninja Woodfire Grill" and "... Oven"
+_TWO_MACHINES = ((re.compile(r"\bupright\b"), re.compile(r"\b(?:stick|cordless|hand\s?held)\b")), (re.compile(r"\boven\b"), re.compile(r"\b(?:grill|smoker|bbq|barbecue)\b")))
+
+
+_ALSO_UPRIGHT_RE = re.compile(r"\bshark\b(?=.*\b(?:stratos|power\s?detect|hair\s+wrap)\b)")  # sold as both: a title that does not say which leaves it open
+
+
+def _another_machine(a: str, b: str) -> bool:
+    if _ALSO_UPRIGHT_RE.search(a) and _ALSO_UPRIGHT_RE.search(b) and any(bool(rx.search(a)) != bool(rx.search(b)) for rx in _TWO_MACHINES[0]):
+        return True
+    return any(bool(one.search(x)) and not other.search(x) and bool(other.search(y)) and not one.search(y) for one, other in _TWO_MACHINES for x, y in ((a, b), (b, a)))
+
+
+_WITH_ITS_CASE_RE = re.compile(r"(?:\b(?:with|inc(?:l(?:udes|uding)?)?)\b|\bw/|[+&])\s*(?:(?:storage|travel|presentation|carry)\s+)?case\b", re.IGNORECASE)
+
+
+# What a machine is for, which its maker leaves out and a seller adds: (what the shop's title says, what the sale has to say too, the seller's words)
+_WHAT_IT_DOES = tuple(tuple(re.compile(rx) for rx in row) for row in (
+    (r"\bipl\b", r"\bipl\b", r"\b(?:permanent\s+)?hair\s+remov(?:al|er)\b"),
+    (r"\bled\b(?=.*\bmask\b)|\bmask\b(?=.*\bled\b)", r"\bled\b", r"\b(?:red\s+)?light\s+therapy\b"),
+    (r"\bstraightener", r"\bstrai?g?h?t\w*ners?\b", r"\bhair\b"), (r"\bcurl(?:er|ing)", r"\bcurl(?:er|ing)", r"\bhair\b")))
+_WITH_PLUS_RE = re.compile(r"(?<![\w.])([a-z][a-z0-9]{2,})(?:\s?\+(?!\s*\w)|\+(?!\w)|\s+plus\b)")
+
+
+# As norm() writes them ("USB 3.2 Gen 2" is gone there). A shop that does not say which one means the first, or nobody knows
+_LATER_ONE_RE = re.compile(r"\b(?:gen|series|mk|mark)\s?([2-9])\b(?!\s*(?:x\b|pack))|\b([2-9])\s+(?=gen\b)")
+# Two machines sold together: "hair straightener and hair dryer". (An Airwrap, an Airstrait or a FlexStyle is both by itself)
+_HAIR_MACHINE = r"(dryer|straightener|curler|trimmer|shaver|epilator|clipper)s?\b"
+_HAIR_MACHINE_RE = re.compile(r"\b(?:ipl|styler|(?:hair)?dryer|straightener|curler)s?\b")
+_BOTH_BY_ITSELF_RE = re.compile(r"\b(?:air\s?strait|air\s?wrap|flex\s?style|(?:multi|air)\s?-?\s?styler)\b")
+_AND_A_MACHINE_RE = re.compile(rf"(?:\b(?:and|with)\b|&|(?<=\s)\+)\s*(?:[\w.-]+\s+){{0,3}}?(?:hair)?{_HAIR_MACHINE}|\b(trimmer|shaver|epilator|clipper)s?\b")
+_EU_PLUG_RE = re.compile(r"\beu(?:ro(?:pean)?)?\s+plug\b|\b2\s?-?\s?pin\s+plug\b")
+
+
+def _what_it_does(post: str, sale: str) -> set[str]:
+    return {_stem(w) for says, too, adds in _WHAT_IT_DOES if says.search(post[:400]) and too.search(sale) for m in adds.finditer(sale) for w in m[0].split()}
+
+
+_AND_A_MAKER_RE = re.compile(r"(?:\b(?:and|plus)\b|[&+])\s*(?:the\s+|a\s+)?(dyson|ghd|ninja|shark|oral\W?b|philips|foreo|babyliss|nuface|therabody|medicube|omnilux|currentbody|braun)\b")
+_MACHINE_CODE_RE = re.compile(r"\b([a-z]{2}\d{3})[a-z]{0,3}uk[a-z]?\b")
+
+
+def _second_machine(post: str, sale: str) -> bool:
+    post, sale = post.lower()[:400], sale.lower()[:400]
+    if any(maker not in post and (maker, "oral" in post) != ("braun", True) for maker in _AND_A_MAKER_RE.findall(sale)) or len(codes := set(_MACHINE_CODE_RE.findall(sale))) > 1 and any(c not in post for c in codes):
+        return True  # "Ninja Creami NC300UK and Ninja Creami Deluxe NC501UK"
+    if not _HAIR_MACHINE_RE.search(post) or _BOTH_BY_ITSELF_RE.search(post):
+        return False
+    return any((one or other) not in post for one, other in _AND_A_MACHINE_RE.findall(sale))
+
+
+def _with_plus(title: str) -> set[str]:
+    """The names a title writes with a plus of their own: "Trinity+", "Trinity Plus"."""
+    return set(_WITH_PLUS_RE.findall(title.lower()[:400]))
+
+
+def _new_code(post: str, sale: str) -> bool:
+    """Does the sale name a model number that the post leaves out? Then nothing says which machine of the family it is."""
+    return bool({w for w in _TOKEN_RE.findall(sale) if len(w) > 4 and re.search(r"[a-z]", w) and re.search(r"\d{2}", w)} - set(_TOKEN_RE.findall(post)))
+
+
 def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None) -> bool:
     """A brand-new sale of exactly the post's product, judged on the titles.
 
     A word that only the sale has and nothing explains rules it out, unless ``doubts`` is given: then it is put in there."""
-    full, title = title, core(title)
+    full = edition_guard.without_asides(title)
+    title = core(full)
     sold = without_pack_count(comp.title) if is_multi(comp.title) else comp.title  # "Sticker Box x100 Packs" is one box
     a, b, whole = norm(title), norm(sold), norm(full)
     if _USED_COND.search(comp.condition or "") or _worn(b) != _worn(whole) or other_version(full, comp.title):
         return False
+    if _with_a_card(full, sold):
+        return False  # its price is of two things
     if "lego" in b and is_accessory(full) != is_accessory(sold):
         return False  # a light kit for a set and the set
     if "lego" in b and (number := _set_number(a)) and number in b and not re.search(r"\b(?:no|without|missing)\b", b):
@@ -613,13 +700,35 @@ def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None)
     got = _tokens(b)
     if _other_colour(whole, b) or _other_platform(whole, b):
         return False  # the white one is not the black one
+    if edition_guard.by_name(full, comp.title):
+        return edition_guard.same_name(tidy_ends(_SHOP_TALK_RE.sub(" ", full)), comp.title)  # there every word is a product of its own
+    machine = BEAUTY_TECH in edition_guard.lanes_of(full)
+    if machine and _another_machine(whole, b) and not (_models(full) and _same_model(full, sold)):
+        return False
+    sold = without_chatter(sold[:400])  # "collect only", "never used"
+    if machine and re.search(r"\bcase\b", full, re.IGNORECASE):
+        title, sold = _WITH_ITS_CASE_RE.sub(" ", title), _WITH_ITS_CASE_RE.sub(" ", sold)
+        a = norm(title)
+    b = norm(sold)
+    got = _tokens(b)
     volts, theirs = _volts(whole), _volts(b)
     if volts and theirs and not volts & theirs or _other_disc_count(full.lower(), sold.lower()):
         return False  # a 110V site tool, a double LP
     if {_wired(whole), _wired(b)} == {True, False}:
         return False  # the "G502 X Wired" is not the "G502 X Lightspeed Wireless"
+    if bool(_EU_PLUG_RE.search(whole)) != bool(_EU_PLUG_RE.search(b)) or _second_machine(full, sold) or _second_machine(sold, full):
+        return False
+    if "lego" not in b and not is_card_product(sold) and {x or y for x, y in _LATER_ONE_RE.findall(b)} - set(re.findall(r"\d+", whole)):
+        return False  # "Theragun Mini" is not the "Theragun Mini Gen 2"
     if _SPARE_RE.search(a) and not _SPARE_RE.search(b):
         return False  # "Replacement Heads QP220": the shaver has that number too
+    plus, other_plus = _with_plus(full), _with_plus(sold)
+    if bool(plus) != bool(other_plus) and any(re.search(rf"(?<!\w){word}(?!\w)", (sold if plus else full).lower()) for word in plus | other_plus):
+        return False  # "NuFACE Trinity" is not the "Trinity+"
+    if "+" in full + sold and (both := plus & other_plus):  # "Trinity Plus" is
+        full, title, sold = (re.sub(rf"(?<!\w)({'|'.join(both)})\+(?!\w)", r"\1 plus", text, flags=re.IGNORECASE) for text in (full, title, sold))
+        a, b, whole = norm(title), norm(sold), norm(full)
+        got = _tokens(b)
     if _PLUS_RE.search(b) and "+" not in whole:
         return False  # "Zelda + Pro Controller + ..."
     if _SERIES_RE.search(a) and _SERIES_RE.search(b) and not _xbox(a) & _xbox(b):
@@ -645,6 +754,8 @@ def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None)
     want = _needed(want, got, a, b)
     if _first_set(a) and {w for w in got if w.isalpha()} - want - _FAMILY - _FORM_WORDS - _BENIGN - _DESCRIBES - _ON_THE_FIRST_BOXES | {"151"} & got:
         return False  # "Mega Evolution Elite Trainer Box" is that era's first set; "Mega Evolution Phantasmal Flames ..." is another
+    if machine and (got & _KIND_OF_MACHINE - {"electric", "cordless", "multi", "air"} or not _new_code(whole, b)) and len(want - _KIND_OF_MACHINE - {first_word(a)}) >= 1:
+        want -= _KIND_OF_MACHINE
     seq, theirs = [_stem(w) for w in _TOKEN_RE.findall(a)], [_stem(w) for w in _TOKEN_RE.findall(b)]
     want -= _run_together(theirs)
     want -= {w for n in (2, 3) for i in range(len(seq) - n + 1) if "".join(seq[i:i + n]) in got for w in seq[i:i + n]}
@@ -655,7 +766,7 @@ def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None)
     if not {t for t in want if any(c.isdigit() for c in t)} <= got or (want - got) & SUFFIXES:
         return False
     if not boxed and not cards and (not card_games.is_card_game(a) or "structure deck" in a):
-        unknown = _unknown(a, whole, b) - _not_extra(a, b)
+        unknown = _unknown(a, whole, b) - _not_extra(a, b) - (_KIND_OF_MACHINE if machine else set()) - _what_it_does(whole, b)
         if unknown and (doubts is None or unknown & SUFFIXES):
             return False
         if doubts is not None:
@@ -668,8 +779,63 @@ def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None)
     if "cellular" in want - got:
         return False  # the one without a SIM is cheaper
     # a long title may have a word that sellers leave out, but not one they swap for another ("Rebirth" for "Remake")
+    if left_out := (want - got) & _TELLS_EDITIONS - {_stem(w) for w in _IN_A_TOYS_NAME_RE.findall(a)}:
+        if left_out != {"exclusive"} or not any(shop in got and word == "exclusive" for shop, word in zip(seq, seq[1:])):
+            return False  # ("Costco" says as much as "Costco Exclusive")
     swapped = {w for w in got - _tokens(a) - _BENIGN - _DESCRIBES if not w.isdigit()}
     return len(want) >= 7 and len(want & got) / len(want) >= 0.85 and not swapped
+
+
+MEMORY_GB = 24
+_STORAGE_RE = re.compile(r"(?<![\w.])(\d{1,4})\s?(gb|tb)\b", re.IGNORECASE)
+# Sold with one storage, and hardly a seller names it. (An Xbox Series X nearly always has 1TB, and half the sellers leave it out)
+_ONE_STORAGE = r"\b(?:(?:ps|play\s?station)\s?[1-5]|switch|xbox\s+series\s+x)\b"
+_ONE_STORAGE_RE = re.compile(_ONE_STORAGE, re.IGNORECASE)
+# But not what is made for it: an SSD "for PS5" comes with 1TB, 2TB or 4TB
+_FOR_THAT_CONSOLE_RE = re.compile(r"\b(?:ssd|nvme|m\.2|hdd|(?<!disc )(?<!disk )drives?|heat\s?sink|memory|storage|expansion|(?:micro\s?)?sd(?:hc|xc)?|compatible|"
+                                  rf"wd(?:_black)?|western\s+digital|seagate|sandisk|samsung|crucial|lexar|corsair|kingston)\b|\b(?:for|fits)\b.*{_ONE_STORAGE}", re.IGNORECASE)
+
+
+def storages(text: str) -> set[int]:
+    """The gigabytes a text names, without a phone's or a laptop's memory beside them: "12GB 256GB" is 256."""
+    named = {int(n) * 1000 if unit.lower() == "tb" else 1000 if n == "1024" else int(n) for n, unit in _STORAGE_RE.findall(text or "")}
+    return {n for n in named if n > MEMORY_GB} or named
+
+
+# "Nextbase 522GW Dash Cam 32GB SD Card": what one seller adds to a camera, a console or a drone. It is no size of the camera
+_CARD = r"(?:(?:micro\s?-?\s?)?sd(?:hc|xc)?|(?:memory|tf)\s+cards?)\b"
+_CARD_RE = re.compile(rf"\b{_CARD}", re.IGNORECASE)
+_WITH_A_CARD_RE = re.compile(rf"(?<![\w.])\d{{1,4}}\s?[gt]b\s+(?:(?:sandisk|samsung|kingston|lexar|integral|extreme|ultra|evo|plus|class\s?10|u3)\s+)*(?:{_CARD}|cards?\b)|"
+                             rf"\b{_CARD}(?:\s+card)?\W{{0,3}}\d{{1,4}}\s?[gt]b\b", re.IGNORECASE)
+
+
+def _with_a_card(post: str, sale: str) -> bool:
+    """Is there a memory card in the sale that the post does not name? Not the size the post is sold in: "SanDisk Extreme 128GB"."""
+    return any(not storages(m[0]) <= storages(post) for m in _WITH_A_CARD_RE.finditer(sale)) and not _CARD_RE.search(post)
+
+
+def has_one_storage(title: str) -> bool:
+    """Is this a console that is sold with one storage size, so that its size tells nothing?"""
+    return bool(_ONE_STORAGE_RE.search(title)) and not _FOR_THAT_CONSOLE_RE.search(title)
+
+
+def of_one_storage(title: str, comps: list[SoldCompItem]) -> list[SoldCompItem]:
+    """"Google Pixel 10 Pro" may be the one with 128GB, and most sales are of the 256GB one: the smallest that its own sales name has to
+    pay for it, with those that name none at its price. A post that says which one it is gets the sales of that one, and those that name none.
+
+    The size itself stays out of the comparison: "1TB" beside a title without it is refused (that is a console sold with the game), so an SSD of
+    1TB, 2TB or 4TB was the 2TB one. Where the smallest has 1TB, only the sales that name no size are left to price it."""
+    named = {id(c): 0 if _with_a_card(title, c.title) else max(storages(c.title), default=0) for c in comps}
+    if own := storages(title):  # said behind a "with" it is not compared with the sales': "Apple iPad Air with M3 chip 128GB"
+        return [c for c in comps if not named[id(c)] or named[id(c)] in own]
+    if has_one_storage(title) or len({*named.values()} - {0}) < 2:
+        return comps
+    fit = [c for c in comps if named[id(c)] and is_same_item(title, c.model_copy(update={"title": _STORAGE_RE.sub(" ", c.title)}))]
+    sizes = {named[id(c)] for c in fit}
+    if len(sizes) < 2:
+        return comps
+    middle = median(c.price_gbp for c in fit if named[id(c)] == min(sizes))
+    return [c for c in comps if named[id(c)] == min(sizes) or not named[id(c)] and middle * 0.8 <= c.price_gbp <= middle * 1.25]
 
 
 ENOUGH = 3
@@ -692,9 +858,20 @@ def same_items(title: str, comps: Sequence[SoldCompItem]) -> list[SoldCompItem]:
     return [c for c in comps if id(c) in ours]
 
 
+def of_several_kinds(title: str, comps: Sequence[SoldCompItem]) -> bool:
+    """There are sales of the name, but of two bindings, sizes or numbers of boxes, and the title does not say which one it sells."""
+    title = edition_guard.without_asides(title)
+    kept = same_items(title, of_one_storage(title, list(comps)))
+    return bool(kept) and (not edition_guard.one_kind(title, kept, comps) or bool(edition_guard.undecided(title, [c.title for c in comps])))
+
+
 def agreeing(title: str, comps: Sequence[SoldCompItem], today: date | None = None) -> list[SoldCompItem]:
     """The matches that also agree with each other: hidden variants, oddities and odd prices left out."""
-    kept = same_items(title, comps)
+    title = edition_guard.without_asides(title)
+    kept = same_items(title, of_one_storage(title, list(comps)))
+    kept = edition_guard.one_kind(title, kept, comps)
+    if kept and edition_guard.undecided(title, [c.title for c in comps]):
+        return []  # "Creed Aventus Eau de Parfum": 50ml or 100ml? The post does not say, and that is the price
     if kind_of_box(title) and not years(title) and len({frozenset(years(c.title)) for c in kept if years(c.title)}) > 1:
         return []  # sales of several years' boxes, and the post does not say which one it is
     if len(kept) < 3:

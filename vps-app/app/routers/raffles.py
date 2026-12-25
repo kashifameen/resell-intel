@@ -79,6 +79,7 @@ async def raffles_page(request: Request, radar: str = "", show: str = ""):
         )
     )
     radar_engine = getattr(request.app.state, "release_radar", None)
+    calendar = getattr(request.app.state, "drop_calendar", None)
     return request.app.state.templates.TemplateResponse(
         request=request,
         name="raffles.html",
@@ -87,6 +88,7 @@ async def raffles_page(request: Request, radar: str = "", show: str = ""):
             "show_gone": bool(show) and not any(i["r"].id == show for i in items),
             "items": [i for i in items if (i["r"].source or "discord") != "radar"],
             "upcoming": [i for i in items if i["r"].source == "radar"],
+            "drops": calendar.coming() if calendar is not None else [],
             "preorders": [i for i in items if i["r"].source == "radar" and i["r"].preorder_state == "open"
                           and i["r"].recommendation not in ("skip", "restock") and (i["r"].est_profit_gbp or 0) > 0],
             "preorders_soon": sorted(

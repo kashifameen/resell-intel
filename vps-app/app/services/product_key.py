@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 
-from app.services import card_games
+from app.services import card_games, edition_guard
 from app.services.card_box import box_words, one_spelling, without_box_count
 from app.services.lego import _NOT_THE_SET_RE, is_accessory, is_lego_set, number_in_post
 from app.services.model_check import _GAME_RE, model_numbers
@@ -55,6 +55,10 @@ _LEGO_EXTRA_RE = re.compile(r"\b(?:stands?|covers?|mounts?|lights?|lighting|led|
                             r"keyrings?|keychains?|magnets?|book)\b", re.IGNORECASE)
 
 
+# "Shark FlexStyle HD440UK - the Dyson Airwrap dupe": what people call a genuine Shark
+_THE_DUPE_RE = re.compile(r"(?<=\w)[\s,|(–-]+(?:(?:the|a)\s+)?(?:dyson\s+)?(?:airwrap|supersonic|airstrait|corrale)\s+(?:dupe|look-?\s?alike|alternative)\b\)?", re.IGNORECASE)
+
+
 def _one_spelling(title: str) -> str:
     """The same words however the shop writes them: "RTX 5070 Ti", "Series X", "Booster Display", "24/25"."""
     t = _GPU_RE.sub(lambda m: re.sub(r"\s", "", f"{m[1]}{m[2]}{m[3] or ''}"), one_spelling(season_as_word(title or "")))
@@ -71,6 +75,8 @@ def _storage(title: str) -> set[str]:
 def plain_title(title: str) -> str:
     """The title without trade marks, a leading "1 ×" and, for a boxed product, its pack count: "Booster Box (36x Packs)" is one
     box, not 36 things."""
+    if re.match(r"\W*shark\b", title or "", re.IGNORECASE):
+        title = _THE_DUPE_RE.sub("", title)
     return without_pack_count(card_games.plain(without_box_count(just_one(re.sub(r"[®™©]", " ", title or "")))))
 
 
@@ -85,10 +91,16 @@ def not_comparable(title: str) -> bool:
     return bool(_NOT_COMPARABLE_RE.search(_SET_NAME_RE.sub(" ", title) if is_lego_set(title) else title))
 
 
+def _with_edition(key: str, edition: str) -> str:
+    """120 letters at most, and what is cut off is never the edition."""
+    return f"{key[:119 - len(edition)]} {edition}" if edition else key[:120]
+
+
 def product_key(title: str, url: str = "") -> str:
     """The product's key, or "" when the title does not pin down one product."""
+    edition = edition_guard.key_words(title)  # "signed:hand", "ml:100": two editions never share a key
     title = _one_spelling(plain_title(title)[:300])
-    if len(title) < 6 or not_comparable(title) or is_multi(title) or is_second_hand(title) or is_single_card(title):
+    if len(title) < 6 or not_comparable(edition_guard.one_thing(title)) or is_multi(title) or is_second_hand(title) or is_single_card(title):
         return ""
     if is_lego_set(title):
         number = "" if _NOT_THE_SET_RE.search(title) or is_accessory(title) else number_in_post(f"Title: {title}", [url] if url else [])
@@ -97,7 +109,9 @@ def product_key(title: str, url: str = "") -> str:
     if models and not _CARD_PRODUCT_RE.search(title) and not _GAME_RE.search(title):
         if _PART_RE.search(norm(title)) or re.search(r"\b(?:for|fits|compatible)\b", title, re.IGNORECASE):
             return ""
-        return " ".join([f"model:{re.sub(r'uk$', '', models[0].replace('-', ''))}", *sorted(_storage(title))])[:120]
+        # "Dual Zone" says no more than AF300 does, and not every shop writes it. A gift set, a part or a refurbished one has the same number
+        edition = " ".join(word for word in edition.split() if not word.startswith("machine:"))
+        return _with_edition(" ".join([f"model:{re.sub(r'uk$', '', models[0].replace('-', ''))}", *sorted(_storage(title))]), edition)
     # "with ..." can be what sets a version apart ("with Active Noise Cancellation"), so core() must not cut it here
     title = re.sub(r"\bwith\b", "&", _SET_CODE_RE.sub(" ", title), flags=re.IGNORECASE)
     words = _tokens(norm(core(title))) - _NOISE
@@ -109,7 +123,7 @@ def product_key(title: str, url: str = "") -> str:
         return ""
     if not {w for w in words if w not in _GENERIC and len(w) > 1} or len(words) > 14:
         return ""
-    return f"name:{' '.join(sorted(words))}"[:120]
+    return _with_edition(f"name:{' '.join(sorted(words))}", edition)
 
 
 def _says_the_same(pattern: re.Pattern, title: str, other: str) -> bool:

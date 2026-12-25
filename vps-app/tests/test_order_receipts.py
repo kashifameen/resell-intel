@@ -537,3 +537,195 @@ def test_the_price_of_two_read_as_one_however_it_is_printed(app, rows):
     body = f"Order AB12345678\nNinja CREAMi Ice Cream Maker NC300UK\n{rows}\nSubtotal £298.00\nOrder total £298.00"
     _read(app, Answer("Argos", "AB12345678", ("Ninja CREAMi Ice Cream Maker NC300UK", 1, 298.0), goods_total_gbp=298.0, order_total_gbp=298.0), body)
     assert [(q, p) for _, q, p in _held(app)] == [(2, 149.0)]
+
+
+# ---- the shops of the new lanes ----------------------------------------------------------------------------------------------------
+WARHAMMER = """Thank you for your order
+Order Number: GWUK-10234567
+Order Date: 24/12/2026
+Items
+Warhammer 40,000: Combat Patrol – Blood Angels
+Product code: 99120101999
+Qty: 2
+£180.00
+The Horus Heresy: Ashes of the Imperium (Limited Edition)
+Product code: 60040181999
+Qty: 1
+£60.00
+Pre-order – expected 09/01/2027
+Subtotal
+£240.00
+Standard Delivery
+£0.00
+Order Total
+£240.00
+"""
+WARHAMMER_TABLE = """<html><body><p>Order Number: <b>GW20931</b></p><table><tr><th>Item</th><th>Price</th><th>Quantity</th><th>Total</th></tr>
+<tr><td>Space Marines: 10 x Intercessors</td><td>£37.50</td><td>2</td><td>£75.00</td></tr>
+<tr><td>Warhammer 40,000 – Leviathan</td><td>£150.00</td><td>1</td><td>£150.00</td></tr></table>
+<p>Subtotal: £225.00</p><p>Delivery: £0.00</p><p>Gift card: -£25.00</p><p>Total: £200.00</p></body></html>"""
+JELLYCAT = """<html><body><h2>Your order is confirmed</h2><p>Order #JC1045678</p><table>
+<tr><td>Amuseables Birthday Cake Bag<br>One Size (28 cm)</td><td>x 2</td><td>£130.00</td></tr>
+<tr><td>Bashful Beige Bunny<br>Medium - 31 cm</td><td>x 1</td><td>£25.00</td></tr>
+<tr><td>Subtotal</td><td>£155.00</td></tr><tr><td>UK Standard Delivery</td><td>£0.00</td></tr><tr><td>Total</td><td>£155.00</td></tr></table></body></html>"""
+WATERSTONES = """Thank you for your order from Waterstones.com
+Your order number is 0123456789
+Onyx Storm: Waterstones Exclusive Edition (Hardback)
+Rebecca Yarros
+Quantity: 3
+Price: £25.00
+You save £5.00
+Item total: £60.00
+Sub total: £60.00
+Delivery: £2.99
+Total to pay: £62.99
+You have earned 3 Waterstones Plus stamps"""
+BOOTS = """<html><body><p>Thanks for your order</p><p>Order number 300123456</p><table>
+<tr><td>Jean Paul Gaultier Le Male Elixir Parfum 125ml Gift Set</td><td>Qty 2</td><td>£110.00</td></tr>
+<tr><td>Oral-B iO9 Electric Toothbrush Black Onyx</td><td>Qty 1</td><td>£149.99</td></tr>
+<tr><td>Items total</td><td>£259.99</td></tr><tr><td>Advantage Card points spent</td><td>-£20.00</td></tr><tr><td>Delivery</td><td>£0.00</td></tr><tr><td>Total</td><td>£239.99</td></tr>
+<tr><td>You will collect 959 Advantage Card points worth £9.59</td></tr></table></body></html>"""
+POP_MART = """<html><body><h2>Order Confirmation</h2><p>Order No.: POPUK20261224001234</p><table>
+<tr><td>THE MONSTERS - Big into Energy Series-Vinyl Plush Pendant Blind Box</td><td>Whole set</td><td>£132.00</td><td>x1</td></tr>
+<tr><td>SKULLPANDA Tell Me What You Want Series Figures</td><td>Single box</td><td>£12.00</td><td>x6</td></tr></table>
+<p>Subtotal £204.00</p><p>Shipping £0.00</p><p>Total £204.00</p></body></html>"""
+CP, ASHES, MARINES, LEVIATHAN = "Warhammer 40,000: Combat Patrol – Blood Angels", "The Horus Heresy: Ashes of the Imperium (Limited Edition)", "Space Marines: 10 x Intercessors", "Warhammer 40,000 – Leviathan"
+CAKE, BUNNY, ONYX, ELIXIR, BRUSH = "Amuseables Birthday Cake Bag", "Bashful Beige Bunny Medium - 31 cm", "Onyx Storm: Waterstones Exclusive Edition (Hardback)", "Jean Paul Gaultier Le Male Elixir Parfum 125ml Gift Set", "Oral-B iO9 Electric Toothbrush Black Onyx"
+WHOLE_SET, SINGLE = "THE MONSTERS - Big into Energy Series-Vinyl Plush Pendant Blind Box (Whole set)", "SKULLPANDA Tell Me What You Want Series Figures"
+
+
+@pytest.mark.parametrize("body,shops,number,money_read,reads,held", [
+    # as it should be read, the price of both as the price of one, and the quantity missed
+    (WARHAMMER, ("Warhammer", "Games Workshop", "warhammer.com"), "GWUK-10234567", {"goods_total_gbp": 240, "order_total_gbp": 240},
+     [[(CP, 2, 90.0), (ASHES, 1, 60.0)], [(CP, 2, 180.0), (ASHES, 1, 60.0)], [(CP, 1, 180.0), (ASHES, 1, 60.0)]], [(CP, 2, 90.0), (ASHES, 1, 60.0)]),
+    # ... and the ten in the product's name taken for the quantity, in both ways. The gift card is a way of paying
+    (WARHAMMER_TABLE, ("Games Workshop", "Warhammer"), "GW20931", {"goods_total_gbp": 225, "discount_gbp": 25, "order_total_gbp": 200},
+     [[(MARINES, 2, 37.5), (LEVIATHAN, 1, 150)], [(MARINES, 2, 75), (LEVIATHAN, 1, 150)], [(MARINES, 10, 7.5), (LEVIATHAN, 1, 150)], [(MARINES, 10, 37.5), (LEVIATHAN, 1, 150)]], [(MARINES, 2, 37.5), (LEVIATHAN, 1, 150.0)]),
+    # "x 2" and the size on the row below the name
+    (JELLYCAT, ("Jellycat", "Jellycat UK"), "JC1045678", {"goods_total_gbp": 155, "order_total_gbp": 155},
+     [[(CAKE, 2, 65), (BUNNY, 1, 25)], [(CAKE, 2, 130), (BUNNY, 1, 25)], [(CAKE, 1, 130), (BUNNY, 1, 25)]], [(CAKE, 2, 65.0), (BUNNY, 1, 25.0)]),
+    # the list price instead of the price paid, once with a total the reader worked out from it; £2.99 delivery is shared out
+    (WATERSTONES, ("Waterstones", "Waterstones.com"), "0123456789", {"goods_total_gbp": 60, "delivery_gbp": 2.99, "order_total_gbp": 62.99},
+     [[(ONYX, 3, 20)], [(ONYX, 3, 25)], [(ONYX, 3, 60)], [(ONYX, 1, 60)]], [(ONYX, 3, 21.0)]),
+    (WATERSTONES, ("Waterstones",), "0123456789", {"goods_total_gbp": 75, "delivery_gbp": 2.99, "order_total_gbp": 62.99}, [[(ONYX, 3, 25)]], [(ONYX, 3, 21.0)]),
+    # Advantage Card points are a way of paying, not £20 off
+    (BOOTS, ("Boots", "Boots.com"), "300123456", {"goods_total_gbp": 259.99, "discount_gbp": 20, "order_total_gbp": 239.99},
+     [[(ELIXIR, 2, 55), (BRUSH, 1, 149.99)], [(ELIXIR, 2, 110), (BRUSH, 1, 149.99)], [(ELIXIR, 1, 110), (BRUSH, 1, 149.99)]], [(ELIXIR, 2, 55.0), (BRUSH, 1, 149.99)]),
+    # "£12.00 x6"
+    (POP_MART, ("POP MART", "Pop Mart UK"), "POPUK20261224001234", {"goods_total_gbp": 204, "order_total_gbp": 204},
+     [[(WHOLE_SET, 1, 132), (SINGLE, 6, 12)], [(WHOLE_SET, 1, 132), (SINGLE, 1, 12)], [(WHOLE_SET, 1, 132), (SINGLE, 1, 72)], [(WHOLE_SET, 1, 132), (SINGLE, 6, 72)]], [(WHOLE_SET, 1, 132.0), (SINGLE, 6, 12.0)]),
+], ids=["warhammer", "games-workshop-table", "jellycat", "waterstones", "waterstones-made-up-total", "boots", "pop-mart"])
+def test_receipts_of_the_new_shops(app, client, body, shops, number, money_read, reads, held):
+    """Every slip of the reader comes to the same lines, and the next copy adds nothing, whatever the shop is called in it."""
+    for start, items in enumerate(reads):
+        with app.state.session_factory() as db:
+            db.query(LedgerEntry).delete()
+            db.commit()
+        for n, (shop, source) in enumerate([(s, "email") for s in shops] + [(shops[0], "forwarded"), ("", "email")]):
+            again = _read(app, Answer(shop, number, *items, **money_read), body, n=start * 10 + n, source=source)
+            assert again.ledger_rows == (0 if n else len(held))
+        assert _held(app) == held, items
+        assert {r.order_number for r in _rows(app)} == {number}
+    assert "do not add up" not in client.get("/settings").text
+
+
+@pytest.mark.parametrize("row,read,held", [
+    ("Skullpanda Figures\n£12.00 x6", (1, 12.0), (6, 12.0)), ("Skullpanda Figures\n£12.00 x 6", (1, 72.0), (6, 12.0)), ("Skullpanda Figures £12.00 × 6", (6, 72.0), (6, 12.0)),
+    ("Skullpanda Figures\n6 x £12.00", (1, 12.0), (6, 12.0)), ("Skullpanda Figures 6 x £12.00 £72.00", (1, 72.0), (6, 12.0)),
+    # how many are in the box is no quantity
+    ("Citadel Paints: 6 x Pots £72.00", (6, 12.0), (1, 72.0)), ("Skullpanda Booster Bundle (6 packs) £72.00", (6, 12.0), (1, 72.0)), ("Space Marines: 6 x Intercessors\nQty: 1\n£72.00", (6, 12.0), (1, 72.0)),
+    ("Skullpanda Booster Bundle (6 packs)\nQty: 2\n£36.00", (6, 12.0), (2, 36.0)),
+    # ... but six of a pack of six, with the price of one, are six
+    ("Skullpanda Booster Bundle (6 packs) £12.00", (6, 12.0), (6, 12.0)), ("Skullpanda Figures\nQty: 6\n£72.00", (6, 12.0), (6, 12.0)),
+    # paid in parts: one at £72
+    ("Skullpanda Figures £72.00\nPay in 3 x £24.00 with Klarna", (1, 72.0), (1, 72.0)), ("Skullpanda Figures £72.00\n3 x £24.00 interest-free", (1, 72.0), (1, 72.0)),
+    # the price before a reduction
+    ("Skullpanda Figures\nQty: 6\nRRP £15.00\n£12.00", (6, 15.0), (6, 12.0)), ("Skullpanda Figures\nQty: 6\nWas £15.00 Now £12.00", (6, 15.0), (6, 12.0))])
+def test_counts_prices_and_pack_sizes(app, row, read, held):
+    title = row.split("\n")[0].split(" £")[0].split(" 6 x £")[0]
+    _read(app, Answer("Pop Mart", "PM123456", (title, *read), goods_total_gbp=72.0, order_total_gbp=72.0), f"Order PM123456\n{row}\nSubtotal £72.00\nTotal £72.00")
+    assert [(q, p) for _, q, p in _held(app)] == [held]
+
+
+def test_two_ways_to_add_up_are_no_reason_to_choose_one():
+    lines = [Line("Bag", 1, 30.0, prices=(30.0, 20.0)), Line("Bunny", 1, 30.0, at=1, prices=(30.0, 20.0))]
+    assert [(line.unit) for line in settle(lines, Totals(goods=50.0))] == [30.0, 30.0]  # which of the two was reduced?
+    assert [(line.unit) for line in settle(lines, Totals(goods=40.0))] == [20.0, 20.0]
+
+
+def _looks(app):
+    from app.services import mail_queue
+
+    with app.state.session_factory() as db:
+        return [m["subject"] for m in mail_queue.subjects(db, 1)["given_up"] if m["logged"]]
+
+
+def test_an_order_that_does_not_add_up_is_marked_for_a_look(app, client):
+    """Logged as it was read, and named in Settings: a line may have been left out, or a price misread."""
+    answer = Answer("Waterstones", "0123456789", (ONYX, 2, 20.0), goods_total_gbp=60.0, order_total_gbp=60.0)
+    _read(app, answer, "Order number 0123456789\nOnyx Storm: Waterstones Exclusive Edition (Hardback)\nTotal £60.00", subject="Your Waterstones order")
+    assert _held(app) == [(ONYX, 2, 20.0)] and _looks(app) == ["0123456789: the lines come to £40.00, the e-mail says £60.00"]
+    page = client.get("/settings").text
+    assert "In your ledger, but the prices do not add up. Please check the quantity and price of this order:" in page and "the lines come to £40.00" in page and "by hand:" not in page
+    _read(app, answer, "Order number 0123456789\nOnyx Storm\nTotal £60.00", n=2)  # the forwarded copy says it no second time
+    assert len(_looks(app)) == 1
+    from app.services import mail_queue
+
+    with app.state.session_factory() as db:
+        number, = [m["id"] for m in mail_queue.subjects(db, 1)["given_up"]]
+    assert client.post("/settings/order-emails/done", data={"ids": str(number)}, follow_redirects=False).status_code == 303
+    assert _looks(app) == [] and "do not add up" not in client.get("/settings").text and len(_rows(app)) == 1
+
+
+@pytest.mark.parametrize("said,text", [
+    ({"goods_total_gbp": 40.0, "order_total_gbp": 40.0}, "Total £40.00"), ({}, "nothing about the money"), ({"goods_total_gbp": 40.0, "delivery_gbp": 3.0, "order_total_gbp": 43.0}, "Total £43.00"),
+    ({"goods_total_gbp": 40.0, "discount_gbp": 4.0, "order_total_gbp": 36.0}, "Total £36.00"), ({"order_total_gbp": 15.0}, "Paid with gift card £25.00\nTotal £15.00"),
+    ({"goods_total_gbp": 40.0, "delivery_gbp": 50.0, "order_total_gbp": 90.0}, "Total £90.00")])  # delivery dearer than the goods is not shared out, but it does add up
+def test_an_order_that_adds_up_is_not(app, said, text):
+    _read(app, Answer("Waterstones", "0123456789", (ONYX, 2, 20.0), **said), f"Order number 0123456789\n{text}")
+    assert _looks(app) == [] and len(_rows(app)) == 1
+
+
+def test_short_numbers_of_one_shop_with_two_names(app):
+    for n, shop in enumerate(("Warhammer", "Games Workshop", "Warhammer.com", "Games Workshop Ltd")):
+        _read(app, Answer(shop, "10231", (LEVIATHAN, 1, 150.0)), "Order Number 10231", n=n)
+    assert len(_rows(app)) == 1
+    _read(app, Answer("Element Games", "10231", (LEVIATHAN, 1, 150.0)), "Order Number 10231", n=9)
+    assert len(_rows(app)) == 2
+
+
+PS5 = "Sony PlayStation 5 Pro Console"
+
+
+@pytest.mark.parametrize("rows,left_to_pay", [
+    ("Qty: 1\n£699.99\nGift card -£500.00\nTotal £199.99", 199.99), ("Qty: 1\n£699.99\nGift card\n-£500.00\nTotal £199.99", 199.99),
+    ("Qty: 1\n£699.99\nGift card ending 1111 -£200.00\nGift card ending 2222 -£300.00\nTotal £199.99", 199.99), ("Qty: 1 £699.99 Gift card -£500.00 Total £199.99", 199.99),
+    ("Qty: 1\n£699.99\nDeposit paid £10.00\nTotal £10.00", 10.0), ("Qty: 1\n£699.99\nPoints used -£40.00\nYou pay £659.99", 659.99),
+])
+def test_what_was_left_to_pay_is_not_the_price(app, rows, left_to_pay):
+    """The confirmation, and then the dispatch e-mail without a subtotal: one console at what it cost."""
+    answer = Answer("Argos", "0123456789", (PS5, 1, 699.99), order_total_gbp=left_to_pay)
+    _read(app, answer, f"Order number 0123456789\n{PS5}\n{rows}")
+    assert _held(app) == [(PS5, 1, 699.99)] and (left_to_pay == 10.0 or _looks(app) == [])
+    _read(app, Answer("Argos", "0123456789", (PS5, 1, 699.99), order_total_gbp=699.99), f"Order number 0123456789\n{PS5} £699.99\nTotal £699.99", n=2)
+    assert _held(app) == [(PS5, 1, 699.99)]
+
+
+@pytest.mark.parametrize("rows", [
+    " £699.99\nPaid with PayPal\n3 x £233.33\nTotal £699.99", "\n£699.99\n3 x £233.33\nTotal £699.99", " £699.99\nTotal £699.99\n£233.33 x 3", " £699.99\n3 x £233.33\nPay in 3 with Klarna\nTotal £699.99",
+])
+def test_paying_in_parts_is_one_console(app, rows):
+    _read(app, Answer("Argos", "0123456789", (PS5, 1, 699.99), order_total_gbp=699.99), f"Order 0123456789\n{PS5} £699.99\nTotal £699.99")
+    _read(app, Answer("Argos", "0123456789", (PS5, 1, 699.99), order_total_gbp=699.99), f"Order 0123456789\n{PS5}{rows}", n=2)
+    assert _held(app) == [(PS5, 1, 699.99)]
+
+
+def test_six_paid_with_paypal_are_six(app):
+    _read(app, Answer("Pop Mart", "PM123456", ("Skullpanda Figures", 1, 72.0), order_total_gbp=72.0), "Order PM123456\nSkullpanda Figures\n6 x £12.00\nPaid with PayPal\nTotal £72.00")
+    assert _held(app) == [("Skullpanda Figures", 6, 12.0)]
+
+
+def test_shark_and_ninja_are_one_shop_for_an_order_number(app):
+    for n, shop in enumerate(("Ninja", "SharkNinja", "ninjakitchen.co.uk")):
+        _read(app, Answer(shop, "SN1234567", ("Ninja Creami NC300UK", 1, 149)), "order SN1234567", n=n)
+    assert _held(app) == [("Ninja Creami NC300UK", 1, 149.0)]

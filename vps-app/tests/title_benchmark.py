@@ -1,10 +1,27 @@
 """The offline price benchmark: does a sold eBay title show what a shop's product sells for, and is the price then right?
 
-* ``fixtures/title_pairs.json``: almost 1,000 pairs of a UK shop's title and an eBay UK title, each labelled twice by readers who had not
+* ``fixtures/title_pairs.json``: over 3,600 pairs of a UK shop's title and an eBay UK title, each labelled twice by readers who had not
   seen the code, and kept only where both agreed. "unseen-1" and "unseen-2" were written after the rules. Scored before any rule was
   changed for them, they gave 7 wrong matches in 180 (47 of 81 genuine sales kept), then 5 in 198 (53 of 90): that is what to expect
   of titles nobody has tried yet. Every one of those is fixed now, so the score below is of titles the rules know.
-* ``fixtures/valuation_cases.json``: 70 lists of sales with the band in which a careful reseller would price the item.
+  "lanes-dev" (170 pairs, labelled like the others) and "lanes-own" (written along with services/edition_guard.py, in eleven rounds) are of
+  the resell lanes: books, Warhammer, Pop Mart, Jellycat, vinyl, games, perfume, beauty tech. Scored before a rule was changed for it, a
+  round of "lanes-own" gave 0 to 3 wrong matches in about 110 different products.
+  "lanes-unseen-1" (170) and "lanes-unseen-2" (150) are exams of the lanes, written by somebody who had not seen the rules. Their first
+  scores: 0 wrong matches of 101 other products with only 24 of 69 genuine sales kept, and 0 of 90 with 33 of 60. So the rules were safe and
+  much too strict, and have been widened since. The four rounds of "lanes-own" written for that, each scored before a rule was changed for
+  it: 0 wrong of 89 with 25 of 88 kept (before the widening), then 3 of 96 with 46 of 60, 0 of 109 with 19 of 25, 2 of 62 with 34 of 50.
+  "lanes-unseen-3" (200) is the third exam, again by somebody who had not seen the rules, taken after the widening. Its first score: 0 wrong of
+  100 other products, and only 41 of 100 genuine sales kept.
+  "lanes-unseen-4" (160) is the fourth and last, again blind, taken after the third had been learnt from. Its first score, which is also today's,
+  because no rule was changed for it: 0 wrong of 96 other products, 49 of 64 genuine sales kept. Most of the 15 missed have a misspelt name.
+  What to expect of new titles: between four and eight genuine sales in ten are found at first sight, fewer the messier they are written. (That
+  exam 3 stands at 68 of 100 now is because its words are known now.) Near misses let through: 0 of 387 in the four blind exams, 5 of 267 in
+  the author's own rounds since the widening. So a price is seldom made of the wrong sales, and often of fewer sales than there are, or there is
+  none.
+* ``fixtures/valuation_cases.json``: 110 lists of sales with the band in which a careful reseller would price the item. The 40 "lane-..." ones
+  are of the resell lanes; in 12 of them ("none_right") no sale is of the product, and the right answer is no price at all. First score: all
+  12 without a price, and of the other 28 22 in the band, 5 without a price, 1 too low.
 
 Run it alone for the score:  python tests/title_benchmark.py
 A wrong match sets a wrong price, so one is enough to fail the tests. A genuine sale that is missed only costs a data point.
@@ -38,6 +55,10 @@ def pairs() -> list[dict]:
 
 def scenarios() -> list[dict]:
     return json.loads((HERE / "fixtures" / "valuation_cases.json").read_text(encoding="utf-8"))
+
+
+def of_the_lanes(case: dict) -> bool:
+    return case["set"].startswith("lanes-")
 
 
 def matches(post: str, sale: str) -> bool:
@@ -94,9 +115,13 @@ def value(case: dict):
 
 
 def score_prices(cases: list[dict]) -> dict:
-    """How often the price lands in the reseller's band, and what is wrong with the others ("none" priced nothing)."""
-    out = {"cases": len(cases), "in band": 0, "too high": [], "too low": [], "none": [], "too sure": []}
-    for case in cases:
+    """How often the price lands in the reseller's band, and what is wrong with the others ("none" priced nothing).
+
+    A case where no sale is of the product ("none_right") is right without a price: it is not among the "cases"."""
+    priced = [c for c in cases if not c.get("none_right")]
+    out = {"cases": len(priced), "in band": 0, "too high": [], "too low": [], "none": [], "too sure": [], "none is right": len(cases) - len(priced),
+           "should be none": [(c["id"], v.price) for c in cases if c.get("none_right") and (v := value(c)) is not None]}
+    for case in priced:
         v = value(case)
         if v is None:
             out["none"].append(case["id"])
@@ -113,17 +138,21 @@ def score_prices(cases: list[dict]) -> dict:
 
 def report() -> str:
     lines, cases = [], pairs()
-    for name, part in (("all", cases), *((n, [c for c in cases if c["set"] == n]) for n in ("first", "unseen-1", "unseen-2"))):
+    lanes = sorted({c["category"] for c in cases if of_the_lanes(c)})
+    parts = [("all", cases), *((n, [c for c in cases if c["set"] == n]) for n in ("first", "unseen-1", "unseen-2", "lanes-dev", "lanes-own", "lanes-unseen-1", "lanes-unseen-2", "lanes-unseen-3", "lanes-unseen-4")),
+             *((lane, [c for c in cases if of_the_lanes(c) and c["category"] == lane]) for lane in lanes)]
+    for name, part in parts:
         if part:
             s = score_titles(part)
-            lines.append(f"titles, {name:8} {s.cases:4} cases: {len(s.wrong)} wrong matches, {s.kept} of {s.genuine} genuine sales kept "
+            lines.append(f"titles, {name:14} {s.cases:4} cases: {len(s.wrong)} wrong matches, {s.kept} of {s.genuine} genuine sales kept "
                          f"({s.kept_share:.0%}), {s.right_share:.1%} right")
             if name == "all":
                 lines.append("  missed most often: " + ", ".join(f"{k} {n}" for k, n in Counter(c["kind"] for c in s.missed).most_common(5)))
                 lines += [f"  WRONG {c['id']}: {c['post']} | {c['sale']} ({c['why']})" for c in s.wrong]
     p = score_prices(scenarios())
-    lines.append(f"prices          {p['cases']:4} cases: {p['in band']} in the band, {len(p['too high'])} too high, {len(p['too low'])} too low, {len(p['none'])} without a price")
-    lines += [f"  {k}: {p[k]}" for k in ("too high", "too low", "none", "too sure") if p[k]]
+    lines.append(f"prices                {p['cases']:4} cases: {p['in band']} in the band, {len(p['too high'])} too high, {len(p['too low'])} too low, {len(p['none'])} without a price; "
+                 f"{p['none is right'] - len(p['should be none'])} of {p['none is right']} rightly without one")
+    lines += [f"  {k}: {p[k]}" for k in ("too high", "too low", "none", "too sure", "should be none") if p[k]]
     return "\n".join(lines)
 
 

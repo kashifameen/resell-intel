@@ -36,6 +36,7 @@ async def channels(request: Request) -> dict:
         skips = sorted(((k[5:], v) for k, v in past.items() if k.startswith("skip:")), key=lambda kv: -kv[1])
         rows.append({
             "name": c["name"], "category": c["category"], "watch": c["watch"], "reason": c["reason"],
+            "last_seen": c["last_seen"], "hidden": c["hidden"],
             "proven": c["proven"], "analysed_30d": c["analysed"], "winners_30d": c["winners"],
             "win_rate": c["win_rate"], "median_win_profit": c["median_win_profit"], "second_hand_30d": c["second_hand"],
             "posts_since_restart": int(seen.get("received", 0)), "queued_since_restart": int(seen.get("queued", 0)),

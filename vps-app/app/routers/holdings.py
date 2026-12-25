@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 
 from app.auth import get_current_user, login_redirect
 from app.models import Deal, LedgerEntry
+from app.services import mail_queue
 from app.services.holdings import points, portfolio
 from app.services.sent_forms import SentForms, fingerprint
 from app.services.tax import uk_day, uk_today
@@ -101,6 +102,7 @@ async def holdings_page(request: Request):
         stock = portfolio(db, user.id, get_or_create_runtime_settings(db, settings, user.id))
         chart = points(db, user.id)
         ids = [h.entry.deal_id for h in stock.rows if h.entry.deal_id][:400]
+        price_check = mail_queue.to_check(db, user.id)
         images = {i: url for i, url in db.execute(select(Deal.id, Deal.image_url).where(Deal.id.in_(ids))) if url} if ids else {}
         today = {"day": uk_today().isoformat(), "cost": stock.cost, "value": stock.value, "profit": stock.profit, "units": stock.units,
                  "unpriced": stock.unpriced_units}  # always up to date, whatever the last stored point says
@@ -108,7 +110,7 @@ async def holdings_page(request: Request):
     stock.rows.sort(key=lambda h: (not h.at_target, -(h.profit if h.profit is not None else -1e9)))
     return request.app.state.templates.TemplateResponse(
         request=request, name="holdings.html",
-        context={"stock": stock, "chart": chart, "images": images, "today": today["day"], "current_user": user, "active_nav": "holdings",
+        context={"stock": stock, "price_check": price_check, "chart": chart, "images": images, "today": today["day"], "current_user": user, "active_nav": "holdings",
                  "paid_checks": settings.holdings_refresh_enabled and check.comps is not None and check.comps.enabled and check.comps.paid_plan
                  and (user.is_admin or not settings.holdings_admins_only), "refresh_days": settings.holdings_refresh_days})
 

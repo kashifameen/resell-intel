@@ -13,7 +13,7 @@ from sqlalchemy import select
 from app.auth import get_current_user, login_redirect
 from app.models import Deal, LedgerEntry, LedgerExpense, User
 from app.routers.holdings import number, once, units
-from app.services import stock
+from app.services import mail_queue, stock
 from app.services.accounts import CATEGORIES, REPEATS, by_month, costs, csv_text, months_of, statement, tax_year_period
 from app.services.payouts import PLATFORMS
 from app.services.tax import (
@@ -141,6 +141,7 @@ def ledger_page(request: Request, tax_year: str = ""):
     with request.app.state.session_factory() as db:
         expenses = list(db.execute(select(LedgerExpense).where(LedgerExpense.user_id == user.id)
                                    .order_by(LedgerExpense.spent_on.desc(), LedgerExpense.id.desc())).scalars())
+        price_check = mail_queue.to_check(db, user.id)
     paid = costs(expenses)
     ty_start = _selected_tax_year(tax_year)
     years = sorted(
@@ -154,6 +155,7 @@ def ledger_page(request: Request, tax_year: str = ""):
         name="ledger.html",
         context={
             "entries": entries,
+            "price_check": price_check,
             "summary": compute_ledger_summary(entries, ty_start),
             "by_channel": profit_by_channel(request, entries),
             "by_month": by_month(entries, paid),

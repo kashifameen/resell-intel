@@ -51,13 +51,24 @@ def setting(app, **kw):
     ("Currys", "https://www.currys.co.uk/products/x", "Currys PC World"),
     ("Amazon UK", "Amazon", "https://www.amazon.co.uk/dp/B0"),
     ("Marks & Spencer", "https://www.marksandspencer.com/x"),
+    # an address that runs the words together, or has another name on it
+    ("The Perfume Shop", "theperfumeshop.com", "https://www.theperfumeshop.com/creed/p/1", "perfume shop"),
+    ("The Fragrance Shop", "https://www.thefragranceshop.co.uk/x"),
+    ("Games Workshop", "Warhammer", "warhammer.com", "https://www.warhammer.com/en-GB/shop/x", "https://www.games-workshop.com/x", "Games Workshop Ltd", "Black Library"),
+    ("Pop Mart", "POP MART UK", "https://www.popmart.com/gb/products/1", "PopMart"),
+    ("Shark", "Shark UK", "https://www.sharkclean.co.uk/p/1", "sharkclean.co.uk"), ("Ninja", "Ninja Kitchen", "https://ninjakitchen.co.uk/x"), ("SharkNinja", "https://www.sharkninja.co.uk/x"),
+    ("My Nintendo Store", "Nintendo", "https://store.nintendo.co.uk/en/x"),
+    ("The Entertainer", "https://www.thetoyshop.com/x"), ("Zatu", "Zatu Games", "zatu.com", "https://www.board-game.co.uk/x"), ("Disney Store", "https://www.disneystore.co.uk/x"),
+    ("The Game Collection", "https://www.thegamecollection.net/x"), ("The Range", "https://www.therange.co.uk/x"), ("Goldsboro", "Goldsboro Books", "goldsborobooks.com"),
 ])
 def test_one_shop_has_one_key(names):
     assert len({shop_key(n) for n in names}) == 1, [shop_key(n) for n in names]
 
 
 def test_other_shops_do_not_share_a_key():
-    keys = [shop_key(n) for n in ("Game", "The Game Collection", "Argos", "Total Cards", "Magic Madhouse", "Very", "Boots", "The Entertainer", "ShopTo", "eBay")]
+    keys = [shop_key(n) for n in ("Game", "The Game Collection", "Argos", "Total Cards", "Magic Madhouse", "Very", "Boots", "The Entertainer", "ShopTo", "eBay",
+                                  "The Perfume Shop", "The Fragrance Shop", "Pop Mart", "Warhammer", "Element Games", "Wayland Games", "https://warhammer.com.cheap-boxes.shop/x",
+                                  "perfume-click.co.uk")]
     assert len(set(keys)) == len(keys) and all(keys) and shop_key("") == "" and shop_key("  ") == ""
 
 
@@ -134,6 +145,20 @@ def test_the_alert_says_both_profits(app, client):
     assert "+£36" in alert.headline or "+£35" in alert.headline  # the headline stays on the raw figure
 
 
+def test_a_watchlist_alert_says_what_it_costs_with_the_shops_rate(app, client):
+    from app.services.watchlist import WatchHit, hit_alert
+
+    hit = lambda **kw: WatchHit(**{**dict(item_id=1, user_id=1, term="76178", target_price_gbp=None, title="LEGO Daily Bugle 76178", price_gbp=100.0, was_price_gbp=None,  # noqa: E731
+                                          url="https://www.argos.co.uk/product/123", shop="Argos", channel_name="deals"), **kw})
+    assert "With " not in hit_alert(hit())[1]
+    put(app)
+    assert "With JamDoughnut 4%: about £96.00" in hit_alert(hit())[1].splitlines()  # no profit is known, so none is said
+    body = hit_alert(hit(source="auto", profit_gbp=30.0))[1]
+    assert "About £30.00 profit" in body and "With JamDoughnut 4%: about £96.00, stacked profit £34.00" in body
+    assert "With " not in hit_alert(hit(user_id=2))[1] and "With " not in hit_alert(hit(price_gbp=None))[1]
+    assert "With " not in hit_alert(hit(url="https://www.currys.co.uk/x", shop="Currys"))[1]
+
+
 def test_card_and_report_show_both(app, client):
     with app.state.session_factory() as db:
         db.add(deal())
@@ -179,6 +204,84 @@ def test_the_settings_table(app, client):
     assert other.post(f"/settings/discounts/{row_id}/delete").status_code == 404
     assert client.post(f"/settings/discounts/{row_id}/delete", follow_redirects=False).status_code == 303
     assert app.state.discounts.stack(deal(), 1) is None
+
+
+def test_a_rate_is_found_whichever_way_the_shop_is_written(app, client):
+    put(app, shop="The Perfume Shop", gift_pct=6.0)
+    put(app, shop="Games Workshop", gift_pct=5.0)
+    rate = lambda url, shop: getattr(app.state.discounts.rate_for(deal(buy_url=url, retailer=shop), 1), "gift_pct", None)  # noqa: E731
+    assert rate("https://www.theperfumeshop.com/creed/p/1", "theperfumeshop.com") == 6.0 and rate("https://awin1.com/x", "The Perfume Shop") == 6.0
+    assert rate("https://www.warhammer.com/en-GB/shop/combat-patrol", "Warhammer") == 5.0
+    assert rate("https://www.waylandgames.co.uk/combat-patrol", "Wayland Games") is None and rate("https://www.thefragranceshop.co.uk/x", "The Fragrance Shop") is None
+
+
+def test_two_lines_of_one_shop_become_one(app, client):
+    """Saved before 24 Dec, when the address and the name had two keys."""
+    with app.state.session_factory() as db:
+        for key, shop in (("perfume", "The Perfume Shop"), ("theperfumeshop", "theperfumeshop.com")):
+            db.add(RetailerDiscount(user_id=1, shop_key=key, shop=shop, gift_pct=3.0))
+        db.commit()
+    assert client.post("/settings/discounts", data={"shop": "theperfumeshop.com", "gift_pct": "7"}, follow_redirects=False).status_code == 303
+    with app.state.session_factory() as db:
+        row = db.query(RetailerDiscount).one()
+        assert (row.shop_key, row.gift_pct) == ("perfume", 7.0)
+
+
+def _table(app):
+    with app.state.session_factory() as db:
+        return [(r.shop, r.gift_pct, r.gift_via, r.cashback_pct, r.cashback_via) for r in db.query(RetailerDiscount).order_by(RetailerDiscount.id)]
+
+
+def _old_lines(app, *lines):
+    """Saved before 24 Dec, each under a key of its own."""
+    with app.state.session_factory() as db:
+        for n, (key, shop, gift, gift_via, back, back_via) in enumerate(lines):
+            db.add(RetailerDiscount(user_id=1, shop_key=key, shop=shop, gift_pct=gift, gift_via=gift_via, cashback_pct=back, cashback_via=back_via,
+                                    checked_at=datetime.now(timezone.utc) - timedelta(days=9 - n)))
+        db.commit()
+    app.state.discounts.forget()
+
+
+def test_shark_and_ninja_have_a_rate_each(app, client):
+    _old_lines(app, ("shark", "Shark", 0, "", 6.0, "TopCashback"), ("ninja", "Ninja", 5.0, "EverUp", 0, ""))
+    label = lambda url, shop: getattr(app.state.discounts.rate_for(deal(buy_url=url, retailer=shop), 1), "label", None)  # noqa: E731
+    assert label("https://sharkclean.co.uk/p/1", "Shark") == "TopCashback 6%" and label("https://ninjakitchen.co.uk/p/1", "Ninja") == "EverUp 5%"
+    assert client.post("/settings/discounts", data={"shop": "Ninja", "gift_pct": "4", "gift_via": "EverUp"}, follow_redirects=False).status_code == 303
+    assert _table(app) == [("Shark", 0, "", 6.0, "TopCashback"), ("Ninja", 4.0, "EverUp", 0, "")] and "is the same shop as" not in client.get("/settings").text
+
+
+def test_no_rate_goes_without_a_word(app, client):
+    _old_lines(app, ("perfume", "The Perfume Shop", 8.0, "JamDoughnut", 0, ""), ("theperfumeshop", "theperfumeshop.com", 0, "", 4.0, "TopCashback"),
+               ("gamesworkshop", "Games Workshop", 0, "", 3.0, "Quidco"), ("blacklibrary", "Black Library", 0, "", 2.0, "TopCashback"))
+    rate = lambda url: app.state.discounts.rate_for(deal(buy_url=url, retailer=""), 1).label  # noqa: E731
+    assert rate("https://www.theperfumeshop.com/p/1") == "JamDoughnut 8%" and rate("https://www.warhammer.com/en-GB/shop/x") == "TopCashback 2%"  # own name, then the newest
+    client.post("/settings/discounts", data={"shop": "The Perfume Shop", "gift_pct": "8", "gift_via": "JamDoughnut"}, follow_redirects=False)
+    assert _table(app)[0] == ("The Perfume Shop", 8.0, "JamDoughnut", 4.0, "TopCashback") and len(_table(app)) == 3
+    assert "theperfumeshop.com (TopCashback 4%) is the same shop as The Perfume Shop, so both are on one line now." in client.get("/settings").text
+    client.post("/settings/discounts", data={"shop": "The Perfume Shop", "gift_pct": "8", "gift_via": "JamDoughnut"}, follow_redirects=False)
+    assert _table(app)[0] == ("The Perfume Shop", 8.0, "JamDoughnut", 0, "") and "is the same shop as" not in client.get("/settings").text  # one line: cleared means cleared
+    client.post("/settings/discounts", data={"shop": "Games Workshop", "cashback_pct": "3", "cashback_via": "Quidco"}, follow_redirects=False)
+    assert "Black Library (TopCashback 2%) is the same shop as Games Workshop, so its line made way for this one." in client.get("/settings").text and len(_table(app)) == 2
+
+
+def test_suggested_rates_count_for_nothing_until_they_are_saved(app, client):
+    import re
+
+    page = client.get("/settings").text
+    offered = re.findall(r'<form[^>]*data-example="(\w+)".*?</form>', page, re.DOTALL)
+    assert offered == ["argos", "johnlewis", "currys"] and page.count("Example, check today&#39;s rate before you save") + page.count("Example, check today's rate before you save") == 3
+    with app.state.session_factory() as db:
+        assert db.query(RetailerDiscount).count() == 0
+    assert app.state.discounts.stack(deal(), 1) is None and "Stacked" not in "\n".join(build_deal_alert(deal(), "https://x/r", user_id=1).lines)
+    # one tap on Save sends what the row shows
+    form = re.search(r'<form[^>]*data-example="argos".*?</form>', page, re.DOTALL)[0]
+    sent = {name: value for name, value in re.findall(r'name="(\w+)"[^>]*?value="([^"]*)"', form)}
+    assert sent == {"shop": "Argos", "gift_pct": "4", "gift_via": "JamDoughnut", "cashback_pct": "", "cashback_via": ""}
+    assert client.post("/settings/discounts", data=sent, follow_redirects=False).status_code == 303
+    page = client.get("/settings").text
+    assert 'data-example="argos"' not in page and 'data-discount="argos"' in page and 'data-example="currys"' in page
+    assert app.state.discounts.stack(deal(), 1).label == "JamDoughnut 4%"
+    assert {(r.shop, r.pct) for r in stacking.EXAMPLES} == {("Argos", 4.0), ("John Lewis", 5.0), ("Currys", 3.0)}
 
 
 def test_the_options_and_the_old_settings_form(app, client):

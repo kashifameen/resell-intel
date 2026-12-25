@@ -4,22 +4,30 @@
     <h2 class="text-[15px] font-bold text-white">Gift cards and cashback</h2>
     <p class="mt-1 text-xs text-slate-400">What you save at each shop. Deals then show two profits: raw, and stacked with these counted. Rates change often, so check them before a big buy.</p>
   </div>
-  {% if shop_discounts %}
-  <div class="space-y-2">
-    {% for d in shop_discounts %}
-    <form method="post" action="/settings/discounts" data-discount="{{ d.shop_key }}" class="grid grid-cols-2 gap-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs text-slate-300 sm:grid-cols-[1.3fr_.8fr_1.4fr_.9fr_1.4fr_1.2fr] sm:items-end">
+  {% macro rates(d, example=false) %}
+    <form method="post" action="/settings/discounts" data-{{ 'example' if example else 'discount' }}="{{ d.shop_key }}" class="grid grid-cols-2 gap-2 rounded-xl border {{ 'border-dashed border-amber-500/40' if example else 'border-slate-800' }} bg-slate-950/60 p-3 text-xs text-slate-300 sm:grid-cols-[1.3fr_.8fr_1.4fr_.9fr_1.4fr_1.2fr] sm:items-end">
       <input type="hidden" name="shop" value="{{ d.shop }}" />
       <div class="col-span-2 sm:col-span-1"><div class="text-sm font-bold text-white">{{ d.shop }}</div>
-        <div class="text-[11px] {% if discount_is_old(d.checked_at) %}text-amber-200{% else %}text-slate-400{% endif %}">{% if discount_is_old(d.checked_at) %}Check it: last looked {% else %}Checked {% endif %}{{ d.checked_at.strftime('%-d %b') if d.checked_at else 'never' }}</div></div>
+        {% if example %}<div class="text-[11px] text-amber-200">Example, check today's rate before you save</div>
+        {% else %}<div class="text-[11px] {% if discount_is_old(d.checked_at) %}text-amber-200{% else %}text-slate-400{% endif %}">{% if discount_is_old(d.checked_at) %}Check it: last looked {% else %}Checked {% endif %}{{ d.checked_at.strftime('%-d %b') if d.checked_at else 'never' }}</div>{% endif %}</div>
       <label>Gift card %<input name="gift_pct" type="number" min="0" max="50" step="any" inputmode="decimal" value="{{ '%g'|format(d.gift_pct) if d.gift_pct else '' }}" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 font-mono text-sm text-white" /></label>
       <label>from<input name="gift_via" value="{{ d.gift_via }}" maxlength="40" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-sm text-white" /></label>
       <label>Cashback %<input name="cashback_pct" type="number" min="0" max="50" step="any" inputmode="decimal" value="{{ '%g'|format(d.cashback_pct) if d.cashback_pct else '' }}" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 font-mono text-sm text-white" /></label>
       <label>from<input name="cashback_via" value="{{ d.cashback_via }}" maxlength="40" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-sm text-white" /></label>
       <div class="flex gap-2"><button class="min-h-[40px] flex-1 rounded-lg border border-emerald-500/50 bg-emerald-500/10 px-2 font-bold text-emerald-200">Save</button>
-        <button formaction="/settings/discounts/{{ d.id }}/delete" aria-label="Remove {{ d.shop }}" class="min-h-[40px] rounded-lg border border-slate-700 px-3 text-slate-300 hover:text-rose-300">✕</button></div>
+        {% if not example %}<button formaction="/settings/discounts/{{ d.id }}/delete" aria-label="Remove {{ d.shop }}" class="min-h-[40px] rounded-lg border border-slate-700 px-3 text-slate-300 hover:text-rose-300">✕</button>{% endif %}</div>
     </form>
-    {% endfor %}
-  </div>
+  {% endmacro %}
+  {% if shop_discounts %}
+  {% set note = request.app.state.discounts.note(shop_discounts[0].user_id) %}
+  {% if note %}<p class="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200" role="status">{{ note }}</p>{% endif %}
+  <div class="space-y-2">{% for d in shop_discounts %}{{ rates(d) }}{% endfor %}</div>
+  {% endif %}
+  {% if discount_examples %}
+  <details class="space-y-2" {% if not shop_discounts %}open{% endif %}>
+    <summary class="cursor-pointer text-xs font-bold text-slate-300">Suggestions (not counted until you save them)</summary>
+    {% for d in discount_examples %}{{ rates(d, example=true) }}{% endfor %}
+  </details>
   {% endif %}
   <form method="post" action="/settings/discounts" class="grid grid-cols-2 gap-2 rounded-xl border border-dashed border-slate-700 p-3 text-xs text-slate-300 sm:grid-cols-[1.3fr_.8fr_1.4fr_.9fr_1.4fr_1.2fr] sm:items-end">
     <label class="col-span-2 sm:col-span-1">Shop<input name="shop" required maxlength="80" list="shop-names" placeholder="Argos" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-sm text-white" /></label>
@@ -29,7 +37,7 @@
     <label>from<input name="cashback_via" maxlength="40" list="cashback-sites" placeholder="TopCashback" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-sm text-white" /></label>
     <button class="col-span-2 min-h-[40px] rounded-lg bg-emerald-500 px-3 font-bold text-slate-950 sm:col-span-1">Add shop</button>
     <datalist id="shop-names">{% for s in ("Amazon", "Argos", "Boots", "Currys", "Disney Store", "Game", "HMV", "John Lewis", "LEGO", "Marks & Spencer", "Smyths Toys", "Tesco", "The Entertainer", "Very", "Waterstones", "Zavvi") %}<option value="{{ s }}">{% endfor %}</datalist>
-    <datalist id="gift-sites"><option value="JamDoughnut"><option value="Cheddar"><option value="Airtime Rewards"><option value="HyperJar"></datalist>
+    <datalist id="gift-sites"><option value="JamDoughnut"><option value="EverUp"><option value="Cheddar"><option value="Airtime Rewards"><option value="HyperJar"></datalist>
     <datalist id="cashback-sites"><option value="TopCashback"><option value="Quidco"><option value="Rakuten"></datalist>
   </form>
   <p class="text-[11px] text-slate-400">Fill in both for one shop only if the cashback site still pays when you use a gift card. Many do not.</p>

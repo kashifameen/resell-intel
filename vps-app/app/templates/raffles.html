@@ -42,6 +42,8 @@
     {% endif %}
     {% elif r.valuation_state == "failed" %}
     <p class="mt-3 text-xs text-slate-400" data-state="failed">Couldn't value this one. Check the release yourself before {% if upcoming %}buying{% else %}entering{% endif %}.</p>
+    {% elif r.valuation_state in ("retry", "retry2") %}
+    <p class="mt-3 text-xs text-slate-400" data-state="retry">Not valued yet: the estimate did not come. It is asked for again in a few minutes.</p>
     {% else %}
     <p class="mt-3 text-xs text-slate-400" data-state="pending">Valued later: research is paused to stay within this month's AI budget.</p>
     {% endif %}
@@ -59,6 +61,36 @@
 </div>
 
 {% if show_gone %}<p class="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200" data-show-gone>The one in your alert has closed or is no longer listed. These are the ones open now.</p>{% endif %}
+{% if drops %}
+<section class="mt-5 scroll-mt-20" id="drops">
+  <h2 class="text-lg font-bold text-white">⏰ Coming drops</h2>
+  <p class="mt-1 text-sm text-slate-400">What goes on sale at a set time in the next three weeks, in UK time, soonest first. With alerts on you are told ahead and again 15 minutes before. Nobody has checked what these resell for.</p>
+  <div class="mt-3 glass-card rounded-2xl border border-cyan-500/30 px-3">
+    <ul class="divide-y divide-slate-800/70 text-sm">
+      {% for item in drops %}{% set d = item.d %}
+      <li class="flex items-start gap-3 py-3" data-drop="{{ d.id }}">
+        <div class="min-w-0 flex-1">
+          <div class="flex flex-wrap items-center gap-1.5 text-xs">
+            <span class="whitespace-nowrap font-semibold {% if item.open %}text-emerald-300{% else %}text-cyan-300{% endif %}">{{ item.when }}</span>
+            {% if item.open %}<span class="rounded-lg bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">Opened</span>{% endif %}
+            {% if item.usual %}<span class="rounded-lg bg-slate-700/40 px-2 py-0.5 text-[11px] text-slate-300" data-usual>usual time, not confirmed</span>{% endif %}
+            {% if item.no_hour %}<span class="rounded-lg bg-slate-700/40 px-2 py-0.5 text-[11px] text-slate-300" data-no-hour>hour not known</span>{% endif %}
+            {% if d.members_only %}<span class="rounded-lg bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-300" data-members>members only</span>{% endif %}
+          </div>
+          <div class="mt-1 break-words text-slate-100">{{ item.name }}</div>
+          <div class="mt-0.5 text-xs text-slate-400">{{ item.lane }}{% if d.shop != item.lane %} · {{ d.shop }}{% endif %}{% for term in item.terms %} · {{ term }}{% endfor %}{% if not d.alerts %} · no alert for this one{% endif %}</div>
+        </div>
+        <div class="flex-none text-right">
+          {% if d.price_gbp %}<div class="font-mono text-slate-200">£{{ "%.2f"|format(d.price_gbp) }}</div>{% else %}<div class="text-[11px] text-slate-500" data-no-price>price not given</div>{% endif %}
+          {% if d.url %}<a href="{{ d.url }}" target="_blank" rel="noopener noreferrer" class="mt-1 inline-block whitespace-nowrap rounded-lg bg-emerald-500 px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400">Open page ↗</a>{% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+</section>
+{% endif %}
+
 {% if preorders or preorders_soon %}
 <section class="mt-5" id="preorders">
   <h2 class="text-lg font-bold text-white">🛒 Pre-order now</h2>

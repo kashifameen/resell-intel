@@ -15,11 +15,13 @@ import time
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import select
 
 from app.services.safe_web import host_of
+from app.services.shop_list import known_shop
 
 MAX_PCT = 50.0
 STALE_DAYS = 30  # rates change often, so an old one is marked
@@ -28,17 +30,23 @@ CACHE_SECONDS = 60
 _DROP_WORDS = {"the", "uk", "co", "com", "ltd", "limited", "plc", "store", "shop", "online", "official", "partners", "and", "toys", "pc", "world", "gb"}
 _TLDS = {"co", "uk", "com", "net", "org", "eu", "shop", "store", "io", "www", "gb"}
 _ALIASES = {"ms": "marksspencer", "marksandspencer": "marksspencer", "jl": "johnlewis", "waitrosejohnlewis": "johnlewis", "sainsburystu": "sainsburys",
-            "tuclothing": "sainsburys", "bandm": "bm", "bq": "diy", "smythstoys": "smyths", "smythssuperstores": "smyths", "smyth": "smyths", "hof": "houseoffraser", "amzn": "amazon"}
+            "tuclothing": "sainsburys", "bandm": "bm", "bq": "diy", "smythstoys": "smyths", "smythssuperstores": "smyths", "smyth": "smyths", "hof": "houseoffraser", "amzn": "amazon",
+            # one shop under another name than the one it has in shop_list
+            "gamesworkshop": "warhammer", "gamesworkshopwarhammer": "warhammer", "warhammergamesworkshop": "warhammer", "blacklibrary": "warhammer",
+            "ninjakitchen": "ninja", "sharkclean": "shark", "mynintendo": "nintendo",
+            "zatugames": "zatu", "playstationdirect": "playstation", "assairecords": "assai", "endclothing": "end", "goldsborobooks": "goldsboro"}
 
 
 def shop_key(name: str) -> str:
-    """One key for "Argos", "argos.co.uk", "https://www.argos.co.uk/product/1" and "Argos UK"."""
+    """One key for "Argos", "argos.co.uk", "https://www.argos.co.uk/product/1" and "Argos UK". An address the app knows goes by the shop's
+    name: a rate saved for "The Perfume Shop" was not found for a link to theperfumeshop.com, nor one for "Games Workshop" for warhammer.com."""
     text = "".join(c for c in unicodedata.normalize("NFKD", re.sub("[™®©]", "", name or "")) if not unicodedata.combining(c))  # "Pokémon Center"
-    text = text.strip().lower().replace("'", "").replace("’", "")
+    text, words = text.strip().lower().replace("'", "").replace("’", ""), []
     if "://" in text or re.fullmatch(r"[\w-]+(?:\.[\w-]+)+", text):
-        host = host_of(text if "://" in text else f"//{text}").split(".")
-        words = [w for w in host if w not in _TLDS][-1:]
-    else:
+        link = text if "://" in text else f"//{text}"
+        words = [w for w in host_of(link).split(".") if w not in _TLDS][-1:]
+        text = "" if words in (["sharkclean"], ["ninjakitchen"]) else known_shop(link).lower()  # one shop in shop_list, but each has its own rates
+    if text:
         words = re.findall(r"[a-z0-9]+", text)
         words = [w for w in words if w not in _DROP_WORDS] or words
     key = "".join(words).replace("-", "")
@@ -63,6 +71,21 @@ class Rate:
         parts = [f"{via or kind} {pct:g}%" for pct, via, kind in (
             (self.gift_pct, self.gift_via, "gift card"), (self.cashback_pct, self.cashback_via, "cashback")) if pct > 0]
         return " + ".join(parts)
+
+    @property
+    def shop_key(self) -> str:
+        return shop_key(self.shop)
+
+
+# Offered in Settings to save typing. Nobody looked these rates up: they count for nothing until the user saves them
+EXAMPLES = (Rate("Argos", gift_pct=4.0, gift_via="JamDoughnut"), Rate("John Lewis", gift_pct=5.0, gift_via="EverUp"),
+            Rate("Currys", cashback_pct=3.0, cashback_via="TopCashback"))
+
+
+def examples_for(shops: list[str]) -> list[Rate]:
+    """The suggestions for shops that are not in the user's table yet."""
+    have = {shop_key(shop) for shop in shops}
+    return [rate for rate in EXAMPLES if rate.shop_key not in have]
 
 
 @dataclass(frozen=True)
@@ -92,11 +115,19 @@ class Discounts:
     def __init__(self, session_factory, scorer=None) -> None:
         self.session_factory, self._scorer = session_factory, scorer
         self._books: dict[int, _Book] = {}
+        self._notes: dict[int, str] = {}
         self._lock = threading.Lock()
 
     def forget(self) -> None:
         with self._lock:
             self._books.clear()
+
+    def say(self, user_id: int, note: str) -> None:
+        """For the next look at Settings: which line of the table made way for another."""
+        self._notes[user_id] = note
+
+    def note(self, user_id: int) -> str:
+        return self._notes.pop(user_id, "")
 
     def _book(self, user_id: int | None) -> _Book:
         from app.models import AppSettings, RetailerDiscount
@@ -109,7 +140,9 @@ class Discounts:
             who = user_id or get_admin_user_id(db)
             row = db.execute(select(AppSettings.default_cashback_pct, AppSettings.high_priority_on_stacked)
                              .where(AppSettings.user_id == who)).first()
-            rates = db.execute(select(RetailerDiscount).where(RetailerDiscount.user_id == who)).scalars()
+            # Of two lines for one shop the one under the shop's own name counts, and else the one looked up last
+            rates = sorted(db.execute(select(RetailerDiscount).where(RetailerDiscount.user_id == who)).scalars(),
+                           key=lambda r: (r.shop_key == shop_key(r.shop), r.checked_at.timestamp() if r.checked_at else 0.0))
             book = _Book({shop_key(r.shop) or r.shop_key: Rate(r.shop, r.gift_pct, r.gift_via, r.cashback_pct, r.cashback_via) for r in rates},
                          float(row[0] or 0) if row else 0.0, bool(row[1]) if row else False, time.monotonic())
         with self._lock:
@@ -164,5 +197,19 @@ def stack_of(deal: Any, user_id: int | None = None, best_exit: bool = False) -> 
 
 def stack_line(deal: Any, user_id: int | None = None) -> str:
     """"Stacked profit £18.40 (37% ROI) with JamDoughnut 4%", which an alert says beside the raw profit."""
-    found = stack_of(deal, user_id, best_exit=True)
+    found = stack_of(deal, user_id)
     return f"Stacked profit £{found.net:.2f} ({found.roi:.0f}% ROI) with {found.label}" if found and found.saving > 0 else ""
+
+
+def hit_line(hit: Any) -> str:
+    """The same for a watchlist alert (watchlist.WatchHit), which always has a price but only on the app's own entries a profit."""
+    if BOOK is None or not hit.price_gbp:
+        return ""
+    try:
+        rate = BOOK.rate_for(SimpleNamespace(buy_url=hit.url, retailer=hit.shop), hit.user_id)
+    except Exception:  # a database hiccup must never stop an alert
+        return ""
+    saving = round(hit.price_gbp * rate.pct / 100, 2) if rate else 0.0
+    if saving <= 0:
+        return ""
+    return f"With {rate.label}: about £{hit.price_gbp - saving:.2f}" + (f", stacked profit £{hit.profit_gbp + saving:.2f}" if hit.profit_gbp is not None else "")

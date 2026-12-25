@@ -38,6 +38,7 @@ from app.services.research import extract_json_object
 logger = logging.getLogger("resell-intel.radar")
 
 _FENCE = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
+_WRAPPED_LINK_RE = re.compile(r'"`+ ?(https?://[^\s"`]+) ?`+"')  # "```` https://... ````" (25 Dec): the link itself is fine
 
 
 def feed_payload(issue_body: str) -> dict | None:
@@ -45,10 +46,11 @@ def feed_payload(issue_body: str) -> dict | None:
     match = _FENCE.search(issue_body or "")
     if not match:
         return None
+    text = _WRAPPED_LINK_RE.sub(r'"\1"', match.group(1))
     try:
-        data = json.loads(match.group(1))
+        data = json.loads(text)
     except ValueError:
-        return _salvage(match.group(1))
+        return _salvage(text)
     return data if isinstance(data, dict) else None
 
 
@@ -168,6 +170,7 @@ class ReleaseRadar:
         self.stats: dict[str, int] = {}
         self.auto_watch = None  # AutoWatch: puts upcoming hobby boxes on the watchlist (set in main.py)
         self.retiring = None  # RetiringLego: takes the retiring LEGO sets a research list names (set in main.py)
+        self.drops = None  # DropCalendar: takes the list's "drops", what goes on sale at a set time (set in main.py)
         self._task: asyncio.Task | None = None
         self._feed_task: asyncio.Task | None = None
         self._lock = asyncio.Lock()
@@ -331,11 +334,13 @@ Return ONLY a raw JSON object:
                 from app.services.retiring_lego import imported
 
                 watched += await self.retiring.take_in_research(imported(payload["retiring"]))
+            dated = await self.drops.take_in_research(payload["drops"]) if self.drops is not None and payload.get("drops") else 0
             origin = str(payload.get("origin") or "external research").strip()[:60]
-            note = f"imported by {origin}: {counts['releases']} releases, {counts['raffles']} raffles" + (f", {watched} on the watchlist" if watched else "")
+            note = f"imported by {origin}: {counts['releases']} releases, {counts['raffles']} raffles" + (f", {watched} on the watchlist" if watched else "") \
+                + (f", {dated} in the drop calendar" if dated else "")
             run = self._record("imported", len(stored), note)
             self._bump("imports")
-            return {"status": "ok", "run_id": run.id, **counts,
+            return {"status": "ok", "run_id": run.id, **counts, "drops": dated,
                     "stored": [{"id": r.id, "title": r.title, "source": r.source, "verdict": r.recommendation,
                                 "est_profit_gbp": r.est_profit_gbp} for r in stored]}
 
@@ -484,8 +489,8 @@ Return ONLY a raw JSON object:
             return None
         payload = feed_payload(str(issue.get("body") or ""))
         self.feed["updated_at"] = updated
-        if not payload or not payload.get("releases"):
-            return None
+        if not payload or not any(payload.get(part) for part in ("releases", "retiring", "drops")):
+            return None  # any of its lists is worth an import: one with only "retiring" or "drops" used to be marked as read and lost
         payload.setdefault("origin", "daily research (GitHub feed)")
         result = await self.import_items(payload)
         self.feed["imported_at"] = datetime.now(timezone.utc).isoformat()

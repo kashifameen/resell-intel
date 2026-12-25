@@ -3,6 +3,7 @@
 import json
 import os
 import pty
+import select
 import shutil
 import sqlite3
 import subprocess
@@ -191,7 +192,7 @@ def test_the_app_comes_back_when_the_connection_is_lost(server):
     docker = Path(server.env["BIN"]) / "docker"
     docker.write_text(docker.read_text().replace("shift 8;", 'shift 8; case "$*" in *" restore "*) sleep 1;; esac;'))
     ours, its = pty.openpty()
-    script = subprocess.Popen(["setsid", "--ctty", "bash", "restore.sh"], cwd=server.here, env=server.env, stdin=its, stdout=its, stderr=its)
+    script = subprocess.Popen([*AT_A_TERMINAL, "bash", "restore.sh"], cwd=server.here, env=server.env, stdin=its, stdout=its, stderr=its)
     os.close(its)
     until = time.monotonic() + 20
     while " restore " not in server.calls.read_text() and time.monotonic() < until:
@@ -199,6 +200,25 @@ def test_the_app_comes_back_when_the_connection_is_lost(server):
     os.close(ours)
     script.wait(timeout=30)
     assert "compose up" in server.calls.read_text() and server.app_found() in (NOW, THEN)
+
+
+# with a terminal of its own, and with Ctrl-C working there also when these tests were started with "&", which makes a program ignore it
+AT_A_TERMINAL = ("setsid", "--ctty", "env", "--default-signal=INT")
+
+
+def _all_it_said(screen: int) -> str:
+    """Everything on the terminal of a script that has ended. One read gives only what the kernel has passed on by then, and on a
+    busy computer the last line comes a moment later."""
+    said, until = b"", time.monotonic() + 20
+    while time.monotonic() < until and select.select([screen], [], [], 1)[0]:
+        try:
+            more = os.read(screen, 100_000)
+        except OSError:  # nobody has it open any more, and everything has been read
+            break
+        if not more:
+            break
+        said += more
+    return said.decode(errors="replace")
 
 
 # as the real one does it: a stop goes on in the background when the command is cut off, and "up" leaves an app that still runs alone
@@ -215,7 +235,7 @@ def test_ctrl_c_while_the_app_is_being_stopped_does_not_leave_it_down(server, ti
     docker.write_text(docker.read_text().replace("  up) KILL= python", STOPPING if docker_ends == "cut off" else STOPPING.replace("stop) ", "stop) trap '' INT; ", 1)))
     (stand_ins / "on").touch()
     ours, its = pty.openpty()
-    script = subprocess.Popen(["setsid", "--ctty", "bash", "restore.sh"], cwd=server.here, env=server.env, stdin=its, stdout=its, stderr=its)
+    script = subprocess.Popen([*AT_A_TERMINAL, "bash", "restore.sh"], cwd=server.here, env=server.env, stdin=its, stdout=its, stderr=its)
     os.close(its)
     until = time.monotonic() + 20
     while not (stand_ins / "stopping").exists() and time.monotonic() < until:
@@ -223,9 +243,9 @@ def test_ctrl_c_while_the_app_is_being_stopped_does_not_leave_it_down(server, ti
     for _ in range(times):
         os.write(ours, b"\x03")
         time.sleep(0.2)
-    assert script.wait(timeout=30) != 0
-    said = os.read(ours, 100_000).decode()
+    code, said = script.wait(timeout=30), _all_it_said(ours)
     os.close(ours)
+    assert code != 0, said
     assert "did NOT happen" in said and (stand_ins / "on").exists() and server.app_found() == NOW, said
 
 

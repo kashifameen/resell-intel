@@ -141,6 +141,20 @@ def test_the_second_hand_check_stays_quick():
         assert time.process_time() - start < 0.5, text[:9]
 
 
+def test_blank_lines_are_read_once():
+    """8,000 of them took 0.17 s here and 0.56 s on a slower machine: every blank line looked for "Title:" behind all the others."""
+    import time
+
+    from app.services import free_screen, lego, monitor_embed, normalizer, product_memory, said_elsewhere
+
+    blank = "\n" * 40000
+    start = time.process_time()
+    normalizer._title_line(blank), said_elsewhere.split_told("PS5" + " " * 40000 + "x")
+    for pattern in (monitor_embed._TITLE_RE, product_memory._TITLE_RE, lego._TITLE_RE, free_screen._TITLE_LINE_RE):
+        assert pattern.search(blank) is None and pattern.search("\n \n  \tTitle:  Dyson V15 \n")[1].strip() == "Dyson V15"
+    assert time.process_time() - start < 0.5
+
+
 def test_a_price_error_on_a_known_dead_end_is_left_for_claude(app, monkeypatch, guard, shops):  # noqa: F811
     """Two shops ask £400 and two sales went for about that: at £85 it is a price error or another product, so somebody has to look."""
     from app.services import fast_price

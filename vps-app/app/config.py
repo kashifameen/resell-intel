@@ -212,6 +212,11 @@ class Settings(BaseSettings):
     # The rest of the day's searches are let out hour by hour (services/compsapi.py). Proven channels never wait for the clock.
     search_head_start_hours: float = 2.0  # how far ahead of the clock the other channels may be
     search_keep_for_proven: float = 0.1  # of each day's searches, never used by any other channel
+    # The resell lanes (services/lanes.py) are held tighter, on top of the caps above: "lane:searches an hour/a day". Proven channels are not,
+    # nor is a Dyson, ghd, Shark, Oral-B or Ninja at 25% or more under the old price its post gives: that is searched for like any other post
+    lane_search_caps: str = "warhammer:3/6,jellycat:3/5,popmart:3/5,beauty_tech:3/8,book:2/4,vinyl:2/3,fragrance:2/4"
+    lane_search_cap_all: str = "6/24"  # all the lanes together, an hour/a day
+    lane_search_set_aside: float = 0.06  # of a day's searches, kept for them out of the spare 40%, never out of the reserve
     # Nightly encrypted backups (app/backup): kept in data/backups and, once one of the two is set up, somewhere else too
     backup_enabled: bool = True
     backup_passphrase: str = ""  # empty: SESSION_SECRET is used. Either way a copy of .env is needed to restore elsewhere
@@ -239,12 +244,16 @@ class Settings(BaseSettings):
     search_keep_for_boxes: int = 8  # of each day's searches, the last few are only for new sealed hobby boxes
     default_min_roi_box_pct: float = 8.0  # minimum ROI for those boxes: a £315 box that sells for £410 makes £37, or 12%
     topps_launches_enabled: bool = True  # Topps UK's own public list of launch draws (services/topps_launches.py)
+    # The drop calendar (services/drop_calendar.py): what goes on sale at a set time. No searches, no AI
+    drop_superrare_enabled: bool = True  # Super Rare Games' numbered games: one small list an hour, and the pages of new ones
+    drop_mattel_enabled: bool = True  # Mattel Creations UK: RLC, Skullector, Elite 64 and what is rationed per customer
+    drop_research_enabled: bool = True  # the "drops" list in the release radar's research JSON (needs radar_feed_enabled)
     deal_feeds_enabled: bool = True
     deal_feed_trending: bool = True  # also read the site-wide "trending" feed (community-voted deals)
     deal_feed_tags: str = (
         "lego,lego-star-wars,lego-technic,pokemon,magic-the-gathering,nintendo-switch,nintendo-switch-2,ps5,playstation,"
         "xbox-series-x,console,controller,steam-deck,vr-headset,gaming,funko-pop,toy,hot-wheels,barbie,playmobil,disney,"
-        "star-wars,board-games,dyson,apple,apple-airpods,headphones,sonos"
+        "star-wars,board-games,dyson,apple,apple-airpods,headphones,sonos,shark,ninja,oral-b,fragrance,warhammer,vinyl"
     )
     deal_feed_interval_minutes: int = 60
     deal_feed_trending_minutes: int = 15  # the trending feed alone is read this often (minimum 10)

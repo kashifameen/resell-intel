@@ -60,6 +60,12 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _model_name(code: str) -> str:
+    """"SN850X 4TB" from "sn850x 4tb", and "HD440" from "hd440 giftset": the edition behind a key is no name to show."""
+    number, *more = code.split()
+    return " ".join([number, *(word for word in more if word.endswith(("tb", "gb")))]).upper()
+
+
 def buy_target(value: float, runtime, title: str, price: float | None = None, category: str = "") -> tuple[float, float]:
     """(target buy price, payout) for something that sells for ``value``: the payout is what is left after fees, postage and
     packaging, and the target leaves the user's minimum profit out of it, and their minimum ROI."""
@@ -262,7 +268,7 @@ class AutoWatch:
             if row is None:
                 self._make_room(db, [w for w in mine if w.source not in ("", "retiring") and not w.dismissed])
                 row = WatchItem(user_id=user.id, kind="sku" if kind in ("lego", "model") else "product",
-                                term=(f"LEGO {code}" if kind == "lego" else code.upper() if kind == "model" else title)[:300],
+                                term=(f"LEGO {code}" if kind == "lego" else _model_name(code) if kind == "model" else title)[:300],
                                 product_key=product, source=source)
                 db.add(row)
                 added += 1
@@ -326,6 +332,13 @@ class WeeklySweep:
             self.state["week"], self.state["checked"], self.state["tried"]
         except (OSError, ValueError, KeyError, TypeError):
             self.state = {"week": "", "checked": [], "tried": {}}
+        for checked in self.state["checked"]:  # written by a version that did not note the names
+            self.state["tried"].setdefault(self._by_name(checked["title"]), self._now().date().isoformat())
+
+    @staticmethod
+    def _by_name(title: str) -> str:
+        """A product that was tried is known by its name too: an update may give it another key (services/product_key.py)."""
+        return f"title:{title[:120].lower()}"
 
     def _save(self) -> None:
         try:
@@ -366,7 +379,8 @@ class WeeklySweep:
             watched = set(db.execute(select(WatchItem.product_key).where(WatchItem.product_key != "", WatchItem.source.not_in(("release", "retiring")))).scalars().all())
         by_group: dict[str, list[tuple[str, dict[str, Any]]]] = {g: [] for g in GROUPS}
         for radar in (True, False):  # the radar knows its own products: for those, only the recent deals count
-            fresh = [(key, t) for key, t in found.items() if (t["group"] == "radar") == radar and key not in self.state["tried"] and key not in watched]
+            fresh = [(key, t) for key, t in found.items() if (t["group"] == "radar") == radar and key not in watched
+                     and not {key, self._by_name(t["title"])} & self.state["tried"].keys()]
             for (key, t), known in zip(fresh, self.known_which([f"Title: {t['title']}\nURL: {t['url']}" for _, t in fresh], radar=not radar)):
                 if not known:
                     by_group[t["group"]].append((key, t))
@@ -392,14 +406,14 @@ class WeeklySweep:
             return 0
         silent: list[tuple[str, dict[str, Any]]] = []  # got no answer this time
         answered = False
-        found = (await asyncio.to_thread(self.targets))[:left]
+        found = [(key, t) for key, t in await asyncio.to_thread(self.targets) if not self.guard.has_to_wait(WEEKLY_CHECK, t["title"], t["url"])][:left]
         self._wanted = len(found)
         for key, target in found:
             if self.guard.room(WEEKLY_CHECK) <= 0:
                 break
             result = await self._check(target)
             if result == NO_SEARCH:
-                break  # the same product is first in line next time
+                continue  # its lane is full: the next product may still have room, and this one is in line again next time
             if result == NO_ANSWER:
                 silent.append((key, target))
                 if len(silent) >= 2 and not answered:
@@ -424,7 +438,7 @@ class WeeklySweep:
         return min(WANTS_AN_HOUR, self._wanted) if self.settings.weekly_sweep_enabled and self.settings.auto_watch_enabled else 0
 
     def _note(self, key: str, target: dict[str, Any], result: str) -> None:
-        self.state["tried"][key] = self._now().date().isoformat()
+        self.state["tried"][key] = self.state["tried"][self._by_name(target["title"])] = self._now().date().isoformat()
         self.state["checked"].append({"title": target["title"][:120], "retail": target["price"], "result": result})
         self._save()
 

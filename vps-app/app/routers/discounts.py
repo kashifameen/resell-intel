@@ -11,7 +11,7 @@ from sqlalchemy import select
 from app.auth import get_current_user, login_redirect
 from app.models import RetailerDiscount
 from app.routers.holdings import number
-from app.services.stacking import MAX_PCT, shop_key
+from app.services.stacking import MAX_PCT, Rate, shop_key
 from app.services.worker import get_or_create_runtime_settings
 
 router = APIRouter(tags=["settings"])
@@ -38,16 +38,32 @@ async def save_discount(request: Request, shop: str = Form(...), gift_pct: str =
     if gift + back <= 0:
         raise HTTPException(status_code=400, detail="Please give a gift-card or cashback percentage.")
     with request.app.state.session_factory() as db:
-        rows = {shop_key(r.shop) or r.shop_key: r for r in db.execute(select(RetailerDiscount).where(RetailerDiscount.user_id == user.id)).scalars()}
-        row = rows.get(key)
+        rows = list(db.execute(select(RetailerDiscount).where(RetailerDiscount.user_id == user.id).order_by(RetailerDiscount.id)).scalars())
+        same = [r for r in rows if (shop_key(r.shop) or r.shop_key) == key]
+        row = next((r for r in same if r.shop.lower() == shop.lower()), None) or next((r for r in same if r.shop_key == key), None)
+        twice = [r for r in same if r is not row]
+        gift_via, cashback_via, notes = " ".join(gift_via.split())[:40], " ".join(cashback_via.split())[:40], []
+        for other in twice:  # "The Perfume Shop" and "theperfumeshop.com" were two lines until 24 Dec: what only the other one says is kept
+            if other.gift_pct and not gift:
+                gift, gift_via, kept = other.gift_pct, other.gift_via, True
+            elif other.cashback_pct and not back:
+                back, cashback_via, kept = other.cashback_pct, other.cashback_via, True
+            else:
+                kept = False
+            says = Rate(other.shop, other.gift_pct, other.gift_via, other.cashback_pct, other.cashback_via).label
+            notes.append(f"{other.shop} ({says}) is the same shop as {shop}, so " + ("both are on one line now." if kept else "its line made way for this one."))
+            db.delete(other)
+        db.flush()
         if row is None:
-            if len(rows) >= MAX_SHOPS:
+            if len(rows) - len(twice) >= MAX_SHOPS:
                 raise HTTPException(status_code=400, detail=f"That is the most shops the table can hold ({MAX_SHOPS}).")
             row = RetailerDiscount(user_id=user.id, shop_key=key)
             db.add(row)
-        row.shop_key, row.shop, row.gift_pct, row.gift_via = key, shop, gift, " ".join(gift_via.split())[:40] if gift else ""
-        row.cashback_pct, row.cashback_via, row.checked_at = back, " ".join(cashback_via.split())[:40] if back else "", datetime.now(timezone.utc)
+        row.shop_key, row.shop, row.gift_pct, row.gift_via = key, shop, gift, gift_via if gift else ""
+        row.cashback_pct, row.cashback_via, row.checked_at = back, cashback_via if back else "", datetime.now(timezone.utc)
         db.commit()
+    if notes:
+        request.app.state.discounts.say(user.id, " ".join(notes) + " Please check its rates.")
     return _done(request)
 
 

@@ -19,16 +19,20 @@ from statistics import quantiles
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
 from app.services import ebay_uk
 from app.services.ebay_uk import fetch_ebay_uk_sold_comps_checked
+from app.services.edition_guard import leaves_out
 from app.services.lego import may_be_accessory, names_lego_set, names_two_sets, number_in_post, post_is_accessory
+from app.services.lanes import NO_EDGE, UNSAID, reduced_machine, why_not_worth
 from app.services.model_check import model_numbers
 from app.services.monitor_embed import (MonitorPost, brand_words, first_shop_url, is_unbranded, names_brand, post_brand, read_monitor_post,
                                         retailer_name, sold_as, without_brand)
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
-from app.services.prefilter import is_hype
+from app.services.prefilter import is_hype, old_price
 from app.services.price_basis import ASK_ESTIMATE, ASK_LABEL, VERIFIED, WIDE_SPREAD, classify_single, is_verified_url
 from app.services.product_key import plain_title
-from app.services.same_item import agreeing, is_multi, is_same_item, names_product, same_count, same_items, search_words, title_tokens  # noqa: F401
+from app.services.said_elsewhere import full_title, other_height, told_height
+from app.services.same_item import (agreeing, is_multi, is_same_item, names_product, of_one_storage, of_several_kinds, same_count, same_items, search_words,
+                                    title_tokens)  # noqa: F401
 from app.services.research import LeadAnalysis, SaturationResult, calculate_uk_roi
 from app.services.sales_speed import LABELS as SPEED_LABELS
 from app.services.sales_speed import count_text, rating, sold_in_30_days
@@ -47,6 +51,7 @@ _POUNDS_RE = re.compile(r"(?<!save )(?<!saves )(?<!saves you )(?<!save up to )(?
                         r"(?![\d.,]*\d)(?!\s*(?:off|delivery|postage|shipping|cashback|p&p|discount|savings?|saved|cheaper|less|voucher|credit|"
                         r"(?:a|per|each|/)\s*(?:month|mo|week)|/\s*(?:mth|m|wk)|monthly|pm|pcm|p/m)\b)", re.IGNORECASE)
 DOUBT_MARKUP = 2.0  # a LEGO title that might be an accessory's, worth over 2x as the set: let the hourly check read it
+NO_PROFIT_AT_BEST = "no_profit_at_best_sale"
 MAX_MARKUP = 4.0  # selling for over 4x the buy price is more often a wrong match than a miracle: let the AI look
 
 
@@ -67,6 +72,12 @@ def read_plain_post(text: str, urls: list[str]) -> MonitorPost | None:
     if len(found) != 1 or not shop or not 3 <= len(title_tokens(title)) <= 16:
         return None
     return MonitorPost(title=title[:300], product_url=shop, retailer=retailer_name(shop), price=found.pop())
+
+
+def _usual_price(signal: str) -> float:
+    """"📉 35% under its usual £25.00 (3 earlier prices)" (services/price_history.py): what it cost before, when the post does not say."""
+    found = re.search(r"\d% (?:under|off)\D{0,20}£(\d+\.\d\d)", signal or "")
+    return float(found[1]) if found else 0.0
 
 
 class FastPrice:
@@ -122,6 +133,14 @@ class FastPrice:
             lead.not_priced = "not_priced_too_cheap"
             self.stats["not_priced_too_cheap"] += 1  # not worth a search, and the home route can take 15 s
             return None
+        # what decides the price in a resell lane may stand beside the title: "Size: 50ml", "Tester, no cap", "/paperback/" (said_elsewhere.py)
+        bare, height = post.title, told_height(post.title, text)
+        told = full_title(post.title, text, shop)
+        if not told:  # "100ml" in the title, "Size: 50ml" below it
+            lead.not_priced = UNSAID
+            self.stats[UNSAID] += 1
+            return None
+        post.title, shop_title = told[:300], shop_title + told[len(post.title):]
         query, started = search_words(post.title), time.monotonic()
         if names_lego_set(post.title):
             if not number:
@@ -133,24 +152,39 @@ class FastPrice:
                 post.title = f"{post.title} {number}"[:300]
         if maker and not names_brand(query, maker):  # its words are ones a search leaves out ("On", "A.P.C.", "Off White")
             query = " ".join(dict.fromkeys([*brand_words(maker).split(), *query.split()]))
+        # a Steam key, a tester, an ordinary £25 Jellycat: nobody pays more for it, so it is not searched for either (services/lanes.py)
+        was = old_price(post, text) or 0
+        reduced = reduced_machine(shop_title, post.price, was, shop)  # a Dyson in the sale is priced by the rules for any other post
+        if why := why_not_worth(shop_title, post.price, max(was, _usual_price(getattr(lead, "price_signal", ""))), shop):
+            # (a proven channel posts one because it is worth more: it has a search for it, within its own cap)
+            if why != NO_EDGE or (paid and not ebay_uk.is_cached(query) and not (self.guard is not None and self.guard.has_proven_itself(lead.channel_name))):
+                lead.not_priced = why
+                self.stats[why] += 1
+                return None
+        if leaves_out(shop_title) and paid and not ebay_uk.is_cached(query):  # "Dior Sauvage" in 60ml or 200ml: its sales could not say (edition_guard.py)
+            lead.not_priced = UNSAID
+            self.stats[UNSAID] += 1
+            return None
         if self.guard is not None and self.never(lead.channel_name) and not ebay_uk.is_cached(query):
             lead.not_priced = OVER_CAP  # whatever the plan and whoever would answer
             self.stats[OVER_CAP] += 1
             return None
         guard = self.guard if paid else None
         product = query if number else " ".join(sorted(title_tokens(post.title)))
+        # what one search alone found is a dead end for the posts that never get a second one, and for them only
+        ends = [product, f"{product}|one search"] if guard is not None and guard.one_search_only(lead.channel_name, post.title, shop, reduced=reduced) else [product]
         known = ebay_uk.is_cached(query)
         if guard is not None and not known and ebay_uk.COMPSAPI.left_today() <= self.settings.search_keep_for_boxes:
             # on the renewal day nothing seems to be left until the service is asked how many there are now (free, every 10 minutes at most)
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(ebay_uk.COMPSAPI.refresh_quota(), 3)
         if guard is not None:
-            refused = DEAD_END if guard.is_dead_end(product, lambda best: self._could_profit(post, best, runtime)) else \
-                "" if known else guard.spend(lead.channel_name, post.title)
+            ended = next((p for p in ends if guard.is_dead_end(p, lambda best: self._could_profit(post, best, runtime))), "")
+            refused = DEAD_END if ended else "" if known else guard.spend(lead.channel_name, post.title, url=shop, reduced=reduced)
             if refused:
                 lead.not_priced = refused
                 self.stats[refused] += 1
-                if refused == DEAD_END and (few := guard.few_sales(product)) is not None:
+                if refused == DEAD_END and (few := guard.few_sales(ended)) is not None:
                     lead.too_few_sales, lead.few_sales = True, few
                     lead.far_below = bool(few) and min(c.price_gbp for c in few) > post.price * MAX_MARKUP
                 return None
@@ -166,7 +200,7 @@ class FastPrice:
             speed.record_stage("ebay_lookup" if ok else "ebay_lookup_failed", time.monotonic() - started)
         if not ok:
             if guard is not None and not known and time.monotonic() - asked < ebay_uk.QUICK_SECONDS:
-                guard.refund(lead.channel_name, post.title)  # refused at once: nothing was charged. A slow one may have been
+                guard.refund(lead.channel_name, post.title, url=shop, reduced=reduced)  # refused at once: nothing was charged. A slow one may have been
                 lead.searches -= 1
             lead.not_priced = "not_priced_no_ebay"
             self.stats["not_priced_no_ebay"] += 1
@@ -176,8 +210,9 @@ class FastPrice:
             lead.sold_query = query  # the AI route reuses these results
 
         def usable_of(found: list) -> list:
-            return [c for c in found if c.price_gbp > 0 and is_verified_url(c.url) and (not maker or sold_as(c.title, maker))
-                    and same_count(shop_title, c.title)]  # a box of 100 packs is not a box of 50
+            # a box of 100 packs is not a box of 50, a 25cm toy no 40cm one, and the 256GB phone not what a post without a size may be
+            return of_one_storage(post.title, [c for c in found if c.price_gbp > 0 and is_verified_url(c.url) and (not maker or sold_as(c.title, maker))
+                                               and same_count(shop_title, c.title) and not other_height(height, c.title)])
 
         usable = usable_of(comps)
         matches = agreeing(post.title, usable)[:30]  # newest first
@@ -189,7 +224,7 @@ class FastPrice:
         if set(query.split()) <= set(shorter.split()) and ebay_uk.was_all(query):
             shorter = query  # the same words and more can find nothing that was not in the first answer
         if len(matches) < 2 and paid and shorter != query:
-            thorough = ebay_uk.is_cached(shorter) or not guard.spend(lead.channel_name, post.title, second=True) \
+            thorough = ebay_uk.is_cached(shorter) or not guard.spend(lead.channel_name, post.title, second=True, url=shop, reduced=reduced) \
                 if guard is not None else ebay_uk.COMPSAPI.has_spare()
         if len(matches) < 2 and paid and shorter != query and thorough:
             # every searched word must be in a listing's title: ask again with fewer, and judge the titles just as strictly
@@ -203,7 +238,7 @@ class FastPrice:
                 more, answered = [], False
             thorough = answered  # no answer is no dead end
             if guard is not None and not answered and not known and time.monotonic() - asked < ebay_uk.QUICK_SECONDS:
-                guard.refund(lead.channel_name, post.title)
+                guard.refund(lead.channel_name, post.title, url=shop, reduced=reduced)
                 lead.searches -= 1
             wider = usable_of(more)
             found = agreeing(post.title, wider)[:30]
@@ -215,19 +250,23 @@ class FastPrice:
 
         def unsettled(reason: str) -> None:
             if same and not self._could_profit(post, max(same), runtime):
-                reason = "no_profit_at_best_sale"  # settled after all: no need for the hourly check
+                reason = NO_PROFIT_AT_BEST  # settled after all: no need for the hourly check
                 lead.no_profit = True
             lead.not_priced = reason
             self.stats[reason] += 1
 
         def dead_end(reason: str) -> None:
             unsettled(reason)
-            if guard is not None and (thorough or lead.no_profit):  # a second look that had to wait is no answer yet
-                guard.remember_dead_end(product, lead.channel_name, post.title, thorough=thorough,
-                                        best=max(same) if lead.no_profit else None,
-                                        few=lead.few_sales if lead.too_few_sales and not lead.no_profit else None)
+            for end in () if guard is None else ends[:1] if thorough else ends:
+                if thorough or lead.no_profit or end != product:  # a second look that had to wait is no answer yet
+                    guard.remember_dead_end(end, lead.channel_name, post.title, thorough=thorough or end != product,
+                                            best=max(same) if lead.no_profit else None,
+                                            few=lead.few_sales if lead.too_few_sales and not lead.no_profit else None)
 
         two_agree = len(matches) == 2 and max(c.price_gbp for c in matches) <= min(c.price_gbp for c in matches) * 1.25
+        if len(matches) < MIN_MATCHES and not two_agree and of_several_kinds(post.title, usable):
+            dead_end(UNSAID)  # enough was sold, so what other shops ask does not settle it either
+            return None
         if len(matches) < MIN_MATCHES and not two_agree:
             lead.too_few_sales, lead.few_sales = True, matches
             dead_end("not_priced_few_matches")
@@ -239,7 +278,7 @@ class FastPrice:
         worth = value_sales(post.title, matches)
         value, asked_elsewhere = worth.price, ""
         if len(matches) < MIN_MATCHES and self.asks is not None:
-            value, asked_elsewhere = self.asks.second_opinion(post.title, post.retailer or retailer_name(shop), worth.price)
+            value, asked_elsewhere = self.asks.second_opinion(post.title, post.retailer or retailer_name(shop), worth.price, bare=bare)
         if _too_spread(prices):
             dead_end("not_priced_odd_prices")
             return None

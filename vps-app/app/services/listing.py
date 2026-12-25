@@ -84,7 +84,7 @@ _NAMES = {"PLAYSTATION": "PlayStation", "DUALSENSE": "DualSense", "MACBOOK": "Ma
 _FILLER_RE = re.compile(r"\b(?:up\s+to\s+[\d,]+\s*sq\.?\s*(?:ft|feet|m|metres)(?:\s+coverage)?|(?:with\s+|incl\w*\s+)?(?<!\bof\s)\d+\s+mini-?figures?(?:\s+(?:and|&)\s+(?:\w+\s+){1,2}toys?)?|building\s+(?:set|kit|toy)(?:\s+for\s+(?:adults|kids|boys|girls))?|for\s+(?:adults|kids|boys|girls|him|her)|"
                         r"(?:perfect|great|ideal)\s+gift(?:\s+\w+)?|gifts?(?!\s+(?:set|box|card|tube|tin))(?:\s+idea)?(?:\s+for\s+\w+)?|toy(?!\s+story)|playset|collectible|official|genuine|"
                         r"display\s+model(?:\s+kit)?|model\s+kit)\b", re.IGNORECASE)
-_SMALL_RE = re.compile(r"(?<![\w-])(?:(?<!\bmagic )(?<!\bmagic: )the|with|and|a|an|by|your)(?![\w-])", re.IGNORECASE)  # (not the A of "Legends Z-A")
+_SMALL_RE = re.compile(r"(?<![\w.-])(?:(?<!\bmagic )(?<!\bmagic: )the|with|and|a|an|by|your)(?![\w-]|\.\w)", re.IGNORECASE)  # (not the A of "Legends Z-A" or "A.A. Milne")
 _LINK_RE = re.compile(r"the|with|and|an?|by|your|&|of|for|on|in|to", re.IGNORECASE)  # says nothing without the word after it
 _IN_THE_BOX_RE = re.compile(r"\b(?:includ\w+|contains?|\d+\s*x?\s+(?:[\w'-]+\s+){0,3}(?:packs?|packets|boosters|cards?|boxes|sleeves|dice|figures?|stickers))\b", re.IGNORECASE)
 # "(Batteries and Charger Not Included)": a buyer who is not told sends it back

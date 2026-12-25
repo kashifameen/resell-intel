@@ -3,7 +3,8 @@
 Each new item is turned into the same shape as a Discord monitor post (Title / URL / Price / Old Price) and goes
 through the normal pipeline: the no-margin filter, product memory (winners and radar products alert at once), then
 the free eBay screen. Nothing here calls an AI model. The trending feed is read every 15 minutes (hot deals sell out fast); every
-other feed once an hour, with an honest User-Agent, and only the public feeds the site publishes for feed readers.
+other feed once an hour, with an honest User-Agent, and only the public feeds the site publishes for feed readers. A tag the site
+does not have (404) is left alone for a day.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ TRENDING = "trending"
 _HEAT_RE = re.compile(r"^\s*-?\d+°\s*-\s*")  # trending titles start with the vote score, e.g. "120° - "
 USER_AGENT = "deal-feed-reader/1.0 (+personal deal tracker; trending every 15 min, other feeds hourly)"
 MAX_FEED_BYTES = 2_000_000
+NOT_FOUND_HOURS = 24  # a tag that answered 404 is not asked for again until then
 FIRST_RUN_HOURS = 6  # on start, only posts from the last few hours (older ones are usually expired)
 _TAG_RE = re.compile(r"^[a-z0-9-]{2,40}$")
 _PRICE_RE = re.compile(r"£\s*(\d[\d,]*(?:\.\d{1,2})?)")
@@ -119,6 +121,7 @@ class DealFeeds:
         self.last_error = ""
         self._seen: OrderedDict[str, None] = OrderedDict()
         self._first = True
+        self._not_found: dict[str, datetime] = {}  # tag -> when it may be asked for again
         self._task: asyncio.Task | None = None
 
     @property
@@ -135,7 +138,10 @@ class DealFeeds:
         resp = await client.get(url, headers={"User-Agent": USER_AGENT}, follow_redirects=True)
         if resp.status_code != 200:
             self.stats[f"http_{resp.status_code}"] += 1
+            if resp.status_code in (404, 410) and tag != TRENDING:
+                self._not_found[tag] = datetime.now(timezone.utc) + timedelta(hours=NOT_FOUND_HOURS)
             return ""
+        self._not_found.pop(tag, None)
         return resp.text[:MAX_FEED_BYTES]
 
     async def poll(self, only: list[str] | None = None) -> dict[str, int]:
@@ -145,6 +151,9 @@ class DealFeeds:
         client = self.http_client or httpx.AsyncClient(timeout=20.0)
         try:
             for tag in (self.tags if only is None else [t for t in self.tags if t in only]):
+                if self._resting(tag):
+                    counts["not_found_left_alone"] += 1
+                    continue
                 try:
                     rows = parse_feed(await self._fetch(client, tag))
                 except httpx.HTTPError as exc:
@@ -184,6 +193,9 @@ class DealFeeds:
         logger.info("Deal feeds: %s", dict(counts))
         return dict(counts)
 
+    def _resting(self, tag: str) -> bool:
+        return tag in self._not_found and datetime.now(timezone.utc) < self._not_found[tag]
+
     async def _loop(self) -> None:
         await asyncio.sleep(90)  # let the app settle after a restart
         full_every = max(self.settings.deal_feed_interval_minutes, 15) * 60
@@ -218,4 +230,5 @@ class DealFeeds:
 
     def status(self) -> dict[str, Any]:
         return {"enabled": bool(self.settings.deal_feeds_enabled), "feeds": len(self.tags), "last_run": self.last_run,
-                "last_error": self.last_error or None, **dict(self.stats)}
+                "last_error": self.last_error or None,
+                "tags_not_found": {t: self._not_found[t].isoformat(timespec="minutes") for t in self.tags if self._resting(t)}, **dict(self.stats)}

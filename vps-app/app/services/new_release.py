@@ -1,28 +1,49 @@
-"""A new hobby box posted before eBay UK has enough sales to price it.
+"""New releases posted before eBay UK has enough sales to price them: hobby boxes, and limited editions of the resell lanes.
 
 The usual check needs two or three sales, and on the morning of a release there may be none. By then other UK card shops have
 had the box on their lists for weeks, so their prices say whether this one is cheap. When it would still make the profit the
 user asks for at the *cheapest* of at least two other shops' prices, they are told at once, and told that it is a guess. Free:
 no eBay search and no AI.
+
+A limited edition (a Collector's Edition at HMV or Nintendo, a Black Library special edition, a whole Pop Mart set, a numbered record,
+a signed book) is sold in one shop only, so there is nothing to compare it with, and it is gone before its first sale on eBay. For
+those the user gets one plain notice: the price, the link and "No sales yet, value unknown". It names no profit and is never HIGH
+PRIORITY. Six products a day at most, two of them kept for collector's editions, each once, and only from shops the app knows: a
+stranger's "whole set, 50% off" is no release.
 """
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 import time
+from datetime import datetime
+from pathlib import Path
 from typing import Any, Awaitable, Callable
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
 from app.models import User
-from app.schemas import NormalizedLead
+from app.schemas import NormalizedLead, SoldCompItem
+from app.services.alert_tier import HIGH
 from app.services.card_box import is_release_box
-from app.services.monitor_embed import read_monitor_post
+from app.services.checkout import cart_link_in, voucher_codes
+from app.services.edition_guard import _HARDWARE_RE
+from app.services.fast_price import read_plain_post
+from app.services.lanes import BOOK, GAME, JELLYCAT, POPMART, VINYL, WARHAMMER, lane_of, never_worth
+from app.services.link_checker import unwrap_affiliate
+from app.services.monitor_embed import MonitorPost, read_monitor_post
+from app.services.mutes import is_muted, key_of
 from app.services.postage import with_postage
 from app.services.product_key import plain_title, product_key
+from app.services.said_elsewhere import full_title
+from app.services.same_item import is_same_item
 from app.services.search_guard import DEAD_END, OVER_CAP, RESERVED
+from app.services.shop_list import is_known_name
 from app.services.watchlist import WatchHit
 
 logger = logging.getLogger("resell-intel.new-release")
@@ -30,7 +51,92 @@ logger = logging.getLogger("resell-intel.new-release")
 MIN_SHOPS = 2
 REPEAT_HOURS = 24
 # Why a post got no price, when that says nothing against the product
-NO_ANSWER = {"not_priced_few_matches", "not_priced_no_ebay", DEAD_END, OVER_CAP, RESERVED}
+UNCLEAR = "not_priced_unclear_post"  # "Splatoon amiibo 3-Pack Special Edition" reads as three things: no search, but still a release
+NO_ANSWER = {"not_priced_few_matches", "not_priced_no_ebay", DEAD_END, OVER_CAP, RESERVED, UNCLEAR}
+
+LIMITED_A_DAY = 6  # products, for everybody together
+KEPT_FOR_COLLECTORS = 2  # of those six: they are the ones that pay, and come at any hour of the day
+REMEMBERED_DAYS = 60  # a pre-order is posted again and again until it is out
+LONDON = ZoneInfo("Europe/London")
+# What the title itself must say. "Exclusive" alone is not enough: Waterstones calls every other hardback that
+_LIMITED_RE = re.compile(
+    r"(?<![\w-])(?<!not )(?:(?:limited|ltd|special|collector'?s?)\s+(?:[\w-]+\s+){0,2}?ed(?:itio)?ns?|limited\s+(?:pressing|run|box\s?set|(?:[\w-]+\s+){0,2}(?:vinyl|lp)|to\s+\d[\d,]*)|"
+    r"collector'?s?\s+(?:box|set|case|bundle|pack)|steel\s?book|(?:hand[\s-]?|individually\s+)?(?:signed|numbered)|autographed|"
+    r"(?:sprayed|sten?cil+ed|painted|gilded)\s+(?:page\s+)?edges?)(?!\w)", re.IGNORECASE)
+_WHOLE_SET_RE = re.compile(r"\b(?:whole|full|complete)\s+(?:set|case|box)\b|\bsealed\s+(?:case|set|display)\b|\b(?:case|set|box)\s+of\s+(?:[6-9]|1\d|2[0-4])\b", re.IGNORECASE)
+_AHEAD_RE = re.compile(  # not out yet, or out today
+    r"\bpre-?\s?(?:orders?|sale)\b|\bcoming\s+soon\b|\bnew\s+(?:series|release|launch|drop)\b|\brelease(?:s|d)?\s*(?:date|day|on|today|:)|\blaunch(?:es|ed|ing)?\b"
+    r"|\bdrop(?:s|ped|ping)?\s+(?:today|now|at|on|live)\b|\bjust\s+(?:dropped|released|landed|announced)\b|\b(?:out|now)\s+(?:now|live|available)\b|\bgoes?\s+live\b", re.IGNORECASE)
+_PLAIN_EDITION_RE = re.compile(r"\bpaper\s?back\b|\bmmpb\b|\bcassettes?\b", re.IGNORECASE)
+_FILM_RE = re.compile(r"\b(?:ultra\s+hd|uhd|blu-?\s?ray|steel\s?book)\b", re.IGNORECASE)  # ("4K" alone is a drone, a camera or a television)
+_COLLECTORS_RE = re.compile(r"\bcollector'?s?\s+(?:[\w-]+\s+){0,2}?ed(?:itio)?ns?\b", re.IGNORECASE)
+_OWN_PAD_RE = re.compile(r"\b(?:dualsense|joy\s?-?\s?cons?|consoles?)\b", re.IGNORECASE)  # the console maker's own: there are few of a limited one
+_GAME_RE = re.compile(r"\b(?:ps\s?[45]|play\s?station|xbox|nintendo|switch(?:\s?2)?)\b", re.IGNORECASE)  # lanes.py leaves Pokémon's own games out
+_ANYTHING_SHOPS = {"HMV", "GAME"}  # bags, bottles and lamps with a film on them: there the title or the link has to say that it is a game
+_GAMES_SHOPS = {"Nintendo", "GAME", "HMV", "ShopTo", "The Game Collection", "PlayStation Direct", "Xbox", "Super Rare Games"}  # their titles often leave the console out
+# Cards have a rule of their own, and these are ordinary goods with an edition's name on them
+_OTHER_GOODS_RE = re.compile(
+    r"\b(?:tcg|trading\s+cards?|booster|elite\s+trainer|topps|panini|lego|funko|monopoly|jigsaw|puzzle|t-?shirts?|hoodies?|mugs?|posters?|key\s?rings?|gift\s?cards?|"
+    r"(?:download|digital)\s+(?:codes?|keys?|copy|edition|version)|(?:carry(?:ing)?|travel|protective|phone)\s+cases?|skins?|grips?|chargers?|cables?|mouse\s?mats?|guide\s?books?|strategy\s+guide|official\s+guide)\b", re.IGNORECASE)
+
+
+# More goods with an edition's name on them, that stand in every shop all year (found by the review of 25 Dec 2026)
+_ALL_YEAR_RE = re.compile(
+    r"\b(?:loungefly|powera|pdp|hori|turtle\s+beach|razer|logitech|hyperx|steelseries|8bitdo|seagate|sandisk|secretlab|moleskine|paperblanks|leuchtturm|crosley|"
+    r"(?:back|ruck)\s?-?\s?packs?|(?:gift|tote|hand|shoulder|cross-?\s?body|messenger|lunch|toiletry|wash)\s?bags?|wallets?|purses?|(?:water|drinks?|metal|glass)\s+bottles?|flasks?|tumblers?|"
+    r"wrist\s?watch(?:es)?|smart\s?watch(?:es)?|(?<!the )note\s?(?:books?|pads?)|planners?|diar(?:y|ies)\s+20\d\d|20\d\d\s+(?:[\w-]+\s+){0,2}diar(?:y|ies)|calendars?\s+20\d\d|20\d\d\s+calendars?|"
+    r"book\s?-?\s?(?:ends?|marks?)|fountain\s+pens?|(?:record|vinyl)\s+(?:records?\s+)?(?:players?|storage|racks?|stands?|cleaners?|cleaning|crates?|frames?|bags?)|turntables?|slip\s?-?\s?mats?|"
+    r"paint(?:ing)?\s+(?:sets?|brush(?:es)?|handles?)|head\s?(?:sets?|phones?)|ear\s?(?:buds?|phones?)|(?:game|hard|external|portable|flash|usb)\s+drives?|keyboards?|(?:gaming|office)\s+(?:chairs?|desks?|mouse)|"
+    r"(?:red|blue|brown|linear|tactile|clicky)\s+switch(?:es)?(?!\s+(?:2|oled|lite|console))|(?:light|dimmer|wall)\s+switch(?:es)?|"
+    r"(?:smart|4k|uhd|hd|hdr|led|oled|qled)\s+(?:smart\s+)?tvs?|televisions?|monitors?|projectors?|webcams?|drones?|shirts?|(?<!dust )jackets?|socks|pyjamas)\b", re.IGNORECASE)
+_WITH_RE = re.compile(r"\s(?:with|incl?\.?|includ(?:es|ing)|plus|\+)\s", re.IGNORECASE)  # "Signed Edition with bookmark" is a book
+_SHOP_GOODS_RE = re.compile(  # and at a shop for games, where nothing says that this is one
+    r"(?<!& )(?<!and )\bwatch(?:es)?\b(?!\s+dogs)|\b(?:bags?|bottles?|lamps?|lights?|clocks?|cushions?|blankets?|throws?|hats?|caps?|beanies?|figures?|figurines?|statues?|replicas?|ornaments?|jewellery|"
+    r"necklaces?|glass(?:es)?|plush|soft\s+toys?|cards?|book)\b", re.IGNORECASE)
+
+
+def _is_a_game(title: str, post: MonitorPost, in_lane: bool) -> bool:
+    collectors = bool(_COLLECTORS_RE.search(title))  # (it may have a pad in the box)
+    if not collectors and _HARDWARE_RE.search(title.lower()) and not (_OWN_PAD_RE.search(title) and "limited" in title.lower()):
+        return False
+    if in_lane or _GAME_RE.search(title):
+        return True
+    if post.retailer not in _GAMES_SHOPS or _SHOP_GOODS_RE.search(title):
+        return False
+    return post.retailer not in _ANYTHING_SHOPS or collectors or "/games/" in post.product_url
+
+
+def is_limited_release(post: MonitorPost, text: str, *, checked: bool) -> bool:
+    """A limited, collector's, special, numbered or signed edition, by its own title, in one of the lanes, a game or a steelbook.
+
+    ``checked``: eBay was asked and has too few sales. When it was not, the post itself must say that this is a pre-order or just out.
+    A lower price than before is a sale of something older, not a release."""
+    title, url = post.title.replace("’", "'"), post.product_url
+    ahead = bool(_AHEAD_RE.search(text))
+    if not ahead and (not checked or post.discount_pct or (post.was_price or 0) > post.price):
+        return False
+    if "amazon." in url and post.seller and "amazon" not in post.seller.lower():
+        return False  # somebody else's price at Amazon's address
+    if _PLAIN_EDITION_RE.search(title) or _OTHER_GOODS_RE.search(title) or _ALL_YEAR_RE.search(_WITH_RE.split(title)[0]) or never_worth(title, post.price, url):
+        return False
+    lane = lane_of(title, url)
+    if lane == POPMART:
+        return bool(_WHOLE_SET_RE.search(title) or _LIMITED_RE.search(title))
+    ours = lane in (JELLYCAT, WARHAMMER, BOOK, VINYL) or (not lane or lane == GAME) and (_FILM_RE.search(title) or _is_a_game(title, post, lane == GAME))
+    return bool(ours and _LIMITED_RE.search(title))
+
+
+def value_unknown(lead: NormalizedLead) -> str:
+    """Why there is no value to name, or "" when something is known against it."""
+    if lead.too_few_sales:
+        sales = len(lead.few_sales)
+        return "No sales yet, value unknown" if not sales else f"Only {sales} eBay UK sale{'' if sales == 1 else 's'} so far, too few to go by: value unknown"
+    return "" if lead.not_priced == DEAD_END else "eBay UK not checked, value unknown"
+
+
+def _checkout(lead: NormalizedLead, post: MonitorPost) -> dict[str, Any]:
+    """The basket link and the voucher codes of the post: what is gone in minutes should not cost a second look for them."""
+    return {"cart_url": cart_link_in(lead.unified_text, unwrap_affiliate(post.product_url)), "codes": tuple(voucher_codes(lead.unified_text))}
 
 
 class NewReleaseAlert:
@@ -38,6 +144,8 @@ class NewReleaseAlert:
                  notify: Callable[[WatchHit], Awaitable[Any]]) -> None:
         self.settings, self.session_factory, self.history, self.notify = settings, session_factory, history, notify
         self._told: dict[str, tuple[float, float]] = {}  # product -> when, at what price
+        self.path = Path(settings.version_file_path).with_name("limited_notices.json") if settings.version_file_path else None
+        self._limited: dict[str, dict[str, Any]] = self._load()  # product -> its title, when it was told and on which day
 
     async def consider(self, lead: NormalizedLead) -> str:
         """What the other shops ask, when somebody was told; "" otherwise. Never raises."""
@@ -49,23 +157,36 @@ class NewReleaseAlert:
 
     async def _consider(self, lead: NormalizedLead) -> str:
         post = read_monitor_post(lead.unified_text, list(lead.urls or []))
-        if post is None or not (post.price and post.title and post.product_url) or not is_release_box(post.title):
-            return ""
+        if post is not None and is_release_box(post.title):
+            return await self._box(lead, post) if post.price and post.product_url and lead.not_priced != UNCLEAR else ""
+        if post is None or not (post.price and post.title):
+            post = read_plain_post(lead.unified_text, list(lead.urls or []))  # typed by a person
+        return await self._limited_edition(lead, post) if post is not None and post.price and post.title and post.product_url else ""
+
+    async def _tell(self, hit: WatchHit) -> bool:
+        try:
+            return await self.notify(hit) is not False
+        except Exception as exc:  # one person's settings must not cost the others the message
+            logger.warning("A notice of a new release failed for user %s: %s", hit.user_id, exc)
+            return False
+
+    async def _box(self, lead: NormalizedLead, post: MonitorPost) -> str:
         title = plain_title(post.title)
         product = product_key(title)
         when, told = self._told.get(product, (0.0, 0.0))
         if not product or (time.time() - when < REPEAT_HOURS * 3600 and post.price >= told * 0.98):
             return ""
-        asks = sorted(self.history.elsewhere(title, post.retailer or "").values())
+        whole = plain_title(full_title(post.title, lead.unified_text, post.product_url))  # with what stands below it
+        asks = sorted(a["price"] for a in self.history.asks(whole, post.retailer or "")) if whole else []  # shops the app knows: a stranger's page proves nothing
         if len(asks) < MIN_SHOPS:
             return ""
         found = f"{len(asks)} other UK shops ask £{asks[0]:.0f} to £{asks[-1]:.0f}"
         sent = False
         for user_id, profit in self._who(title, post.price, asks[0]):
-            sent = await self.notify(WatchHit(
+            sent = await self._tell(WatchHit(
                 item_id=0, user_id=user_id, term=title, target_price_gbp=None, title=f"{found}. At £{asks[0]:.0f} it makes about £{profit:.0f}",
                 price_gbp=post.price, was_price_gbp=None, url=post.product_url, shop=post.retailer or "", channel_name=lead.channel_name,
-                source="unsold")) is not False or sent
+                source="unsold", **_checkout(lead, post))) or sent
         if sent:
             self._told[product] = (time.time(), post.price)
         return found if sent else ""
@@ -84,3 +205,58 @@ class NewReleaseAlert:
                 if roi.qualified and rt.notify_high_roi:
                     out.append((user.id, roi.net_profit_gbp))
         return out
+
+    # ---- limited editions ------------------------------------------------------------------------------------
+    async def _limited_edition(self, lead: NormalizedLead, post: MonitorPost) -> str:
+        said = value_unknown(lead)
+        if not said or not is_known_name(post.retailer.split(" (via ")[0]) or not is_limited_release(post, lead.unified_text, checked=lead.too_few_sales):
+            return ""
+        title, today = plain_title(post.title), datetime.now(LONDON).date().isoformat()
+        key = key_of(title, post.product_url)
+        self._limited = {k: v for k, v in self._limited.items() if time.time() - v["at"] < REMEMBERED_DAYS * 86400}
+        told = [v["title"] for v in self._limited.values() if v["day"] == today]
+        others = sum(not _COLLECTORS_RE.search(t.replace("’", "'")) for t in told)
+        if len(told) >= LIMITED_A_DAY or key in self._limited \
+                or not _COLLECTORS_RE.search(title.replace("’", "'")) and others >= LIMITED_A_DAY - KEPT_FOR_COLLECTORS \
+                or any(is_same_item(title, SoldCompItem(price_gbp=1.0, title=v["title"])) for v in self._limited.values()):
+            return ""
+        self._limited[key] = {"title": title, "at": time.time(), "day": today}  # before the first await: the next worker may have the same post
+        sent = False
+        try:
+            for user_id in self._who_wants(title, post.product_url):
+                sent = await self._tell(WatchHit(
+                    item_id=0, user_id=user_id, term=title, target_price_gbp=None, title=title, price_gbp=post.price, was_price_gbp=None, url=post.product_url,
+                    shop=post.retailer, channel_name=lead.channel_name, source="limited", note=said, **_checkout(lead, post))) or sent
+        finally:
+            if not sent:
+                self._limited.pop(key, None)  # nobody heard of it, so it does not count
+            self._save()
+        return said if sent else ""
+
+    def _who_wants(self, title: str, url: str) -> list[int]:
+        """Everybody who takes more than the HIGH PRIORITY alerts and has not muted this product."""
+        from app.services.worker import get_or_create_runtime_settings
+
+        out = []
+        with self.session_factory() as db:
+            for user in db.execute(select(User).order_by(User.id.asc())).scalars().all():
+                rt = get_or_create_runtime_settings(db, self.settings, user.id)
+                if rt.notify_high_roi and (rt.notify_min_tier or "") != HIGH and not is_muted(db, user.id, title, url):
+                    out.append(user.id)
+        return out
+
+    def _load(self) -> dict[str, dict[str, Any]]:
+        try:
+            kept = json.loads(self.path.read_text(encoding="utf-8")) if self.path is not None else {}
+            return {str(k): {"title": str(v["title"]), "at": float(v["at"]), "day": str(v["day"])} for k, v in kept.items()}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return {}
+
+    def _save(self) -> None:
+        if self.path is None:
+            return
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(json.dumps(self._limited), encoding="utf-8")
+        except OSError as exc:
+            logger.warning("Could not save which limited editions were told: %s", exc)

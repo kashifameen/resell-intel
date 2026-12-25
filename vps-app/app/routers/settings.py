@@ -22,6 +22,7 @@ from app.security import TooBusy, check_password, hash_password_async, weak_pass
 from app.services import mail_queue, microsoft, mutes
 from app.services.notifier import send_test_fcm, send_test_ntfy, topic_ok
 from app.services.sources import shops_paused, source_status
+from app.services.stacking import examples_for
 from app.services.worker import get_or_create_runtime_settings
 
 router = APIRouter(tags=["settings"])
@@ -87,6 +88,7 @@ def _render_settings(
             "env_settings": settings,
             "device_count": device_count,
             "shop_discounts": shop_discounts,
+            "discount_examples": examples_for([d.shop for d in shop_discounts]),
             "alert_category_choices": ALERT_CATEGORY_CHOICES,
             "auction_panel": auction_panel,
             "auctions_saved": request.query_params.get("auctions", ""),
@@ -256,14 +258,14 @@ async def settings_update(
 
 
 @router.post("/settings/order-emails/done")
-async def order_emails_done(request: Request, ids: str = Form("", max_length=20_000)):
-    """The orders whose e-mail could not be read have been logged by hand: take away the ones the page showed."""
+async def order_emails_done(request: Request, ids: str = Form("", max_length=20_000), back: str = Form("", max_length=20)):
+    """The orders whose e-mail could not be read have been logged by hand, or their prices looked at: take away the ones the page showed."""
     user = get_current_user(request)
     if user is None:
         return login_redirect(request)
     with request.app.state.session_factory() as db:
         mail_queue.forget_given_up(db, user.id, [int(i) for i in ids.split(",") if i.isascii() and i.isdigit() and len(i) < 16])
-    return RedirectResponse(url="/settings#mail", status_code=303)
+    return RedirectResponse(url=back if back in ("/ledger", "/holdings") else "/settings#mail", status_code=303)
 
 
 @router.post("/settings/backup")

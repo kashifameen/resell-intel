@@ -679,6 +679,34 @@ def test_the_weekly_check_waits_when_only_the_reserve_is_left(app, auto, guard, 
     assert asyncio.run(job.tick()) == 0 and pool.asked == [] and job.state["tried"] == {}
 
 
+SIGNED = [f"The {name} Chronicles Signed Limited Edition Hardback" for name in ("Amaryllis", "Bobcat", "Clementine", "Dragon", "Eleanor")]
+
+
+def test_a_full_lane_does_not_hold_up_the_weekly_check(app, auto, guard):
+    """Others took the book lane's searches of the hour: the sets behind the books in line are checked all the same."""
+    assert [guard.spend(JAD, SIGNED[i]) for i in range(2)] == ["", ""]
+    names = [*(target(t, 90.0) for t in SIGNED), *(target(f"LEGO Icons Set {10300 + i}") for i in range(4))]
+    job, pool = sweep(app, auto, guard, names, {})
+    assert asyncio.run(job.tick()) == 4 and all("LEGO" in t for t in pool.asked) and job.wants() == 3
+    guard.clock.now += 3601
+    assert asyncio.run(job.tick()) == 2 and pool.asked[4:] == SIGNED[:2]  # the lane's next two
+    guard.clock.now += 3601
+    assert asyncio.run(job.tick()) == 0 and job.wants() == 0  # its four a day are used: nothing is kept free for the rest
+
+
+def test_what_the_weekly_check_tried_is_known_by_its_name_too(app, auto, guard):
+    """An update can give a product another key: that is no reason to pay for it again."""
+    job, pool = sweep(app, auto, guard, [target("LEGO Icons Set 10316"), target("LEGO Icons Set 10307")], {})
+    asyncio.run(job.tick())
+    state = json.loads(job.path.read_text())
+    assert len(state["checked"]) == 2
+    for tried in ({f"old key {i}": day for i, day in enumerate(state["tried"].values())},  # what the version before wrote ...
+                  {("old key" if k.startswith("lego") else k): day for k, day in state["tried"].items()}):  # ... and this one
+        job.path.write_text(json.dumps({**state, "tried": tried}))
+        after = WeeklySweep(app.state.settings, app.state.session_factory, auto, guard, pool, job.shop_targets, now=lambda: NOW)
+        assert after.targets() == []
+
+
 def test_the_radars_releases_are_checked_and_take_turns_with_the_shops(app, auto, guard):
     with app.state.session_factory() as db:
         for title, when, price in (("Pokemon Perfect Order Elite Trainer Box", "2026-12-20", 50.0),
@@ -924,6 +952,25 @@ def test_a_listing_whose_search_was_refused_or_failed_takes_its_place_again(app,
     assert not shop.watch.put_back([url]) and shop.watch.waiting == {}  # three goes, then it is let go
 
 
+def test_a_listing_waits_in_the_queue_while_its_lane_is_full(app, guard, history):
+    """The books share two searches an hour and four a day with every weak channel. Sent on now, the third would be refused, and after three
+    such goes within minutes it was dropped for three days."""
+    shop, sets = Shop(app, guard, history), [lego(10300 + i, f"Set Number {chr(65 + i)}", price=100) for i in range(2)]
+    books = [sealed(t, 40.0, product_type="Pokemon Books") for t in SIGNED]
+    shop.read(*sets)
+    first = shop.read(*sets, *books)
+    assert len(first) == 2 and len(shop.watch.waiting) == 3 and all("Signed" in title for _, title, _ in first)
+    assert guard.lanes_of(item.payload for _, item in shop.watch.out.values()) == {"book": 2}
+    assert [guard.spend(channel, title) for channel, title, _ in first] == ["", ""]
+    cheaper = [lego(10300 + i, f"Set Number {chr(65 + i)}", price=99 - 20) for i in range(2)]
+    sent = shop.read(*cheaper, *books)
+    assert len(sent) == 2 and all("LEGO" in title for _, title, _ in sent) and len(shop.watch.waiting) == 3  # behind the books, and not held up
+    assert [guard.spend(channel, title) for channel, title, _ in sent] == ["", ""]
+    assert shop.read(*cheaper, *books) == [] and {item.tries for item in shop.watch.waiting.values()} == {0}
+    guard.clock.now += 3601
+    assert len(shop.read(*cheaper, *books)) == 2 and len(shop.watch.waiting) == 1
+
+
 def test_the_worker_gives_a_failed_shop_search_back(app, client, monkeypatch):
     from app.services.normalizer import normalize_ingest_payload
 
@@ -1081,9 +1128,9 @@ def test_the_hourly_checks_winners_are_watched_too(app, monkeypatch):
 
 
 def test_no_reader_names_the_project():
-    from app.services import alert_speed, deal_feeds, link_checker, reddit_feed, shop_watch
+    from app.services import alert_speed, deal_feeds, drop_calendar, link_checker, reddit_feed, shop_watch
 
-    names = [reader.USER_AGENT.lower() for reader in (alert_speed, deal_feeds, link_checker, reddit_feed, shop_watch)]
+    names = [reader.USER_AGENT.lower() for reader in (alert_speed, deal_feeds, drop_calendar, link_checker, reddit_feed, shop_watch)]
     assert not [name for name in names if "resell" in name or "mozilla" in name or "@" in name]
 
 

@@ -26,6 +26,7 @@ from typing import Any
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
 from app.services import card_games
 from app.services.card_box import is_release_box
+from app.services.edition_guard import leaves_out
 from app.services.fast_price import DOUBT_MARKUP, MAX_MARKUP
 from app.services.lego import may_be_accessory, names_lego_set
 from app.services.monitor_embed import read_monitor_post, retailer_name
@@ -35,6 +36,7 @@ from app.services.prefilter import is_hype
 from app.services.price_basis import ASK_ESTIMATE, ASK_LABEL
 from app.services.price_history import page_key
 from app.services.product_key import plain_title
+from app.services.said_elsewhere import CONSOLES, full_title, split_told
 from app.services.valuation import judge, money, put_on
 
 logger = logging.getLogger("resell-intel.ask-estimate")
@@ -75,11 +77,23 @@ class AskEstimator:
         self.settings, self.history = settings, history
         self.stats: Counter = Counter()
 
+    def _asks(self, title: str, shop: str, bare: str = "", now: datetime | None = None) -> list[dict]:
+        """What the other shops ask, and where too few do, also those whose post did not say what a field of this one says ("24cm")."""
+        when = {"now": now} if now else {}
+        rows = self.history.asks(title, shop, days=MAX_AGE_DAYS, **when)
+        if len(rows) < MIN_SHOPS and bare and bare != title:
+            known = {r["shop"] for r in rows}
+            rows += [r for r in self.history.asks(bare, shop, days=MAX_AGE_DAYS, **when) if r["shop"] not in known]
+        return rows
+
     def estimate(self, title: str, shop: str, sales: list[SoldCompItem] | None = None, was_price: float | None = None,
-                 now: datetime | None = None) -> Ask | None:
-        """What it is worth going by the other shops, or None when they don't say enough."""
+                 now: datetime | None = None, bare: str = "") -> Ask | None:
+        """What it is worth going by the other shops, or None when they don't say enough.
+
+        ``bare``: the title without what a field says. Those shops may mean another size, so they only count beside a sale, which nothing
+        here goes above, or where the field names the console: that is hardly the price."""
         sales = [s for s in (sales or []) if s.price_gbp > 0]
-        rows = self.history.asks(title, shop, days=MAX_AGE_DAYS, now=now)
+        rows = self._asks(title, shop, bare if sales or bare and split_told(title)[1] <= CONSOLES else "", now)
         if len(rows) < MIN_SHOPS:
             return None
         tier = hype_tier(title)
@@ -108,9 +122,11 @@ class AskEstimator:
                 + ". Nobody has paid this yet: check eBay before buying.")
         return Ask(*(round(x, 2) for x in (low, market, high, cheapest)), shops=shops, rrp=rrp, tier=tier, note=note)
 
-    def second_opinion(self, title: str, shop: str, value: float) -> tuple[float, str]:
-        """For a price from only two sales: the same price, or a lower one when shops have it in stock for less."""
-        rows = self.history.asks(title, shop, days=MAX_AGE_DAYS)
+    def second_opinion(self, title: str, shop: str, value: float, bare: str = "") -> tuple[float, str]:
+        """For a price from only two sales: the same price, or a lower one when shops have it in stock for less.
+
+        ``bare``: the title without what a field of the post says ("24cm"), which not every shop's post has."""
+        rows = self._asks(title, shop, bare)
         if len(rows) < MIN_SHOPS:
             return value, ""
         asks = sorted(r["price"] for r in rows)
@@ -134,10 +150,13 @@ class AskEstimator:
         post = read_monitor_post(lead.unified_text or "", list(lead.urls or []))
         if post is None or not (post.price and post.title and post.product_url):
             return None
-        title = plain_title(post.title)
+        title = plain_title(full_title(post.title, lead.unified_text or "", post.product_url))
+        if not title or leaves_out(title):  # "Format: CD" of a record, a "Series 90" figure: the other shops may sell another one
+            self.stats["unclear_edition"] += 1
+            return None
         shop = post.retailer or retailer_name(post.product_url)
         sales = list(lead.few_sales or [])
-        ask = self.estimate(title, shop, sales, was_price=post.was_price)
+        ask = self.estimate(title, shop, sales, was_price=post.was_price, bare=plain_title(post.title))
         if ask is None:
             self.stats["not_enough_shops"] += 1
             return None

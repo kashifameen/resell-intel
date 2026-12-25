@@ -111,10 +111,13 @@ class NormalizedLead(BaseModel):
     lookup_failed: bool = False  # set by the fast lane: eBay could not be reached
     no_profit: bool = False  # set when it cannot make money even at the best matching sale: nothing left to check
     not_priced: str = ""  # why the quick eBay price gave no answer (for the next-day triage)
+    saved_sales: Any = None  # a draw that is no purchase at this price by saved eBay sales: what they say of it, as a deal
     price_signal: str = ""  # "📉 35% under its usual £x" from services/price_history.py
     kind: str = "deal"  # "deal", "raffle" (raffle/ballot posts go to the raffle scanner) or "draw" (a raffle's twin)
     twin: NormalizedLead | None = None  # a raffle post that names its product and price: the same post as an ordinary lead
     by_invitation: bool = False  # sold by invitation (Amazon UK): free to ask, and only the chosen ones may buy
+    shown_price: float = 0.0  # what the post of an invitation says it costs
+    repeat_price: float = 0.0  # told already as "profit unknown": at this price only a known profit is news, so no estimate and no second card
 
 
 class SoldCompItem(BaseModel):
