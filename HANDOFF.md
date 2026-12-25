@@ -99,7 +99,12 @@ Asked for on 24 Dec: price guards for eight new kinds of goods, calendars of sch
 - Seen and left: searches held back for proven channels and `restock-oos-monitor` (the user's own caps). Full-price posts of the "LEGO Deals Monitor" do not say LEGO in the title. The daily task's stored prompt still says "fast-forward main"; the rule above wins.
 - The suite: 3,024 pass.
 
-**Waiting for the user:** set `OPEN_REGISTRATION=false` with a `REGISTRATION_INVITE_CODE`, `BACKUP_PASSPHRASE` and a new `NTFY_TOPIC` in the VPS `.env`; protect `main` on GitHub; say whether the daily triage task (`trig_013SCZd5PhmuGTkkSWNHsxEN`), whose instructions still say "fast-forward main", should open a pull request instead; optionally an Awin feed address.
+**25 Dec, live (pull request 9, `393a627`): "Watch for restock", and alerts on the watch** (the user asked for both; `tests/test_watch_for_restock.py`):
+- A radar release no UK shop has today gets the verdict `restock` instead of Buy or Maybe (`raffles.sold_out_now`: the research's new `availability` field, else plain words such as "restock watch" or "sold out at every UK shop"; "pre-orders sold out in minutes" does not count). It stays on the watchlist and in shop matching, is not under "Pre-order now", and is told once more when the research says "open now" and it is a Buy again. Stored ones are put right at the start of the app.
+- Watch: the phone passes alerts on, the server cannot reach a watch itself. Every push now has the same settings as deal alerts (`notifier._android_alert`: the loud channel, never `local_only`). Steps per watch are on the Alerts and Settings pages (`partials/watch_help.html`). Which watch the user has is not known, and it has not been tried on one.
+- The suite: 3,039 pass.
+
+**Waiting for the user:** merge the pull request of the new lanes (top of this file); set `OPEN_REGISTRATION=false` with a `REGISTRATION_INVITE_CODE`, `BACKUP_PASSPHRASE` and a new `NTFY_TOPIC` in the VPS `.env`; protect `main` on GitHub; say whether the daily triage task (`trig_013SCZd5PhmuGTkkSWNHsxEN`), whose instructions still say "fast-forward main", should open a pull request instead; optionally an Awin feed address.
 
 ## v2 upgrade: merged into `main` on 24 Dec 2026
 

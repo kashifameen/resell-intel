@@ -90,7 +90,7 @@ async def raffles_page(request: Request, radar: str = "", show: str = ""):
             "upcoming": [i for i in items if i["r"].source == "radar"],
             "drops": calendar.coming() if calendar is not None else [],
             "preorders": [i for i in items if i["r"].source == "radar" and i["r"].preorder_state == "open"
-                          and i["r"].recommendation != "skip" and (i["r"].est_profit_gbp or 0) > 0],
+                          and i["r"].recommendation not in ("skip", "restock") and (i["r"].est_profit_gbp or 0) > 0],
             "preorders_soon": sorted(
                 [{**i, "opens": preorder_label(i["r"].preorder_state)} for i in items if i["r"].source == "radar"
                  and i["r"].preorder_state[:10] >= now.astimezone(LONDON).date().isoformat() and i["r"].preorder_state != "open"

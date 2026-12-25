@@ -301,7 +301,29 @@ def profit_range(raffle: Raffle) -> str:
 
 
 TRIED_AGAIN = ("retry", "retry2")  # an estimate that failed (a timeout, an unreadable answer) is asked for twice more, 15 minutes apart
-RECOMMENDATIONS = {"enter": "Enter", "maybe": "Maybe", "skip": "Skip"}
+RECOMMENDATIONS = {"enter": "Enter", "maybe": "Maybe", "skip": "Skip", "restock": "Watch for restock"}
+
+# Sold out now, everywhere. "Pre-orders sold out in minutes" is what made it hyped, and one shop without stock is one shop.
+_SOLD_OUT_NOW_RE = re.compile(
+    r"(?<!not )(?<!not a )(?<!n't )(?:\brestock\s+watch\b|\bnot\s+something\s+to\s+buy\s+(?:today|now)\b"
+    r"|\b(?:sold\s+out|out\s+of\s+stock)\s+(?:everywhere|(?:at|in|across)\s+(?:every|all)\s+(?:the\s+)?(?:uk\s+)?(?:shops?|retailers?|stores?))\b)", re.IGNORECASE)
+
+
+def sold_out_now(data: dict[str, Any]) -> bool:
+    """The research says no UK shop has it: in its own field, or else in its reasons."""
+    said = str(data.get("availability") or "").strip().lower()
+    if said.startswith(("sold out", "out of stock")):
+        return True
+    if said.startswith(("in stock", "open", "not on sale")):
+        return False
+    reasons = data.get("reasons")
+    return bool(_SOLD_OUT_NOW_RE.search(" \n ".join(map(str, [*(reasons if isinstance(reasons, list) else [reasons or ""]), data.get("note") or "", data.get("why") or ""]))))
+
+
+def _to_restock(raffle: Raffle, money: str) -> str:
+    """The verdict of a release nobody can buy today. It stays in the list: a restock is the chance to get it."""
+    raffle.recommendation = "restock"
+    return "Sold out at UK shops for now. " + money.replace("Profit if won", "Profit if you catch a restock", 1)
 
 
 def apply_verdict(raffle: Raffle, data: dict[str, Any], bar: float) -> None:
@@ -330,6 +352,8 @@ def apply_verdict(raffle: Raffle, data: dict[str, Any], bar: float) -> None:
     if len(lines) == 1 and str(data.get("note") or data.get("why") or "").strip():
         lines.append(str(data.get("note") or data.get("why")).strip()[:300])
     raffle.recommendation = rec
+    if rec != "skip" and raffle.source == "radar" and sold_out_now(data):
+        lines[0] = _to_restock(raffle, money)
     raffle.verdict_note = "\n".join(lines)[:1200]
 
 
@@ -622,7 +646,8 @@ Return ONLY a raw JSON object:
             rows = [r for r in db.execute(
                 select(Raffle).where(Raffle.status == "open", Raffle.source == "radar", Raffle.preorder_state != "",
                                      Raffle.recommendation != "skip")
-            ).scalars() if (r.est_profit_gbp or 0) >= bar and preorder_due(r.preorder_state, now, r.preorder_alert_at)]
+            ).scalars() if not (r.recommendation == "restock" and r.preorder_state == "open")
+                    and (r.est_profit_gbp or 0) >= bar and preorder_due(r.preorder_state, now, r.preorder_alert_at)]
             for raffle in rows:
                 db.expunge(raffle)
         sent_n = 0
@@ -642,7 +667,22 @@ Return ONLY a raw JSON object:
         self.stats["preorder_alerts"] = self.stats.get("preorder_alerts", 0) + sent_n
         return sent_n
 
+    def recheck_sold_out(self) -> int:
+        """Releases stored before "Watch for restock" existed: their own reasons say it."""
+        with self.session_factory() as db:
+            rows = [r for r in db.execute(select(Raffle).where(Raffle.status == "open", Raffle.source == "radar", Raffle.recommendation.in_(("enter", "maybe"))))
+                    .scalars() if r.verdict_note and sold_out_now({"reasons": r.verdict_note.split("\n")[1:]})]
+            for row in rows:
+                money, *why = row.verdict_note.split("\n")
+                row.verdict_note = "\n".join([_to_restock(row, money), *why])[:1200]
+            db.commit()
+        return len(rows)
+
     async def _loop(self) -> None:
+        try:
+            self.recheck_sold_out()
+        except Exception as exc:
+            logger.warning("Could not look for sold-out releases: %s", exc)
         while True:
             await self.maintain()
             await asyncio.sleep(900)
