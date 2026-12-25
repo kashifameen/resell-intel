@@ -33,7 +33,7 @@ _ALIASES = {"ms": "marksspencer", "marksandspencer": "marksspencer", "jl": "john
             "tuclothing": "sainsburys", "bandm": "bm", "bq": "diy", "smythstoys": "smyths", "smythssuperstores": "smyths", "smyth": "smyths", "hof": "houseoffraser", "amzn": "amazon",
             # one shop under another name than the one it has in shop_list
             "gamesworkshop": "warhammer", "gamesworkshopwarhammer": "warhammer", "warhammergamesworkshop": "warhammer", "blacklibrary": "warhammer",
-            "shark": "sharkninja", "ninja": "sharkninja", "ninjakitchen": "sharkninja", "sharkclean": "sharkninja", "mynintendo": "nintendo",
+            "ninjakitchen": "ninja", "sharkclean": "shark", "mynintendo": "nintendo",
             "zatugames": "zatu", "playstationdirect": "playstation", "assairecords": "assai", "endclothing": "end", "goldsborobooks": "goldsboro"}
 
 
@@ -45,7 +45,7 @@ def shop_key(name: str) -> str:
     if "://" in text or re.fullmatch(r"[\w-]+(?:\.[\w-]+)+", text):
         link = text if "://" in text else f"//{text}"
         words = [w for w in host_of(link).split(".") if w not in _TLDS][-1:]
-        text = known_shop(link).lower()
+        text = "" if words in (["sharkclean"], ["ninjakitchen"]) else known_shop(link).lower()  # one shop in shop_list, but each has its own rates
     if text:
         words = re.findall(r"[a-z0-9]+", text)
         words = [w for w in words if w not in _DROP_WORDS] or words
@@ -115,11 +115,19 @@ class Discounts:
     def __init__(self, session_factory, scorer=None) -> None:
         self.session_factory, self._scorer = session_factory, scorer
         self._books: dict[int, _Book] = {}
+        self._notes: dict[int, str] = {}
         self._lock = threading.Lock()
 
     def forget(self) -> None:
         with self._lock:
             self._books.clear()
+
+    def say(self, user_id: int, note: str) -> None:
+        """For the next look at Settings: which line of the table made way for another."""
+        self._notes[user_id] = note
+
+    def note(self, user_id: int) -> str:
+        return self._notes.pop(user_id, "")
 
     def _book(self, user_id: int | None) -> _Book:
         from app.models import AppSettings, RetailerDiscount
@@ -132,7 +140,9 @@ class Discounts:
             who = user_id or get_admin_user_id(db)
             row = db.execute(select(AppSettings.default_cashback_pct, AppSettings.high_priority_on_stacked)
                              .where(AppSettings.user_id == who)).first()
-            rates = db.execute(select(RetailerDiscount).where(RetailerDiscount.user_id == who)).scalars()
+            # Of two lines for one shop the one under the shop's own name counts, and else the one looked up last
+            rates = sorted(db.execute(select(RetailerDiscount).where(RetailerDiscount.user_id == who)).scalars(),
+                           key=lambda r: (r.shop_key == shop_key(r.shop), r.checked_at.timestamp() if r.checked_at else 0.0))
             book = _Book({shop_key(r.shop) or r.shop_key: Rate(r.shop, r.gift_pct, r.gift_via, r.cashback_pct, r.cashback_via) for r in rates},
                          float(row[0] or 0) if row else 0.0, bool(row[1]) if row else False, time.monotonic())
         with self._lock:

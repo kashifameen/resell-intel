@@ -23,6 +23,7 @@ from app.services.purchase_match import is_of
 from app.services.same_item import adds_something, agreeing, is_multi, other_version, search_words
 from app.services.worker import build_deal_from_analysis
 from test_stranger_input import took
+from app.services.seller_words import without_chatter
 from title_benchmark import matches
 
 OTHER = [  # one title says something that the other does not: each pair is two prices
@@ -295,16 +296,90 @@ def test_a_post_that_does_not_say_which_one_gets_no_price(monkeypatch):
         assert alert_for(monkeypatch, post, 50, [(200 + n, sold) for n in range(6)]) == ("", 0)
 
 
+# ---- what a seller adds or leaves out ------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("post,sale", [
+    # why it is sold, where it was bought, how it is sent
+    ("Katabasis by R.F. Kuang (Hardback)", "RF Kuang KATABASIS hbk new, bought two by mistake, smoke & pet free home"),
+    ("Penhaligon's Halfeti Eau de Parfum 100ml", "Penhaligons HALFETI edp 100ml new and sealed from Harrods"),
+    ("Jellycat Amuseables Sports Tennis Ball", "Jellycat Amuseable Sports Tennis Ball BNWT ready to post perfect for tennis fans"),
+    # names joined, split and shortened
+    ("SKULLPANDA The Ink Plum Blossom Figurine", "Skull Panda Ink Plum Blossom popmart figure bnib"), ("EA Sports FC 26 (Nintendo Switch 2)", "EA FC26 switch 2 bnib football game"),
+    ("Jellycat Fuddlewuddle Lion - Medium", "Jellycat fuddle wuddle lion medium bnwt 23cm soft cuddly toy"), ("Oral-B iO6 Electric Toothbrush - Black Lava", "Oral B iO 6 black lava toothbrush braun new sealed"),
+    ("Resident Evil Requiem (PS5)", "RE9 Resident Evil Requiem PS5 survival horror game new & sealed"),
+    # who made, wrote, printed or drew it
+    ("Dior Sauvage Elixir 60ml", "Christian Dior Sauvage ELIXIR 60ml new sealed box"), ("Butter by Asako Yuzuki (Paperback)", "Asako Yuzuki Butter paperback 4th Estate New unread gift"),
+    ("Sunrise on the Reaping (Hardback) - Hunger Games", "Suzanne Collins Sunrise On The Reaping h/b Hunger Games Scholastic new"),
+    ("Harry Potter and the Goblet of Fire - Illustrated Edition (Jim Kay)", "JK Rowling Harry Potter & the Goblet Of Fire illustrated edition hardback Bloomsbury new"),
+    # the series, the army, the fans' name, the year it came out
+    ("Dungeon Crawler Carl by Matt Dinniman (Hardback)", "Matt Dinniman - Dungeon Crawler Carl Book 1 hb Michael Joseph new unread"),
+    ("Necron Battleforce: Hypercrypt Legion", "40k Necrons Hypercrypt Legion battleforce christmas box new & sealed"), ("Age of Sigmar: Skaventide", "Warhammer AoS Skaventide launch box Stormcast v Skaven new sealed"),
+    ("THE MONSTERS - Exciting Macaron Vinyl Face Blind Box", "Labubu V1 Exciting Macaron pop mart blind box, 100% genuine, scratch code intact"),
+    ("Wet Leg - Moisturizer (Vinyl LP)", "Wet Leg MOISTURIZER vinyl LP Domino 2025 new & sealed"),
+    # what is in the box
+    ("Silent Hill f - Collector's Edition (PS5)", "Silent Hill F Collectors Edition PS5 + figure, art book & steelbook new sealed"),
+    ("Ninja Woodfire Pro XL Electric BBQ Grill & Smoker OG850UK", "Ninja OG850UK woodfire pro xl bbq brand new boxed collect only")])
+def test_a_sellers_own_words_are_no_other_product(post, sale):
+    assert matches(post, sale)
+
+
+@pytest.mark.parametrize("post,sale", [  # the same kind of words, where they do name another product
+    ("Babel by R.F. Kuang (Paperback)", "Babel Gaston Dorren Paperback New Unread"), ("Babel by R.F. Kuang (Paperback)", "Babel RF Kuang paperback new read description"),
+    ("Eisenhorn: The Omnibus (Paperback)", "Ravenor The Omnibus Dan Abnett Paperback New"), ("Harry Potter and the Chamber of Secrets (Hardback)", "Harry Potter Chamber of Secrets Jim Kay Hardback New Sealed"),
+    ("Harry Potter and the Goblet of Fire - Illustrated Edition (Jim Kay)", "Harry Potter Goblet of Fire Minalima Edition Hardback New"),
+    ("Age of Sigmar: Skaventide", "Skaventide Stormcast Eternals models only new AoS"), ("Warhammer 40,000: Leviathan", "Leviathan Tyranids half army Warhammer 40k new on sprues"),
+    ("Jellycat Bartholomew Bear - Medium", "Jellycat Bartholomew Bear Medium BNWT from Harrods"),
+    ("Combat Patrol: Astra Militarum", "Combat Patrol Astra Militarum Krieg Warhammer 40k New"), ("Combat Patrol: Chaos Space Marines", "Combat Patrol Night Lords Chaos Space Marines New Sealed"),
+    ("Necrons: Monolith - Warhammer 40,000", "Warhammer 40k Necron Monolith Epic Scale New"),
+    ("THE MONSTERS - Exciting Macaron Vinyl Face Blind Box", "Labubu V2 Have A Seat Blind Box Sealed Pop Mart"), ("SKULLPANDA Winter Symphony Blind Box", "Skullpanda Winter Symphony Mini Beans Blind Box New"),
+    ("Beetlejuice (Original Soundtrack) Vinyl - Danny Elfman", "Beetlejuice Beetlejuice Soundtrack Vinyl Danny Elfman New Sealed"),
+    ("Björk - Debut (Vinyl LP)", "Bjork Post Vinyl LP New Sealed"), ("Portishead - Dummy (Vinyl LP)", "Portishead Dummy Numbered 30th Vinyl LP New trip hop"),
+    ("Silent Hill f - Collector's Edition (PS5)", "Silent Hill F Collectors Edition statue & art book no game PS5"),
+    ("The Legend of Zelda: Tears of the Kingdom Collector's Edition (Switch)", "Zelda Tears of the Kingdom Collectors Edition Switch + Breath of the Wild New"),
+    ("Super Mario Party Jamboree - Nintendo Switch 2 Edition", "Super Mario Party Jamboree Nintendo Switch New Sealed"),
+    ("Minishoot' Adventures Special Edition (Nintendo Switch 2) - Super Rare Games", "Minishoot' Adventures Nintendo Switch 2 Super Rare Games standard sealed"),
+    ("Escentric Molecules Molecule 01 100ml", "Escentric Molecules Escentric 01 EDT 100ml New Boxed"), ("Chanel No 5 Eau de Parfum 100ml", "Chanel No 5 L'Eau EDT 100ml New Sealed"),
+    ("Shark PowerDetect Cordless Vacuum", "Shark PowerDetect Clean & Empty Cordless Vacuum New Sealed"), ("ghd Gold Hair Straightener", "ghd Max Styler Hair Straightener New Sealed"),
+    ("Dyson V8 Cordless Vacuum Cleaner", "Dyson V8 Absolute Cordless Vacuum Cleaner New Sealed"), ("Shark Stratos Cordless Vacuum Cleaner", "Shark Stratos Corded Upright Vacuum Cleaner New Boxed")])
+def test_the_word_that_matters_is_not_taken_for_chatter(post, sale):
+    assert not matches(post, sale) and not matches(sale, post)
+
+
+@pytest.mark.parametrize("post,sale,words", [
+    ("The Housemaid (Freida McFadden) Paperback", "The Housemaid Freida McFadden paperback new", "Workbook Calendar Prequel Proof Signed Illustrated"),
+    ("Burberry Her Eau de Parfum 50ml", "Burberry Her EDP 50ml New & Sealed", "Intense Elixir Rose Petals Tester Refill Mini"),
+    ("Jellycat Bashful Kitten - Medium", "Jellycat Bashful Kitten Medium BNWT", "Luxe Blossom Pink Christmas Pyjamas Baby"),
+    ("Hirono Shelter Series Figures Blind Box", "Pop Mart Hirono Shelter Blind Box Sealed", "Secret Confirmed Lamp Mega Halloween"),
+    ("The Cure - Songs of a Lost World (Vinyl LP)", "The Cure Songs Of A Lost World Vinyl LP New", "Live Remixes Marble Instrumental Signed Deluxe"),
+    ("Kill Team: Hivestorm", "Kill Team Hivestorm Warhammer 40k New Sealed", "Terrain Heads Upgrade Rules Tokens Aquilons"),
+    ("Ghost of Yōtei (PS5)", "Ghost of Yotei PS5 New Sealed", "Legends Deluxe Soundtrack Steelbook Expansion")])
+def test_one_word_that_makes_it_another_product_is_enough(post, sale, words):
+    assert matches(post, sale)
+    first, rest = sale.split(" New")[0].split(" Sealed")[0], sale.split()[-1]
+    for word in words.split():
+        assert not matches(post, f"{first} {word} {rest}"), word
+
+
+@pytest.mark.parametrize("title,left", [
+    ("Heaven Sent new, unwanted xmas present, posted same day", "Heaven Sent new"), ("Sauvage Gift Set unwanted gift", "Sauvage Gift Set"), ("Ice Age 3 PS3", "Ice Age 3 PS3"),
+    ("Aventus Batch 22R11", "Aventus Batch 22R11"), ("Disc 1 only", "Disc 1 only"), ("Box only no game", "Box only no game"), ("new read description", "new read description")])
+def test_chatter_never_takes_a_part_of_the_name(title, left):
+    assert " ".join(without_chatter(title).replace(",", " ").split()) == left
+
+
 # ---- strangers' input and speed -----------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("bit", [
     "signed ", "1/", "limited to ", "by a. ", "by rebecca ", "box set of 6 ", "(book ", "100ml ", "pour homme ", "black & ", "red vinyl ", "2 x ", "with map & ", "including a ",
-    "for labubu ", "eau de ", "warhammer 40,000 ", "jellycat little ", "dyson hd07uk ", "pop mart whole set ", " ", "-", "((", "é", "A.B.", "waterstones vol 1-", "9999999999 "])
+    "for labubu ", "eau de ", "warhammer 40,000 ", "jellycat little ", "dyson hd07uk ", "pop mart whole set ", " ", "-", "((", "é", "A.B.", "waterstones vol 1-", "9999999999 ",
+    "collector with ", "collector vinyl ", "collectors ed ps5 with a + b & ", "from harrods ", "purchased from ", "beetlejuice ", "illustrated by ", "r f k ", "'s a ", "book 1 ", "with box and card & ",
+    "skaven v ", "30 k ", "clean and empty ", "co anda ", "oral b io ", "kids racing ", "read ", "\t"])
 def test_a_strangers_title_cannot_hold_it_up(bit):
     for start in ("", "Jellycat ", "Pop Mart Labubu ", "Warhammer ", "Waterstones ", "Vinyl LP ", "Dior Sauvage EDP 100ml ", "PS5 ", "Dyson "):
         text = start + bit * 20_000
         assert took(other_edition, text, f"{start}New") < 2 and took(search_words, text[:4000]) < 2 and took(product_key, text[:4000]) < 2
         assert took(is_multi, text[:4000]) < 2 and took(undecided, text, [f"{start}New", text]) < 2
+        assert took(same_name, f"{start}New", text) < 2 and took(same_name, text, f"{start}New") < 2 and took(without_chatter, text[:4000]) < 2
 
 
 def test_empty_titles_are_no_edition():

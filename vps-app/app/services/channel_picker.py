@@ -86,6 +86,13 @@ WATCH_TOKENS = {
 CHAT_TOKENS = {"chat", "chats", "general", "offtopic", "lounge", "talk", "discussion", "discussions"}
 SCRAPER_TOKENS = {"scraper", "scrapers", "monitor", "monitors"}
 RECORD_TOKENS = {"vinyl", "vinyls", "records", "rsd"}
+# A lane's word that is as often about something else ("world-records", "shark-tank", "accounting-books"): it opens a channel only beside a
+# word of selling, another word above, or one of these
+UNSURE_TOKENS = {"vinyl", "vinyls", "records", "books", "shark", "40k"}
+SURE_BESIDE = {"uk", "signed", "limited", "exclusive", "exclusives", "special", "edition", "editions", "stock", "oos", "new", "shop", "shops", "store", "stores", "vacuum", "vacuums"}
+# A scraper's channel that is about the scraper, and monitors that are no scraper
+ABOUT_IT_TOKENS = {"request", "requests", "status", "setup", "support", "settings", "config", "dev", "test", "testing"}
+SCREEN_TOKENS = {"baby", "gaming", "pc", "desk", "computer", "ultrawide", "heart", "rate", "blood", "pressure"}
 
 HISTORY_DAYS = 30  # how far back a channel's results count (brand-new deals only)
 PRUNE_AFTER = 20  # analysed new-item deals before a channel can be judged on its win rate
@@ -138,9 +145,12 @@ def channel_tokens(*parts: str) -> set[str]:
 def skip_words(name: str, category: str = "") -> list[str]:
     """The words that rule a channel out, whatever it has produced."""
     name_tokens, cat_tokens = channel_tokens(name), channel_tokens(category)
-    if name_tokens & SCRAPER_TOKENS:
+    if name_tokens & SCRAPER_TOKENS and not name_tokens & (ABOUT_IT_TOKENS | SCREEN_TOKENS):
         cat_tokens -= CHAT_TOKENS  # a shop scraper that stands among the chat channels posts goods, not talk
     skip = (name_tokens | cat_tokens) & SKIP_TOKENS
+    words = set(TOKEN_RE.findall((name or "").lower()))
+    if words & SCRAPER_TOKENS and words & ABOUT_IT_TOKENS and words <= SCRAPER_TOKENS | ABOUT_IT_TOKENS:
+        skip |= words & ABOUT_IT_TOKENS  # "monitor-requests". Not "stock-status-monitor"
     if name_tokens & RECORD_TOKENS:
         skip.discard("music")  # "music-vinyl" sells records, "music" is where people talk about it
     return sorted(skip)
@@ -163,8 +173,10 @@ def score_channel(name: str, category: str = "", *, produced_deals: bool = False
         skip = []  # "amazon-invites" is about buying by invitation, "server-invites" about joining the server
     if skip:
         return False, f"skip: {', '.join(skip[:3])}"
-    hits = sorted((name_tokens | cat_tokens) & WATCH_TOKENS)
-    if hits:
+    found = (name_tokens | cat_tokens) & WATCH_TOKENS
+    hits = sorted(found)
+    if hits and (found - UNSURE_TOKENS or len(found & RECORD_TOKENS) > 1 or name_tokens & SURE_BESIDE
+                 or (found & RECORD_TOKENS and "music" in name_tokens | cat_tokens)):
         return True, f"deals: {', '.join(hits[:3])}"
     if produced_deals:
         return True, "has produced qualifying deals"

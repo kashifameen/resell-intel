@@ -419,6 +419,12 @@ def _ascii(text: str) -> str:
     return text.replace("£", "GBP ").encode("ascii", "ignore").decode("ascii")
 
 
+def _header_title(text: str, most: int) -> str:
+    """A title as an HTTP header can carry it. One that ends in a blank (a name cut right after a word, or a trademark sign taken off)
+    is refused before it is sent, and the alert is lost."""
+    return " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", _ascii(text)).split())[:most].rstrip()
+
+
 async def _send_ntfy(
     client: httpx.AsyncClient,
     deal: Deal,
@@ -435,7 +441,7 @@ async def _send_ntfy(
     url = f"{settings.ntfy_base_url.rstrip('/')}/{topic}"
     alert = build_deal_alert(deal, report_url, alert_reason=alert_reason, user_id=user_id)
     headers = {
-        "Title": _ascii(alert.headline)[:200] or "Qualifying UK Flip",
+        "Title": _header_title(alert.headline, 200) or "Qualifying UK Flip",
         "Priority": "3" if alert.stale else "5" if alert.urgent or alert.tier == HIGH else "4",
         "Tags": "rotating_light,moneybag" if alert.tier == HIGH else "eyes",
         # one tap to the checkout, or to the shop, when speed matters
@@ -572,7 +578,7 @@ async def send_admin_alert(
         sent = await asyncio.to_thread(_send)
 
     if settings.ntfy_base_url and topic_ok(settings.ntfy_topic.strip("/")):
-        headers = {"Title": _ascii(title)[:120], "Priority": "4", "Tags": "warning", "Click": settings.normalized_base_url + "/settings"}
+        headers = {"Title": _header_title(title, 120), "Priority": "4", "Tags": "warning", "Click": settings.normalized_base_url + "/settings"}
         if settings.ntfy_token:
             headers["Authorization"] = f"Bearer {settings.ntfy_token}"
         owns = http_client is None
@@ -646,7 +652,7 @@ async def send_user_alert(
 
         sent = await asyncio.to_thread(_send)
     if settings.ntfy_base_url and topic_ok(topic := topic.strip("/")):
-        headers = {"Title": _ascii(title)[:120], "Priority": "5" if kind == "watchlist" else "4",
+        headers = {"Title": _header_title(title, 120), "Priority": "5" if kind == "watchlist" else "4",
                    "Tags": "eyes" if kind == "watchlist" else "tickets", "Click": _header_url(click_url)}
         if links:
             headers["Actions"] = _ntfy_actions(links, codes)

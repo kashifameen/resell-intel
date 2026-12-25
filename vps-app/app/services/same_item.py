@@ -18,7 +18,8 @@ from app.services import card_games, edition_guard
 from app.services.lego import is_accessory
 from app.services.model_check import mentions, model_numbers
 from app.services.monitor_embed import fold
-from app.services.seller_words import NOISE, SUFFIXES, deck_by_name, misspelt, one_spelling as seller_spelling
+from app.services.lanes import BEAUTY_TECH
+from app.services.seller_words import NOISE, SUFFIXES, deck_by_name, misspelt, one_spelling as seller_spelling, without_chatter
 from app.services.valuation import FULL_WEIGHT_DAYS, HARD_LOW, age_in_days
 
 _STOP = {"the", "a", "an", "and", "of", "for", "with", "in", "new", "sealed", "uk", "english", "pokemon", "pokémon",
@@ -610,6 +611,18 @@ _TELLS_EDITIONS = frozenset("""signed autographed numbered limited special exclu
     refurbished refurb pro max plus ultra mini xl se bundle set gift kit duo twin case refill tester zoetrope hardback hardcover paperback""".split())
 
 
+# What kind of machine it is, which each seller calls something else: "ghd Chronos Styler" is the "Chronos Hair Straightener". (Not "fryer" or "blender":
+# Ninja's have no other name)
+_KIND_OF_MACHINE = frozenset("""hair dryer hairdryer styler straightener multi air vacuum cleaner hoover vac electric toothbrush grill smoker bbq fan heater face skin clearance braun led therapy
+    airstyler multistyler stick cordless""".split())
+_WITH_ITS_CASE_RE = re.compile(r"(?:\b(?:with|inc(?:l(?:udes|uding)?)?)\b|\bw/|[+&])\s*(?:(?:storage|travel|presentation|carry)\s+)?case\b", re.IGNORECASE)
+
+
+def _new_code(post: str, sale: str) -> bool:
+    """Does the sale name a model number that the post leaves out? Then nothing says which machine of the family it is."""
+    return bool({w for w in _TOKEN_RE.findall(sale) if len(w) > 4 and re.search(r"[a-z]", w) and re.search(r"\d{2}", w)} - set(_TOKEN_RE.findall(post)))
+
+
 def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None) -> bool:
     """A brand-new sale of exactly the post's product, judged on the titles.
 
@@ -629,6 +642,12 @@ def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None)
         return False  # the white one is not the black one
     if edition_guard.by_name(full, comp.title):
         return edition_guard.same_name(tidy_ends(_SHOP_TALK_RE.sub(" ", full)), comp.title)  # there every word is a product of its own
+    machine = BEAUTY_TECH in edition_guard.lanes_of(full)
+    sold = without_chatter(sold[:400])  # "collect only", "never used"
+    if machine and re.search(r"\bcase\b", full, re.IGNORECASE):
+        sold = _WITH_ITS_CASE_RE.sub(" ", sold)
+    b = norm(sold)
+    got = _tokens(b)
     volts, theirs = _volts(whole), _volts(b)
     if volts and theirs and not volts & theirs or _other_disc_count(full.lower(), sold.lower()):
         return False  # a 110V site tool, a double LP
@@ -661,6 +680,8 @@ def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None)
     want = _needed(want, got, a, b)
     if _first_set(a) and {w for w in got if w.isalpha()} - want - _FAMILY - _FORM_WORDS - _BENIGN - _DESCRIBES - _ON_THE_FIRST_BOXES | {"151"} & got:
         return False  # "Mega Evolution Elite Trainer Box" is that era's first set; "Mega Evolution Phantasmal Flames ..." is another
+    if machine and (got & _KIND_OF_MACHINE - {"electric", "cordless", "multi", "air"} or not _new_code(whole, b)) and len(want - _KIND_OF_MACHINE - {first_word(a)}) >= 1:
+        want -= _KIND_OF_MACHINE
     seq, theirs = [_stem(w) for w in _TOKEN_RE.findall(a)], [_stem(w) for w in _TOKEN_RE.findall(b)]
     want -= _run_together(theirs)
     want -= {w for n in (2, 3) for i in range(len(seq) - n + 1) if "".join(seq[i:i + n]) in got for w in seq[i:i + n]}
@@ -671,7 +692,7 @@ def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None)
     if not {t for t in want if any(c.isdigit() for c in t)} <= got or (want - got) & SUFFIXES:
         return False
     if not boxed and not cards and (not card_games.is_card_game(a) or "structure deck" in a):
-        unknown = _unknown(a, whole, b) - _not_extra(a, b)
+        unknown = _unknown(a, whole, b) - _not_extra(a, b) - (_KIND_OF_MACHINE if machine else set())
         if unknown and (doubts is None or unknown & SUFFIXES):
             return False
         if doubts is not None:

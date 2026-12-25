@@ -372,3 +372,22 @@ def test_everybody_hears_of_it_once(app, launch, monkeypatch):  # noqa: F811
         db.commit()
     launch([], FOR_SALE[0])
     assert sorted(h.user_id for h in told)[0] == 1 and len(told) == 2 and len(app.state.worker_pool.new_release._limited) == 1
+
+
+def test_one_persons_failing_alert_does_not_cost_the_others_theirs(app, launch, monkeypatch):  # noqa: F811
+    told, release = heard(app, monkeypatch), app.state.worker_pool.new_release
+    with app.state.session_factory() as db:
+        db.add_all([User(email=f"{n}@example.com", password_hash="x") for n in ("second", "third")])
+        db.commit()
+    real, asked = release.notify, []
+
+    async def flaky(hit):
+        asked.append(hit.user_id)
+        if len(asked) == 2:
+            raise RuntimeError("database is locked")
+        return await real(hit)
+
+    monkeypatch.setattr(release, "notify", flaky)
+    launch([], FOR_SALE[0])
+    assert len(asked) == 3 and [h.user_id for h in told] == [asked[0], asked[2]]
+    assert len(json.loads(release.path.read_text())) == 1  # and it is known after a restart that it was told

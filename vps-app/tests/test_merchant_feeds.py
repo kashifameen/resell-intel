@@ -233,6 +233,19 @@ def test_finds_wait_for_the_search_guard_and_never_go_round_it(feeds, guard, mon
     assert after.out == {} and not after.put_back(["https://argos.co.uk/product/1"])
 
 
+def test_a_find_of_a_full_lane_waits_and_the_next_one_goes(feeds, guard, monkeypatch):  # noqa: F811
+    styler = "Shark FlexStyle 5-in-1 Air Styler HD440UK"
+    for shop in ("Smyths", "John Lewis", "Very"):
+        feeds.history.observe_shop(shop, [{"title": styler, "price": 299.0, "url": f"https://www.{shop.replace(' ', '').lower()}.co.uk/p/2", "was": None}])
+    monkeypatch.setattr(guard, "room_for_feeds", lambda *_: 5)
+    assert [guard.spend(shop, styler) for shop in ("shop-jadlam-restock",) * 3] == [""] * 3  # the lane's three of this hour
+    run(feeds, row(), row(styler, "149.00", number=2))
+    assert [p.embeds[0].title for p in feeds.sent] == [RIVENDELL] and [f.tries for f in feeds.waiting.values()] == [0]
+    guard.clock.now += 3601
+    asyncio.run(feeds.send_waiting())
+    assert [p.embeds[0].title for p in feeds.sent] == [RIVENDELL, styler] and feeds.waiting == {}
+
+
 def test_the_guard_holds_the_feeds_to_a_shops_share(app, guard):  # noqa: F811
     channel = "shop-merchant-feeds-price-drop"
     allowed = sum(not guard.spend(channel, f"LEGO Icons Set {10300 + n}") for n in range(20))

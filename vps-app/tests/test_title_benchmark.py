@@ -28,7 +28,7 @@ def test_the_benchmark_has_over_500_cases_in_every_category():
 
 def test_every_resell_lane_has_its_own_cases():
     lanes = [c for c in pairs() if of_the_lanes(c)]
-    assert len([c for c in lanes if c["set"] == "lanes-dev"]) == 170
+    assert [len([c for c in lanes if c["set"] == name]) for name in ("lanes-dev", "lanes-unseen-1", "lanes-unseen-2")] == [170, 170, 150]
     for lane in LANES:
         part = [c["same"] for c in lanes if c["category"] == lane]
         assert len(part) >= 80 and 20 <= sum(part) <= 0.6 * len(part), lane
@@ -45,11 +45,20 @@ def test_most_genuine_sales_are_found():
     assert s.kept >= 360 and s.kept_share >= 0.79, [c["id"] for c in s.missed]  # 365 before the resell lanes had rules of their own
 
 
+KEPT_AT_LEAST = {"beauty_tech": 0.92, "book": 0.87, "fragrance": 0.94, "game": 0.92, "jellycat": 0.91, "popmart": 0.92, "vinyl": 0.92, "warhammer": 0.94}
+
+
 @pytest.mark.parametrize("lane", LANES)
 def test_most_genuine_sales_of_a_resell_lane_are_found(lane):
     """A guard that says "different" to everything is never wrong, and leaves the lane without a price."""
-    dev, own = (score_titles([c for c in pairs() if c["set"] == name and c["category"] == lane]) for name in ("lanes-dev", "lanes-own"))
-    assert dev.kept_share >= 0.65 and own.kept_share >= 0.75, (dev.kept_share, own.kept_share, [c["id"] for c in [*dev.missed, *own.missed]])
+    s = score_titles([c for c in pairs() if of_the_lanes(c) and c["category"] == lane])
+    assert s.kept_share >= KEPT_AT_LEAST[lane], (s.kept_share, [c["id"] for c in s.missed])
+
+
+@pytest.mark.parametrize("name,kept", [("lanes-dev", 60), ("lanes-unseen-1", 65), ("lanes-unseen-2", 54)])  # 62, 68 and 57 today; the exams began with 24 and 33
+def test_the_exams_of_the_lanes_stay_passed(name, kept):
+    s = score_titles([c for c in pairs() if c["set"] == name])
+    assert not s.wrong and s.kept >= kept, [c["id"] for c in s.missed]
 
 
 def test_prices_land_in_the_band_a_reseller_would_use():
@@ -58,6 +67,17 @@ def test_prices_land_in_the_band_a_reseller_would_use():
     assert all(over <= 1.1 for _, over, _ in p["too high"]), p["too high"]  # never far above it
     assert all(level == "low" for _, _, level in p["too low"]), p["too low"]  # and only unsure ones are far below
     assert len(p["too sure"]) <= 2, p["too sure"]
+
+
+def test_no_price_where_no_sale_is_of_the_product():
+    """Twelve lists hold only other editions, parts and copies: any price made of them is wrong."""
+    p = score_prices(scenarios())
+    assert p["none is right"] >= 12 and p["should be none"] == []
+
+
+def test_the_resell_lanes_get_their_prices():
+    p = score_prices([c for c in scenarios() if c["id"].startswith("lane-")])
+    assert p["cases"] == 28 and p["in band"] >= 27 and p["too high"] == [], p
 
 
 DIFFERENT = [
@@ -126,6 +146,17 @@ THE_SAME = [
 
 @pytest.mark.parametrize("post,sale", DIFFERENT)
 def test_another_edition_version_or_accessory_is_never_the_same(post, sale):
+    assert not matches(post, sale)
+
+
+@pytest.mark.parametrize("post,sale", [  # found by laying every post beside every sale of its lane
+    ("Percy Jackson 5 Book Collection Box Set", "Percy Jackson Heroes of Olympus 5 Book Box Set"),
+    ("The Hobbit - Illustrated by the Author (Hardback)", "The Hobbit Illustrated by Jemima Catlin Hardback"),
+    ("CurrentBody Skin LED Light Therapy Face Mask", "CurrentBody LED Mask Series 2 Red Light Therapy BNIB"),
+    ("Shark PowerDetect Cordless Vacuum", "Shark PowerDetect IP3251UKT New Sealed"),
+    ("Burberry Her Eau de Parfum 50ml", "Burberry Her EDP Rose 50ml New & Sealed"),
+    ("Jellycat Bartholomew Bear - Medium", "Jellycat Bartholomew Bear Medium Pink BNWT")])
+def test_products_that_were_once_taken_for_each_other(post, sale):
     assert not matches(post, sale)
 
 

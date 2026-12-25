@@ -95,16 +95,16 @@ _NAMED_RE = re.compile(r"\bTitle:\s*([^\n]+)", re.IGNORECASE)
 def _title_of(text: str) -> str:
     """The product's name in a post: its title line, or else how the post starts."""
     named = _NAMED_RE.search(text or "")
-    return (named[1] if named else (text or "").strip().split("\n")[0][:300]).replace("’", "'")
+    return (named[1] if named else (text or "").strip().split("\n")[0])[:300].replace("’", "'")
 
 
-def is_backlog_junk(text: str) -> bool:
+def is_backlog_junk(text: str, price: float | None = None) -> bool:
     """Media, consumables and accessories rarely flip: don't spend a Claude valuation on them. Only the product's name counts: a Shark
     CryoGlow mask is no serum because its blurb says "use with your serum", and a signed hardback is not any hardback."""
     from app.services.prefilter import is_bulky
 
     title = _title_of(text)
-    if is_bulky(title) or never_worth(title):
+    if is_bulky(title) or never_worth(title, price):
         return True
     return bool(_JUNK_RE.search(title)) and not (_KEEP_RE.search(title) or has_edge(title))
 
@@ -160,7 +160,7 @@ class ClaudeBacklog:
         """
         if not self.settings.backlog_enabled:
             return False
-        if is_backlog_junk(f"{query} {(lead.unified_text or '')[:600]}"):
+        if is_backlog_junk(f"{query} {(lead.unified_text or '')[:600]}", buy_price):
             self.junk_skipped += 1
             return False
         if est_profit is None and self._priority(lead.channel_name, query, lead.unified_text or "", buy_price) < self.settings.backlog_min_priority:
@@ -306,14 +306,16 @@ class ClaudeBacklog:
                 title=str(c.get("title") or "")[:300],
                 url=_url(c.get("url")),
             ))
-        from app.services.edition_guard import lanes_of, other_edition, undecided
+        from app.services.edition_guard import by_name, lanes_of, other_edition, undecided
         from app.services.postage import with_postage
         from app.services.product_key import plain_title
         from app.services.product_memory import post_title
+        from app.services.said_elsewhere import told_title
+        from app.services.same_item import is_same_item
 
         # The signed copy's sales say nothing about the ordinary one, whoever found them. The shop's own title decides, not Claude's
-        shop_title = plain_title(post_title(row.raw_text or "")) or row.search_query or title
-        same = [c for c in comps if not other_edition(shop_title, c.title)]
+        shop_title = plain_title(told_title(row.raw_text or "") or post_title(row.raw_text or "")) or row.search_query or title
+        same = [c for c in comps if not other_edition(shop_title, c.title) and (not by_name(shop_title, c.title) or is_same_item(shop_title, c))]
         needed = 2 if len(same) < len(comps) or lanes_of(shop_title) else 0  # in the resell lanes a stated average alone is no proof
         if other_edition(shop_title, title) or len(same) < needed or undecided(shop_title, [c.title for c in same]):
             logger.info("Claude's valuation of %s left out: it is about another edition (%d of %d sales fit)", shop_title[:80], len(same), len(comps))

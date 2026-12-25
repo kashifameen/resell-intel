@@ -18,7 +18,8 @@ Where the dates come from:
               "price_gbp": null, "url": "", "limited_words": "while stocks last"}]}
 
   ``opens`` is UK time: "2026-12-30T15:00", or the day alone. ``url`` is the shop's own page or "". Optional: ``time_stated`` (false
-  for a guessed hour), ``run_size``, ``per_customer``, ``members_only``, ``shop``. Whatever does not fit is left out.
+  for a guessed hour), ``run_size``, ``per_customer``, ``members_only``, ``shop``. Whatever does not fit is left out. A drop should have the
+  same title every day; where only an author or a series is added to it, it is still known (``_same_drop``).
 
 A shop is asked at most once in eight minutes: its robots.txt first and then daily, one short list an hour, and at most five product
 pages an hour, each only for a new product we want and once more on the day before it opens. A shop that refuses is left alone.
@@ -40,8 +41,8 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Awaitable, Callable
-from urllib.parse import urlsplit
+from typing import Any, Awaitable, Callable, Iterable
+from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -57,6 +58,7 @@ from app.services.raffles import LONDON
 from app.services.safe_web import Page, host_of, is_safe_public_url, read_page, refuse_unsafe_request
 from app.services.shop_list import known_shop
 from app.services.shop_watch import REFUSED_PAUSE_SECONDS, REFUSED_STATUSES, SLOW_DOWN_SECONDS, parse_shopify_products
+from app.services.stacking import shop_key
 
 logger = logging.getLogger("resell-intel.drop-calendar")
 
@@ -102,7 +104,7 @@ _SRG_SAID_RE = re.compile(
 _SRG_USUAL = "18:00"
 _BUTTON_RE = re.compile(r'data-release-date="([^"]*)"')
 _COPIES_RE = re.compile(r"<li>\s*(\d{1,2},\d{3}|\d{3,5})\s+copies\s*</li>", re.IGNORECASE)
-_MAX_ORDER_RE = re.compile(r"Maximum order:\s*(?:<strong>)?\s*(\d{1,2})\b", re.IGNORECASE)
+_MAX_ORDER_RE = re.compile(r"Maximum order:\s{0,40}(?:<strong>\s{0,40})?(\d{1,2})\b", re.IGNORECASE)
 
 _MATTEL_RE = re.compile(r"(?<![A-Za-z])RLC(?![a-z])|\bred\s+line\s+club\b|\bskullector\b|\belite\s+64\b", re.IGNORECASE)
 # "Similar limited lines": what the shop rations to one or two per customer (tag "limit_2"). On 24 Dec 2026, 30 of the 33 such products
@@ -212,7 +214,7 @@ SETTINGS = {**{shop.key: shop.setting for shop in DROP_SHOPS}, RESEARCH: "drop_r
 # ---- robots.txt -----------------------------------------------------------------------------------------------
 def _fits(rule: str, path: str) -> bool:
     """RFC 9309: "*" stands for anything, "$" at the end for the end. Without a regular expression, as the file is somebody else's."""
-    parts, to_the_end = rule.removesuffix("$").split("*"), rule.endswith("$")
+    path, parts, to_the_end = unquote(path), [unquote(part) for part in rule.removesuffix("$").split("*")], rule.endswith("$")
     if not path.startswith(parts[0]):
         return False
     at = len(parts[0])
@@ -224,8 +226,13 @@ def _fits(rule: str, path: str) -> bool:
     return not to_the_end or at == len(path) or (len(parts) > 1 and path.endswith(parts[-1]))
 
 
+def _without_mark(text: str) -> str:
+    """Windows editors put a byte-order mark before the first line, which would then be no "User-agent" line and its rules be lost."""
+    return text.removeprefix("\u00ef\u00bb\u00bf").lstrip("\ufeff")
+
+
 def is_robots_file(text: str) -> bool:
-    return bool(re.search(r"^[ \t]*user-agent[ \t]*:", text, re.IGNORECASE | re.MULTILINE))
+    return bool(re.search(r"^[ \t]*user-agent[ \t]*:", _without_mark(text), re.IGNORECASE | re.MULTILINE))
 
 
 def robots_allow(robots: str, url: str) -> bool:
@@ -237,13 +244,13 @@ def robots_allow(robots: str, url: str) -> bool:
     groups: dict[str, list[tuple[bool, str]]] = {}
     names: set[str] = set()
     open_group = False  # several User-agent lines in a row share the rules that follow
-    for line in robots.splitlines():
+    for line in _without_mark(robots).splitlines():
         word, _, value = line.split("#", 1)[0].partition(":")
         word, value = word.strip().lower(), value.strip()
         if word == "user-agent":
             names = names if open_group else set()
             open_group = True
-            if (name := value.lower()) in (ours, "*"):
+            if (name := re.split(r"[/\s]", value.lower(), maxsplit=1)[0]) in (ours, "*"):  # "shop-stock-reader/1.0" is us as well
                 names.add(name)
                 groups.setdefault(name, [])
         elif word in ("allow", "disallow"):
@@ -251,7 +258,7 @@ def robots_allow(robots: str, url: str) -> bool:
             for name in names:
                 if value:
                     groups[name].append((word == "allow", value))
-    fitting = [(len(rule), allow) for allow, rule in groups.get(ours, groups.get("*", [])) if _fits(rule, path)]
+    fitting = [(len(unquote(rule)), allow) for allow, rule in groups.get(ours, groups.get("*", [])) if _fits(rule, path)]
     return is_robots_file(robots) and (not fitting or max(fitting)[1])
 
 
@@ -311,11 +318,36 @@ def usual_hour(lane: str, is_book: bool, day: date) -> str:
 
 def drop_key(lane: str, title: str, edition: str = "") -> str:
     """The same drop under the names two days' lists give it: "Fire Caste" + "Special Edition" and "Warhammer 40,000: Fire Caste Special Edition"."""
+    return hashlib.sha256(f"{lane}:{' '.join(sorted(_name_words(lane, title, edition)))}".encode()).hexdigest()
+
+
+def _name_words(lane: str, title: str, edition: str = "") -> set[str]:
     plain = unicodedata.normalize("NFKD", f"{title} {edition}".lower()).encode("ascii", "ignore").decode().replace("'", "")
     words = set(re.findall(r"[a-z0-9]+", plain)) - {"the", "a", "an", "and", "edition"} or {plain}
     if lane == lanes.WARHAMMER:
         words = words - _FILLER or words
-    return hashlib.sha256(f"{lane}:{' '.join(sorted(words))}".encode()).hexdigest()
+    return words
+
+
+# One word more that makes it another thing: "Hades II", "Hades Collector's Edition", "Fire Caste signed"
+_ANOTHER_RE = re.compile(r".*\d.*|i{1,3}|i?v|vi{1,3}|i?x|signed|numbered|deluxe|collectors?|ultimate|premium|limited|special|exclusive|steelbook|bundle|box|set|slipcased?|leather|"
+                         r"standard|gold|silver|black|white|red|blue|green|pink|purple|chrome|soundtrack|vinyl|artbook|audiobook|expansion|remastered|remake|amiibo|figure|statue|controller|case|pin|print")
+_BY_RE = re.compile(r"(?<=\w)\s+by\s+.*", re.IGNORECASE)
+SAME_WITHIN = timedelta(days=7)  # two entries that far apart are two drops, unless their names are the same
+
+
+def _same_drop(row: Drop, found: dict[str, Any]) -> bool:
+    """An AI writes the research list anew each day: "Fire Caste", "Fire Caste by Peter Fehervari" and "Fire Caste (Peter Fehervari)" are one book."""
+    if row.source != RESEARCH or row.lane != found["lane"] or shop_key(row.shop) != shop_key(found["shop"]) \
+            or abs(moment(row.opens_at_uk) - moment(found["opens_at_uk"])) > SAME_WITHIN:
+        return False
+    if row.lane != lanes.WARHAMMER and row.url and found["url"] and page_key(row.url) != page_key(found["url"]):
+        return False  # a page each. Games Workshop's news is another page every day
+    names = [(row.title, row.edition), (found["title"], found["edition"])]
+    if sum(bool(_BY_RE.search(title)) for title, _ in names) == 1:  # only one of the two names the author: "Stand by Me" is not "Stand by You"
+        names = [(_BY_RE.sub("", title), edition) for title, edition in names]
+    one, other = (_name_words(found["lane"], *name) for name in names)
+    return one == other or len(one & other) >= 2 and (one <= other or other <= one) and not any(_ANOTHER_RE.fullmatch(word) for word in one ^ other)
 
 
 class _Unfit(ValueError):
@@ -513,6 +545,7 @@ class DropCalendar:
         self._robots: dict[str, tuple[str, float]] = {}  # shop -> its robots.txt and when it was read. Not kept: a restart reads it again
         self._next: dict[str, float] = {}  # shop -> not before this, as its robots.txt could not be read
         self._quiet_until: datetime | None = None  # a message reached no phone: wait a little
+        self._taking_in = False  # half a research list is stored: its drops are told in one message, not in two
         self._tasks: list[asyncio.Task] = []
         self.path = Path(settings.version_file_path).with_name("drop_calendar.json")
         self.state = {shop.key: self._fresh_state() for shop in DROP_SHOPS}
@@ -735,16 +768,21 @@ class DropCalendar:
         self.stats["taken off by the shop"] += 1
 
     # ---- what is known ----------------------------------------------------------------------------------------
-    def put(self, found: dict[str, Any]) -> str:
-        """Store a drop, or bring the one there is up to date: "new", "moved" or "same"."""
+    def put(self, found: dict[str, Any], listed: Iterable[str] = ()) -> str:
+        """Store a drop, or bring the one there is up to date: "new", "moved" or "same". ``listed``: the keys of the research list it stands in."""
         now, outcome = self._now(), "same"
         with self.session_factory() as db:
-            row = self._known(db, found, now)
+            row = self._known(db, found, now, listed)
             if row is None:
                 row, outcome = Drop(key=found["key"], first_seen=now, dated_at=now), "new"
                 db.add(row)
             elif found["source"] == RESEARCH and row.source != RESEARCH:
                 return "same"  # the shop's own page knows better
+            if row.key != found["key"] and row.source == found["source"] == RESEARCH:  # under another name: the shorter one stays
+                if len(found["title"]) < len(row.title):
+                    row.key = found["key"]
+                else:
+                    found = {**found, "title": row.title, "edition": row.edition}
             opens, stated = found["opens_at_uk"], found["time_stated"]
             if outcome != "new":
                 if row.time_stated and not stated and opens[:10] == row.opens_at_uk[:10]:
@@ -764,29 +802,45 @@ class DropCalendar:
         return outcome
 
     @staticmethod
-    def _known(db: Session, found: dict[str, Any], now: datetime) -> Drop | None:
+    def _known(db: Session, found: dict[str, Any], now: datetime, listed: Iterable[str] = ()) -> Drop | None:
         """By its page when a shop's own reader is on one side, else by its name. Two entries of the research list may share one page:
-        Games Workshop's list of pre-orders."""
+        Games Workshop's list of pre-orders. A row that this very list names as well is another drop, however alike the names."""
         today = now.astimezone(LONDON).date().isoformat()
         rows = db.execute(select(Drop).where(or_(Drop.key == found["key"], Drop.opens_at_uk >= today))).scalars().all()
         page = page_key(found["url"])
         same_page = (r for r in rows if page and page_key(r.url) == page and not (r.source == found["source"] == RESEARCH))
-        return next(same_page, None) or next((r for r in rows if r.key == found["key"]), None)
+        if row := next(same_page, None) or next((r for r in rows if r.key == found["key"]), None):
+            return row
+        alike = [r for r in rows if found["source"] == RESEARCH and r.key not in listed and _same_drop(r, found)]
+        return min(alike, key=lambda r: (abs(len(r.title) - len(found["title"])), r.id), default=None)
 
     async def take_in_research(self, items: Any) -> int:
         """The "drops" of a research list. Returns how many were stored or were known already. Never raises: the list has other parts."""
         if not self.settings.drop_research_enabled:
             return 0
-        now, stored, left_out = self._now(), 0, Counter()
+        now, stored, left_out, entries = self._now(), 0, Counter(), []
         for item in items[:MAX_IMPORTED] if isinstance(items, list) else [None]:
+            await asyncio.sleep(0)  # posts and alerts go on in between
             try:
-                self.put(read_entry(item, now))
-                stored += 1
+                entries.append(read_entry(item, now))
             except _Unfit as exc:
                 left_out[str(exc)] += 1
             except Exception as exc:
                 left_out["error"] += 1
-                logger.warning("A drop of the research list could not be stored: %s", exc)
+                logger.warning("A drop of the research list could not be read: %s", exc)
+        listed = {found["key"] for found in entries}
+        self._taking_in = True
+        try:
+            for found in entries:
+                await asyncio.sleep(0)  # here too: each is looked for among all that are coming
+                try:
+                    self.put(found, listed)
+                    stored += 1
+                except Exception as exc:
+                    left_out["error"] += 1
+                    logger.warning("A drop of the research list could not be stored: %s", exc)
+        finally:
+            self._taking_in = False
         self.research = {"read_at": now.isoformat(timespec="minutes"), "listed": stored, "left_out": dict(left_out)}
         return stored
 
@@ -809,7 +863,7 @@ class DropCalendar:
     async def tell(self) -> int:
         """Send what is due. Returns how many drops somebody was told about."""
         now = self._now()
-        if self._quiet_until is not None and now < self._quiet_until:
+        if self._taking_in or (self._quiet_until is not None and now < self._quiet_until):
             return 0
         self._quiet_until = None
         first, soon = self._due(now)

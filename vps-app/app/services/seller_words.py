@@ -8,6 +8,7 @@ Measured on the 600-title benchmark: tests/fixtures/title_pairs.json.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 _NUMBER_WORDS = {"five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "twelve": 12, "ii": 2, "iii": 3, "iv": 4, "vi": 6, "vii": 7, "viii": 8}
 _NUMBER_WORDS_RE = re.compile(rf"\b(?:{'|'.join(_NUMBER_WORDS)})\b")
@@ -62,7 +63,7 @@ _RULES = tuple((re.compile(rx), ours) for rx, ours in (
     (r"\bmicro\s?sd(?:\s?[xh]c)?\b(?:\s+sd[xh]c\b)?", "microsd"), (r"(?<=microsd)(.*?)\s(?:\+|with|inc(?:l|luding)?\.?)\s*(?:sd\s+)?adapt[eo]r\b", r"\1"),
     (r"(?<=microsd)(.*)$", lambda m: re.sub(r"\b(?:a[12]|v[369]0|u[13]|c10|class\s10|uhs-?i{1,2})\b", " ", m[1])),
     (r"\bgray\b", "grey"), (r"\b(?!four|your)([a-z]{2,})our(s|ed|ing|ites?)?\b", r"\1or\2"), (r"\baluminum\b", "aluminium"), (r"\b(?:body|unit|tool|bare)\s+only\b|\bbare\s+(?:unit|tool)\b|\bnaked\s+unit\b", "bareunit"),
-    (r"\bde'?\s?longhi\b", "delonghi"), (r"\bskull\s+candy\b", "skullcandy"),
+    (r"\bde'?\s?longhi\b", "delonghi"), (r"\bco[\s-]?anda\s?2\s?x?\b", "coanda2x"), (r"\bio\s+(?:series\s+)?(\d{1,2})\b(?=.*\btoothbrush\b)|(?<=oral-b )io\s(\d{1,2})\b|(?<=oral b )io\s(\d{1,2})\b", r"io\1\2\3"), (r"\bskull\s+candy\b", "skullcandy"),
     (r"\bsim[\s-]*free\b|\bunlocked\b", " "), (r"\b(20\d\d)\s+release\b", r"\1"),
     (r"\b(wh|wf|srs)-?\s?((?:1000)?x[mb]\d{1,3}|ch?\d{3}n?|[a-z]{0,3}\d{2,4})[a-z]?(?:\.ce7)?\b", r"\1\2"),  # Sony's "WH1000XM6B.CE7": the black one
     # how many
@@ -92,6 +93,7 @@ def deck_by_name(title: str) -> str:
     return _FF_NUMBER_RE.sub("Final Fantasy", title) + name
 
 
+@lru_cache(8192)
 def one_spelling(text: str) -> str:
     """A title in lower case with one spelling for what sellers write in several ways."""
     text = deck_by_name(text).lower()
@@ -162,3 +164,127 @@ def misspelt(word: str, others: set[str] | frozenset[str]) -> str:
         if other.isalpha() and len(other) >= 7 and other[0] == word[0] and _distance(word, other, 2) <= (2 if max(len(word), len(other)) >= 9 else 1):
             return other
     return ""
+
+
+# ---- what a private seller says about the parcel, the home and the reason for selling --------------------------------------------------
+# None of it is about which thing it is. Whole phrases, because their words are names elsewhere ("Never Enough", "Home", "Day One", "Real")
+_NO_SET = r"(?!\s*-?\s*(?:sets?|box|edition|pack|bundle|tin|bag|card))"  # a "gift set" is a thing, a "gift" only why it is sold
+_AFTER_POSTED = (r"(?:\s+(?:out|the|same|next|within|in|via|by|with|well|very|securely|safely|carefully|boxed(?!\s*-?\s*set)|box(?!\s*-?\s*set)|mailers?|fast|quick(?:ly)?|today|"
+                 r"tomorrow|daily|tracked|recorded|signed\s+for|royal|mail|evri|courier|dpd|an?|\d{1,2}\s?(?:hrs?|hours?|days?)?|day(?!\s+(?:one|1)\b)|class|1st|2nd|"
+                 r"first|free|from|uk|worldwide|working|bubble|wrap(?:ped)?|cardboard|sturdy|strong)\b)*")
+_POST = r"(?:post(?:age|ing)?|p\s?(?:&|\+|and|n)\s?p|delivery|dispatch|despatch|shipping)"
+CHATTER = (
+    # the home it comes from
+    r"\b(?:from\s+(?:a\s+|my\s+)?)?(?:clean[\s,]+)?(?:smoke|pet|animal|cat|dog)(?:\s*(?:&|and|/|,|\+)\s*(?:smoke|pet|animal|cat|dog))?[\s-]*free\b"
+    r"(?!\s*(?:p\b|p&|p\+|post|deliver|dispatch|ship|uk\b|1st|tracked|gift|bag|with|&|\+))(?:\s+(?:home|house(?:hold)?))?",
+    r"\bnon[\s-]?smok(?:ing|er'?s?)(?:\s+(?:home|house(?:hold)?))?\b", r"\bno\s+(?:pets|smokers|offers|swaps?|returns|time\s?wasters)\b", r"\b(?:now|soon)\s+(?:to\s+be\s+)?an?\s+(?:(?:major|new|big|hit)\s+)*(?:film|movie|motion\s+picture|(?:tv|netflix|hbo|bbc)\s+(?:series|show|drama))\b",
+    # nobody has touched it
+    r"\b(?:never|not|un)\s*-?\s*(?:been\s+)?(?:opened|used|read|worn|played(?:\s+with)?|displayed|built|touched|tried|sprayed|swatched|scanned|handled|"
+    r"removed(?:\s+from\s+(?:the\s+|its\s+)?(?:box|packaging))?)\b",
+    r"\bstill\s+(?:factory\s+)?(?:sealed|wrapped|boxed|unopened)\b",
+    r"\b(?:(?:brand\s+)?new\s+|still\s+)?in\s+(?:(?:its|the|original|factory|full)\s+)*(?:shrink|cello(?:phane)?|plastic|wrapp(?:er|ing)|packaging|packet|"
+    r"polybag)(?:\s?-?\s?wrap(?:ped|ping|per)?)?\b",
+    r"\b(?:(?:with|w/)\s+)?(?:original\s+)?(?:cello(?:phane)?|seals?|wrap(?:per|ping)?|packaging|tags?)\s+(?:still\s+)?(?:intact|unbroken|on)\b",
+    r"\b(?:foil|heat)\s+sealed\b", r"\bnew\s+tags?\s+on\b",
+    r"\b(?:vgc|exc|mint|excellent|perfect|new|pristine|immaculate)\s+cond(?:ition)?\b\.?", r"\bbn\s?&\s?s\b",
+    # how it is sent
+    rf"\b(?:dispatched|despatched|posted)\b{_AFTER_POSTED}",
+    rf"\b(?:posts|posting|shipped|ships|sent|sends)\s+(?:out\s+)?(?:same|next|within|today|tomorrow|fast|quick(?:ly)?|daily|free|boxed|tracked|securely|safely|carefully|royal|"
+    rf"recorded|1st|2nd|(?:via|by|with)\s+(?:royal|evri|courier|dpd|tracked|1st|2nd|signed)|from\s+(?:the\s+)?uk|in\s+(?:a\s+)?(?:box|mailer|sturdy|strong|bubble))\b{_AFTER_POSTED}",
+    rf"\b(?:(?:can|will|happy\s+to|able\s+to)\s+)(?:combined?|post|ship|send|deliver)\b(?:\s+(?:{_POST}|boxed|tracked|same\s+day|next\s+day|today|abroad|"
+    r"worldwide|multiple))*",
+    rf"\b(?:(?:free|fast|quick|prompt|speedy|same\s+day|next\s+day|tracked|uk|1st\s+class|2nd\s+class|first\s+class|second\s+class|combined?|cheap|economy|"
+    rf"insured|recorded|special|boxed|secure)\s*(?:&|and|\+|,)?\s*){{1,4}}{_POST}\b(?!\s*-?\s*(?:malone|punk|war|human|modern|office))",
+    rf"(?:\b(?:inc(?:l(?:udes|uding)?)?|plus|and|with|w/)|[+&])\s*(?:uk\s+|free\s+)*{_POST}\b(?!\s*-?\s*(?:malone|punk|war|human|modern|office))", rf"\b{_POST}\s+(?:inc(?:l(?:uded)?)?|combined|extra|daily|discounts?)\b",
+    r"\b(?:royal\s+mail|evri|parcelforce|rm(?=\s+(?:tracked|signed|special|24|48|1st|2nd)))(?:\s+(?:tracked|signed(?:\s+for)?|special|1st|2nd|first|second|"
+    rf"class|next|day|24|48|large|small|letter|parcel|{_POST})\b)*", r"\btracked\s?(?:&\s*signed|and\s+signed|24|48)?(?:\s+(?:24|48))?\b",
+    r"\b(?:1st|2nd)\s+class(?:\s+(?:stamp|mail|signed(?:\s+for)?))?\b",
+    r"\b(?:collect(?:ion)?|pick\s?up)\s+(?:only|or\s+(?:post(?:age)?|delivery)|welcome|possible|preferred|available)\b", r"\b(?:local|cash\s+on)\s+(?:pick\s?up|collection)\b",
+    # how many are left, and what it cost
+    r"\b\d{1,2}\s+(?:avail(?:able)?|left|for\s+sale|remaining)\b", r"\b(?:more|multiple|several|others?|qty)\s+available\b", r"(?<!part )(?<!vol )(?<!vol\.)(?<!vol\. )(?<!volume )(?<!book )(?<!disc )(?<!season )(?<!issue )(?<!box )(?<!no )(?<!no\. )(?<!#)\b(?:1|one)\s+(?:only|left|available)\b",
+    r"\b(?:paid|cost|worth|was|rrp|retail(?:s|ed|ing)?(?:\s+(?:at|for))?|sells?\s+(?:at|for))\s+(?:over\s+)?£\s?\d[\d.,]*",
+    r"\b(?:below|under|less\s+than|cheaper\s+than|half)\s+(?:rrp|retail)\b", r"\bsave\s+(?:up\s+to\s+|over\s+)?(?:£\s?\d[\d.,]*|\d{1,2}\s?%|\d/\d)",
+    r"\b(?:quick|priced\s+to)\s+(?:sale|sell)\b", r"\b(?:o\.?n\.?o|ovno|obo)\b\.?",
+    r"\b(?:sensible\s+|best\s+|open\s+to\s+|make\s+(?:me\s+)?(?:an?\s+)?)offers?\b(?:\s+(?:welcome|considered|accepted|invited))?|"
+    r"\boffers\s+(?:welcome|considered|accepted|invited)\b", r"\bbuy\s+it\s+now\b",
+    # why it is sold
+    r"\b(?:i\s+)?(?:accidentally\s+)?(?:bought|purchased|ordered|received)\b(?:\s+(?:2|two|twice|it|this|these|by|from|in|as|for|direct(?:ly)?|new|at|an?|the|mistake|accident|error|"
+    r"store|shop|online|duplicate|(?:gifts?|presents?)\b" + _NO_SET + r"|xmas|christmas|birthday|but|already|had|have|one|extra|too|many|so|selling|last|year|month|week|my)\b)*",
+    r"\bso\s+selling\b(?:\s+(?:it|one|on|this))?|\bselling\s+(?:as|due|for|on|it|one)\b(?:\s+(?:i|have|had|two|2|a|friend|bought|twice|duplicate))*",
+    r"\bby\s+(?:mistake|accident)\b|\bin\s+error\b",
+    r"\b(?:unwanted|duplicate|surplus|unneeded)(?:\s+(?:xmas|christmas|birthday|bday|easter))?(?:\s+(?:(?:gifts?|presents?|pressies?|prezzies?)\b" + _NO_SET + r"|item|purchase))?\b",
+    r"\b(?:would\s+|will\s+)?makes?\s+(?:an?\s+)?(?:(?:lovely|great|perfect|ideal|nice|super|fab(?:ulous)?|xmas|christmas|birthday)\s+)*(?:gifts?|presents?|pressies?)\b"
+    + _NO_SET,
+    r"\b(?:(?:lovely|great|perfect|ideal|nice|kid'?s|children'?s|teens?|easter|bday|secret\s+santa|valentines?|wedding|anniversary|xmas|christmas|birthday)\s+){1,3}(?:gifts?|presents?|"
+    r"pressies?|prezzies?)\b" + _NO_SET + r"(?:\s+ideas?)?", r"\bstocking\s+fillers?\b",
+    r"\b(?:in\s+time|perfect|great|ideal|ready)\s+for\s+(?:xmas|christmas)\b",
+    # who sells it, and that it is real
+    r"\b(?:trusted|uk|top|reliable|honest|private|verified)\s+seller\b", r"\buk\s+(?:based|only|stock)\b",
+    r"\b(?:please\s+)?(?:see|read|check|view)\s+(?:my\s+|the\s+|all\s+|full\s+)?(?:photos?|pics?|pictures?|images?|other\s+(?:items|listings))\b", r"\bl@@k\b",
+    r"\b(?:not|no|non|isn'?t)\s+(?:an?\s+)?(?:fakes?|replicas?|cop(?:y|ies)|la\s?-?fu\s?-?fus?)\b",
+    r"\bbatch\s+codes?\b(?:\s+(?:checkable|checked|match(?:es|ing)|intact|verified|visible|present))*",  # (not "Batch 22R11": an old one is dearer)
+    r"\b(?:qr|scratch|security|verification|authentic(?:ity|ation)?)\s+(?:(?:&|and)\s+)?(?:scratch\s+|qr\s+)?(?:codes?|labels?|stickers?|seals?)\b"
+    r"(?:\s+(?:intact|unscratched|verified|checked|included|scannable|checkable|unused))*",
+    r"\b(?:(?:with|w/|inc(?:l(?:udes|uding)?)?)\s+)?(?:gift\s+|original\s+|shop\s+)?receipt\b(?:\s+(?:included|available|inc))?",
+    # (not "Ice Age 3")
+    r"\bages?\s*:?\s*\d{1,2}\s?\+|\bages\s+\d{1,2}\b|\b(?:pegi|rated|cert(?:ificate)?)\s*:?\s*\d{1,2}\s?\+?", r"(?<![\w+.])(?:12|15|16|18)\+(?!\s*\d)",
+    r"\b(?:spare|extra)\s+copy\b|\bno\s+longer\s+(?:needed|wanted|required)\b|\bsurplus\s+to\s+requirements\b|\b(?:i\s+)?(?:have|got|had)\s+(?:2|two)\b(?:\s+(?:copies|of\s+(?:these|them)))?|"
+    r"\bgrab\s+a\s+bargain\b|\bmust\s+go\b|\bmoving\s+(?:house|home)(?:\s+sale)?\b|\bcheapest\s+on\s+ebay\b",
+    r"\bno\s+(?:marks?|damage|creases?|dents?|scratches|flaws|faults|inscriptions?|writing)\b|\bas\s+(?:pictured|shown|described|per\s+(?:photos?|pics?|pictures?))\b|"
+    r"\b(?:actual|stock)\s+(?:photos?|pics?|pictures?)\b",
+    r"\bfrom\s+(?:my\s+|a\s+)?(?:(?:own|private|personal)\s+)*collection\b|\bto\s+add\s+to\s+(?:your|any|the)\s+collection\b",
+    r"\b(?:perfect|great|ideal|lovely)\s+for\s+(?:(?:any|an?|the|all|your)\s+)?(?:(?!labubu|lego)[a-z]+\s+(?=fans?\b|lovers?\b|collectors?\b))?(?:fans?|lovers?|collectors?|kids|children|readers?|gamers?|display)\b",
+    r"\b(?:purchased|bought|brought)\s+(?:new\s+)?(?:from|at|in)\s+(?:john\s+lewis|boots|superdrug|the\s+perfume\s+shop|argos|currys|amazon|smyths|the\s+shop|store)\b",
+    r"\b(?:direct|straight)\s+from\s+(?:the\s+)?(?:uk\s+)?(?:shop|store|retailer|supplier|factory|publisher|pop\s?mart)\b|\bfrom\s+(?:an?\s+)?uk\s+(?:shop|store|retailer|stockist)\b",
+    r"\bsold\s+out\s+(?:everywhere|online|in\s+(?:stores?|shops?|the\s+uk))\b", r"\bhard\s+to\s+(?:find|get)\b", r"\b(?:ready\s+(?:to|for)|for)\s+(?:immediate\s+)?(?:post(?:ing)?|dispatch|shipping|"
+    r"send(?:ing)?|ship)\b",
+)
+_CHATTER_RE = re.compile("|".join(CHATTER), re.IGNORECASE)
+
+
+@lru_cache(8192)
+def without_chatter(title: str) -> str:
+    """A sale's title without what its seller says about the parcel, the home and the reason for selling."""
+    return " ".join(_CHATTER_RE.sub(" ", title or "").split())
+
+
+# First names. In a book's title one of these and the word after it are somebody: who wrote it, drew it or reads it. Names that are words
+# too ("Rose", "Mark", "Will", "Grace") are left out, so such a writer has to be known by the whole name (edition_guard ``_WRITERS``)
+FIRST_NAMES = frozenset("""
+    aaron abraham adam adrian alan alastair albert alec alejandro alex alexander alexandre alfred alistair allan allen alvin anders andre andreas
+    andrew andrzej andy angus anthony anton antonio archie arthur arturo barry ben benedict benjamin bernard bertrand bob bobby brad bradley brandon
+    brendan brent brett brian bruce bruno bryan bryce caleb cameron carl carlos cedric chad charles chris christian christopher clive colin colson
+    connor conor corey craig curtis cyril damian damien dan daniel danny darren dave david declan denis dennis derek derrick desmond dmitri dmitry
+    dominic donald douglas duncan dustin dylan eddie edgar edmund eduardo edward edwin eiichiro elijah elliott elliot emmanuel emile enrique eric erik
+    ernest ernesto ethan eugene evan ewan fabio felix fernando francis francisco frank franklin fred frederick fredrik fyodor gabriel gareth gary gavin
+    geoff geoffrey george gerald gerard gilbert giles glenn gordon graeme graham greg gregory guillermo gustav hajime hans harlan harold haruki harvey
+    hector henning henrik henry herbert herman hideo hiromu horatio howard hubert hugh humphrey ian igor isaac ivan jacob jaime jake james jamie jared
+    jason javier jeff jeffrey jeremy jerome jerry jesse jim jimmy joe joel johann john johnny jon jonas jonathan jordan jorge jose joseph josh joshua juan
+    jules julian julio junji justin karl kazuo keith ken kenneth kentaro kenny kevin kieran kohei koushun kurt kyle larry laurence lawrence leon leonard
+    lewis liam lionel lloyd louis lucas luis luke malcolm manuel marc marcel marco marcus marko markus martin marvin masashi mathew matt matthew maurice
+    maxim melvin michael michel miguel mike mikhail mitch mohsin nathan nathaniel neal neil nelson nicholas nick nigel nikolai noah noel norman oliver
+    omar orson osamu owen pablo patrick paul pedro percival pete peter phil philip phillip pierre piers quentin ralph ramon randall randy raphael raymond
+    reginald rene ricardo richard rick rob robert roberto rockwell rodney roger roland ron ronald rory ross roy rudolf rupert russell ryan salman sam samuel
+    saul scott sean sebastian sergei seth shane shaun shawn shigeru sidney simon spencer stan stanley stefan stephen steve steven stewart stuart sven takehiko
+    tatsuki ted terence terry thaddeus theo theodore thomas tim timothy tobias toby todd tom tommy tony travis trent trevor tristan tyler umberto victor
+    vince vincent vladimir walter warren wayne wes wesley wilhelm willem william winston wolfgang yoshihiro yukio yuval zach zachary zack
+    abby abigail adrienne agatha agnes aisling akwaeke alexandra alexis alice alicia alison allison alyssa amal amanda amelia amie amina amy anastasia
+    andrea angela angie anita ann anna annabel anne annette annie antonia arundhati ashley astrid audrey axie ayana ayobami barbara beatrice becky bernardine
+    beth betsy betty beverly bianca bonnie brenda brianna bridget brigid bryony caitlin callie camilla camille candice carissa carla carly carol carole
+    caroline carolyn carrie carys cassandra catherine cathy cecelia cecily celia charlotte chelsea cheryl chimamanda chloe christina christine cindy claire
+    clara clare claudia colleen connie corinne courtney cressida cynthia dana daniela danielle daphne debbie deborah deirdre delia denise diana diane donna
+    dorothy edith eileen elaine eleanor elena elif elisa elise elizabeth ella ellen ellie elly eloise elsie emilia emily emma erica erika erin esther ethel
+    evelyn evie felicity fiona frances francesca freida freya gabrielle gail gemma genevieve georgette georgina geraldine germaine gertrude gillian gina
+    gloria greta gretchen gwen gwendolyn hailey hannah hanya harriet heather heidi helen helena helene hilary hillary imogen ines ingrid irene isabel isabella
+    isabelle jacqueline jane janet janice jasmine jean jeanette jenna jennifer jenny jessica jessie jill joan joanna joanne jodi jodie jojo josephine josie
+    judith judy julia julie juliet karen karin kate katherine kathleen kathryn kathy katie katy kayla kaylie keira kelly kerri kerry kiera kirsten kirsty
+    kristen kristin kristina lacey laini lana lara laura lauren laurie leah leigh leila lena leslie libba libby linda lisa liz liza lois lorraine louisa louise
+    lucinda lucy lydia lynda lynn lynne maddie madeleine madeline maggie malorie mandy marcia margaret margo maria marian marianne marie marilyn marina marion
+    marissa marjane marjorie marlene martha martina mary matilda maud maureen maxine meg megan melanie melinda melissa meredith mia michaela michelle mildred
+    miranda miriam moira mollie molly mona monica muriel nadia nadine nalini nancy naomi natalia natalie natasha nell nellie nicola nicole nina nnedi nora
+    octavia odette olga olivia pamela patricia paula pauline penelope penny petra philippa phoebe phyllis pippa polly priscilla priya rachel raynor rebecca
+    regina renee rhiannon rita roberta robyn romy rosalind rosamund rosemary rosie roxane roxanne ruth saara sabaa sabrina sadie sally samantha sandra sara
+    sarah sasha selina serena shannon sharon sheila shelby shelley sherry shirley silvia simone sofia sonia sophia sophie stacey stacia stacy stephanie sue suki
+    susan susanna susannah susie suzanne suzy sybil sylvia tabitha talia tamara tammy tamsyn tania tara tasha tess tessa thalia thea theresa tina toni tracey
+    tracy tricia trudi valerie vanessa vera veronica vicky virginia vivian viviane wendy whitney winifred xiran yaa yasmin yvonne zadie zara zoe zora
+    """.split())

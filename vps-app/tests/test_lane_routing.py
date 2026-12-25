@@ -24,7 +24,7 @@ from app.services.normalizer import (
 )
 from app.services.prefilter import is_bulky, no_margin_at_rrp, opens_reserve
 from app.services.raffles import is_raffle_post
-from app.services.search_guard import OVER_CAP, RESERVED, SearchGuard, read_lane_caps
+from app.services.search_guard import DEAD_END, OVER_CAP, RESERVED, SearchGuard, read_lane_caps
 from app.services.shop_filter import score, why_skip
 from app.services.shop_list import GAMES, SHOPS, TOYS, VINYL, shop_channel
 
@@ -187,6 +187,18 @@ def test_the_lanes_keep_a_small_slice_when_weak_channels_were_busy(day):
     assert day.guard.spare_used() <= 54  # never out of the reserve
 
 
+@pytest.mark.parametrize("hour,let_out", [(18, 0), (20, 0), (22, 3)])
+def test_the_slices_are_not_taken_out_of_what_is_kept_for_proven_channels(day, hour, let_out):
+    """18 of 136 left: 8 are for new boxes, and until 20:00 a tenth of the day for proven channels alone. It shrinks to nothing by midnight."""
+    day.clock.now = START + timedelta(hours=hour)
+    day.guard._roll()
+    day.used(136 - 18)
+    day.guard._data["spare"] = 20
+    jadlam = shop_channel("Jadlam", "restock")
+    got = [day.search(f"weak-{i}", t) for i, t in enumerate(EACH)] + [day.search(jadlam, KETTLE) for _ in range(5)]
+    assert got.count("") == let_out and [day.search(PROVEN, KETTLE) for _ in range(10 - let_out)] == [""] * (10 - let_out)
+
+
 def test_the_slice_is_let_out_over_the_day(day):
     day.clock.now = START + timedelta(minutes=10)
     assert day.guard.lanes_now() <= 2 and day.guard.lanes_aside() == 8
@@ -276,6 +288,55 @@ def test_a_perfume_without_its_size_is_not_searched_for(shop, app):
     assert len(shop.asked) == 1
 
 
+def test_a_lane_product_without_sales_is_searched_for_once_a_week(shop):
+    """It never gets the second search, so that one search is all there is to know: reposts must not pay for it day after day."""
+    for n in range(4):
+        lead = lead_of(STYLER, 180.0, was=270.0, n=n, channel=f"weak-{n}")
+        asyncio.run(shop.pool.process_lead(lead))
+        shop.day.clock.now += timedelta(hours=7)
+    assert len(shop.asked) == 1 and lead.not_priced == DEAD_END and lead.too_few_sales
+    asyncio.run(shop.pool.process_lead(lead_of(STYLER, 180.0, was=270.0, n=9, channel=PROVEN)))
+    assert len(shop.asked) == 3  # a proven channel may ask twice, so half an answer does not close it
+    asyncio.run(shop.pool.process_lead(lead_of(STYLER, 180.0, was=270.0, n=10, channel=PROVEN)))
+    assert len(shop.asked) == 3
+
+
+def test_so_is_what_a_channel_with_a_fixed_cap_posts(shop):
+    for n in range(3):
+        asyncio.run(shop.pool.process_lead(lead_of("Sony WH-1000XM5 Wireless Headphones Midnight Blue", 160.0, n=n, channel="70-90-discount")))
+    assert len(shop.asked) == 1
+
+
+def _sold(title, *prices):
+    return [SoldCompItem(marketplace="eBay UK", price_gbp=p, title=f"{title} New Sealed", url=f"https://www.ebay.co.uk/itm/12345678902{i}",
+                         date_sold="2026-12-20") for i, p in enumerate(prices)]
+
+
+def test_a_proven_channel_needs_no_old_price(shop):
+    """It has shown that what it posts sells for more, and it has its own forty an hour. A code or a tester stays out."""
+    patrol = "Warhammer 40,000 Combat Patrol: Blood Angels"
+    shop.sales = _sold(patrol, 148, 150, 152, 151)
+    assert why_not_worth(patrol, 95.0, None) == NO_EDGE
+    assert asyncio.run(shop.pool.process_lead(lead_of(patrol, 95.0))) is None and shop.asked == []
+    deal = asyncio.run(shop.pool.process_lead(lead_of(patrol, 95.0, n=1, channel=PROVEN)))
+    assert deal is not None and deal.qualified and len(shop.asked) == 1
+
+
+@pytest.mark.parametrize("other", ["smyths-toy-deals", "proven-toy-deals"])
+def test_a_post_without_its_old_price_does_not_close_the_offer_to_other_channels(shop, other):
+    from app.routers.ingest import handle_payload
+
+    queued, link = [], "https://www.zavvi.com/p/4242/"
+    shop.pool.enqueue_nowait = lambda lead: queued.append(lead) or True
+    shop.sales = _sold(STYLER, 290, 292, 295, 294)
+    asyncio.run(handle_payload(shop.app, _post(STYLER, 160, url=link)))
+    lead = queued.pop()
+    assert asyncio.run(shop.pool.process_lead(lead)) is None and lead.not_priced == NO_EDGE and shop.asked == []
+    assert asyncio.run(handle_payload(shop.app, _post(STYLER, 160, url=link)))["reason"] == "duplicate_24h"  # its own repost still is one
+    assert asyncio.run(handle_payload(shop.app, _post(STYLER, 160, was=270, url=link, channel=other)))["status"] == "queued"
+    assert asyncio.run(shop.pool.process_lead(queued.pop())).qualified
+
+
 def test_the_last_look_at_a_winner_counts_for_its_lane_too(day):
     day.guard.note(WEAK, 3, title=BOOK)
     assert day.guard.status()["lanes_today"] == {"book": 3} and day.guard._data["today"][WEAK] == 3
@@ -288,6 +349,11 @@ def test_a_digital_code_is_never_searched_for(shop, app):
     assert shop.asked == []
     with app.state.session_factory() as db:
         assert [b.reason for b in db.query(BlockedPost)] == [DIGITAL]
+
+
+def test_a_console_with_a_game_to_download_is(shop):
+    asyncio.run(shop.pool.process_lead(lead_of("Nintendo Switch 2 + Mario Kart World (Digital Download)", 379.99, was=429.99, channel=PROVEN)))
+    assert shop.asked[0] == "nintendo switch 2 mario kart world"
 
 
 def _post(title, price, was=None, channel="argos-toy-deals", url="https://www.zavvi.com/p/123456/", description=""):
@@ -467,6 +533,53 @@ def test_a_draw_with_a_price_and_a_link_keeps_its_priced_twin(shop):
     assert queued[0].twin is not None and "Bone Season" in queued[0].twin.unified_text
 
 
+@pytest.mark.parametrize("title,price", [("The North Face 1996 Nuptse Jacket Black Large", 180), ("Barbour Ashby Wax Jacket Olive", 190)])
+def test_raffle_words_open_no_search_that_an_ordinary_post_would_not_get(shop, title, price):
+    from app.routers.ingest import handle_payload
+
+    queued = []
+    shop.pool.enqueue_nowait = lambda lead: queued.append(lead) or True
+    assert asyncio.run(handle_payload(shop.app, _post(title, price, url="https://www.zavvi.com/p/31/")))["reason"] == "clothes_in_weak_channel"
+    raffle = _post(title, price, url="https://www.zavvi.com/p/32/", description="Raffle open now, enter by 6pm")
+    assert asyncio.run(handle_payload(shop.app, raffle))["reason"] == "raffle"
+    assert queued[0].twin is None  # the raffle scanner still gets it
+
+
+def test_nor_when_the_spare_searches_are_gone(shop):
+    from app.routers.ingest import handle_payload
+
+    queued, shop.app.state.settings.backlog_min_priority = [], 3
+    shop.pool.enqueue_nowait = lambda lead: queued.append(lead) or True
+    raffle = [_post(title, 49, url=f"https://www.zavvi.com/p/{n}/", description="Raffle open now, enter by 6pm")
+              for n, title in enumerate(("Casio Vintage Watch A168WE", KETTLE))]
+    asyncio.run(handle_payload(shop.app, raffle[0]))
+    shop.day.spare_part_is_gone()
+    asyncio.run(handle_payload(shop.app, raffle[1]))
+    assert [lead.twin is None for lead in queued] == [False, True]
+
+
+@pytest.mark.parametrize("a_raffle", [True, False])
+def test_a_draw_that_ebay_cannot_price_is_the_raffle_scanners(shop, a_raffle):
+    from app.routers.ingest import handle_payload
+
+    pool, queued, left, seen = shop.pool, [], [], []
+    pool.enqueue_nowait = lambda lead: queued.append(lead) or True
+    post = _post(BOOK, 60, was=95, channel="uk-raffles", description="Raffle now open, enter by 6pm")
+    assert asyncio.run(handle_payload(shop.app, post))["reason"] == "raffle"
+
+    async def no_sales(lead, *_):
+        lead.not_priced = "not_priced_few_sales"
+
+    async def scan(lead):
+        seen.append(lead)
+        return SimpleNamespace(title="x", recommendation="", notified_at=datetime.now(timezone.utc)) if a_raffle else None
+
+    pool.fast_price.price, pool.raffle_scanner = no_sales, SimpleNamespace(process=scan)
+    pool.backlog = SimpleNamespace(offer=lambda lead, **_: left.append(lead.kind) or True)
+    asyncio.run(pool._raffle(queued[0]))
+    assert len(seen) == 1 and left == ([] if a_raffle else ["deal"])  # no raffle after all: an ordinary offer for the hourly check
+
+
 # --------------------------------------------------------------------------------------------------- 5. channels
 @pytest.mark.parametrize("name,category,watch", [
     ("pop-mart", "", True), ("labubu-uk", "", True), ("music-vinyl", "", True), ("vinyl-records", "MUSIC", True), ("signed-books", "", True),
@@ -475,6 +588,11 @@ def test_a_draw_with_a_price_and_a_link_keeps_its_priced_twin(shop):
     ("music", "", False), ("perfume", "CHAT", False), ("vinyl-singles", "", False), ("vinted-monitor", "", False), ("ticket-scraper", "", False),
     ("sneaker-scraper", "GENERAL", False), ("artist-merch-scraper", "SNEAKERS", False), ("weekend-sales", "GENERAL CHAT", False),
     ("used-books", "", False), ("vinted-books", "", False), ("monitor-suggestions", "", False),
+    ("vinyl", "MUSIC", True), ("vinyl-drops", "", True), ("40k", "WARHAMMER", True), ("books", "RESTOCKS", True), ("uk-books", "", True), ("rsd", "MUSIC", True), ("shark-vacuums", "HOME", True),
+    ("world-records", "COMMUNITY", False), ("personal-records", "FITNESS", False), ("sold-records", "MEMBERS", False), ("shark-tank", "COMMUNITY", False), ("40k-members", "COMMUNITY", False),
+    ("40k", "GOALS", False), ("vinyl-wrap-cars", "CARS", False), ("accounting-books", "UK TAX", False), ("books", "HOBBIES", False),
+    ("argos-monitor", "GENERAL CHAT", True), ("stock-status-monitor", "RESTOCKS", True), ("monitor-status", "GENERAL", False), ("monitor-requests", "MONITORS", False), ("monitor-setup", "CHAT", False),
+    ("scraper-requests", "GENERAL CHAT", False), ("baby-monitors", "PARENTING CHAT", False), ("gaming-monitors", "TECH TALK", False), ("heart-rate-monitors", "GENERAL", False),
 ])
 def test_lane_channels_are_watched(name, category, watch):
     assert score_channel(name, category)[0] is watch

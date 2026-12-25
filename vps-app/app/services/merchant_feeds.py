@@ -551,7 +551,14 @@ class MerchantFeeds:
         best = sorted(((u, f) for u, f in self.waiting.items() if now - f.since < WAIT_SECONDS), key=lambda uf: -uf[1].points)[:MAX_WAITING]
         self.waiting = dict(best)
         room = self.guard.room_for_feeds(channel, self.weekly_wants()) - len(self.out) if best else 0
-        for url, find in best[:max(room, 0)]:
+        lanes = self.guard.lanes_of(find.payload for _, find, _ in self.out.values()) if room > 0 else None
+        for url, find in best:
+            if room <= 0:
+                break
+            if self.guard.has_to_wait(channel, find.payload.embeds[0].title, find.payload.embeds[0].url, lanes):
+                continue  # its lane has had its searches for now: sent on, it would be refused and lose one of its goes
+            room -= 1
+            lanes += self.guard.lanes_of([find.payload])
             del self.waiting[url]
             self.out[page_key(url)] = (url, find, now)  # first: it may be refused at once
             outcome = await self._hand_on(find)

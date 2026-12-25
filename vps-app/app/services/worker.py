@@ -37,6 +37,7 @@ from app.services.card_box import box_min_roi
 from app.services.fast_price import read_plain_post
 from app.services.search_guard import DEAD_END, OVER_CAP, RESERVED, is_strict
 from app.services.gems import is_gem
+from app.services.lanes import NO_EDGE, UNSAID
 from app.services.new_release import NO_ANSWER
 from app.services.mutes import users_who_muted
 from app.services.monitor_embed import first_shop_url, honest_retailer, is_shop_url, read_monitor_post, retailer_name
@@ -694,9 +695,9 @@ class DealWorkerPool:
                 ours = is_strict(lead.channel_name)  # a shop watcher's listing: nobody needs to look at it by hand
                 if ours and (lead.lookup_failed or lead.not_priced in (OVER_CAP, RESERVED)):
                     self._put_back(lead)
-                elif lead.not_priced in (OVER_CAP, RESERVED):
+                elif lead.not_priced in (OVER_CAP, RESERVED, NO_EDGE, UNSAID):
                     with self.session_factory() as db:
-                        leave_for_others(db, lead)  # a proven channel may still search for the same offer
+                        leave_for_others(db, lead)  # a proven channel may still search for the same offer, or a post that says more about it
                 heads_up, told = getattr(self, "new_release", None), ""
                 if heads_up is not None and not ours and lead.kind == "deal" and lead.not_priced in NO_ANSWER:
                     told = await heads_up.consider(lead)
@@ -788,7 +789,7 @@ class DealWorkerPool:
 
     def _leave_for_claude(self, lead: NormalizedLead) -> None:
         backlog = getattr(self, "backlog", None)
-        if backlog is None:
+        if backlog is None or lead.kind == "draw":  # the raffle scanner keeps that post, and the hourly check would tell it as an ordinary deal
             return
         from app.services.free_screen import parse_price, search_phrase
 
@@ -836,6 +837,8 @@ class DealWorkerPool:
             return
         found = scanner.priced(lead, deal) if deal is not None else await scanner.process(lead)
         self.stats["raffle_ok" if found else "raffle_skipped"] += 1
+        if found is None and lead.twin is not None and not lead.twin.no_profit and lead.twin.not_priced != DEAD_END:
+            self._leave_for_claude(lead.twin.model_copy(update={"kind": "deal", "price_signal": ""}))  # no raffle after all: an ordinary offer
         if found is None or not found.notified_at:  # nobody was told: keep it for the daily check of what was left out
             title = found.title if found else post_title(lead.unified_text)
             self.blocked.add(lead.channel_name, "raffle_no_alert" if found else "raffle_unclear", title, lead.unified_text,

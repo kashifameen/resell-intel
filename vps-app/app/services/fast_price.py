@@ -30,6 +30,7 @@ from app.services.postage import with_postage
 from app.services.prefilter import is_hype, old_price
 from app.services.price_basis import ASK_ESTIMATE, ASK_LABEL, VERIFIED, WIDE_SPREAD, classify_single, is_verified_url
 from app.services.product_key import plain_title
+from app.services.said_elsewhere import full_title
 from app.services.same_item import agreeing, is_multi, is_same_item, names_product, same_count, same_items, search_words, title_tokens  # noqa: F401
 from app.services.research import LeadAnalysis, SaturationResult, calculate_uk_roi
 from app.services.sales_speed import LABELS as SPEED_LABELS
@@ -130,6 +131,13 @@ class FastPrice:
             lead.not_priced = "not_priced_too_cheap"
             self.stats["not_priced_too_cheap"] += 1  # not worth a search, and the home route can take 15 s
             return None
+        # what decides the price in a resell lane may stand beside the title: "Size: 50ml", "Tester, no cap", "/paperback/" (said_elsewhere.py)
+        told = full_title(post.title, text, shop)
+        if not told:  # "100ml" in the title, "Size: 50ml" below it
+            lead.not_priced = UNSAID
+            self.stats[UNSAID] += 1
+            return None
+        post.title, shop_title = told[:300], shop_title + told[len(post.title):]
         query, started = search_words(post.title), time.monotonic()
         if names_lego_set(post.title):
             if not number:
@@ -143,7 +151,8 @@ class FastPrice:
             query = " ".join(dict.fromkeys([*brand_words(maker).split(), *query.split()]))
         # a Steam key, a tester, an ordinary £25 Jellycat: nobody pays more for it, so it is not searched for either (services/lanes.py)
         if why := why_not_worth(shop_title, post.price, max(old_price(post) or 0, _usual_price(getattr(lead, "price_signal", ""))), shop):
-            if why != NO_EDGE or (paid and not ebay_uk.is_cached(query)):
+            # (a proven channel posts one because it is worth more: it has a search for it, within its own cap)
+            if why != NO_EDGE or (paid and not ebay_uk.is_cached(query) and not (self.guard is not None and self.guard.has_proven_itself(lead.channel_name))):
                 lead.not_priced = why
                 self.stats[why] += 1
                 return None
@@ -157,18 +166,20 @@ class FastPrice:
             return None
         guard = self.guard if paid else None
         product = query if number else " ".join(sorted(title_tokens(post.title)))
+        # what one search alone found is a dead end for the posts that never get a second one, and for them only
+        ends = [product, f"{product}|one search"] if guard is not None and guard.one_search_only(lead.channel_name, post.title, shop) else [product]
         known = ebay_uk.is_cached(query)
         if guard is not None and not known and ebay_uk.COMPSAPI.left_today() <= self.settings.search_keep_for_boxes:
             # on the renewal day nothing seems to be left until the service is asked how many there are now (free, every 10 minutes at most)
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(ebay_uk.COMPSAPI.refresh_quota(), 3)
         if guard is not None:
-            refused = DEAD_END if guard.is_dead_end(product, lambda best: self._could_profit(post, best, runtime)) else \
-                "" if known else guard.spend(lead.channel_name, post.title, url=shop)
+            ended = next((p for p in ends if guard.is_dead_end(p, lambda best: self._could_profit(post, best, runtime))), "")
+            refused = DEAD_END if ended else "" if known else guard.spend(lead.channel_name, post.title, url=shop)
             if refused:
                 lead.not_priced = refused
                 self.stats[refused] += 1
-                if refused == DEAD_END and (few := guard.few_sales(product)) is not None:
+                if refused == DEAD_END and (few := guard.few_sales(ended)) is not None:
                     lead.too_few_sales, lead.few_sales = True, few
                     lead.far_below = bool(few) and min(c.price_gbp for c in few) > post.price * MAX_MARKUP
                 return None
@@ -240,10 +251,11 @@ class FastPrice:
 
         def dead_end(reason: str) -> None:
             unsettled(reason)
-            if guard is not None and (thorough or lead.no_profit):  # a second look that had to wait is no answer yet
-                guard.remember_dead_end(product, lead.channel_name, post.title, thorough=thorough,
-                                        best=max(same) if lead.no_profit else None,
-                                        few=lead.few_sales if lead.too_few_sales and not lead.no_profit else None)
+            for end in () if guard is None else ends[:1] if thorough else ends:
+                if thorough or lead.no_profit or end != product:  # a second look that had to wait is no answer yet
+                    guard.remember_dead_end(end, lead.channel_name, post.title, thorough=thorough or end != product,
+                                            best=max(same) if lead.no_profit else None,
+                                            few=lead.few_sales if lead.too_few_sales and not lead.no_profit else None)
 
         two_agree = len(matches) == 2 and max(c.price_gbp for c in matches) <= min(c.price_gbp for c in matches) * 1.25
         if len(matches) < MIN_MATCHES and not two_agree:

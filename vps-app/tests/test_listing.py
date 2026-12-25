@@ -110,6 +110,7 @@ def test_only_what_is_sold_sealed_is_called_factory_sealed(raw, want):
     ("Bose QuietComfort Ultra Wireless Noise Cancelling Headphones (2nd Gen), Black", "2nd Gen Black"),
     ("Pokemon Card Game VSTAR Universe s12a High Class Pack Booster Box (Japanese)", "High Class Pack Booster Box Japanese"),
     ("LEGO Star Wars Ultimate Collector Series Millennium Falcon 75192", "Millennium Falcon 75192"),
+    ("The Chemist by A.A. Dhand - Goldsboro Books Exclusive, Signed & Numbered Limited Edition of 1,500", "A.A Dhand"),  # initials are no small words
     ("Hogwarts Legacy Deluxe Edition Collectors Steelbook Case (PlayStation 5)", "PlayStation 5"),
     ("Sony Wireless Noise Cancelling Over-Ear Headphones with Alexa Voice Control and Quick Charge WH-1000XM5 (2nd Gen) Size M UK Version", "2nd Gen Size M"),
 ])
@@ -128,7 +129,9 @@ def test_no_real_title_loses_a_word_that_counts_without_saying_so(app, client):
         lost = set(plain(name)) - set(plain(title)) - {""}
         lost_any += bool(lost)
         assert lost <= set(plain(" ".join(left_out))) | set(plain(little)) | {"&"}, (raw, title, lost, left_out)
-    assert lost_any <= 42  # of 685: 126 before the ending gave way first. What is only the number of packs in the box may go
+    # 42 of the first 685, 50 of 2,098 since the book, record and perfume titles came in: 126 before the ending gave way first. What is only
+    # the number of packs in the box may go
+    assert lost_any <= 0.025 * len(REAL_TITLES)
 
     long = "Air Fryer Silicone Trivet Compatible for Ninja Crispi, Non-Slip Hot Pads, Heat-Resistant Mats for Air Fryer (Creamy White)"
     with app.state.session_factory() as db:

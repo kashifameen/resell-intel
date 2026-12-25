@@ -128,6 +128,13 @@ def test_which_mattel_lines_are_wanted(title, tags, wanted, lane):
     ("User-agent: OtherBot\nUser-agent: Shop-Stock-Reader\nDisallow: /\n\nUser-agent: *\nAllow: /", "/products/a", False),  # our own group counts, not the one for all
     ("User-agent: Shop-Stock-Reader\nAllow: /\n\nUser-agent: *\nDisallow: /", "/products/a", True),
     ("<html><title>Just a moment...</title></html>", "/products/a", False), ("", "/products/a", False),  # no robots.txt: nothing is allowed
+    # a byte-order mark before the first line, also one that was read as three letters; our name as the app sends it; letters written as codes
+    ("\ufeffUser-agent: *\nDisallow: /\n\nUser-agent: OtherBot\nDisallow: /cart", "/products/a", False),
+    ("\u00ef\u00bb\u00bfUser-agent: *\nDisallow: /\n\nUser-agent: OtherBot\nDisallow: /cart", "/products/a", False),
+    ("User-agent: shop-stock-reader/1.0\nDisallow: /\n\nUser-agent: *\nAllow: /", "/products/a", False),
+    ("User-agent: shop-stock-reader-pro\nDisallow: /\n\nUser-agent: *\nAllow: /", "/products/a", True),  # somebody else
+    ("User-agent: *\nDisallow: /products/%61", "/products/abc", False), ("User-agent: *\nDisallow: /products/a b", "/products/a%20b", False),
+    ("User-agent: *\nAllow: /%70%72%6f/\nDisallow: /pro/abc", "/pro/abcd", False),  # and codes do not make a rule longer
 ])
 def test_what_robots_txt_lets_us_read(robots, path, allowed):
     assert robots_allow(robots, SRG + path) is allowed
@@ -351,6 +358,7 @@ def test_a_refusal_is_final_for_a_day_also_after_a_restart(world, status, where)
 @pytest.mark.parametrize("robots,reads", [
     ("User-agent: *\nDisallow: /products.json", ["/robots.txt"]), ("User-agent: shop-stock-reader\nDisallow: /", ["/robots.txt"]),
     ("User-agent: *\nDisallow: /products/", ["/robots.txt", "/products.json"]),
+    ("\ufeffUser-agent: *\nDisallow: /\n\nUser-agent: OtherBot\nDisallow: /cart", ["/robots.txt"]), ("User-agent: shop-stock-reader/1.0\nDisallow: /", ["/robots.txt"]),
     ("<html>Checking your browser</html>", ["/robots.txt"]), (404, ["/robots.txt"]), (500, ["/robots.txt"]), (httpx.Response(301, headers={"Location": "https://other.example/"}), ["/robots.txt"]),
 ])
 def test_nothing_is_read_that_robots_txt_closes(world, robots, reads):
@@ -393,7 +401,7 @@ def test_a_damaged_state_file_only_means_starting_afresh(world):
 
 def test_a_page_built_to_hang_the_reader_does_not():
     began = time.monotonic()
-    for page in ("<script" * 140_000, "<" * 1_000_000, "<li>" + " " * 900_000, "RELEASING 1 " * 80_000, 'data-coming-soon-date="' * 40_000):
+    for page in ("<script" * 140_000, "<" * 1_000_000, "<li>" + " " * 900_000, "Maximum order:" + " " * 900_000, "Maximum order:<strong>" * 40_000, "RELEASING 1 " * 80_000, 'data-coming-soon-date="' * 40_000):
         read_superrare(page, product())
         read_mattel(page, product())
     robots_allow("User-agent: a\n" * 40_000 + "Disallow: /*a*b*c*d\n" * 40_000, SRG + "/products/" + "a" * 300)
@@ -657,6 +665,49 @@ def test_the_same_drop_in_two_days_words_is_one_row_and_a_new_day_moves_it(world
     assert row.opens_at_uk == "2027-01-06T15:00" and world.tell()[0][0].startswith("NEW TIME WED 6 JAN 15:00") and not world.tell()
 
 
+def _take(world, *items) -> list[Drop]:
+    asyncio.run(world.calendar.take_in_research(list(items)))
+    return world.rows()
+
+
+def test_a_name_written_anew_each_day_is_one_drop_with_one_message(world):
+    world.now, told = XMAS, []
+    for title in ("Warhammer 40,000: Fire Caste", "Fire Caste by Peter Fehervari", "Fire Caste (Peter Fehervari)", "Black Library: Fire Caste novel", "Fire Caste"):
+        row, = _take(world, {**ENTRY, "title": title})
+        told += world.tell()
+        world.now += timedelta(days=1)
+    assert row.title == "Fire Caste" and len(told) == 1
+    row, = _take(world, {**ENTRY, "title": "Fire Caste by Peter Fehervari", "opens": "2027-01-06"})  # moved, and under another name
+    assert row.title == "Fire Caste" and row.opens_at_uk == "2027-01-06T15:00" and world.tell()[0][0].startswith("NEW TIME WED 6 JAN 15:00") and not world.tell()
+
+
+GAME = {"lane": "game", "kind": "game", "title": "Paper Harbour", "opens": "2026-12-30T18:00", "url": "https://store.nintendo.co.uk/en/a", "limited_words": "limited"}
+
+
+@pytest.mark.parametrize("one,other", [
+    ({}, {"title": "Paper Harbour II"}), ({}, {"title": "Paper Harbour 2"}), ({}, {"title": "Paper Harbour Collector's Edition"}), ({}, {"title": "Paper Harbour", "edition": "Deluxe Edition"}),
+    ({}, {"title": "Paper Lantern Harbour Town"} | {"opens": "2027-01-20T18:00"}), ({}, {"title": "Paper Harbour Soundtrack", "url": "https://www.smythstoys.com/p/1"}),
+    ({"title": "Hot Wheels RLC Exclusive"}, {"title": "Hot Wheels RLC Exclusive Datsun", "url": "https://store.nintendo.co.uk/en/b"}), ({}, {"title": "Paper Harbour Soundtrack"}),
+    ({"title": "Stand by Me"}, {"title": "Stand by You"}), ({"title": "Paper"}, {"title": "Paper Harbour"}), ({}, {"title": "Harbour Lights"}),
+])
+def test_names_alike_of_two_drops_stay_two(world, one, other):
+    world.now = XMAS
+    _take(world, {**GAME, **one})
+    assert len(_take(world, {**GAME, **other})) == 2
+
+
+def test_a_series_added_to_the_name_is_the_same_drop(world):
+    world.now = XMAS
+    _take(world, {**GAME, "title": "Hot Wheels RLC Exclusive Skyline"})
+    row, = _take(world, {**GAME, "title": "Hot Wheels RLC Exclusive Nissan Skyline"})
+    assert row.title == "Hot Wheels RLC Exclusive Skyline"
+
+
+def test_two_names_in_one_list_are_two_drops(world):
+    world.now, both = XMAS, ({**GAME, "title": "Paper Harbour"}, {**GAME, "title": "Paper Harbour Switch Pro Pad"})
+    assert len(_take(world, *both)) == 2 and len(_take(world, *reversed(both))) == 2
+
+
 def test_sixty_entries_at_most_and_one_bad_one_costs_no_other(world):
     world.now = XMAS
     items = [{**ENTRY, "title": f"Imaginary Tale {n}"} for n in range(100)]
@@ -667,6 +718,26 @@ def test_sixty_entries_at_most_and_one_bad_one_costs_no_other(world):
         assert asyncio.run(world.calendar.take_in_research(junk)) == 0
     world.app.state.settings.drop_research_enabled = False
     assert asyncio.run(world.calendar.take_in_research([{**ENTRY, "title": "Another"}])) == 0 and len(world.rows()) == 59
+
+
+def test_a_long_list_lets_posts_and_alerts_in_between_and_is_told_in_one_message(world):
+    world.now, seen = XMAS, []
+    names = ("Amaryllis", "Bobcat", "Clementine", "Dragon", "Eleanor", "Foxglove", "Gustav", "Hyacinth")
+
+    async def meanwhile():
+        while len(world.rows()) < len(names):
+            seen.append((len(world.rows()), await world.calendar.tell()))
+            await asyncio.sleep(0)
+
+    async def both():
+        other = asyncio.create_task(meanwhile())
+        await asyncio.sleep(0)
+        await world.calendar.take_in_research([{**ENTRY, "title": f"{name} Rising"} for name in names])
+        await other
+
+    asyncio.run(both())
+    assert len({stored for stored, _ in seen}) >= len(names) - 1 and not any(told for _, told in seen)
+    assert len(world.tell()) == 1 and len(world.rows()) == len(names)
 
 
 def test_the_shops_own_page_knows_better_than_the_list(world):

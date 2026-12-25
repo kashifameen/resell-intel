@@ -39,9 +39,15 @@ _AT_RE = re.compile(r"(?<![\d.,£])(\d{1,2})\s?@\s?(£\s?[\d,]{1,7}\.\d\d)(?!\d)
 _TIMES_PRICE_RE = re.compile(r"(?<![\d.,£])(\d{1,2})\s?[x×]\s?(£\s?[\d,]{1,7}\.\d\d)(?!\d)|(£\s?[\d,]{1,7}\.\d\d)\s?[x×]\s?(\d{1,2})(?![\d.])", re.IGNORECASE)  # "6 x £12.00", and Pop Mart's "£12.00 x6"
 _PRICE_COUNT_TOTAL_RE = re.compile(r"£\s?([\d,]{1,7}\.\d\d)\s(\d{1,2})\s£\s?([\d,]{1,7}\.\d\d)(?!\d)")  # a table with the price before the quantity
 _IN_PARTS_RE = re.compile(r"\bpay\b|payments?\b|instal|klarna|clearpay|laybuy|interest|month", re.IGNORECASE)  # "Pay in 3 x £50.00"
+_LENDER_RE = re.compile(r"paypal|klarna|clearpay|laybuy|instal|\bpay\s+(?:in|later)\b|interest[\s-]?free|%\s?interest", re.IGNORECASE)
+_NO_OF_PARTS = (3, 4, 6, 10, 12)
+# Where the product's own rows end. What stands below is about the order, and "Item total: £60.00" is not
+_FOOT_RE = re.compile(r"(?<!item )(?<!line )\btotal|\bsub[\s-]?total|gift\s?-?card|\bpoints?\b|nectar|voucher|promo|\bdeposit|\bpaid\b|\bpayments?\b|\bpay\b|\bdue\b|\bbalance\b|\bcredit\b"
+                      r"|deliver|postage|shipping|\bvat\b|\bvisa\b|mastercard|\bamex\b|paypal|klarna|clearpay", re.IGNORECASE)
 # How many are in the box, which is no quantity: "Space Marines: 10 x Intercessors", "Booster Bundle (6 packs)", "Pack of 6"
 _PACK_RE = re.compile(r"(?<=\S)\s(\d{1,3})\s?[x×]\s(?=[a-z])|\b(\d{1,3})[\s-]?(?:(?:booster|card)\s)?(?:packs?|pcs|pieces)\b|\b(?:pack|box|set|case|bundle)\sof\s(\d{1,3})\b", re.IGNORECASE)
 _WAY_OF_PAYING_RE = re.compile(r"gift\s?-?card|\bpoints?\b|nectar|\bcredit\b(?!\s*(?:card|/|or\s+debit))|\bbalance\b(?!\s+(?:due|to\s+pay))|\be-?gift", re.IGNORECASE)
+_AMOUNT_BELOW_RE = re.compile(r"\n(?=[-−]?\s?£\s?[\d,]{1,9}\.\d\d(?:\n|$))")  # "Gift card" and then "-£30.00" on a row of its own
 _ORDER_LABEL_RE = re.compile(r"\border\s*(?:number|no\.?|ref(?:erence)?\.?|id|#)?\s*(?:is|:|#|\s)\s*#?\s*([A-Z]{0,6}[\d-][A-Z\d-]{3,30})\b", re.IGNORECASE)
 _AMAZON_ORDER_RE = re.compile(r"\b\d{3}-\d{7}-\d{7}\b")
 _INVISIBLE_RE = re.compile("[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u206a-\u206f\ufeff\uffa0]")
@@ -212,7 +218,8 @@ def settle(lines: list[Line], totals: Totals = Totals()) -> list[Line]:
         else:
             whole_lines = tuple(replace(line, unit=line.unit / line.quantity) for line in best)  # a shop writes all its lines the same way
             ways = [whole_lines, *itertools.islice(itertools.product(*map(_readings, best)), 4096)]
-            best = next((max(fits, key=_as_printed) for t in likely if (fits := [way for way in ways if _same(way, t)])), None) or _at_the_price_paid(best, likely) or best
+            best = next((max(fits, key=_as_printed) for t in likely if (fits := [way for way in ways if _same(way, t)])), None) \
+                or (None if is_way_of_paying(totals.text, _sum(best) - totals.total) else _at_the_price_paid(best, likely)) or best
     return [replace(line, unit=round(line.unit, 4)) for line in map(_tidy_name, map(_not_the_pack, best))]
 
 
@@ -293,7 +300,9 @@ def beside(text: str, lines: list[Line]) -> list[Line]:
 
 
 def _with_count(line: Line, first_too: bool, counts_with_x: bool, rows: list[str]) -> Line:
+    rows = [row for n, row in enumerate(rows) if not n or not _in_parts(rows, n)]
     text = "\n".join(rows)
+    own = text[:foot.start()] if (foot := _FOOT_RE.search(text, max(text.find("£"), 0))) else text
     labelled = {int(m[1]) for m in _QTY_RE.finditer(text)}
     named = {int(n) for n in re.findall(r"(?:(?<![a-z])x|×)\s?(\d{1,2})\b", line.title, re.IGNORECASE)}  # "Booster Packs x36" is the product's own name
     times = [m for row in rows for m in _TIMES_RE.finditer(row) if int(m[2]) not in named and (m[1] == "×" or int(m[2]) <= 10)]
@@ -305,7 +314,7 @@ def _with_count(line: Line, first_too: bool, counts_with_x: bool, rows: list[str
     before = {int(n) for n in re.findall(r"^\s*(\d{1,2})\s*[x×]\s", rows[0], re.IGNORECASE)}  # "3 x 3 x Booster Packs" may well be three
     line = replace(line, numbers=frozenset(int(n) for n in re.findall(r"(?<![\d.,£])\d{1,3}(?![\d.,])", rows[0])),
                    pack=frozenset(int(m[1] or m[2] or m[3]) for m in _PACK_RE.finditer(f"{rows[0]}\n{line.title}")) - before,
-                   prices=tuple(dict.fromkeys(money(p) for p in re.findall(r"£\s?[\d,]{1,9}(?:\.\d\d)?", text))))
+                   prices=tuple(dict.fromkeys(money(p) for p in re.findall(r"£\s?[\d,]{1,9}(?:\.\d\d)?", own))))
     counts = labelled or {n for n, _, _ in table} or {int(m[2]) for m in times} or ({int(first[1])} if first else set())
     if len(counts) != 1:
         return replace(line, pack=frozenset()) if counts else line
@@ -321,6 +330,20 @@ def _with_count(line: Line, first_too: bool, counts_with_x: bool, rows: list[str
         if prices := re.findall(r"£\s?[\d,]+\.\d\d", rows[0]) or re.findall(r"^\s*£\s?[\d,]+\.\d\d\s*$", "".join(rows[1:2])):
             priced.append((count, 0.0, money(prices[-1])))
     return replace(line, printed=count, priced=tuple(priced))
+
+
+def _in_parts(rows: list[str], n: int) -> bool:
+    """The row is about paying in parts, and "3 x £233.33" is one console at £699.99: PayPal or Klarna stands on the row above or below,
+    or that price has been printed already, without a count."""
+    for m in _TIMES_PRICE_RE.finditer(rows[n]):
+        count, whole = int(m[1] or m[4]), round(int(m[1] or m[4]) * money(m[2] or m[3]), 2)
+        if count not in _NO_OF_PARTS:
+            continue
+        said = [row for row in rows[:n] if not _TIMES_PRICE_RE.search(row) and not _QTY_RE.search(row)]
+        if _LENDER_RE.search(" ".join(rows[n - 1:n + 1])) or (n + 1 < len(rows) and _LENDER_RE.search(rows[n + 1]) and "paypal" not in rows[n + 1].lower()) \
+                or any(abs(money(p) - whole) <= 0.005 * count + 0.001 for row in said for p in re.findall(r"£\s?[\d,]{1,9}(?:\.\d\d)?", row)):
+            return True
+    return False
 
 
 def _next_row(text: str, m: re.Match, rows: list[str]) -> str:
@@ -347,9 +370,11 @@ def prints(text: str, amount: float) -> bool:
 
 
 def is_way_of_paying(text: str, amount: float) -> bool:
-    """The amount stands on a row about a gift card, points or credit."""
+    """The amount stands on a row about a gift card, points or credit, or is what several such rows come to."""
     said = re.compile(rf"(?<![\d.]){re.escape(f'{amount:.2f}')}(?!\d)")  # "10.00", but not in "210.00"
-    return any(said.search(row.replace(",", "")) and _WAY_OF_PAYING_RE.search(row) for row in text.split("\n"))
+    rows = [row.replace(",", "") for row in _AMOUNT_BELOW_RE.sub(" ", text).split("\n") if _WAY_OF_PAYING_RE.search(row)]
+    each = [float(m[1]) for row in rows if (m := re.search(r"£\s?(\d{1,7}\.\d\d)(?!\d)", row))]
+    return any(said.search(row) for row in rows) or len(each) > 1 and amount > 0 and abs(sum(each) - amount) < 0.005
 
 
 _MONTHS = {m: n for n, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}

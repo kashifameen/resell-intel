@@ -22,6 +22,26 @@ def key_of(title: str, url: str = "") -> str:
     return product_key(title or "", url or "") or f"title:{' '.join(plain_title(title or '').lower().split())}"[:120]
 
 
+def rename_keys(db: Session) -> int:
+    """After a change of ``product_key``: every mute under the name its product has now, or the alerts are back while Settings still lists
+    it. Of two for one product the one that lasts longer stays. A LEGO set's number may stand in its link only, and never changes."""
+    renamed, kept = [], set()
+    for row in db.execute(select(MutedProduct).order_by(MutedProduct.until.desc(), MutedProduct.id.desc())).scalars().all():
+        new = row.product_key if row.product_key.startswith("lego:") or not row.title else key_of(row.title)
+        if (row.user_id, new) in kept:
+            db.delete(row)
+            continue
+        kept.add((row.user_id, new))
+        if new != row.product_key:
+            row.product_key = f"renamed:{row.id}"  # one name may be on its way to another row: no two may have it at any moment
+            renamed.append((row, new))
+    db.flush()
+    for row, new in renamed:
+        row.product_key = new
+    db.flush()
+    return len(renamed)
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 

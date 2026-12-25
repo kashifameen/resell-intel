@@ -23,21 +23,25 @@ def _rx(words: str) -> re.Pattern:
 
 _TITLE = {
     JELLYCAT: _rx(r"jelly\s?cat"),
-    POPMART: _rx(r"pop\s?mart|labubu|zimomo|skull\s?panda|hirono|cry\s?baby|dimoo|(?:mega\s+)?(?:space\s+)?molly|hacipupu|pucky|"
-                 r"twinkle\s+twinkle|peach\s+riot|the\s+monsters"),
+    POPMART: _rx(r"pop\s?mart|labubu|zimomo|skull\s?panda|hirono|cry\s?baby|dimoo|(?:mega\s+|space\s+){1,2}molly|hacipupu|pucky|"
+                 r"twinkle\s+twinkle|peach\s+riot|(?:molly|the\s+monsters)(?=.*\b(?:blind|series|plush|pendants?|whole\s+set|400\s?%|1000\s?%))"),
     WARHAMMER: _rx(r"war\s?hammer|games\s+workshop|black\s+library|horus\s+heresy|age\s+of\s+sigmar|kill\s?team|combat\s+patrol|adeptus|"
                    r"astartes|battle\s?force|necromunda|blood\s+bowl|imperial\s+knights?|40k|40,000"),
     BOOK: _rx(r"hard\s?(?:back|cover)|paper\s?back|(?:sprayed|sten?cil+ed|painted|gilt)\s+edges?|folio\s+society|fairy\s?loot|illumicrate|"
               r"owl\s?crate|goldsboro|broken\s+binding|slip\s?cased?|1st/1st|book\s?plate|leather\s?bound|minalima|novel|"
               r"first\s+(?:edition|printing)"),
-    VINYL: _rx(r"vinyl|\d?\s?x?\s?lps?|picture\s+disc|zoetrope"),
+    VINYL: _rx(r"vinyl|(?:\d\s?x?\s?)?lp|\d\s?x?\s?lps|picture\s+disc|zoetrope"),
     GAME: _rx(r"ps\s?[1-5]|play\s?station(?:\s?\d)?|xbox|(?:nintendo\s+)?switch(?:\s?2)?|3ds|wii(?:\s?u)?"),
     FRAGRANCE: _rx(r"eau\s+de\s+(?:parfum|toilette|cologne)|ed[tpc]|parfum|perfume|cologne|after\s?shave|fragrance"),
     BEAUTY_TECH: _rx(r"dyson|shark|ninja|oral[\s-]?b|ghd"),
 }
 _TOY_VINYL_RE = _rx(r"vinyl\s+(?:plush|face|figures?|dolls?|toys?|pendants?)|funko|flooring|wallpaper|sticker")
 # Things of another kind that carry a lane's word
-_NOT_A_LANE_RE = _rx(r"lego|ninjago|pok[eé]mon|tcg|funko|topps|panini|playmobil|monopoly|jigsaw|puzzle")
+_NOT_A_LANE_RE = _rx(r"lego|ninjago|pok[eé]mon|tcg|funko|topps|panini|playmobil|monopoly|jigsaw|puzzle|cricut|littlest\s+pet\s+shop|"
+                     r"(?:barbie|monster\s+high|american\s+girl)(?=.*\bdolls?\b)")
+_CARD_GAME_RE = _rx(r"magic\s*:?\s*the\s+gathering|mtg|lorcana|riftbound|star\s+wars\s*:?\s+unlimited|yu[\s-]?gi[\s-]?oh|card\s+game|commander\s+decks?|"
+                    r"booster\s+(?:box(?:es)?|packs?|bundles?|displays?|cases?)")
+_NO_CARDS_RE = _rx(r"hard\s?(?:back|cover)|paper\s?back|manga|graphic\s+novel|steel\s?book|ps\s?[1-5]|xbox|(?:nintendo\s+)?switch(?:\s?2)?")  # a book or a video game of one
 _GAME_TOO_RE = _rx(r"ps\s?[45]|play\s?station|xbox|nintendo|switch(?:\s?2)?|pc")
 _APPLIANCE_RE = _rx(r"dyson|oral[\s-]?b|ghd|(?:shark|ninja)\b(?=.*\b(?:vacuum|hoover|hair|dryer|styler|flexstyle|speedstyle|cryoglow|mask|fan|"
                     r"mop|cordless|blender|creami|slushi|swirl|fryer|grill|coffee|luxe|pan|pot|cooker|processor|bbq|oven|chillpill|"
@@ -49,11 +53,21 @@ _SHOPS = {"jellycat.com": JELLYCAT, "popmart.com": POPMART, "warhammer.com": WAR
           "blood-records.co.uk": VINYL, "bad-world.co.uk": VINYL, "theperfumeshop.com": FRAGRANCE, "thefragranceshop.co.uk": FRAGRANCE}
 
 
+# These sell cards, board games, toys and pens too. So a title from there that names no lane is held to the lane's few searches, but it needs no edge
+_SELL_ALL_SORTS = ("elementgames.co.uk", "waylandgames.co.uk", "waterstones.com")
+
+
+def other_goods(title: str) -> bool:
+    """LEGO, cards, Funko, a doll: another kind of thing, whatever lane's word is in its name."""
+    text = title or ""
+    return bool(_NOT_A_LANE_RE.search(text) or _CARD_GAME_RE.search(text) and not _NO_CARDS_RE.search(text))
+
+
 @lru_cache(8192)
 def lanes(title: str) -> frozenset[str]:
     """The lanes a title names by itself. Usually none or one."""
     text = (title or "").replace("’", "'")
-    if _NOT_A_LANE_RE.search(text):
+    if other_goods(text):
         return frozenset()
     found = {lane for lane, words in _TITLE.items() if words.search(text)}
     if VINYL in found and (POPMART in found or _TOY_VINYL_RE.search(text)):
@@ -75,7 +89,7 @@ def lane_of(title: str, url: str = "") -> str:
     for lane in ALL:
         if lane in named:
             return lane
-    if _NOT_A_LANE_RE.search(title or ""):
+    if other_goods(title):
         return ""
     host = host_of(url)
     return next((lane for shop, lane in _SHOPS.items() if host == shop or host.endswith("." + shop)), "")
@@ -88,6 +102,8 @@ DIGITAL, NO_EDGE, PART, SAMPLE, COPY, NEVER, UNSAID = REASONS = (
     "digital_code", "lane_no_edge", "lane_accessory", "lane_sample", "lane_copy", "lane_never_sells", "lane_no_size_given")
 CHEAPER_BY = {JELLYCAT: 30, POPMART: 30, WARHAMMER: 30, BOOK: 30, VINYL: 30, FRAGRANCE: 40, BEAUTY_TECH: 25}  # % under the old price
 REFILLS_FROM = 20.0  # £; below that a pack of refills cannot make anything
+CONSOLES_FROM = 100.0  # £; no console or headset is sold new for less, and no download costs as much
+MACHINES_FROM, NO_PART_FROM = 60.0, 150.0  # £; no part costs more than the second; between the two the title has to say that it is the machine
 
 _PLAYER_RE = _rx(r"turn\s?tables?|record\s+players?")  # "Audio-Technica AT-LP60 Vinyl Turntable" is a machine, not a record
 _EDITION_RE = _rx(
@@ -95,6 +111,7 @@ _EDITION_RE = _rx(
     r"(?:hand[\s-]?)?signed|autographed|numbered|"
     r"exclusives?(?!\s+(?:offers?|deals?|prices?|discounts?|codes?|access|drops?|restocks?|sales?|savings?))")
 _COPY_NUMBER_RE = re.compile(r"(?<![\d/.])(?!20\d\d/20\d\d)\d{1,5}\s?/\s?[1-9]\d{2,4}(?![\d/])")  # "No. 123/500"
+_FEW_MADE_RE, _BY_CHANCE_RE = _rx(r"limited|ltd|edition\s+of"), _rx(r"blind|series|secret|chase|chance|odds")  # for Pop Mart's numbers
 _EDGES = {
     JELLYCAT: _rx(r"retired|retiring|event|diner|fish\s*(?:&|and|'?n'?)\s*chips|patisserie|pop[\s-]?up"),
     POPMART: _rx(r"retired|mega|(?:400|1000)\s?%|(?<!chance of )(?<!chance of a )(?<!chance of the )(?:secret|chase)(?!\s+(?:gallery|chance|odds))|"
@@ -108,8 +125,8 @@ _EDGES = {
 }
 
 # It comes with the product: "Air Styler with 5 Attachments, Travel Case", and for a code or a sample only "LP + free download code"
-_LISTED_RE = re.compile(r"(?:(?<!\w)(?:with|w/|incl?\w*|plus|and)|[+&,(|])\s*(?:[\w'.-]+\s+){0,3}$|\d+\s*x?\s*(?:\w+\s+){0,2}$", re.IGNORECASE)
-_COMES_WITH_RE = re.compile(r"(?:(?<!\w)(?:with|w/|incl?\w*|plus)|[+&])\s*(?:(?:an?|the|free|bonus|mp3|digital|full|\d+\s?x?)\s+){0,3}$", re.IGNORECASE)
+_LISTED_RE = re.compile(r"(?:(?<!\w)(?:with|w/|incl?\w*|plus|and)|[+&,(|])\s*(?:[\w'.-]+\s+){0,3}$|(?<!\d)\d{1,4}\s*x?\s*(?:\w+\s+){0,2}$", re.IGNORECASE)
+_COMES_WITH_RE = re.compile(r"(?:(?<!\w)(?:with|w/|incl?\w*|plus)|[+&])\s*[(\[]?(?:(?:an?|the|free|bonus|mp3|digital|full|\d{1,4}\s?x?)\s+){0,3}$", re.IGNORECASE)
 _DIGITAL_RE = _rx(
     r"(?:steam|epic(?:\s+games)?|gog|ubisoft|uplay|battle\.?net|xbox(?:\s+(?:live|one|series\s+[xs/| ]+))?|psn|playstation|ps[45]|nintendo|switch(?:\s?2)?|e-?shop|"
     r"microsoft|windows|pc|mac|game|activation|licen[cs]e|product|cd|instant)\s+(?:(?:digital|download|activation|game|product|redeem)\s+)?"
@@ -118,6 +135,11 @@ _DIGITAL_RE = _rx(
 # A console sold with a game to download, a record with an MP3 code: the box is what is sold
 _BOXED_RE = _rx(r"consoles?|(?:switch(?:\s?2)?|ps\s?5|xbox)(?!\w).*(?<!\w)bundle|controllers?|headsets?|vinyl|(?:\d\s?x?\s?)?lps?|blu-?ray|steelbook|"
                 r"collector'?s\s+edition|hard\s?(?:back|cover)")
+# In such a bundle the game's name often stands between the two: "Switch 2 + Mario Kart World (Digital Download)"
+_CONSOLE_RE = _rx(r"switch\s?(?:2|oled|lite)|(?:ps|play\s?station)\s?5|xbox\s+series\s+[xs]|(?:meta|oculus)\s+quest|steam\s+deck|rog\s+(?:xbox\s+)?ally|legion\s+go")
+_HARDWARE_RE = _rx(r"(?:rtx|gtx|rx)\s?\d{3,4}\w*|ryzen|core\s+(?:i\d|ultra)|ssd|micro\s?sd|racing\s+wheel|keyboard|laptop|headphones|ear\s?buds|airpods|beats\s+(?:studio|solo|fit)|"
+                   r"smart\s?watch|garmin|funko|plush|lego\b(?=.*\b\d{5}\b).*?\d{5}")
+_JOINED_RE = re.compile(r"(?<!\w)(?:with|w/|incl?\w*|plus|and)(?!\w)|[+&]", re.IGNORECASE)
 _E_BOOK_RE = _rx(r"e-?books?|audio\s?books?|kindle\s+edition|mp3")
 _PAPERBACK_RE = _rx(r"paper\s?backs?|mass\s+market|mmpb")
 _CD_RE = re.compile(r"\s[-–]\s.*(?<!\w)(?:\d\s?x?\s?)?cds?\W*$|(?<!\w)(?:audio\s+cds?|cd\s+(?:album|single|digipak))(?!\w)|[(\[]\s*(?:\d\s?x?\s?)?cds?\s*[)\]]", re.IGNORECASE)
@@ -128,6 +150,7 @@ _TOY_EXTRA_RE = _rx(
     r"dust\s?-?\s?(?:covers?|bags?)|empty\s+box|(?:box|card)\s+only|for\s+(?:\w+\s+){0,2}labubus?")
 _COPY_RE = _rx(r"la\s?fu\s?fu|replicas?|fakes?|knock-?\s?offs?|dupes?|look-?\s?alikes?|inspired\s+(?:by|labubu|fragrance|perfume)|smells?\s+like|unbranded|"
                r"labubu[\s-]+(?:style|type|like)")
+_OWN_REPLICA_RE = re.compile(r"\breplicas?\b(?!\s+of\b)(?=.*\bmargiela\b)|(?<=\bmargiela )replica\b(?!\s+of\b)", re.IGNORECASE)  # the name of Margiela's own perfumes
 _SAMPLE_RE = _rx(r"testers?|decants?|decanted|samples?|vials?|miniatures?")
 _BODY_SPRAY_RE = _rx(r"body\s+(?:sprays?|mists?)|hair\s+mists?")
 _FITS_RE = _rx(r"compatible\s+with|(?:replacement|spare)\s+(?:parts?|heads?|filters?|stylus|batter(?:y|ies)|brush\w*|blades?|jugs?|cups?|lids?)|spares|"
@@ -137,7 +160,10 @@ _PART_RE = _rx(
     r"batter(?:y|ies)|chargers?|docks?|stands?(?!\s+(?:mixer|fan))|(?:carry|carrying|storage|travel)\s+(?:cases?|bags?|pouch)|barrels?|pints?|tubs?|lids?|wand|hose")
 _MACHINE_RE = _rx(r"tooth\s?brush(?:es)?(?!\s+heads?)|io\s?(?:series\s?)?\d+|vacuum(?:\s+cleaner)?|hoover|purifier|fan|hair\s?dryer|supersonic|airwrap|airstrait|corrale|"
                   r"styler|flexstyle|speedstyle|straighteners?|curler|cryoglow|mask|blender|creami\s+\w+|slushi|(?:ice\s+cream|coffee|drinks?|soup)\s+maker|"
-                  r"fryer|grill|cooker|oven|processor|mop|steam\s+cleaner|v\d{1,2}s?|gen\s?5\w*|cookware|(?:pan|pot|knife)\s+(?:set|block)")
+                  r"fryer|grill|cooker|oven|processor|mop|steam\s+cleaner|v\d{1,2}s?|gen\s?5\w*|cookware|(?:pan|pot|knife)\s+(?:set|block)|"
+                  r"oral[\s-]?b\b.*\bhandles?")
+_MODEL_RE = _rx(r"[a-z]{2}\d{3,4}\w*")  # "IW3611UKT", "NC300UK"
+_FOR_RE, _COMES_ALONG_RE = _rx(r"for|fits?|compatible|spares?"), _rx(r"gift\s+set|included")
 _REFILL_RE = _rx(r"refills?")
 
 
@@ -147,6 +173,12 @@ def held_lane(title: str, url: str = "") -> str:
     return "" if lane == GAME or (lane == VINYL and _PLAYER_RE.search(title or "")) else lane
 
 
+def _only_the_shop_says(title: str, url: str) -> bool:
+    """Is the lane no more than a guess, from a shop that sells all sorts? (What Waterstones keeps under "/book/" is a book.)"""
+    host = host_of(url)
+    return not lanes(title) and "/book/" not in url and any(host == shop or host.endswith("." + shop) for shop in _SELL_ALL_SORTS)
+
+
 def has_edge(title: str, url: str = "") -> bool:
     """The title itself says why it could sell for more than the shop asks: signed, numbered, retired, a whole set, sprayed edges."""
     text, lane = (title or "").replace("’", "'"), held_lane(title, url)
@@ -154,7 +186,8 @@ def has_edge(title: str, url: str = "") -> bool:
         return False
     if lane == FRAGRANCE:
         return bool(_EDGES[lane].search(text))
-    if _EDITION_RE.search(text) or (lane != POPMART and _COPY_NUMBER_RE.search(text)):  # a blind box's "1/144" is the chance of the secret
+    if _EDITION_RE.search(text) or (_COPY_NUMBER_RE.search(text) and (
+            lane != POPMART or (_FEW_MADE_RE.search(text) and not _BY_CHANCE_RE.search(text)))):  # a blind box's "1/144" is the chance of the secret
         return True
     return any(_EDGES[each].search(text) for each in {lane, *lanes(title)} if each in _EDGES)
 
@@ -170,10 +203,32 @@ def _only_a_part(text: str, words: re.Pattern) -> bool:
     return machine is None or not _LISTED_RE.search(text[machine.end():part.start()])
 
 
+def _whole_machine(text: str, price: float | None) -> bool:
+    """The machine itself, though its name holds a part: "Dyson V15 Detect Submarine Wet Roller Head Cordless Vacuum". Asked only at a
+    price such a machine has, so that heads, filters and tubs with the machine's name on them stay out."""
+    part = _PART_RE.search(text)
+    if part is None or not price or price < MACHINES_FROM or price >= NO_PART_FROM:
+        return bool(price and price >= NO_PART_FROM)
+    before, after = _MACHINE_RE.search(text[:part.start()]), _MACHINE_RE.search(text, part.end())
+    if after and (before or _MODEL_RE.search(text)) and not _FOR_RE.search(text[part.end():after.start()]):
+        return True
+    return bool(before and _COMES_ALONG_RE.search(text[part.end():]))
+
+
+def _in_a_box(before: str, price: float | None) -> bool:
+    """What stands before the words about a download is a console, a graphics card or a LEGO set, so the download only comes with it."""
+    console = _CONSOLE_RE.search(before)
+    if console and price and price >= CONSOLES_FROM:
+        return True
+    goods = _HARDWARE_RE.search(before) or (None if price else console)
+    return bool(goods and _JOINED_RE.search(before[goods.end():]))
+
+
 def never_worth(title: str, price: float | None = None, url: str = "") -> str:
     """Why nobody makes money on this one, whatever it costs and whoever posted it, or ""."""
     text, lane = (title or "").replace("’", "'"), held_lane(title, url)
-    if (code := _DIGITAL_RE.search(text)) and not _BOXED_RE.search(text) and not _COMES_WITH_RE.search(text[:code.start()]):
+    if (code := _DIGITAL_RE.search(text)) and lane != BEAUTY_TECH and not _BOXED_RE.search(text) \
+            and not _COMES_WITH_RE.search(text[:code.start()]) and not _in_a_box(text[:code.start()], price):
         return DIGITAL
     if _CD_RE.search(text) and not _RECORD_RE.search(text):
         return NEVER
@@ -183,11 +238,12 @@ def never_worth(title: str, price: float | None = None, url: str = "") -> str:
         return NEVER
     if lane == JELLYCAT and _JELLYCAT_NEVER_RE.search(text):
         return NEVER
-    if lane in (POPMART, FRAGRANCE, JELLYCAT) and _COPY_RE.search(text):
+    if lane in (POPMART, FRAGRANCE, JELLYCAT) and _COPY_RE.search(_OWN_REPLICA_RE.sub(" ", text)):
         return COPY
     if lane == BEAUTY_TECH:
         refill = _REFILL_RE.search(text) and price and price < REFILLS_FROM
-        return PART if refill or _only_a_part(text, _FITS_RE) or _only_a_part(text, _PART_RE) else ""
+        return PART if refill or _only_a_part(text, _FITS_RE) or (
+            _only_a_part(text, _PART_RE) and not _whole_machine(text, price)) else ""
     if _FITS_RE.search(text) or (lane == POPMART and _TOY_EXTRA_RE.search(text)):
         return PART
     if lane == FRAGRANCE and not has_edge(title, url):
@@ -204,4 +260,4 @@ def why_not_worth(title: str, price: float | None, was_price: float | None, url:
     if why or not lane or has_edge(title, url):
         return why
     cheaper = price and was_price and price <= was_price * (1 - CHEAPER_BY[lane] / 100) + 0.005
-    return "" if cheaper else NO_EDGE
+    return "" if cheaper or _only_the_shop_says(title, url) else NO_EDGE

@@ -21,8 +21,9 @@ from collections import Counter
 from functools import lru_cache
 from typing import Iterable, NamedTuple
 
-from app.services.lanes import _NOT_A_LANE_RE, BEAUTY_TECH, BOOK, FRAGRANCE, GAME, JELLYCAT, POPMART, VINYL, WARHAMMER, lanes
-from app.services.seller_words import misspelt
+from app.services.card_box import kind_of_box
+from app.services.lanes import BEAUTY_TECH, BOOK, FRAGRANCE, GAME, JELLYCAT, POPMART, VINYL, WARHAMMER, lanes, other_goods
+from app.services.seller_words import FIRST_NAMES, misspelt, without_chatter
 
 # Lanes where the name alone decides: every word of either title must be explained. Appliances, consoles and pads have model numbers and
 # keep the rules of same_item.py (see ``by_name``)
@@ -43,7 +44,11 @@ def _plain(title: str) -> str:
     text = re.sub(r"[“”″]|''", '"', text).replace("–", "-").replace("—", "-")
     text = re.sub(r"(?<=\d),(?=\d{3}\b)", "", " ".join(text.split()))  # "1,500 copies", "40,000"
     text = re.sub(r"\b[a-z](?:\.\s?[a-z])+\b\.?", lambda m: re.sub(r"[.\s]", "", m[0]) + " ", text)  # "R.F. Kuang", "Fontaines D.C."
-    return re.sub(r"\b(?:[a-z] ){2,3}(?=[a-z]{3})", lambda m: m[0].replace(" ", "") + " ", text)  # "J R R Tolkien"
+    text = re.sub(r"(?<![\w'])(?:[a-z] ){2,3}(?=[a-z]{3})", lambda m: m[0].replace(" ", "") + " ", text)  # "J R R Tolkien"
+    text = re.sub(r"(?<![\w.])(\d{1,2})x(?=\d{1,3}(?:\.\d)?\s?(?:ml|\"|in|lp|cd))", r"\1 x ", text)  # "3x10ml"
+    text = re.sub(r"\bplus\s+(?=\d{1,2}\s?ml\b)", "+ ", re.sub(r"\bltd\b\.?", "limited", text))
+    text = re.sub(r"\b(?:excl?|exclus)\b\.?(?!\s*(?:box|game|disc|p\b|p&p|post|vat|lid|cap|bottle|charger|cards?|slip|cond|deliver|tags?|attach))", "exclusive", text)
+    return re.sub(r"\bbros\b\.?", "brothers", re.sub(r"\bw/\s*", " with ", re.sub(r"\bw/o\b", " without ", text)))
 
 
 # ---- what a seller or a shop says around the name ------------------------------------------------------------------------------------
@@ -51,8 +56,8 @@ _TALK_RE = re.compile("|".join((
     r"£\s?\d[\d.]*", r"\brrp\b", r"\b(?:half|full|great|low|best|sale|retail)\s+price\b", r"\b\d{1,2}\s?%\s+off\b",
     r"\b(?:back\s+)?(?:in\s+)(?:stock|hand)\b", r"\bsold\s+out\b", r"\bout\s+of\s+(?:print|stock)\b", r"\bready\s+to\s+(?:ship|post|go)\b",
     r"\b(?:very\s+)?limited\s+(?:stock|availability|time|offers?|quantit\w+|numbers?)\b(?:\s+available\b)?",
-    r"\bexclusive\s+(?:offers?|deals?|price|to\s+(?:us|members|you))\b", r"\bset\s+of\s+(?:1|one)\b", r"\bbrand\s+new\b",
-    r"\bnew\s+in\s+(?:box|packet|packaging)\b", r"\b(?:new\s+)?in\s+(?:its\s+)?(?:shrink|cellophane)(?:\s?-?\s?wrap(?:ped|ping|per)?)?\b",
+    r"\bexclusive\s+(?:offers?|deals?|price|to\s+(?:us|members|you))\b", r"\bset\s+of\s+(?:1|one)\b", r"\bbrand\s+(?=new\b)",
+    r"\bnew\s+in\s+(?:(?:the|its|a)\s+)?(?:sealed\s+)?(?:box|packet|packaging)\b", r"\b(?:new\s+)?in\s+(?:its\s+)?(?:shrink|cellophane)(?:\s?-?\s?wrap(?:ped|ping|per)?)?\b",
     r"\b(?:factory|shrink)\s?-?\s?(?:sealed|wrapped|wrap)\b", r"\bp\s?(?:&|\+|and|n)\s?p\b",
     r"\b(?:royal\s+mail|(?:free|fast|quick|same\s+day|next\s+day|tracked|uk|1st\s+class|first\s+class)\s+(?:post(?:age)?|delivery|dispatch|despatch|"
     r"shipping))\b",
@@ -83,6 +88,8 @@ _SALE_TALK = frozenset("""
     warranty guarantee guaranteed guaranteed receipt invoice cib still fully latest release released available ready quick fast postage post
     delivery dispatch despatch shipping ship ships shipped seller trusted bnip nwt nib nisb misb mib bnisb bnsib bnwb bnib bnwt xmas present
     collectable collectible boxed unboxing hand europe worldwide
+    bn bns bnis bnisw nisw bnsw bnwts bnwtb nwts vgc cond intact everywhere today flawless unmarked untouched unsprayed ono freepost authenticated legit
+    checkable dispatched posted reluctant boxe surplus duplicate spare inbox pressie prezzie bday
     """.split())
 # These are left out on both sides
 _NEVER = frozenset("""
@@ -91,6 +98,7 @@ _NEVER = frozenset("""
     """.split())
 _ROMAN = {"ii": "2", "iii": "3", "iv": "4", "vi": "6", "vii": "7", "viii": "8", "ix": "9", "xi": "11", "xii": "12", "xiii": "13", "xiv": "14",
     "xv": "15", "xvi": "16"}
+_ORDINALS = {"first": "1", "second": "2", "third": "3", "fourth": "4", "fifth": "5", "sixth": "6", "seventh": "7", "eighth": "8", "ninth": "9", "tenth": "10"}
 _NUMBER_WORDS = {"two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9", "ten": "10", "twelve": "12"}
 _COLOURS = frozenset("""
     black white cream blue red green pink purple grey gray silver gold orange yellow beige navy brown teal coral violet lilac lavender turquoise
@@ -106,6 +114,7 @@ _SIGNED = (
     ("bookplate", _rx(r"(?:signed\s+)?book\s?plate(?:d|s)?(?:\s+signed)?|signed\s+(?:sticker|label)")),
     # ("Signed, Sealed, Delivered" is a record, and "Signed For" how the parcel is sent)
     ("hand", _rx(r"(?:hand\s?-?\s?)?signed(?!\s+for\b)(?!\W+sealed\W+(?:and\s+)?delivered)|autograph(?:ed|s)?|signature\s+copy")))
+_IN_THE_BOX_OF_CARDS_RE = _rx(r"(?:guaranteed\s+|on\s?-?\s?card\s+)?autographs?|autographed\s+cards?|signed\s+cards?")  # "Hobby Box - 1 Autograph": every one of them has it
 _COPIES = r"\d{2,5}(?:\s+copies)?"
 _NUMBERED_RE = _rx(
     r"(?:individually\s+|hand\s?-?\s?)?numbered(?:\s+(?:edition|copy|print|run))?(?:\s*(?:/|of|out\s+of|to)?\s*\d{2,5}\b(?!\s?(?:ml|cm|g|lp)))?"
@@ -113,7 +122,7 @@ _NUMBERED_RE = _rx(
     r"|(?:no\.?|number|copy|#)\s?\d{1,5}\s?(?:/|of)\s?\d{2,5}|1\s+of\s+(?:only\s+)?\d{2,5}(?:\s+copies)?")
 # "45/500", "101/2000": round runs only. "151/165" is a card, "1/144" a model's scale or the odds of the secret one, "2025/26" a season
 _OF_A_RUN_RE = re.compile(r"(?<![\w./])(?!1/)(?:\d{1,4}\s?)?/\s?(\d{1,2}(?:00|50)|\d{1,2}000|999)(?![\w/])")
-_LIMIT_RE = re.compile(r"(?:/|\bof|\bto|\bltd|\blimited)\s?(?:only\s+|just\s+)?(\d{3,5})\b|\b(\d{3,5})\s+(?:copies|made|worldwide|pressed|units)\b")
+_LIMIT_RE = re.compile(r"(?:/|\bof|\bto|\bltd|\blimited)\s?(?:only\s+|just\s+)?(\d{3,5})\b|\b(\d{3,5})\s+(?:copies|made|worldwide|pressed|units|only)\b")
 _GIFT_SET_RE = _rx(r"gift\s?-?\s?sets?|gift\s?-?\s?(?:box|pack|bundle)(?:\s+sets?)?|coffrets?|"
     r"(?:\d|two|three|four)\s?-?\s?(?:piece|pcs?)\s+(?:gift\s+)?sets?")
 _ML_RE = re.compile(r"(?<![\w.])(\d{1,4}(?:\.\d{1,2})?)\s?mls?\b")
@@ -267,7 +276,7 @@ _LOOK_FACTS = tuple((name, _rx(words)) for name, words in (
     ("mono", r"mono"), ("obi", r"(?:with\s+)?obi(?:\s+strip)?"),
     ("alt cover", r"(?:alt(?:ernat(?:e|ive))?|variant|special)\s+(?:cover|art(?:work)?|sleeve)"),
     ("first press", r"(?:1st|first|og|original(?:\s+(?:uk|us|\d{4}))?)\s+press(?:ing)?s?"),
-    ("repress", r"re\s?-?\s?press(?:ing|ed)?|re\s?-?\s?issued?"),
+    ("repress", r"re\s?-?\s?press(?:ing|ed)?"), ("reissue", r"(?:(?:19|20)\d\d\s+)?re\s?-?\s?issued?"),
     ("box set", r"(?:super\s+deluxe\s+|vinyl\s+|lp\s+|deluxe\s+)?box(?:ed)?\s?-?\s?sets?"),
     ("ep", r"e\.?p\.?"), ("extras", r"slip\s?mats?|t\s?-?shirts?|tote|posters?|frames?|bundle|postcards?|(?:art\s+)?print|cd\s+bundle")))
 _RECORD_SIZE_RE = re.compile(r"(?<![\w.])(7|10|12)\s?(?:\"|-?\s?in(?:ch)?\b)")
@@ -301,6 +310,15 @@ _MENS_LINES_RE = _rx(r"the\s+scent|eros|aventus|dylan\s+blue|stronger\s+with\s+y
 _WOMENS_LINES_RE = _rx(r"scandal|alien|angel|fantasy|eternity|obsession|euphoria|escape|cool\s+water|joop|brit|weekend|touch|the\s+one|light\s+blue|"
     r"guilty|code|born\s+in\s+roma|hugo|in2u|black\s+xs|burberry\s+her|allure|"
                        r"libre|my\s+way|si|good\s+girl|crystal|bright\s+crystal|l'eau")
+# Lines made for one sex only, so that "Mens" says nothing new. Of every other one there may be a second scent: "Jimmy Choo EDP" and "Jimmy Choo Mens EDP"
+_HIS_RE = _rx(r"sauvage|fahrenheit|dior\s+homme|bleu|egoiste|antaeus|aventus|green\s+irish\s+tweed|silver\s+mountain(?:\s+water)?|viking|eros|dylan\s+blue|pour\s+homme|"
+    r"acqua\s+di\s+gio|stronger\s+with\s+you|la\s+nuit\s+de\s+l'homme|l'homme|kouros|myslf|ysl\s+y|y\s+(?:edp|edt|eau|le)|invictus|1\s+million|phantom|le\s+male|le\s+beau|ultra\s+male|bottled|"
+    r"gentlem[ae]n|terre|h24|habit\s+rouge|luna\s+rossa|wanted|chrome|spicebomb|polo|explorer|legend|individuel|starwalker|noir\s+extreme|grey\s+vetiver|cool\s+water|"
+    r"hero|mr\s+burberry|uomo|club\s+de\s+nuit\s+intense|asad|toy\s+boy|man\s+in\s+black|aqva|layton|herod|pegasus|percival|fierce|only\s+the\s+brave|bad\s+boy|hugo|hawas|one\s+man\s+show")
+_HERS_RE = _rx(r"miss\s+dior|j'?\s?adore|(?:hypnotic\s+|pure\s+)?poison|no5|coco(?:\s+mademoiselle)?|mademoiselle|chance|gabrielle|good\s+girl|la\s+vie\s+est\s+belle|idole|tresor|hypnose|"
+    r"black\s+opium|libre|mon\s+paris|alien|angel|scandal|classique|la\s+belle|divine|si|my\s+way|flowerbomb|bonbon|daisy|perfect|flora|bloom|olympea|lady\s+million|fame|irresistible|l'interdit|"
+    r"crystal\s+noir|bright\s+crystal|yellow\s+diamond|dylan\s+(?:purple|pink|turquoise)|light\s+blue|paradoxe|candy|delina|cassili|oriana|valaya|yara|cloud|ariana\s+grande|burberry\s+(?:her|goddess)|"
+    r"goddess|my\s+burberry|chloe|nomade|nina|for\s+her|euphoria|fantasy|viva\s+la\s+juicy|donna|voce\s+viva|toy\s+2|i\s+want\s+choo|mon\s+guerlain|shalimar|omnia|signorina|be\s+delicious")
 _FOR_WHOM_RE = re.compile(r"\bpour\s+(homme|femme)\b|\b(uomo|donna|homme|femme)\b|\bfor\s+(her|women|him|"
     r"men)\b(?=.*?(?:\bparfum|\btoilette|\bed[pt]\b|\d\s?ml))")
 _HOUSE_NAMES = tuple((re.compile(rf"\b(?:{words})\b"), ours) for words, ours in (
@@ -312,7 +330,7 @@ _HOUSE_NAMES = tuple((re.compile(rf"\b(?:{words})\b"), ours) for words, ours in 
     (r"yves\s+saint\s+laurent(?:\s+ysl)?|ysl(?:\s+yves\s+saint\s+laurent)?", "ysl"),
     (r"jean\s+paul\s+gaultier(?:\s+jpg)?|jpg(?:\s+jean\s+paul\s+gaultier)?", "jpg"),
     (r"maison\s+francis\s+kurkdjian(?:\s+paris)?|mfk", "mfk"), (r"parfums\s+de\s+marly|pdm", "pdm"), (r"tf(?=\s)", "tom ford"),
-    (r"by\s+kilian", "kilian")))
+    (r"by\s+kilian", "kilian"), (r"maison\s+(?:martin\s+)?margiela", "margiela"), (r"escentric\s+molecules?", "escentricmolecules"), (r"parfums\s+christian\s+dior|dior\s+parfums", "dior")))
 
 _GAME_HOUSES = tuple((name, _rx(words)) for name, words in (
     ("limited run", r"limited\s+run(?:\s+games)?(?:\s*(?:games)?\s*#?\s?\d{1,3})?|lrg(?:\s*#?\s?\d{1,3})?"),
@@ -339,7 +357,7 @@ _REGION_RE = (("us", re.compile(r"(?<!\w)(?:US|USA|NTSC(?:[\s/-]?U(?:/C)?)?|Amer
               ("language", re.compile(r"(?<!\w)(?:german|french|spanish|italian|dutch|polish|arabic|russian|"
               r"portuguese)(?:\s+(?:version|edition|language|copy|cover|box))?(?!\w)", re.IGNORECASE)))
 _PLATFORMS = tuple((name, _rx(words)) for name, words in (
-    ("switch 2 edition", r"(?:nintendo\s+)?switch\s?2\s+edition"), ("switch 2", r"(?:nintendo\s+)?switch\s?2|ns2"),
+    ("switch 2", r"(?:nintendo\s+)?switch\s?2|ns2|sw2"),
     ("switch", r"(?:nintendo\s+)?switch(?:\s+(?:oled|lite))?|nsw"), ("ps5", r"(?:sony\s+)?(?:play\s?station|ps)\s?5"),
     ("ps4", r"(?:sony\s+)?(?:play\s?station|ps)\s?4"),
     ("ps3", r"(?:play\s?station|ps)\s?3"), ("ps2", r"(?:play\s?station|ps)\s?2"), ("ps1", r"(?:play\s?station|ps)\s?(?:1|one)"),
@@ -378,9 +396,11 @@ _PAIR_RE = _rx(r"duo(?:\s+pack)?|twin(?:\s+pack)?|(?:2|two)\s?-?\s?(?:pack|handl
     r"\d\s+extra\s+\w+")
 _CODE_RE = re.compile(r"(?<!\w)([a-z]{2}\d{3}[a-z0-9]{0,6})(?!\w)")
 
+# Whose pictures make it another book, with a price of its own, whether or not the seller says "illustrated"
+_ILLUSTRATORS_RE = _rx(r"(jim\s+kay|mina\s?lima|chris\s+riddell|jemima\s+catlin|alan\s+lee|olivia\s+lomenech\s+gill)(?:'s)?")
 # Names a seller adds to a title, or leaves out of it. A name is only taken as a whole: "Pierce Brown" is a writer, "brown" a colour
 _WRITERS = tuple(w.split() for w in (
-    "jim kay|rebecca yarros|sarah maas|brandon sanderson|rf kuang|r kuang|joe abercrombie|james islington|pierce brown|jk rowling|jrr tolkien|"
+    "rebecca yarros|sarah maas|brandon sanderson|rf kuang|r kuang|joe abercrombie|james islington|pierce brown|jk rowling|jrr tolkien|"
     "stephen king|freida mcfadden|richard osman|victoria aveyard|holly black|leigh bardugo|cassandra clare|"
     "lauren roberts|rachel gillig|callie hart|carissa broadbent|jennifer armentrout|donna tartt|madeline miller|ve schwab|alix harrow|bonnie garmus|"
     "ml wang|john gwynne|robin hobb|george martin|patrick rothfuss|neil gaiman|"
@@ -394,7 +414,30 @@ _WRITERS = tuple(w.split() for w in (
     "rachel harrison|sandy mitchell|mike brooks|peter fehervari|josh reynolds|phil kelly|"
     "jude reid|noah van nguyen|darius hinks|justin hill|robert rath|danie ware|steve parker|marc collins|david annandale|james swallow|ben counter|"
     "william king").replace("-", " ").split("|"))
-_AFTER_BY_RE = re.compile(r"(?<!illustrated )(?<!illustrations )(?<!signed )(?<!introduction )(?<!inspired )\bby\s+((?:(?:[a-z]\.\s?|"
+# Behind "by" may also stand who printed it: "Dune Hardback by Centipede Press"
+_PRINTED_BY_RE = _rx(r"press|books|publish\w+|editions?|society|house|library|club|crate|company|store|shop|studios?|bindery|binding|kickstarter|exclusive")
+# What follows a person's name where that is no writer but an edition: "Edward Gorey Cover"
+_NO_SURNAMES = frozenset("""
+    edition cover version variant art artwork illustrated illustrations translation bundle set series books collection special exclusive slipcase
+    """.split())
+# Series that a title names beside the book's own name. Where the post's name is the series itself, another volume has a name of its own
+_SERIES_NAMES = """
+thursday murder club|horus heresy|siege of terra|empyrean|lyrian sea|killmarth trials|sun eater|stormlight archive|roots of chaos|wheel of time|
+kingkiller chronicle|gentleman bastard|gentleman bastards|first law|age of madness|red rising saga|red rising|hierarchy|mistborn|cosmere|farseer|
+realm of the elderlings|malazan book of the fallen|malazan|throne of glass|court of thorns and roses|crescent city|shatter me|powerless trilogy|
+once upon a broken heart|caraval|folk of the air|shadow and bone|grishaverse|six of crows|serpent and dove|blood and ash|flesh and fire|
+crowns of nyaxia|empire of the vampire|nevernight|nevernight chronicle|dark rise|hunger games|harry potter|discworld|cormoran strike|jack reacher|
+robert langdon|slow horses|slough house|rivers of london|dresden files|expanse|wayfarers|monk and robot|locked tomb|scholomance|poppy war|
+green bone saga|burning kingdoms|dandelion dynasty|broken earth|inheritance cycle|percy jackson|heroes of olympus|artemis fowl|skulduggery pleasant|
+his dark materials|book of dust|lord of the rings|song of ice and fire|witcher|dune chronicles|hyperion cantos|culture|murderbot diaries|
+bequin|eisenhorn|ravenor|gaunts ghosts|dawn of fire|ciaphas cain|night lords|first claw|primarchs|dark imperium|gotrek and felix|
+dungeon crawler carl|cradle|bridgerton|housemaid|housemaid series|windy city|off campus|dreamland billionaires|twisted series|knockemout|
+emily wilde|legends and lattes|tide child|bone ships|bloodsworn saga|bloodsworn|faithful and the fallen|licanius|between two fires|
+raven scholar|eternal path|dragonsteel|secret projects|ascendance of a bookworm|earthsea|ember in the ashes|zodiac academy|fae and alchemy|
+drowning empire|assistant to the villain|plated prisoner|kingdom of the wicked|letters of enchantment|hidden legacy|fallen gods|winternight
+""".replace("\n", "").split("|")
+_AFTER_BY_RE = re.compile(r"(?<!illustrated )(?<!illustrations )(?<!signed )(?<!introduction )(?<!inspired )(?<!art )(?<!artwork )(?<!cover )(?<!edges )(?<!designed )"
+    r"(?<!foreword )(?<!translated )(?<!published )\bby\s+((?:(?:[a-z]\.\s?|"
     r"[a-z]\s)*)(?:[a-z'-]{2,}\b)(?:\s+(?:[a-z]\.?\s)?[a-z'-]{2,}\b)?(?:(?<= le)\s+[a-z]+|(?<= de)\s+[a-z]+|(?<= van)\s+[a-z]+)?)")
 _FACT_WORDS = frozenset("""
     hardback hardcover hb paperback pb signed special limited exclusive edition waterstones fairyloot illumicrate goldsboro folio sprayed deluxe
@@ -424,7 +467,7 @@ _BOTH_WAYS = {  # words of a lane that either title may leave out
 _MORE_SALE_TALK = {
     BOOK: frozenset(
         "complete bloomsbury penguin orbit gollancz macmillan harpercollins harper voyager hodder faber tor romance reading bookish booktube "
-        "dj dustjacket".split()),
+        "dj dustjacket mint orion picador virago puffin".split()),
     WARHAMMER: frozenset("40k aos sci fi scifi grimdark horus heresy nib".split()),
     POPMART: frozenset("kpop lisa scratch qr verified 1pc 1pcs unopen".split()),
     JELLYCAT: frozenset("london attached".split()), VINYL: frozenset("ltd nm sleeve stereo ost".split()),
@@ -433,7 +476,15 @@ _MORE_SALE_TALK = {
 }
 
 
-_BY_WHOM_RE = re.compile(r"\bby\s+(?:[A-Z][A-Za-z'.-]*\s+){1,3}[A-Z][a-z'-]+(?![\w])")
+# How a post ends that only says where to buy it. ("Waterstones", "HMV" and "WHSmith" mean an edition: see ``_HOUSES``)
+_SHOP_NAMES = (r"(?:the\s+range|harrods|selfridges|fenwicks?|liberty(?:\s+london)?|harvey\s+nichols|john\s+lewis|marks\s*(?:&|and)\s*spencers?|"
+               r"m\s?&\s?s|next|tk\s?maxx|b\s?&\s?m|home\s+bargains|the\s+entertainer|smyths(?:\s+toys)?|argos|amazon|currys|boots|superdrug|look\s?fantastic|"
+               r"space\s+nk|sephora|fortnum\s*(?:&|and)\s*mason|flannels|house\s+of\s+fraser|debenhams|very|tesco|asda|sainsbury'?s|morrisons|costco|aldi|"
+               r"lidl|waitrose|the\s+perfume\s+shop|the\s+fragrance\s+shop|cult\s+beauty|all\s?beauty|notino|scan|box|ao|shop\s?to|the\s+game\s+collection|hit|coolshop)")
+_AT_A_SHOP_RE = re.compile(rf"\s*(?:\(\s*(?:at\s+|from\s+)?{_SHOP_NAMES}(?:\.com|\.co\.uk|\s+uk)?\s*\)|(?:\s[-–—|@]|\bat|\bfrom)\s*{_SHOP_NAMES}(?:\.com|\.co\.uk|\s+uk)?)\s*$",
+    re.IGNORECASE)
+
+
 _BOOK_TOO_RE = re.compile(r"\bwaterstones\b|\b(?:hard|paper)(?:backs|covers)\b|\bbooks?\b.*\bbox(?:ed)?\s?set\b|\bbox(?:ed)?\s?set\b.*\bbooks?\b|"
     r"\bdust\s?(?:jacket|wrapper)|\bspredges\b|\bsprayed\b|"
                           r"\bcodex\b|\bbattletome\b|\baudio\s?book|\buncorrected\s+proof\b|\bmanga\b|"
@@ -461,15 +512,17 @@ def lanes_of(title: str) -> frozenset[str]:
     found = set(lanes(title))
     if VINYL in found:
         found.discard(FRAGRANCE)  # Taylor Swift's "Sweat and Vanilla Perfume" pressing
+    if {GAME, VINYL} <= found and re.search(r"\bcollector.*(?:\bw/|\bwith\b|\binc|\+).*\bvinyl\b", title, re.IGNORECASE):
+        found.discard(VINYL)  # the record in a collector's edition
     if re.search(r"\bsiege\s+of\s+terra\b", title, re.IGNORECASE):
         found.add(WARHAMMER)  # half the sellers of its novels name only the series
     if found - {WARHAMMER}:
         return frozenset(found)
     if _BRANDED_GAME_RE.search(title):
         found.add(GAME)
-    elif _NOT_A_LANE_RE.search(title):  # LEGO, cards, Funko: they have rules of their own
+    elif other_goods(title):  # LEGO, cards, Funko: they have rules of their own
         return frozenset(found)
-    elif _BOOK_TOO_RE.search(title) or _known_writers(_plain(title)) or not found and _BY_WHOM_RE.search(title):
+    elif _BOOK_TOO_RE.search(title) or _known_writers(_plain(title)) or _ILLUSTRATORS_RE.search(_plain(title)):
         found.add(BOOK)
     elif _BLIND_TOO_RE.search(title):
         found.add(POPMART)  # one box, the whole set or the one you can see: the same three prices
@@ -477,6 +530,8 @@ def lanes_of(title: str) -> frozenset[str]:
         found.add(FRAGRANCE)
     elif _VINYL_TOO_RE.search(title):
         found.add(VINYL)
+    elif re.search(r"\bcurrent\s?body\b", title, re.IGNORECASE):
+        found.add(BEAUTY_TECH)
     return frozenset(found)
 
 
@@ -533,6 +588,8 @@ def _ordinary_facts(r: _Reader, which: frozenset[str]) -> None:
     for name, rx in _HANDLED:
         if name != "fake" or which:
             r.take(name, rx)
+    if kind_of_box(r.raw) and r.has(_rx(r"box(?:es)?|cases?|delight")):
+        r.cut(_IN_THE_BOX_OF_CARDS_RE)
     for name, rx in _SIGNED:
         if r.take(f"signed:{name}", rx):
             r.cut(_SIGNED[2][1])
@@ -542,7 +599,7 @@ def _ordinary_facts(r: _Reader, which: frozenset[str]) -> None:
         r.text = re.sub(r"(?<![\w./])1/(?=\d{2,4}(?:00|50)\b|\d00\b)", "1 of ", r.text)  # "1/500" is a kit's scale everywhere else
     if r.take("numbered", _NUMBERED_RE) | r.take("numbered", _OF_A_RUN_RE) and limits:
         r.choose("limit", *limits)
-    r.cut(re.compile(r"\b\d{3,5}\s+(?:copies|made|worldwide|pressed|units)\b|(?<=\bltd\s)\d{3,5}\b|(?<=\blimited\s)\d{3,5}\b"))
+    r.cut(re.compile(r"\b\d{3,5}\s+(?:copies|made|worldwide|pressed|units|only)\b|(?<=\bltd\s)\d{3,5}\b|(?<=\blimited\s)\d{3,5}\b"))
     if FRAGRANCE not in which and (ounces := _OZ_RE.findall(r.text)):
         r.choose("ounces", *(f"{float(n):g}" for n in ounces))  # a Stanley's "40oz" is "1.18L" elsewhere: only another number differs
         r.cut(_OZ_RE)
@@ -552,7 +609,8 @@ def _ordinary_facts(r: _Reader, which: frozenset[str]) -> None:
     if len(sizes) > 1 or several:
         r.said.add("gift set")  # "50ml + 10ml", "5 x 9ml"
     r.cut(_ML_RE), r.cut(_OZ_RE)
-    r.take("gift set", _GIFT_SET_RE)
+    if not other_goods(r.raw) and not (GAME in which and r.has(_HARDWARE_RE)):  # a LEGO set, a tin of cards or a console is itself, whoever calls it a gift set
+        r.take("gift set", _GIFT_SET_RE)
     for n in _SCALE_RE.findall(r.text):
         if n != "100" or which & {POPMART}:
             r.said.add(f"scale:{n}")
@@ -567,8 +625,15 @@ def _tiers(r: _Reader, *names: str) -> None:
         r.take(f"tier:{name}", _TIER_RES[name])
 
 
+_SIGNED_EDITION_RE = re.compile(r"\bsigned\s+(?:exclusive\s+)?ed(?:itio)?n\b", re.IGNORECASE)
+_AS_WATERSTONES_RE = re.compile(r":\s*(signed|exclusive|signed\s+exclusive)\s+edition\b[^()]{0,60}\((?:hardback|paperback)\)", re.IGNORECASE)
+
+
 def _book(r: _Reader, which: frozenset[str]) -> None:
-    r.text = re.sub(r"(?<!\w)(?:hard\s?(?:back|cover)s?|h/?b|hbk|hc|cased)(?!\w)", " hardback ", r.text)
+    r.text = re.sub(r"(?<!\w)(?:bks?\.?|book)(?=\s?\d)", " book ", re.sub(r"(?<!\w)illust?s?(?!\w)\.?", "illustrated ", r.text))
+    r.text = _ONE_TO_FEW_RE.sub(lambda m: f" books 1-{max(re.findall(r'[0-9]+', m[0]), key=int)} ", r.text)  # "bks 1, 2 & 3"
+    r.text = re.sub(r"(?<!\w)x\s?([2-9])(?=\s+(?:books?|hard|paper|novels?|volumes?)\b)", r" \1 ", r.text)  # "x3 books"
+    r.text = re.sub(r"(?<!\w)(?:hard\s?(?:back|cover|bound|bk)s?|h/back|h/?bd?|hd?bc?ks?|hcvr|hc|cased)(?!\w)", " hardback ", r.text)
     r.text = re.sub(r"(?<!\w)(?:paper\s?-?back|p/?b|pbk|soft\s?-?\s?(?:back|cover)|mass\s+market|mmpb)(?!\w)", " paperback ", r.text)
     if WARHAMMER in which and not re.search(r"\bhardback|\bpaperback|\b(?:special|limited|collector'?s?|signed)\b|\bnovel\b|\bbooks?\b",
         r.text) or re.search(r"\bbattle\s?force\b", r.text):
@@ -581,6 +646,10 @@ def _book(r: _Reader, which: frozenset[str]) -> None:
     r.take("later printing", _rx(r"(?:2nd|3rd|[4-9]th|1\dth|second|third|later)\s+(?:print(?:ing)?|impression|reprint)|reprint"))
     r.take("first", _FIRST_RE)
     r.take("edges", _EDGES_RE)
+    if _SIGNED_EDITION_RE.search(r.raw):
+        r.choose("perhaps", "printed once")
+    if as_waterstones := _AS_WATERSTONES_RE.search(r.raw):  # "The Divines: Exclusive Edition - Killmarth Trials Book 2 (Hardback)"
+        r.choose("perhaps", "waterstones", *(["waterstones exclusive"] if as_waterstones[1].lower().endswith("exclusive") else []))
     # "Solo Leveling" is sold as both
     for told, rx in (("drawn", _rx(r"mangas?|comics?|graphic\s+novels?|manhwa")), ("written", _rx(r"light\s+novels?|novels?"))):
         if r.cut(rx):
@@ -591,8 +660,14 @@ def _book(r: _Reader, which: frozenset[str]) -> None:
     if r.take("illustrated", _rx(r"(?:interactive\s+(?:&\s+|and\s+)?|fully\s+)?illustrat(?:ed|"
         r"ions)(?:\s+ed(?:ition)?)?(?:\s+by)?")) and illustrator and "house:folio" in r.said:
         r.said.discard("illustrated")
+    if re.search(r"\billustrated\s+by\s+the\s+author\b", _plain(r.raw)):
+        r.choose("illustrator", "author"), r.cut(_rx(r"(?:by\s+)?the\s+author"))
+    if by := _ILLUSTRATORS_RE.findall(r.text):
+        r.choose("illustrator", *(name.replace(" ", "") for name in by))
+        r.cut(_ILLUSTRATORS_RE)
+        if "house:folio" not in r.said:
+            r.said.add("illustrated")
     r.cut(_rx("interactive"))
-    r.text = re.sub(r"\b(?:dark\s+horse|viz\s+media|yen\s+press|kodansha|titan\s+manga)\b", " ", r.text)
     r.text = _VOLUME_THEN_KIND_RE.sub(r"\1 \2 , ", r.text)  # "Volume 2 Hardcover" is one book, "2 Hardcovers" are two
     counts = {_NUMBER_WORDS.get(n, n) for n in re.findall(r"(?<!\w)(?:sets?\s+of\s+)?(\d{1,2}|two|three|four|five|six|"
         r"seven)(?=\s?-?\s?(?:x\s+)?(?:books?|hardbacks?|paperbacks?|volumes?)\b)|(?<=\bset\sof\s)(\d)\b", r.text) for n in n if n}
@@ -603,6 +678,8 @@ def _book(r: _Reader, which: frozenset[str]) -> None:
         r.cut(_rx(r"collection|books?")), r.choose("how many", *counts)
     if paper:
         r.said.add("paperback")
+    elif re.search(r"\bhardback\b", r.text):
+        r.choose("binding", "hardback")
     if (series := _SERIES_BOOK_RE.search(r.text)) and (names := {_stem(w.replace("'", "")) for w in series[1].split()} - _NEVER - _FACT_WORDS):
         r.choose("series", *names, series[2])
     r.cut(_rx("hardback|paperback"))
@@ -620,7 +697,8 @@ def _book(r: _Reader, which: frozenset[str]) -> None:
 
 _CHAPTERS_RE = _rx(r"blood\s+angels|dark\s+angels|space\s+wolves|black\s+templars|deathwatch|ultramarines|imperial\s+fists|iron\s+hands|"
     r"raven\s+guard|salamanders|white\s+scars|crimson\s+fists")
-_VOLUME_THEN_KIND_RE = re.compile(r"\b(vol(?:ume)?|book|part|no)\.?\s*(\d{1,2}|two|three|four|five|six|seven)\s+(?=hardback|paperback|book)")
+_ONE_TO_FEW_RE = re.compile(r"(?<!\w)(?:books?|vol(?:ume)?s?\.?)\s*1(?:\s*(?:,|&|\+|and|-|to)\s*(?:&\s*|and\s+)?[2-9]\b){1,8}")
+_VOLUME_THEN_KIND_RE = re.compile(r"(#|\bvol(?:ume)?|\bbook|\bpart|\bno)\.?\s*(\d{1,2}|two|three|four|five|six|seven)\s+(?=hardback|paperback|book)")
 _RULES_NOW = {"10", "11", "4"}  # 40,000 and Age of Sigmar: a box "9th Edition" has other models in it than today's
 
 
@@ -629,11 +707,23 @@ def _warhammer(r: _Reader, which: frozenset[str]) -> None:
         r.choose("system", "sigmar")
     if r.has(_rx(r"(?:wh\s?)?40\s?k|40\s?000")):
         r.choose("system", "40k")
+    if r.cut(_rx(r"(?:warhammer\s+|wh\s?)?30\s?(?:k|000)")):
+        r.choose("system", "30k")
+    r.cut(_rx(r"(?<=citadel )colou?r"))
     if r.has(_rx(r"black\s+library|hard\s?(?:back|cover)|paper\s?back|hb|pb|novels?|omnibus|codex|battletome|rule\s?book|"
         r"audio\s?book")) or _known_writers(r.text):
         r.said.add("a book")
+    if r.has(_rx(r"siege\s+of\s+terra|horus\s+heresy|primarchs")):  # "The Solar War (Siege of Terra Book 1)": half the sellers leave the number out
+        number_in_it = re.compile(r"(?<!\w)(?:(?:(?<=terra )|(?<=heresy )|(?<=primarchs ))#?|(?:book|bk|no\.?|#)\s?#?)(\d{1,2})(?!\w)")
+        if named := number_in_it.findall(r.text):
+            r.choose("number in the series", *named), r.cut(number_in_it)
     r.cut(_rx(r"(?:warhammer\s+|wh\s?)?(?:40\s?k|40[\s.]?000)|warhammer(?:\s+age\s+of\s+sigmar)?|age\s+of\s+sigmar|aos|games\s+workshop|"
         r"black\s+library|(?:the\s+)?horus\s+heresy|(?:the\s+)?siege\s+of\s+terra"))
+    if not r.has(_rx(r"legions\s+imperialis|adeptus\s+titanicus|aeronautica(?:\s+imperialis)?")):
+        r.take("scale:epic", _rx(r"epic\s+scale"))  # the same tank an inch long, for another game
+    r.cut(_rx(r"epic\s+scale|model\s+kits?|core(?=\s+(?:box|set)(?!\s+(?:only|rules)))"))
+    if r.has(_rx(r"battle\s?force")):  # each autumn's boxes are the Christmas ones
+        r.cut(_rx(r"\(?(?:christmas|xmas)(?:\s+20\d\d)?\)?"))
     r.text = re.sub(r"\bmark\s+(?=[ivx]+\b|\d)|\bmk(?=[ivx]+\b|\d)", " mk ", re.sub(r"\bbattle\s+force\b", " battleforce ", r.text))
     if r.has(_CHAPTERS_RE):  # they are Space Marines, whether a seller says so or not
         r.cut(_rx(r"(?<!chaos )space\s+marines"))
@@ -648,13 +738,15 @@ def _warhammer(r: _Reader, which: frozenset[str]) -> None:
 
 
 def _jellycat(r: _Reader, which: frozenset[str]) -> None:
-    r.text = re.sub(r"\bjelly\s+cat\b", "jellycat", r.text)
+    r.text = re.sub(r"\bjelly\s+cat\b", "jellycat", re.sub(r"\bfuddle\s?-?\s?wuddle", "fuddlewuddle", r.text))
+    r.text = re.sub(r"\bamuse?ables?\b", "amuseable", re.sub(r"\bbarth?ol[eo]mew\b", "bartholomew", r.text))
+    r.cut(_rx(r"(?<=\s)(?:in\s+)?sizes?|approx(?:imately)?|cm\s+tall"))
     for name, rx in _JELLY_FORMS:
         r.take(f"form:{name}", rx)
     r.said.discard("form:more") if r.said & {"gift set"} else None
     if "form:charm" in r.said:
         r.said.discard("form:key ring")
-        r.cut(_rx(r"clips?\s?-?\s?on"))
+        r.cut(_rx(r"clips?(?:\s?-?\s?on)?"))
     sized = r.has(_SIZED_RE)
     sizes, heights = set(), {int(n) for n in _CM_RE.findall(r.text)}
     for name, rx in _SIZE_RES:
@@ -669,7 +761,9 @@ def _jellycat(r: _Reader, which: frozenset[str]) -> None:
     r.said |= {f"size:{name}" for name in sizes if len(sizes) == 1 or not (name == "small" and "tiny" in sizes)}
     if heights:
         r.choose("height", *map(str, heights))
-    if sized and "form:charm" not in r.said:
+    if "form:bag" in r.said:
+        r.cut(_rx(r"(?:with\s+)?(?:an?\s+)?(?:adjustable\s+|removable\s+)?straps?"))
+    if sized and r.said.isdisjoint({"form:charm", "form:bag"}):
         r.said.add("sold in sizes")
     r.cut(_CM_RE), r.cut(_INCHES_RE)
     if re.search(r"\bbear\b", r.text) and not r.has(_rx(r"bashful|fuddlewuddle|cordy|poppet")):
@@ -679,10 +773,14 @@ def _jellycat(r: _Reader, which: frozenset[str]) -> None:
 def _popmart(r: _Reader, which: frozenset[str]) -> None:
     r.text = re.sub(r"\bcry\s+baby\b", "crybaby", re.sub(r"\bskull\s+panda\b", "skullpanda", r.text))
     r.text = re.sub(r"\bpop\s+mart\b", "popmart", r.text)
+    r.text = re.sub(r"\bblind\s?-?\s?bags?\b", " blind box ", re.sub(r"\b([an])\s+to\s+([mz])\b", r"\1-\2", r.text))
+    # "case fresh", "chance of a secret": one box as it came
+    r.cut(_rx(r"case\s+fresh|(?:with\s+)?(?:a\s+)?(?:chance|possib\w+)\s+(?:at|of|for|to\s+(?:get|pull|win))?\s*(?:an?\s+|the\s+)?(?:secret|chase)(?:\s+figure)?"))
     if r.said & {"scale:400", "scale:1000", "scale:100", "scale:200"}:
         r.cut(_rx("mega|collection|large|big|huge|disney"))
     r.said.discard("gift set")
     r.text = re.sub(r"\bhanging\s+cards?\b", " pendant ", r.text)
+    r.cut(_rx(r"(?:with|inc(?:l(?:udes|uding)?)?|\+)\s+(?:(?:its|the|original)\s+)?(?:box\s*(?:,|&|and|\+)?\s*(?:(?:id\s+)?cards?)|(?:id\s+)?cards?\s*(?:&|and|\+)\s*box)"))
     r.take("extra", _rx(r"(?:for|fits?)\s+(?:(?:\d+\s?cm|pop\s?mart|popmart|your|my|the)\s+){0,2}(?:labubus?|dolls?)"))
     for a, b, c, d in _LETTERS_RE.findall(r.text):
         r.said.add(f"letters:{a or c}-{b or d}")
@@ -696,6 +794,7 @@ def _popmart(r: _Reader, which: frozenset[str]) -> None:
     r.take("known one", _KNOWN_RE)
     one = r.cut(re.compile(r"\b(?:one|1|single)\s+(?:sealed\s+)?(?:blind\s+)?box\b|\bfrom\s+(?:an?\s+)?(?:\w+\s+)?(?:case|set|carton|box)\b"))
     one = one | r.cut(_ONE_EACH_RE) | r.cut(re.compile(r"\b(?:1|one)\s+(?=(?:sealed\s+)?(?:blind|figure|random|box))"))
+    r.take("carton", _rx(r"(?:sealed\s+)?cartons?"))  # several whole sets
     if few := re.search(r"(?<!whole )(?<!full )(?<!complete )\b(?:set|lot|bundle|pack|box)\s+of\s+([23])\b|(?<!\w)([23])\s?x(?!\w)|"
         r"(?<!\w)x\s?([23])(?!\w)", r.text):
         r.said.add(f"only {few[1] or few[2] or few[3]}")  # three out of a set of six
@@ -724,9 +823,14 @@ def _popmart(r: _Reader, which: frozenset[str]) -> None:
 
 
 def _vinyl(r: _Reader, which: frozenset[str]) -> None:
-    if r.has(_rx(r"vinyls?|\d{0,2}\s?x?\s?lps?|(?:7|10|12)\s?-?(?:\"|inch|in)|picture\s+discs?|zoetrope")):
+    r.cut(_rx(r"(?:feat(?:uring)?|ft)\.?\s+[a-z]+\s+[a-z]+"))
+    r.text = re.sub(r"\b(?:indies?|independent)\s+exc?\b\.?", "indie exclusive", r.text)
+    if r.has(_rx(r"vinyls?|\d{0,2}\s?x?\s?lps?|(?:7|10|12)\s?-?(?:\"|inch|in)|picture\s+discs?|zoetrope|dinked|assai\s+obi|eco\s?-?\s?record")):
         r.said.add("vinyl")
+    r.text = re.sub(r"\bstore\s+(?=exclusive\b)", " ", r.text)
+    r.cut(_rx(r"bio(?=\s?-?\s?(?:vinyl|attributed))|eco\s?-?\s?(?:record|vinyl)|recycled(?=\s+(?:black\s+)?vinyl)"))
     r.text = re.sub(r"\bdouble\s+(?:lp\s+)?vinyl(?:\s+lps?)?\b", " 2lp ", re.sub(r"\btriple\s+(?:lp\s+)?vinyl(?:\s+lps?)?\b", " 3lp ", r.text))
+    r.text = re.sub(r"\b(vol(?:ume)?|part|pt|no)\b\.?\s*(\d{1,2})\b(?=\s+(?:lps?|vinyl|records?)\b)", r"\1 \2 ,", r.text)  # "Vol 4 LP" is one record
     r.text = re.sub(r"\bcolou?r(?:ed)?\b", "coloured", re.sub(r"\btranslucent\b|\bsee\s?-?\s?through\b", "transparent", r.text))
     r.text = re.sub(r"\bmarbled\b", "marble", re.sub(r"\bsplattered\b", "splatter",
         re.sub(r"\bswirled\b", "swirl", re.sub(r"\btri\s?-?\s?colou?r(?:ed)?\b", "tricolour", r.text))))
@@ -755,6 +859,8 @@ def _vinyl(r: _Reader, which: frozenset[str]) -> None:
         in_name = re.search(r"\bback (?:to|in) $", r.text[:spot.start()]) is not None  # "Back To Black LP", "Back In Black Red Vinyl"
         for shade in re.findall(rf"\b(?:{shades})\b", spot[1])[in_name:]:
             r.said.add(f"colour:{shade}")
+    if called := re.search(r"\b([a-z]{4,})\s+coloured\b", r.text):
+        r.choose("called", _stem(called[1]))  # "oyster coloured vinyl"
     if "coloured" in r.text and len({w for w in re.findall(r"[a-z]+", r.text)
         if w in _COLOURS} - {"coloured"}) or "colour:coloured" in r.said and len([f for f in r.said if f.startswith("colour:")]) > 1:
         r.said.discard("colour:coloured")
@@ -772,6 +878,9 @@ def _vinyl(r: _Reader, which: frozenset[str]) -> None:
 def _fragrance(r: _Reader, which: frozenset[str]) -> None:
     for rx, ours in _HOUSE_NAMES:
         r.text = rx.sub(ours, r.text)
+    r.text = re.sub(r"\bl'\s?(?=eau\s+de\s+(?:parfum|toilette)\b)", "", r.text)  # "La Vie Est Belle L'Eau de Parfum"
+    if r.has(_rx("escentricmolecules")) and not r.has(_rx(r"eau\s+de|ed[ptc]|parfum")):
+        r.text += " edt "  # all of theirs are
     r.cut(_rx(r"(?<=men's )cologne|(?<=mens )cologne|(?<=men )cologne|(?<=him )cologne"))
     if r.has(_rx("jo malone")) and not r.has(_rx(r"cologne\s+intense")):
         r.cut(_rx("cologne"))  # all of hers are
@@ -783,6 +892,8 @@ def _fragrance(r: _Reader, which: frozenset[str]) -> None:
             r.cut(_rx(r"pour\s+homme|homme|uomo")), r.choose("for", "men")
     who = {name for name, rx in _GENDERS if r.has(rx)}
     if who == {"women"} and _MENS_LINES_RE.search(r.text) or who == {"men"} and _WOMENS_LINES_RE.search(r.text):
+        r.said |= {f"for:{who.pop()}"}
+    elif len(who) == 1 and not r.has(_HIS_RE if who == {"men"} else _HERS_RE):
         r.said |= {f"for:{who.pop()}"}
     for who, rx in _GENDERS:
         if r.has(rx):
@@ -813,6 +924,30 @@ def _fragrance(r: _Reader, which: frozenset[str]) -> None:
         r.take("gift set", _rx(r"sets?|duo|trio|bundle|twin\s+pack"))
 
 
+_CONTENTS = frozenset("""
+    statue figurine figure bust diorama replica mask helmet stand base map letter book artbook steelbook card postcard poster print lithograph soundtrack vinyl lp cd record coin medal medallion pin badge
+    patch sticker decal keyring keychain charm necklace pendant ring notebook journal scarf flag banner lamp dice plush box case pouch bag game disc extra goody content prop sword dagger model compas
+    """.split())
+_NOT_THE_BOX_RE = _rx(r"only|no|not|missing|without|minus|bundle|controllers?|consoles?|codes?|keys?|choose|either|or|digital|dlc|unopened\s+box")
+
+
+def _without_contents(text: str) -> str:
+    """A collector's edition without the list of what is in it: "Collectors Ed. PS5 with life size mask + stand"."""
+    tier = _TIER_RES["collector"].search(text)
+    start = tier and re.compile(r"(?:(?<!\w)(?:with|w|inc(?:l(?:udes|uding)?)?)\b\.?|\+|&)").search(text, tier.end())
+    if not start or _NOT_THE_BOX_RE.search(text, start.start()):
+        return text
+    before, listed = text[:start.start()], text[start.end():]
+    platforms = [m[0] for _, rx in _PLATFORMS for m in rx.finditer(listed)][:1]
+    for _, rx in _PLATFORMS:
+        listed = rx.sub(" ", listed)
+    pieces = [[_stem(w) for w in re.findall(r"[a-z0-9']+", piece) if w not in _NEVER and w not in _SALE_TALK] for piece in re.split(r"[+&,()]|\band\b|\bwith\b", listed)]
+    pieces = [p for p in pieces if p]
+    if not pieces or any(p[-1] not in _CONTENTS or len(p) > 5 for p in pieces):  # ("... + Breath of the Wild" is a second game)
+        return text
+    return f"{before} {' '.join(platforms)} "
+
+
 def _game(r: _Reader, which: frozenset[str]) -> None:
     for name, rx in _REGION_RE:
         if rx.search(r.raw):
@@ -820,7 +955,10 @@ def _game(r: _Reader, which: frozenset[str]) -> None:
     r.text = re.sub(r"\bn\.?t\.?s\.?c\.?(?:[\s/-]?u(?:/c)?)?\b|\bus\s+(?:version|import|edition|copy|release)\b|\bjapan(?:ese)?\b|\bimport\b", " ",
         r.text)
     r.cut(re.compile(r"(?:\bincl(?:udes?|uding)?\b|\bwith\b|\+|&)\s+(?:a\s+)?free\s+[\w\s]{0,30}?upgrade\b"))
-    r.text = re.sub(r"\bplay\s?sta\w{2,6}\b", "playstation", re.sub(r"\b([a-z])-([a-z])\b", r"\1\2", r.text))  # "Legends: Z-A" is "ZA"
+    r.text = re.sub(r"\bplay\s?sta[a-z]{2,6}(?=\d?\b)", "playstation", re.sub(r"\b([a-z])-([a-z])\b", r"\1\2", r.text))  # "Legends: Z-A" is "ZA"
+    r.text = re.sub(r"\bswitch\s?2\s+edition\b", "switch 2", r.text)  # the Switch game with its upgrade: there is no other one for the Switch 2
+    r.cut(_rx(r"(?:(?:\+|&|and|with)\s+)?(?:an?\s+)?lenticular(?:\s+art)?\s+cards?"))
+    r.text = _without_contents(r.text)
     if contents := _IN_THE_BOX_RE.search(r.text):  # what a collector's edition comes with, or every copy: "w/ Map & Manual"
         if r.has(_TIER_RES["collector"]) or not set(re.findall(r"[a-z]{3,}", contents[1])) - _PAPERS - _NEVER - _SALE_TALK:
             r.text = f"{r.text[:contents.start()]} {r.text[contents.end():]}"
@@ -848,12 +986,23 @@ def _game(r: _Reader, which: frozenset[str]) -> None:
         if m not in ("collectors", "the", "new", "sealed", "pal", "english", "standard", "physical", "this", "switch")}
 
 
+_EMPTIES_ITSELF_RE = _rx(r"clean\s*(?:&|and)\s*empty|(?:auto|self)\s?-?\s?empty(?:ing)?")
+
+
 def _beauty_tech(r: _Reader, which: frozenset[str]) -> None:
+    r.text = re.sub(r"\bcurrent\s?body(?:\s+skin)?\b", "currentbody", r.text)
+    if r.has(_rx("currentbody")) and (series := re.search(r"\bseries\s*(\d)\b", r.text)):
+        r.said.add(f"mask series {series[1]}")
+    if r.take("machine:selfempty", _rx("selfempty")):
+        r.cut(_rx(r"(?:dock|base|station|system)"))
+    if r.has(_rx("ghd")):
+        r.cut(_rx(r"professional(?:\s+smart)?|smart(?=\s+styler)"))  # every one of theirs is called that
+    r.text = re.sub(r"\bco\s?-?\s?anda\s?(?:2x\b|2\b|x2\b)", " coanda2x ", r.text)
     r.text = re.sub(r"\bio\s+series\s+(\d{1,2})\b", r" io\1 ", re.sub(r"\bio\s?(\d{1,2})\b", r" io\1 ", r.text))
     r.text = re.sub(r"\boral\s?-?\s?b\b", " oralb ", r.text)
     if codes := set(_CODE_RE.findall(r.text)):
         r.choose("code", *(re.sub(r"(?<=\d)(uk|eu|us)(?:[a-z]{0,4})$", "", c) for c in codes))
-    r.text = re.sub(r"\bplatinum\s?(?:\+|plus\b)", " platinum ", re.sub(r"\bclean\s*(?:&|and)\s*empty\b", " ", r.text))
+    r.text = re.sub(r"\bplatinum\s?(?:\+|plus\b)", " platinum ", r.text)
     r.take("plug", _PLUG_RE), r.take("pair", _PAIR_RE)
     r.cut(_WITH_PARTS_RE)
     r.said |= {f"part:{w.rstrip('s')}" for w in _PARTS_RE.findall(r.text) if isinstance(w, str)}
@@ -875,6 +1024,116 @@ def _stem(word: str) -> str:
     return word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "us", "is")) else word
 
 
+# ---- what a title may say beside the name ----------------------------------------------------------------------------------------------
+# Whole phrases that name no other product. They only explain what the other title leaves out: "Grunge" may be a record's own name
+# Who prints a book. (Not "Vintage" or "Headline": those are words of names, and not
+# "Everyman's Library" or "Clothbound": those are editions)
+_IMPRINTS = (r"dark\s+horse(?:\s+(?:comics|books|manga))?|viz(?:\s+(?:media|manga|signature|llc))?|yen\s+press|kodansha(?:\s+comics)?|titan\s+(?:manga|books|comics)|"
+    r"seven\s+seas\s+(?:entertainment|manga)|(?:4th|fourth)\s+estate|image\s+comics|dc\s+comics|marvel\s+comics|boom\s+studios|jonathan\s+cape|michael\s+joseph|hamish\s+hamilton|"
+    r"chatto\s*(?:&|and)\s*windus|harvill\s+secker|fitzcarraldo(?:\s+editions)?|gollancz|hodderscape|bloomsbury(?:\s+publishing)?|harper\s?voyager|harper\s?collins|"
+    r"(?:penguin\s+)?random\s+house|penguin\s+books|simon\s*(?:&|and)\s*schuster|hodder(?:\s*(?:&|and)\s*stoughton)?|pan\s?macmillan|macmillan|faber(?:\s*(?:&|and)\s*faber)?|john\s+murray|"
+    r"canongate|weidenfeld(?:\s*(?:&|and)\s*nicolson)?|del\s+rey|jo\s+fletcher(?:\s+books)?|head\s+of\s+zeus|angry\s+robot|piatkus|electric\s+monkey|farshore|usborne|puffin\s+books|"
+    r"scholastic|walker\s+books|hachette|little,\s+brown|little\s+brown\s+book\s+group|orion\s+books|orbit\s+books|doubleday|bantam(?:\s+press)?|transworld|tor\s+(?:books|uk|bramble)|"
+    r"dc(?=\s+(?:hard\s?cover|hard\s?back|paper\s?back))|sci\s?-?\s?fi|science\s+fiction|serpent'?s\s+tail|profile\s+books|allen\s+lane|dorling\s+kindersley|thames\s*(?:&|and)\s*hudson|taschen|phaidon")
+_LABELS_TOO = (r"darkroom|matador(?:\s+records)?|sub\s+pop|republic\s+records|big\s+machine(?:\s+records)?|transgressive|nonesuch|because\s+music|communion\s+records|legacy\s+recordings|dead\s+oceans|real\s+gone(?:\s+music)?|secretly\s+canadian|jagjaguwar|partisan(?:\s+records)?|ninja\s+tune|def\s+jam|top\s+dawg(?:\s+entertainment)?|tde|third\s+man(?:\s+records)?|"
+    r"sacred\s+bones|nuclear\s+blast|roadrunner(?:\s+records)?|fueled\s+by\s+ramen|epitaph|fat\s+possum|captured\s+tracks|bella\s+union|city\s+slang|young\s+turks|saddest\s+factory|"
+    r"dirty\s+hit|so\s+young\s+records|speedy\s+wunderground|heavenly\s+recordings|erased\s+tapes|stones\s+throw|blue\s+note|verve(?:\s+records)?|impulse!?\s+records|"
+    r"sony\s+music|warner(?:\s+(?:records|music))?|bmg|mercury\s+kx|deutsche\s+grammophon|craft\s+recordings|mondo|waxwork(?:\s+records)?|data\s+discs|laced\s+records|iam8bit|music\s+on\s+vinyl|"
+    r"demon\s+records|cherry\s+red(?:\s+records)?|light\s+in\s+the\s+attic|numero(?:\s+group)?")
+_GENRES = (r"hip\s?-?\s?hop(?:\s+rap)?|trip\s?-?\s?hop|brit\s?-?\s?pop|post\s?-?\s?punk|shoe\s?gaze|grunge|synth\s?-?\s?pop|(?:indie|alt(?:ernative)?|prog(?:ressive)?|classic|psych|punk|hard|folk|soft|"
+    r"pop)\s+rock|heavy\s+metal|nu\s?-?\s?metal|r\s?&\s?b|drum\s*(?:&|and|n)\s*bass|(?:debut|studio)\s+(?:album|lp|record)|rap\s+(?:album|lp)|rap(?=\s*$)|jazz\s+(?:lp|vinyl|album)|house\s+music")
+_ASIDE_RES = {BOOK: _rx(_IMPRINTS + r"|(?:sunday|new\s+york)\s+times(?:\s+best\s?-?\s?sell(?:er|ing))?|(?:no\.?\s?1\s+|number\s+one\s+|international\s+)?best\s?-?\s?sell(?:er|ing)|booktok(?:\s+(?:sensation|"
+                       r"favou?rite))?|book\s?club|(?:great|good|gripping|brilliant)\s+read|(?:the\s+)?(?:latest|new|brand\s+new)\s+(?:novel|book|thriller)"),
+              VINYL: _rx(f"{_LABELS_TOO}|{_GENRES}"),
+              WARHAMMER: _rx(r"model\s+kits?|plastic(?:\s+(?:kit|models?|miniatures?))?|un\s?-?\s?(?:built|assembled|painted)|war\s?games?|table\s?top(?:\s+game)?|sci\s?-?\s?fi"),
+              GAME: _rx(r"j?rpgs?|fps|co\s?-?\s?op|(?:survival\s+)?horror(?:\s+game)|(?:action|adventure|racing|fighting|platform|puzzle|open\s+world|role\s+playing)(?:\s+adventure)?\s+game|metroidvania|"
+                       r"platformer|rogue\s?-?\s?(?:like|lite)|souls\s?-?\s?like|(?:rare|cult)\s+(?:classic|game)|multi\s?-?\s?player|kids'?\s+(?:\w+\s+)?game|(?<=fc\d\d )football(?:\s+game)?|football\s+game|single\s?-?\s?player|family\s+game|reversible\s+(?:cover|sleeve)"),
+              FRAGRANCE: _rx(r"niche|(?:private|the\s+private)\s+blend|designer(?:\s+(?:fragrance|scent|perfume))?|full\s+size|(?:sealed\s+|gift\s+|original\s+|retail\s+)?box(?!\s*sets?)|"
+                            r"(?:with|w|\+|&|and|inc)\s+(?:gift\s+)?(?:ribbon|bag|box)(?:\s*(?:&|and|\+)\s*(?:gift\s+)?(?:ribbon|bag|box))?|gift\s?-?\s?wrapped|(?:new\s+)?signature\s+scent|"
+                            r"(?:amber|floral|woody|vanilla|citrus|oriental)\s+(?:scent|notes?)"),
+              JELLYCAT: _rx(r"baby\s+safe|nursery|(?:cuddly|stuffed)\s+(?:toy|animal)|animal(?=\s*(?:soft|plush|toy|$))|collectors?(?:\s+item)?"),
+              POPMART: _rx(r"designer\s+(?:art\s+)?toys?|art\s+toys?|star\s+people(?=.*twinkle)|(?:official|flagship)\s+store|unscratched|collectors?(?:\s+item)?|kawaii|un\s?-?\s?scratched|hype\s+toy")}
+
+
+def _aside(title: str, which: frozenset[str]) -> set[str]:
+    """The words of a title that stand in a phrase naming no other product: a publisher, a label, a kind of music."""
+    text = _plain(title)
+    return {_stem(re.sub(r"'s?$", "", w).replace("'", "")) for lane in which if lane in _ASIDE_RES for m in _ASIDE_RES[lane].finditer(text)
+            for w in re.findall(r"[a-z0-9]+(?:'[a-z]+)?", m[0])}
+
+
+# Armies of Warhammer. Beside a box that has a name of its own the army says nothing new: "Spearhead City of Ash Skaven v Cities of Sigmar"
+_ARMIES_RE = _rx(r"(?:chaos\s+)?space\s+marines?|adeptus\s+(?:astartes|custodes|mechanicus)|astra\s+militarum|imperial\s+(?:guard|knights?)|adepta\s+sororitas|sisters\s+of\s+battle|"
+    r"grey\s+knights|chaos\s+(?:knights?|daemons)|world\s+eaters|death\s+guard|thousand\s+sons|emperor'?s\s+children|black\s+legion|iron\s+warriors|night\s+lords|word\s+bearers|alpha\s+legion|"
+    r"(?:craftworlds?\s+)?(?:asuryani|aeldari|eldar)|drukhari|dark\s+eldar|harlequins|necrons?|orks?|tyranids?|t'?au(?:\s+empire)?|(?:leagues\s+of\s+)?votann|genestealer\s+cults?|"
+    r"stormcast(?:\s+eternals)?|skaven|slaves\s+to\s+darkness|(?:blades\s+of\s+)?khorne|(?:maggotkin\s+of\s+)?nurgle|(?:disciples\s+of\s+)?tzeentch|(?:hedonites\s+of\s+)?slaanesh|nighthaunt|"
+    r"ossiarch(?:\s+bonereapers)?|soulblight(?:\s+gravelords)?|flesh\s?-?\s?eater\s+courts|gloomspite(?:\s+gitz)?|orruk(?:\s+warclans)?|ogor(?:\s+mawtribes)?|sons\s+of\s+behemat|seraphon|"
+    r"sylvaneth|lumineth(?:\s+realm\s?-?\s?lords)?|daughters\s+of\s+khaine|idoneth(?:\s+deepkin)?|kharadron(?:\s+overlords)?|fyreslayers|cities\s+of\s+sigmar|helsmiths(?:\s+of\s+hashut)?|"
+    r"blood\s+angels|dark\s+angels|space\s+wolves|black\s+templars|deathwatch|ultramarines|imperial\s+fists|iron\s+hands|raven\s+guard|salamanders|white\s+scars|crimson\s+fists|chaos|imperium|xenos")
+_BOXES_RE = _rx(r"battle\s?force|combat\s+patrol|kill\s+team|spear\s?head|army\s+(?:set|box)|boarding\s+patrol|vanguard|start\s+collecting|battle\s?box|starter\s+set|war\s?cry|underworlds|necromunda")
+_ONE_ARMY = tuple(_rx(words) for words in (  # two names of one, and the army that a smaller one belongs to
+    r"adepta\s+sororitas|sisters\s+of\s+battle", r"astra\s+militarum|imperial\s+guard|cadian?|catachan|krieg|imperium", r"drukhari|dark\s+eldar", r"aeldari|asuryani|craftworlds?|(?<!dark )eldar|xenos",
+    r"adeptus\s+custodes|custodes|imperium", r"adeptus\s+mechanicus|ad\s?mech|imperium", r"t'?au(?:\s+empire)?|xenos", r"necrons?|xenos", r"orks?|xenos", r"tyranids?|xenos", r"(?:leagues\s+of\s+)?votann|xenos",
+    r"night\s+lords|(?:chaos\s+)?space\s+marines?|chaos", r"iron\s+warriors|(?:chaos\s+)?space\s+marines?|chaos", r"word\s+bearers|(?:chaos\s+)?space\s+marines?|chaos",
+    r"black\s+legion|(?:chaos\s+)?space\s+marines?|chaos", r"alpha\s+legion|(?:chaos\s+)?space\s+marines?|chaos", r"red\s+corsairs|(?:chaos\s+)?space\s+marines?|chaos",
+    r"world\s+eaters|khorne|chaos(?:\s+space\s+marines)?", r"death\s+guard|nurgle|chaos(?:\s+space\s+marines)?", r"thousand\s+sons|tzeentch|chaos(?:\s+space\s+marines)?",
+    r"emperor'?s\s+children|slaanesh|chaos(?:\s+space\s+marines)?", r"chaos\s+knights?|chaos", r"slaves\s+to\s+darkness|chaos", r"imperial\s+knights?|imperium",
+    r"(?:blades\s+of\s+)?khorne|chaos", r"(?:maggotkin\s+of\s+)?nurgle|chaos", r"(?:disciples\s+of\s+)?tzeentch|chaos", r"(?:hedonites\s+of\s+)?slaanesh|chaos",
+    r"stormcast(?:\s+eternals)?", r"grey\s+knights|imperium"))
+_VEHICLES_RE = _rx(r"repulsor|land\s+raider|predator|gladiator|leman\s+russ|rogal\s+dorn|baneblade|hammerhead|rhino|razorback|vindicator|whirlwind|chimera|impulsor|lancer|fellblade|sicaran|spartan|kratos")
+
+
+def _words_of(rx: re.Pattern, text: str) -> set[str]:
+    return {_stem(re.sub(r"'s?$", "", w).replace("'", "")) for m in rx.finditer(text) for w in re.findall(r"[a-z0-9]+(?:'[a-z]+)?", m[0])} - _NEVER
+
+
+_ANY_ARMY = frozenset({"chao", "imperium", "xeno"})
+_REGIMENTS = frozenset({"krieg", "catachan", "cadian", "cadia"})  # whose models are in the box: another box
+_HALVES = tuple((frozenset({box}), halves) for box, halves in (
+    ("skaventide", (({"stormcast"},), ({"skaven"},))), ("dominion", (({"stormcast"},), ({"orruk"},))), ("leviathan", (({"space", "marine"},), ({"tyranid"},))),
+    ("indomitu", (({"space", "marine"},), ({"necron"},)))))
+_UNITS = frozenset("""
+    squad terminator veteran captain lord dreadnought knight warrior guard team force hero champion tactical assault heavy support bike intercessor marine box set starter
+    commander character company task strike boarding army edition english expansion new unit tank
+    """.split())
+
+
+def _armies(title: str, sale: str, want: set[str], more: set[str], shared: set[str]) -> tuple[set[str], set[str]]:
+    """The words of an army's name that only one of two Warhammer titles gives, where the other words tell which box it is."""
+    mine, theirs = _plain(title), _plain(sale)
+    ours, others = _words_of(_ARMIES_RE, mine), _words_of(_ARMIES_RE, theirs)
+    own = shared - ours - others - _words_of(_BOXES_RE, mine) - _UNITS  # "Armoured Blitzmob": what this box alone is called
+    boxed = re.search(r"\bbox(?:ed)?\b(?!\s+only)", theirs)
+    if _BOXES_RE.search(mine) and own and (not re.search(r"\b(?:kill\s+team|spear\s?head|starter|underworlds|war\s?cry)\b", mine)
+            or len(_ARMIES_RE.findall(theirs)) > 1 or boxed):
+        more = more - others  # (one army of a box for two may be sold on its own)
+    if len(own) > 1 and others <= _ANY_ARMY:
+        want = want - ours
+    if len(own) > 1 and boxed and want == {"battleforce"}:
+        want = set()
+    if {"old", "world"} <= shared:
+        more = more - {"fantasy"}  # "Warhammer Fantasy" is what it was called before
+    if "tau" in shared:
+        want, more = want - {"empire"}, more - {"empire"}
+    for box, halves in _HALVES:
+        if box <= shared and all(any(w <= set(_words_of(_ARMIES_RE, theirs)) for w in half) for half in halves):
+            more = more - others - {"v", "vs", "versu"}  # both armies, so it is not one of them sold on its own
+    if {"silent", "king"} <= shared:
+        more = more - {"szarekh"}  # that is his name
+    if not want and (own or _BOXES_RE.search(mine)):
+        for one in _ONE_ARMY:  # "Combat Patrol: Night Lords" and "Night Lords Combat Patrol Chaos Space Marines"
+            known = _words_of(one, mine) - _ANY_ARMY - {"space", "marine"}
+            if known:
+                more = more - (_words_of(one, theirs) - _REGIMENTS if _BOXES_RE.search(mine) and known <= shared else _ANY_ARMY if len(own) > 1 else set())
+    return want, more - {"tank"} if _VEHICLES_RE.search(mine) and _VEHICLES_RE.search(theirs) else more
+
+
+_TALK_WORDS = _SALE_TALK | frozenset(map(_stem, _SALE_TALK))
+_MORE_TALK_WORDS = {lane: words | frozenset(map(_stem, words)) for lane, words in _MORE_SALE_TALK.items()}
+_BOTH_WAYS_STEMS = {lane: words | frozenset(map(_stem, words)) for lane, words in _BOTH_WAYS.items()}
+_SERIES = tuple(tuple(_stem(w) for w in name.split() if w not in _NEVER) for name in _SERIES_NAMES)
+
+
 def _known_writers(text: str) -> set[str]:
     found: set[str] = set()
     joined = f" {' '.join(w for w in re.findall(r'[a-z]+', re.sub(r'(?<=[a-z])[.](?=[a-z][. ])', '', text)) if len(w) > 1)} "
@@ -885,8 +1144,14 @@ def _known_writers(text: str) -> set[str]:
 
 
 def _writers(text: str) -> set[str]:
-    """The words of a writer's name: whoever stands behind "by", and those everybody knows."""
-    return _known_writers(text) | {w for m in _AFTER_BY_RE.findall(text) for w in re.findall(r"[a-z]{2,}", m) if w not in _FACT_WORDS}
+    """The words of a writer's name: those everybody knows, or else the person who stands behind "by".
+
+    Beside a known writer, and where it is no person's name, that is who printed or drew it: an edition with a price of its own."""
+    known = _known_writers(text)
+    if known:
+        return known
+    people = (m for m in _AFTER_BY_RE.findall(text) if not _PRINTED_BY_RE.search(m) and (m.split()[0] in FIRST_NAMES or len(m.split()[0]) < 4 and len(m.split()) > 1))
+    return {w for m in people for w in re.findall(r"[a-z]{2,}", m) if w not in _FACT_WORDS}
 
 
 @lru_cache(REMEMBER)
@@ -896,7 +1161,10 @@ def read(title: str, which: frozenset[str] = frozenset()) -> Edition:
     which = which | {BOOK} if WARHAMMER in which else which
     writers = _writers(r.text) if BOOK in which else set()
     if which:
-        r.take("part", _PART_RE), r.take("worn", _WORN_RE)
+        r.text = _EMPTIES_ITSELF_RE.sub(" selfempty ", r.text)  # (not "empty box")
+        r.take("part", _PART_RE)
+        r.text = f" {without_chatter(r.text)} "  # ("never opened" before "opened")
+        r.take("worn", _WORN_RE)
     r.cut(_TALK_RE)
     _ordinary_facts(r, which)
     for lane, facts in _LANE_FACTS:
@@ -919,28 +1187,44 @@ def _some(facts: Iterable[str], *starts: str) -> bool:
 
 def _says_nothing_new(fact: str, both: frozenset[str], mine: Edition, theirs: Edition, which: frozenset[str]) -> bool:
     """A fact only one of two titles gives, and what they agree on implies it."""
+    perhaps = mine.of("perhaps") | theirs.of("perhaps")
+    if fact == "house:waterstones" and "waterstones" in perhaps or fact in ("edges", "tier:exclusive") and "waterstones exclusive" in perhaps \
+            and "house:waterstones" in mine.said | theirs.said:
+        return True
     if fact == "tier:exclusive":
         return _some(both, "house:", "shop:", "edges", "signed:", "numbered", "tier:", "colour:", "picture", "zoetrope")
+    if fact == "colour:coloured":
+        named = theirs.words if fact in mine.said else mine.words
+        return _some(both, "shop:dinked", "shop:blood") or bool((mine.of("called") | theirs.of("called")) & set(named))
+    if fact == "numbered":
+        return bool(both & {"shop:dinked", "shop:blood records"}) or bool(mine.of("limit") & theirs.of("limit"))
+    if fact == "picture disc":
+        return "zoetrope" in both
+    if fact == "reissue":  # an old record in a shop today: every new copy of it is one
+        return not {f for f in mine.said ^ theirs.said if f != fact} and both <= {"vinyl"}
+    if fact == "tier:deluxe" and VINYL in which:
+        return _some(both, "shop:") and len({f for f in both if f.startswith("colour:")}) > 1 and bool(mine.of("discs") & theirs.of("discs"))
     if fact == "tier:limited":
         return not which & {WARHAMMER, FRAGRANCE} and ("numbered" in both or bool(both & _ALWAYS_LIMITED)
             or _some(both, "colour:", "zoetrope", "picture", "liquid", "shop:"))
     if fact == "tier:special":
-        return _some(both, "house:") and "tier:limited" not in both
+        return _some(both, "house:") and "tier:limited" not in both and GAME not in which  # (Super Rare Games sells both)
     if fact == "first":
-        return _some(both, "house:", "numbered") and "house:waterstones" not in both or {"house:waterstones"} <= both and _some(both, "signed:")
+        return _some(both, "house:", "numbered") and "house:waterstones" not in both or _some(both, "signed:") and ("house:waterstones" in both
+            or "printed once" in perhaps)  # (a "Signed Edition" has one printing; a signed copy may be a later one)
     if fact == "edges":
         return bool(both & _BOOK_BOXES)
     if fact == "slipcase":
         return "house:folio" in both
     if fact == "illustrated":
-        return "house:minalima" in both
+        return bool(both & {"house:minalima", "house:folio"})
     if fact == "box set":
         return _some(both, "discs:") and "discs:3" not in both  # four records and more come in a box
     if fact == "shop:indie":
         return _some(both, "colour:", "zoetrope", "picture")
     if fact == "strength:parfum":
         return _some(both, "flanker:elixir", "strength:extrait", "flanker:absolu")
-    if fact.startswith("machine:"):
+    if fact.startswith("machine:") or fact.startswith("ml:") and FRAGRANCE not in which:  # ("Ninja Blast BC151UKNV 530ml")
         return bool(mine.of("code") & theirs.of("code"))  # its model number says which one it is
     if fact == "sold in sizes":
         return _some(both, "size:") or not (mine.of("height") or theirs.of("height"))
@@ -968,6 +1252,8 @@ def other_edition(title: str, other: str) -> bool:
     which = lanes_of(title) | lanes_of(other)
     a, b = read(title, which), read(other, which)
     odd = a.said ^ b.said
+    if bool(_named_again(title)) != bool(_named_again(other)) and by_name(title, other):
+        return True  # "God of War + God of War Ragnarok"
     if JELLYCAT in which:
         if _height_differs(a, b):
             return True
@@ -990,7 +1276,7 @@ def other_edition(title: str, other: str) -> bool:
     both = a.said & b.said
     if any(not _says_nothing_new(fact, both, a, b, which) for fact in odd):
         return True
-    return any(name not in ("height", "series") and values and theirs and not values & theirs for name, values in a.one_of if (theirs := b.of(name)))
+    return any(name not in ("height", "series", "perhaps", "called") and values and theirs and not values & theirs for name, values in a.one_of if (theirs := b.of(name)))
 
 
 def _joined(words: tuple[str, ...]) -> set[str]:
@@ -1005,7 +1291,8 @@ def _short_for(word: str, title: str) -> set[str]:
         return set()
     words = re.findall(r"[a-z0-9]+", _plain(title).replace("'", ""))
     start = "".join(w[0] for w in words).find(word)
-    return {_stem(w) for w in words[start:start + len(word)]} if start >= 0 else set()
+    meant = words[start:start + len(word)] if start >= 0 else []
+    return set() if word in meant else set(map(_stem, meant))  # (Burberry's "Her EDP Rose" is not what "Her" stands for)
 
 
 @lru_cache(REMEMBER * 2)
@@ -1015,20 +1302,140 @@ def by_name(title: str, sale: str) -> bool:
     return bool(which & BY_NAME) and not (GAME in which and ("hardware" in read(title, which).said or "hardware" in read(sale, which).said))
 
 
-@lru_cache(REMEMBER * 2)
-def same_name(title: str, sale: str) -> bool:
-    """Does the sale's title name the shop's product, word for word? For two titles that are no ``other_edition``.
+def _beside(words: tuple[str, ...], name: tuple[str, ...]) -> Iterable[tuple[int, int]]:
+    """Where a name of several words stands in a title: (first word, one after the last)."""
+    n = len(name)
+    return ((i, i + n) for i in range(len(words) - n + 1) if words[i:i + n] == name)
 
-    Nothing may be left over on either side but what is known to say nothing: a word nobody can explain ("Luxe", "Qahwa", "Scuba")
-    is what tells two things of one maker apart."""
+
+def _people(e: Edition, unknown: set[str], elsewhere: set[str] = frozenset()) -> set[str]:
+    """Words nobody could explain that are a person's name: a first name and the surname behind it ("Takehiko Inoue").
+
+    Two first names in a row are a title ("Nick and Charlie"), and so is a name with an 's ("Emily Wilde's Map of the Otherlands")."""
+    found: set[str] = set()
+    for i, (word, spelt) in enumerate(zip(e.words, e.spelt)):
+        if spelt not in FIRST_NAMES or word not in unknown or i + 1 >= len(e.words):
+            continue
+        last, as_spelt = e.words[i + 1], e.spelt[i + 1]
+        if last in unknown | elsewhere and as_spelt.isalpha() and len(as_spelt) > 2 and as_spelt not in FIRST_NAMES | _FACT_WORDS | _NO_SURNAMES \
+                and not (i + 2 < len(e.spelt) and e.spelt[i + 2] in _NO_SURNAMES):
+            found |= {word, last}  # ("Christopher Ruocchio" in one title, "Ruocchio" in the other)
+    return found
+
+
+def _series_words(e: Edition, unknown: set[str]) -> set[str]:
+    """A series everybody knows and the number behind it, where a title names it beside the book's own name: "Siege of Terra 1"."""
+    found: set[str] = set()
+    for name in _SERIES:
+        if name[0] in e.words and unknown & set(name):
+            for start, end in _beside(e.words, name):
+                near = {w for w in (*e.words[end:end + 1], *e.words[max(0, start - 1):start]) if w.isdigit() and len(w) < 3}
+                found |= set(name) | near
+    return found
+
+
+_NO_NAME = frozenset("omnibus trilogy collection complete book story novel series saga set volume".split())
+# The year a thing came out, in a sale's title. Not of a thing that comes out every year, nor of a concert
+_EVERY_YEAR_RE = _rx(r"annual|diary|calendar|year\s?book|almanack?|wisden|guinness|planner|(?:chapter\s+approved)|deck|store|world\s+cup|season(?!\s+edition)|advent|olympics?|fifa|fc|nba|wwe|nfl|nhl|madden|f1|"
+    r"formula|moto\s?gp|football\s+manager|live|tour|concert|festival|unplugged|sessions?|wembley|glastonbury|demos?|bootleg|broadcast|booker|prize")
+_YEARS_FROM = {BOOK: 2022, WARHAMMER: 2023, VINYL: 2015, GAME: 2022}
+# What the fans call Pop Mart's first Labubu series, and what else they write beside a series
+_NICKNAMES = (({"v1"}, {"exciting", "macaron"}), ({"v2"}, {"seat"}), ({"v3"}, {"energy"}), ({"mini", "v4"}, {"pin"}), ({"halloween"}, {"why", "seriou"}),
+    ({"hello", "kitty", "friend"}, {"sanrio", "character"}))
+# Names of one game: its fans' short name, and the part of its name that is left out beside a number
+_GAME_NAMES = (({"re9"}, {"requiem"}), ({"re8"}, {"village"}), ({"re7"}, {"biohazard"}), ({"re4"}, {"resident", "evil", "4"}), ({"re2"}, {"resident", "evil", "2"}), ({"kcd2"}, {"kingdom", "deliverance", "2"}),
+    ({"rdr2"}, {"redemption", "2"}), ({"ff7", "ffvii"}, {"final", "fantasy", "7"}), ({"ff16", "ffxvi"}, {"final", "fantasy", "16"}), ({"mgs3", "mgs"}, {"metal", "gear", "solid"}),
+    ({"ds2"}, {"stranding", "2"}), ({"gta"}, {"grand", "theft"}), ({"bo7"}, {"ops", "7"}), ({"bo6"}, {"ops", "6"}), ({"smt"}, {"megami"}), ({"botw"}, {"wild"}), ({"totk"}, {"tear"}))
+_SUBTITLES = (({"beach"}, {"death", "stranding", "2"}), ({"beyond"}, {"metroid", "prime", "4"}), ({"wild", "hunt"}, {"witcher", "3"}), ({"hunt"}, {"witcher", "3"}))
+_ONE_COLOUR = {"bartholomew": {"brown"}, "odell": {"purple"}, "ricky": {"green"}, "fergu": {"green"}}
+_LINES_IN_COLOURS_RE = _rx(r"bashful|fuddlewuddles?|cordy\s+roy|poppets?|luxe|blossom|smudge|snugglets?|bag|charm|dragon|bunn(?:y|ies)|rabbits?|unicorn")
+
+
+_FIRST_BOOK_RE = _rx(r"(?:book|bk)\s*#?\s*(?:1|one)(?!\s*[-&+,/]\s*\d)")
+_IN_A_SET = frozenset("travel pouch pen trio duo piece plus set handbag purse size mini".split())
+
+
+def _explained(title: str, sale: str, which: frozenset[str], a: Edition, b: Edition, want: set[str], more: set[str], either: frozenset[str]) -> tuple[set[str], set[str]]:
+    """What is left over on either side, without what is known to name no other product."""
+    shared = set(a.words) & set(b.words) - either - a.writers - b.writers
+    if shared - (mine := _aside(title, which)):
+        want = want - mine
+    more = more - (_aside(sale, which) - set(a.words))
+    if WARHAMMER in which:
+        want, more = _armies(title, sale, want, more, shared)
+    if FRAGRANCE in which and "gift set" in a.said & b.said and len({f for f in a.said & b.said if f.startswith("ml:")}) > 1:
+        want, more = want - _IN_A_SET, more - _IN_A_SET  # the sizes say which set it is
+    if POPMART in which:
+        want = want - ({"lil"} if {"peach", "riot"} <= shared else set()) - ({"museum"} if {"van", "gogh"} <= shared else set())
+    if VINYL in which and "colored" in more and _says_nothing_new("colour:coloured", a.said & b.said, a, b, which):
+        more = more - {"colored"}
+    if want:
+        for names, known in _SUBTITLES if GAME in which else ():
+            want = want - names if known <= shared else want
+    if GAME in which:
+        more = more - ({"football"} if "fc" in shared else set()) - set().union(*(names for names, known in _SUBTITLES if known <= shared))
+    if BOOK in which and "1" in more and len(shared) > 1 and not set(a.words) & _NO_NAME and not _some(a.said | b.said, "box set") and _FIRST_BOOK_RE.search(_plain(sale)):
+        more = more - {"1"}  # "Dungeon Crawler Carl", which the series is called after
+    if want or not more:
+        return want, more
+    for names, known in (_NICKNAMES if POPMART in which else ()) + (_GAME_NAMES if GAME in which else ()):
+        if known <= set(a.words) and not (names & {"hello", "kitty"} and not names <= more | set(b.words)):
+            more = more - names
+    if POPMART in which and "v1" in more and "macaron" in shared and "exciting" not in shared:
+        return want, more
+    if JELLYCAT in which and "vivaciou" in {w[:8] for w in shared}:
+        more = more - {"vegetable"}
+    if JELLYCAT in which and more == {"christma"} and any(re.fullmatch(r"20\d\d", w) for w in shared):
+        more = set()  # "Silver Star (2026)" and "Christmas 2026"
+    if VINYL in which and (len(shared) >= 4 or "soundtrack" in a.words):
+        more = more - _people(b, more)  # who wrote the film's music
+    if JELLYCAT in which and not _LINES_IN_COLOURS_RE.search(_plain(title).replace("bag charm", "")):
+        more = more.difference(*(colours for name, colours in _ONE_COLOUR.items() if name in shared))  # Odell is purple, and there is no other
+    since = min((y for lane, y in _YEARS_FROM.items() if lane in which), default=0)
+    years = {w for w in more if since and re.fullmatch(r"20\d\d", w) and since <= int(w) <= 2030}
+    if years and len(years) == 1 and not any(re.fullmatch(r"(?:19|20)\d\d", w) for w in a.words) and not (a.said | b.said) & {"shop:rsd", "first press"} \
+            and not _EVERY_YEAR_RE.search(f" {_plain(title)} {_plain(sale)} "):
+        more = more - years
+    return want, more
+
+
+_TWICE_RE = re.compile(r"(?<![\w'-])([a-z]{4,20})\s\1(?![\w'-])")
+
+
+_JOINED_RE = re.compile(r"(?:[+&/]|\b(?:and|plus|with)\b)\s*(?:the\s+)?(([a-z][a-z0-9'-]{2,})(?:\s+[a-z0-9'-]+)?)")
+_SAID_TWICE = _TALK_WORDS | _FACT_WORDS | _CONSOLES | frozenset("game vinyl record free deluxe blind figure plush spray".split())
+
+
+def _named_again(title: str) -> set[str]:
+    """What is named a second time behind a "+" or an "and": "God of War + God of War Ragnarok" are two games, not the second alone."""
+    text = _plain(title)
+    return {m[2] for m in _JOINED_RE.finditer(text) if m[2] not in _SAID_TWICE  # ("Red & Red Marble" is one record, "Red Dead Redemption & Red Dead Redemption 2" two games)
+            and re.search(rf"(?<![\w'-]){re.escape(m[1] if m[2] in _COLOURS else m[2])}(?![\w'-])", text[:m.start()])}
+
+
+_FROM_A_SHOP_RE = re.compile(rf"\s+(?:bought\s+|purchased\s+)?(?:from|at)\s+{_SHOP_NAMES}(?:\s+with\s+receipt)?\W*$", re.IGNORECASE)
+
+
+def _doubled(title: str) -> set[str]:
+    """Words said twice in a row. (Not "Weezer - Weezer", which is a record called after the band.)"""
+    return set(_TWICE_RE.findall(_plain(title)))
+
+
+def _left_over(title: str, sale: str) -> tuple[set[str], set[str]] | None:
+    """(words of the shop's title that the sale lacks, words of the sale's that nothing explains), or None: they cannot be the same."""
+    title, sale = _AT_A_SHOP_RE.sub("", " ".join(title[:LONGEST].split())), " ".join(sale[:LONGEST].split())
     which = lanes_of(title) | lanes_of(sale)
+    if JELLYCAT not in which:  # (Harrods and Fortnum's have bears of their own)
+        sale = _FROM_A_SHOP_RE.sub("", sale)
     a, b = read(title, which), read(sale, which)
-    either = frozenset().union(*(_BOTH_WAYS[lane] for lane in which)) if which else frozenset()
-    talk = _SALE_TALK | frozenset().union(*(_MORE_SALE_TALK[lane] for lane in which)) if which else _SALE_TALK
+    either = frozenset().union(*(_BOTH_WAYS_STEMS[lane] for lane in which)) if which else frozenset()
+    if _doubled(title) != _doubled(sale) or _named_again(title) != _named_again(sale):
+        return None  # "Beetlejuice Beetlejuice" is the second film
+    talk = _TALK_WORDS | frozenset().union(*(_MORE_TALK_WORDS[lane] for lane in which)) if which else _TALK_WORDS
     mine, theirs = set(a.words), set(b.words)
     want, more = mine - either - theirs, theirs - either - talk - mine
-    if not mine & theirs - either:
-        return False
+    if not mine & theirs - either and not (_joined(a.words) & theirs or _joined(b.words) & mine):
+        return None
     want -= _joined(b.words)
     more -= _joined(a.words)
     for i in range(len(a.words)):  # "strike force" here, "strikeforce" there
@@ -1045,9 +1452,14 @@ def same_name(title: str, sale: str) -> bool:
     for word in a.words:
         if meant := _short_for(word, sale):
             want, more = want - {word}, more - meant
+    for word in want | more:  # "Third" and "3rd", "20th" and "20"
+        number = _ORDINALS.get(word) or re.sub(r"(?<=\d)(?:st|nd|rd|th)$", "", word)
+        for other in (more if word in want else want) if number != word else ():
+            if number in (other, _ORDINALS.get(other), re.sub(r"(?<=\d)(?:st|nd|rd|th)$", "", other)):
+                want, more = want - {word, other}, more - {word, other}
     if BOOK in which or WARHAMMER in which:
         if a.writers and b.writers and not a.writers & b.writers:
-            return False
+            return None
         names = a.writers | b.writers
         title_words = mine - either - names
         more -= names
@@ -1055,11 +1467,36 @@ def same_name(title: str, sale: str) -> bool:
             want -= names
         want -= a.of("series") | b.of("series")  # "... The Empyrean Book 3"
         more -= a.of("series") | b.of("series")
-    if VINYL in which and Counter(w for w in b.words if w in _COLOURS) - Counter(w for w in a.words if w in _COLOURS):
-        return False  # "Purple Rain Purple Vinyl"
+        box = WARHAMMER in which and _BOXES_RE.search(_plain(title)) or (a.said | b.said) & {"box set", "several books"}
+        # ("Night Lords" are three novels, and an army; a "Percy Jackson" box is not the "Percy Jackson: Heroes of Olympus" one)
+        ours, others = (set(), set()) if box else (_series_words(a, want), _series_words(b, more))
+        if (title_words & theirs) - ours - others - _NO_NAME and not (ours and others and ours != others):  # ("Eisenhorn: The Omnibus" is not the "Ravenor Omnibus")
+            want, more = want - ours, more - others
+        if somebody := _people(b, more):
+            known = title_words & theirs - _FACT_WORDS
+            same_house = _some(a.said & b.said, "house:") or "waterstones exclusive" in a.of("perhaps") and "house:waterstones" in b.said
+            if a.writers and not a.writers & theirs or not a.writers and len(known) < (1 if same_house else 2):
+                return None  # another writer's book of that name
+            if not a.writers and not b.writers or a.said & b.said & {"house:folio"}:  # (beside the writer it is who drew the pictures)
+                more -= somebody
+        if len(title_words & theirs) >= 2:
+            want -= _people(a, want, theirs)
+    if VINYL in which and (shades := Counter(w for w in b.words if w in _COLOURS) - Counter(w for w in a.words if w in _COLOURS)):
+        if set(shades) != {"black"} or _some(a.said | b.said, "colour:") or len(mine & theirs - either) < 3:
+            return None  # "Purple Rain Purple Vinyl"
+        more -= {"black"}  # as every record is that says nothing else
     want = {w for w in want if not misspelt(w, theirs - mine)}
     more = {w for w in more if not misspelt(w, mine - theirs)}
-    return not want and not more
+    return _explained(title, sale, which, a, b, want, more, either) if want or more else (want, more)
+
+
+@lru_cache(REMEMBER * 2)
+def same_name(title: str, sale: str) -> bool:
+    """Does the sale's title name the shop's product, word for word? For two titles that are no ``other_edition``.
+
+    Nothing may be left over on either side but what is known to say nothing: a word nobody can explain ("Luxe", "Qahwa", "Scuba")
+    is what tells two things of one maker apart."""
+    return _left_over(title, sale) == (set(), set())
 
 
 # ---- a post that leaves out what decides the price ------------------------------------------------------------------------------------
@@ -1101,7 +1538,8 @@ def undecided(title: str, sold_titles: Iterable[str]) -> str:
         return missing
     mine = read(title, which)
     name = set(mine.words).difference(*(_BOTH_WAYS[lane] for lane in which)) - mine.writers
-    theirs = [e for t in sold if name <= set((e := read(t, which)).words)]  # (a search also finds other things)
+    theirs = [e for t in sold if name <= set((e := read(t, which)).words) or same_name(title, t)]  # (a search also finds other things)
+    fits = [read(t, which) for t in sold if same_name(title, t) and not other_edition(title, t)]
     if JELLYCAT in which and not _size(mine) and not mine.said & {"form:charm", "form:bag", "form:book", "form:key ring"}:
         sizes = {_size(e) for e in theirs if not _some(e.said, "form:")} - {""}
         if len(sizes) > 1 or sizes and _ALWAYS_IN_SIZES_RE.search(_plain(title)):
@@ -1109,9 +1547,14 @@ def undecided(title: str, sold_titles: Iterable[str]) -> str:
     for kind, called in (("code", "model"), ("how many", "how many"), ("discs", "discs")):
         if not mine.of(kind) and len({v for e in theirs for v in e.of(kind)} - {"1"}) > 1:
             return called
+    if POPMART in which:
+        if "whole set" in mine.said and not mine.of("how many") and any(int(n) > 9 for e in fits for n in e.of("how many")):
+            return "how many"  # "Whole Set" of six, from sales of "a case of 12"
+        if not mine.of("form") and (len({v for e in fits for v in e.of("form")}) > 1 or fits and all(e.of("form") for e in fits)):
+            return "form"  # one series comes as figures and as plush pendants
     if BOOK in which and WARHAMMER not in which and "paperback" not in mine.said and not re.search(r"\bhard(?:back|cover)", _plain(title)) \
             and not _some(mine.said, "house:", "tier:", "edges", "signed:", "leather", "slipcase") \
-            and len({"paperback" in e.said for e in theirs}) > 1:
+            and (len({"paperback" in e.said for e in theirs}) > 1 or fits and all(e.of("binding") for e in fits)):
         return "binding"
     return ""
 
@@ -1122,11 +1565,19 @@ def priced_from_another(title: str, sold_titles: Iterable[str]) -> bool:
     return any(other_edition(title, t) for t in sold) or bool(undecided(title, sold))
 
 
+def says_more(title: str, other: str) -> bool:
+    """Does one of the two name a binding, a form or a number of boxes that the other leaves out? No proof that they differ, but the price
+    of the one is not simply the other's: "Throne of Glass Hardback Box Set", and "Throne of Glass Box Set"."""
+    which = lanes_of(title) | lanes_of(other)
+    a, b = read(title, which), read(other, which)
+    return any(bool(a.of(kind)) != bool(b.of(kind)) for kind in ("binding", "form", "how many"))
+
+
 def key_words(title: str) -> str:
     """The edition as a few words behind a product's key, so that two editions never share one. "" for the ordinary one."""
     e = read(title, lanes_of(title))
     facts = {f for f in e.said if f not in ("vinyl", "sold in sizes", "hardware")}
-    facts |= {f"{kind}:{value}" for kind, values in e.one_of if kind not in ("series", "code") for value in values} - {"discs:1"}
+    facts |= {f"{kind}:{value}" for kind, values in e.one_of if kind not in ("series", "code", "perhaps", "called", "binding") for value in values} - {"discs:1"}
     words = " ".join(sorted(f.replace(" ", "") for f in facts))
     return words if len(words) <= 60 else f"edition:{hashlib.sha1(words.encode()).hexdigest()[:16]}"
 

@@ -103,6 +103,8 @@ def product_key(title: str, url: str = "") -> str:
     if models and not _CARD_PRODUCT_RE.search(title) and not _GAME_RE.search(title):
         if _PART_RE.search(norm(title)) or re.search(r"\b(?:for|fits|compatible)\b", title, re.IGNORECASE):
             return ""
+        # "Dual Zone" says no more than AF300 does, and not every shop writes it. A gift set, a part or a refurbished one has the same number
+        edition = " ".join(word for word in edition.split() if not word.startswith("machine:"))
         return _with_edition(" ".join([f"model:{re.sub(r'uk$', '', models[0].replace('-', ''))}", *sorted(_storage(title))]), edition)
     # "with ..." can be what sets a version apart ("with Active Noise Cancellation"), so core() must not cut it here
     title = re.sub(r"\bwith\b", "&", _SET_CODE_RE.sub(" ", title), flags=re.IGNORECASE)

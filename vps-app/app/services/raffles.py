@@ -60,13 +60,14 @@ RAFFLE_RE = re.compile(
     r"|enter\s+(?:now|here|via|the\s+draw)|in-?store\s+raffle|online\s+raffle|launch\s+draw)\b",
     re.IGNORECASE,
 )
-# "No raffle, first come first served", "Raffle: no": the shop says that there is none. "Raffles & drops" is what a group calls itself
-_NO_RAFFLE_RE = re.compile(r"\b(?:no|not|never|without|no\s+longer|isn'?t|instead\s+of|rather\s+than|skip\s+the|avoid\s+the)\b(?:\W+\w+){0,2}\W*$|"
-                           r"\b(?:over|scrapped|cancelled)\s+(?:the\s+)?$", re.IGNORECASE)
-_RAFFLE_NO_RE = re.compile(r"^\s*(?::|-|=)?\s*(?:no|none|n/a|false)\W*$|^\s*(?:&|and|\+|/|,)\s*(?:drops?|releases?|restocks?|deals?|monitors?|alerts?)\b", re.IGNORECASE)
+# "No raffle, first come first served", "Raffle: no": the shop says that there is none. The "no" has to be about the raffle itself: "Do not miss
+# the raffle", "Now or never: raffle" and "Not FCFS: raffle" are raffles. "Raffles & drops" with nothing after it is what a group calls itself
+_NO_RAFFLE_RE = re.compile(r"\b(?:no(?:\s+(?:longer|more))?|not|never|without|isn'?t|won'?t|instead\s+of|rather\s+than|scrapped|cancelled|(?<!not\s)(?<!n't\s)(?:skip|avoid))\s+"
+                           r"(?:\w+\s+n?or\s+)?(?:(?:going\s+to\s+)?be\s+|need\s+to\s+(?:enter\s+)?)?(?:(?:a|an|any|the|this)\s+)?$", re.IGNORECASE)
+_RAFFLE_NO_RE = re.compile(r"^\s*(?::|-|=)?\s*(?:no|none|n/a|false)\W*$|^(?:\s*(?:&|and|\+|/|,)\s*(?:drops|releases|restocks|deals|monitors|alerts))+\W*$", re.IGNORECASE)
 _ENTER_RE = re.compile(r"enter\s+(?:now|here|via)", re.IGNORECASE)
 _RAFFLE_CHANNEL_RE = re.compile(r"raffle|ballot|draws?\b", re.IGNORECASE)
-_TO_WIN_RE = re.compile(r"\b(?:entr(?:y|ies|ants?)|to\s+win|winners?|chance\s+to|launch\s+draw|the\s+draw)\b", re.IGNORECASE)
+_TO_WIN_RE = re.compile(r"\b(?:entr(?:y|ies|ants?)|to\s+win|winners?|chance\s+to|launch\s+draw|the\s+draw|at\s+random|random\s+selection)\b", re.IGNORECASE)
 # Amazon UK and Nintendo let people ask for the chance to buy their most wanted things. Asking is free, as in a launch draw
 INVITE_RE = re.compile(
     r"\b(?:request(?:ing)?|sign\s+up)(?:\s+for)?(?:\s+(?:an?|your))?\s+(?:invites?|invitations?)\b|\brequest\s+to\s+be\s+invited\b|\bby\s+invit(?:e|ation)\b"
@@ -91,14 +92,16 @@ _AMAZON_SHORT_RE = re.compile(r"https?://(?:amzn\.(?:to|eu)|a\.co)/", re.IGNOREC
 
 
 def _says_raffle(text: str, channel: str = "") -> bool:
-    """Raffle words about this product: not the group's own name, not "no ballot this time", and "Enter via the app" only next to a
-    word of winning or in a raffle channel. The words around it are read as in ``is_invite_text``: an ordinary drop that goes the raffle way is lost as a deal."""
+    """Raffle words about this product: not the group's own name, not "no ballot this time", and "Enter via the app" beside a price only
+    next to a word of winning or in a raffle channel. When in doubt it is a raffle: its priced twin is checked on eBay all the same
+    (routers/ingest.py), and a draw taken for an ordinary deal is told as "buy now", or thrown away when it names no price."""
+    text = text.replace("’", "'")
     for line in text.splitlines():
         if _NOT_THE_POST_RE.match(line.strip()):
             continue
         for part in re.split(r"(?<=[.!?;])\s+|\s[|•]\s", line):
             for m in RAFFLE_RE.finditer(part):
-                if _ENTER_RE.fullmatch(m[0]) and not _TO_WIN_RE.search(text) and not _RAFFLE_CHANNEL_RE.search(channel):
+                if _ENTER_RE.fullmatch(m[0]) and PRICE_REGEX.search(text) and not _TO_WIN_RE.search(text) and not _RAFFLE_CHANNEL_RE.search(channel):
                     continue
                 before = re.split(r"\s[-–—]\s|,\s", part[max(0, m.start() - 80):m.start()])[-1]
                 if not _NO_RAFFLE_RE.search(before) and not _RAFFLE_NO_RE.search(part[m.end():]):

@@ -787,6 +787,7 @@ class ShopWatch:
         together -= self.guard.shops_first(self.weekly_wants())
         under_way = Counter(shop_of(item.payload) for _, item in self.out.values())  # no answer yet: may still search
         together -= sum(n for shop, n in under_way.items() if self.guard.is_held(shop_channel(shop, "new")))
+        lanes = self.guard.lanes_of(item.payload for _, item in self.out.values())
         for url, item in best:
             channel, shop = item.payload.channel_name, shop_of(item.payload)
             if shop not in shops or not getattr(self.settings, shops[shop].setting, False):
@@ -797,6 +798,8 @@ class ShopWatch:
             held = self.guard.is_held(channel)
             if room[shop] <= 0 or (held and together <= 0):
                 continue
+            if self.guard.has_to_wait(channel, item.payload.embeds[0].title, item.payload.embeds[0].url, lanes):
+                continue  # sent on now, it would be refused and lose one of its goes
             del self.waiting[url]
             self.out[page_key(url)], self.sent[url] = (url, item), (item.price, time.time())  # first: it may be refused at once
             while len(self.sent) > 3000:
@@ -811,6 +814,7 @@ class ShopWatch:
             else:
                 room[shop] -= 1
                 together -= held
+                lanes += self.guard.lanes_of([item.payload])
                 counts["sent_for_a_search"] += 1
 
     def put_back(self, urls: list[str]) -> bool:

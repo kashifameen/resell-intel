@@ -214,7 +214,19 @@ def _check_watchlist(app, payload: IngestPayload) -> None:
         logger.debug("Watchlist check failed: %s", exc)
 
 
-def _priced_twin(db, payload: IngestPayload, runtime):
+def _too_weak(app, channel: str, lead, post, lane_room: bool) -> str:
+    """Why a channel that has not proven itself gets no price check for this post on arrival, or "". The same for an ordinary post
+    and for one with raffle words."""
+    comps_api = getattr(app.state, "comps_api", None)
+    if is_clothing_post(lead.unified_text, list(lead.urls or [])):
+        return "clothes_in_weak_channel"
+    if comps_api is not None and comps_api.paid_plan and not comps_api.has_spare() and not lane_room and post is not None and lead_priority(
+            channel, lead.unified_text[:800], post.price) < app.state.settings.backlog_min_priority:
+        return "searches_kept_for_better_posts"  # most of the day's searches go to posts more likely to pay
+    return ""
+
+
+def _priced_twin(app, db, payload: IngestPayload, runtime):
     """The same post as an ordinary lead, when it names a product, its price and the shop's page: real eBay sales can price that
     at once, and nothing is lost if the raffle words were about something else. None when it does not, when an ordinary post of it
     would be left out too, or when that offer has been priced already today."""
@@ -227,8 +239,13 @@ def _priced_twin(db, payload: IngestPayload, runtime):
         post = read_plain_post(text, urls)
     if post is None or not (post.title and post.price and post.product_url):
         return None
-    if not is_hyped_offer(post.title, post.product_url, text) and (is_bulky(post.title) or is_sold_out(text) or no_margin_at_rrp(text, urls, runtime, payload.channel_name)):
-        return None
+    if not is_hyped_offer(post.title, post.product_url, text):
+        if is_bulky(post.title) or is_sold_out(text) or no_margin_at_rrp(text, urls, runtime, payload.channel_name):
+            return None
+        memory, channel = getattr(app.state.worker_pool, "product_memory", None), payload.channel_name
+        if not app.state.settings.deal_ai_enabled and not app.state.channel_picker.is_proven(channel) and not is_release_box(post.title) \
+                and not (memory is not None and memory.knows(text)) and _too_weak(app, channel, lead, post, _lane_room(app.state.worker_pool, channel, post)):
+            return None
     return lead if claim_lead_if_new(db, lead) else None
 
 
@@ -270,7 +287,7 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             if not claim_lead_if_new(db, raffle):
                 worker_pool.stats["ingest_raffle_duplicate"] += 1
                 return {"status": "ignored", "reason": "duplicate_24h"}
-            raffle.twin = _priced_twin(db, payload, runtime_settings)
+            raffle.twin = _priced_twin(app, db, payload, runtime_settings)
             queued = worker_pool.enqueue_nowait(raffle)
             worker_pool.channels.record(payload.channel_id, payload.channel_name, "raffles")
             worker_pool.stats["ingest_raffle_queued" if queued else "ingest_queue_full"] += 1
@@ -351,12 +368,11 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
 
     comps_api = getattr(app.state, "comps_api", None)
     if not settings.deal_ai_enabled and not known and not price_drop and not shop_post and not picker.is_proven(payload.channel_name):
-        if is_clothing_post(lead.unified_text, list(lead.urls or [])):
+        weak = _too_weak(app, payload.channel_name, lead, post, lane_room)
+        if weak == "clothes_in_weak_channel":
             worker_pool.stats["ingest_weak_channel_clothes"] += 1
-            return {"status": "ignored", "reason": "clothes_in_weak_channel"}
-        if comps_api is not None and comps_api.paid_plan and not comps_api.has_spare() and not lane_room and post is not None and lead_priority(
-                payload.channel_name, lead.unified_text[:800], post.price) < settings.backlog_min_priority:
-            free_only = free_only or "searches_kept_for_better_posts"  # most of the day's searches go to posts more likely to pay
+            return {"status": "ignored", "reason": weak}
+        free_only = free_only or weak
     if free_only and not settings.deal_ai_enabled and comps_api is not None and (
             comps_api.has_spare() or lane_room
             or (post is not None and (is_hyped_offer(post.title, post.product_url or "", lead.unified_text) or is_release_box(post.title))

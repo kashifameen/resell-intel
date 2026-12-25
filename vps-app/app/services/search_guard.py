@@ -3,7 +3,8 @@
 One burst of designer clothes used 200 searches in minutes, and #70-90-discount had none of its 230 checks win.
 
 * Dead ends: a product whose sales could not be used is not searched again for a week. Proven channels and hyped
-  products (new releases gain sales quickly) are tried again after a day.
+  products (new releases gain sales quickly) are tried again after a day. Posts that never get a second search (the lanes, the
+  shops, a fixed cap) also keep what their one search found, for a week and for one another only (services/fast_price.py).
 * Hourly caps per channel, over the last 60 minutes. A channel named in ``channel_search_caps`` is held strictly to its
   number, whatever it posts, and never gets a second search for one post.
   0 means no paid search at all.
@@ -161,12 +162,24 @@ class SearchGuard:
         """The lane whose few searches this post would use, or "": a proven channel's posts and new hobby boxes use none."""
         return "" if self._proven(channel) or is_release_box(title) else held_lane(title, url)
 
-    def _lane_full(self, lane: str) -> bool:
+    def _lane_full(self, lane: str, under_way: Counter | None = None) -> bool:
         self._roll()
-        hour = [r[2] for r in self._data["recent"] if len(r) > 2]
+        hour, sent = [r[2] for r in self._data["recent"] if len(r) > 2], under_way or Counter()
         of_its_own = self.lane_caps.get(lane, self.lane_cap_all)
-        return hour.count(lane) >= of_its_own[0] or self._data["lanes"].get(lane, 0) >= of_its_own[1] \
-            or len(hour) >= self.lane_cap_all[0] or sum(self._data["lanes"].values()) >= self.lane_cap_all[1]
+        return hour.count(lane) + sent[lane] >= of_its_own[0] or self._data["lanes"].get(lane, 0) + sent[lane] >= of_its_own[1] \
+            or len(hour) + sent.total() >= self.lane_cap_all[0] or sum(self._data["lanes"].values()) + sent.total() >= self.lane_cap_all[1]
+
+    def lanes_of(self, payloads) -> Counter:
+        """The lanes of these posts, for ``has_to_wait``."""
+        lanes = Counter(self.lane(p.channel_name, p.embeds[0].title, p.embeds[0].url) for p in payloads)
+        del lanes[""]
+        return lanes
+
+    def has_to_wait(self, channel: str, title: str, url: str = "", under_way: Counter | None = None) -> bool:
+        """The lane of this product has had its searches for now, so whoever keeps a queue leaves it there and goes on with the next.
+        ``under_way``: searches by lane that were asked for and are not counted yet."""
+        lane = self.lane(channel, title, url)
+        return bool(lane) and self._lane_full(lane, under_way)
 
     def _lane_slice(self) -> tuple[int, int]:
         """(a day's searches kept for the lanes, how many of them are used). The shop watchers' own are paid from their slice."""
@@ -231,7 +244,7 @@ class SearchGuard:
     def any_shop_on(self) -> bool:
         return any(getattr(self.settings, shop.setting, False) for shop in SHOPS) or self.settings.affiliate_feeds_enabled
 
-    is_held, is_favoured = _held, _favoured
+    is_held, is_favoured, has_proven_itself = _held, _favoured, _proven
 
     def room_together(self) -> int:
         """How many searches all the unproven shops and the weekly check may use between them right now."""
@@ -257,10 +270,14 @@ class SearchGuard:
             return min(own, self.room_together())
         return own if ebay_uk.COMPSAPI is not None and ebay_uk.COMPSAPI.left_today() > 0 else 0
 
+    def one_search_only(self, channel: str, title: str, url: str = "") -> bool:
+        """A post like this never gets a second search, however many are left."""
+        return bool(bucket(channel) in self.caps or self._held(channel) or self.lane(channel, title, url))
+
     def spend(self, channel: str, title: str, *, second: bool = False, url: str = "") -> str:
         """"" and the search is counted, or why this post may not have one. ``url``: the shop, which can say what lane it is."""
         name, why, comps, lane = bucket(channel), "", ebay_uk.COMPSAPI, self.lane(channel, title, url)
-        if self.last_hour(channel) >= self.cap(channel, title, url) or (second and (name in self.caps or self._held(channel) or lane)):
+        if self.last_hour(channel) >= self.cap(channel, title, url) or (second and self.one_search_only(channel, title, url)):
             why = OVER_CAP
         elif lane and self._lane_full(lane):
             why = OVER_CAP

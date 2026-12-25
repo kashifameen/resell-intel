@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.models import Deal, Raffle, SoldComp
 from app.schemas import SoldCompItem
 from app.services.alert_speed import parse_posted
-from app.services.edition_guard import priced_from_another
+from app.services.edition_guard import by_name, priced_from_another, same_name, says_more
 from app.services.gems import is_gem
 from app.services.lego import may_be_accessory
 from app.services.monitor_embed import (branded_title, first_shop_url, names_brand, post_brand, read_monitor_post, retailer_name,
@@ -32,6 +32,7 @@ from app.services.price_basis import ASK_ESTIMATE
 from app.services.product_key import plain_title
 from app.services.research import calculate_uk_roi
 from app.services.safe_web import host_of
+from app.services.said_elsewhere import told_title
 from app.services.same_item import _SHOP_TALK_RE, adds_something, is_same_item, kind_conflict, name_length, other_version, tidy_ends, title_tokens
 
 WINNER_DAYS = 7  # a stored sold value is reused for this long
@@ -87,6 +88,16 @@ def _says_the_same(a: str, b: str) -> bool:
     if a.lower().split() == b.lower().split():
         return True
     return all(is_same_item(ours, SoldCompItem(title=theirs, price_gbp=1)) for ours, theirs in ((a, b), (b, a)))
+
+
+_POKEMON_CENTER_RE = re.compile(r"\bpok[eé]mon\s+cent(?:er|re)\b", re.IGNORECASE)
+
+
+def _another_on_the_radar(radar: str, title: str) -> bool:
+    """All the radar's words are in "Combat Patrol: Chaos Space Marines" too, and the Pokémon Center's own box is worth twice the ordinary one."""
+    if bool(_POKEMON_CENTER_RE.search(radar)) != bool(_POKEMON_CENTER_RE.search(title)):
+        return True
+    return by_name(radar, title) and not same_name(_name_alone(radar), _name_alone(title))
 
 
 @dataclass(frozen=True)
@@ -165,7 +176,7 @@ class ProductMemory:
                 part = dict(new[start:start + 200])
                 for deal_id, raw in db.execute(select(Deal.id, Deal.raw_text).where(Deal.id.in_(part))):
                     brand = post_brand(raw or "")
-                    names = (part[deal_id], branded_title(post_title(raw or ""), brand))
+                    names = (part[deal_id], branded_title(told_title(raw or ""), brand))
                     if brand and not names_brand(part[deal_id], brand):
                         names = ()  # priced from sales of any maker's (before 23 Dec): its value is not one to use again
                     self._known[(deal_id, part[deal_id])] = tuple(Name.of(name, brand) for name in names)
@@ -189,7 +200,7 @@ class ProductMemory:
     @staticmethod
     def _find(text: str, recent: list[tuple[str, tuple]] | dict[frozenset[str], list]) -> str:
         """The id of the newest recent deal for this post's product, or "". ``recent`` may come from ``_by_numbers``."""
-        wanted = Name.of(post_title(text), post_brand(text))
+        wanted = Name.of(told_title(text), post_brand(text))
         if len(wanted.words) < 3:
             return ""
         if isinstance(recent, dict):
@@ -225,12 +236,13 @@ class ProductMemory:
 
     def _radar_match(self, db: Session, text: str, rows: list[tuple[Raffle, frozenset[str]]] | None = None) -> Raffle | None:
         """A product on the release radar (hyped, valued by Claude/AI) that a shop now has in stock."""
-        tokens = title_tokens(post_title(text))
+        told = told_title(text)
+        tokens = title_tokens(told)
         if len(tokens) < 3:
             return None
         for raffle, wanted in self._radar_names(db) if rows is None else rows:
             if len(wanted) >= 3 and (wanted <= tokens or same_product(tokens, wanted)) \
-                    and not adds_something(raffle.title, post_title(text)):
+                    and not adds_something(raffle.title, told) and not _another_on_the_radar(raffle.title, told):
                 return raffle
         return None
 
@@ -322,7 +334,8 @@ class ProductMemory:
             return None
         with self.session_factory() as db:
             known = self._match(db, text)
-            if known is not None and priced_from_another(post_title(text), [c.title for c in known.comps]):
+            told = told_title(text)
+            if known is not None and (priced_from_another(told, [c.title for c in known.comps]) or says_more(told, told_title(known.raw_text) or known.title)):
                 self.stats["priced_from_another_edition"] += 1
                 known = None  # from before the edition guard, or the sales of a gift set: it is priced anew
             if known is None:

@@ -12,7 +12,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
@@ -376,14 +376,15 @@ KEYS_FLAG = "product_keys_v4.done"  # raise it whenever product_key() names a pr
 
 
 def rekey_products(session_factory: sessionmaker[Session], settings: Settings) -> dict:
-    """What was stored under a product's old name gets the new one, or the watchlist and the other shops' prices miss it."""
+    """What was stored under a product's old name gets the new one, or the watchlist, the other shops' prices and "not for 30 days" miss it."""
     from app.models import PricePoint, WatchItem
+    from app.services.mutes import rename_keys
     from app.services.product_key import product_key
 
-    counts = {"watched": 0, "prices": 0}
+    counts = {"watched": 0, "prices": 0, "muted": 0}
     flag = Path(settings.version_file_path).with_name(KEYS_FLAG)
     with session_factory() as db:
-        rows = db.execute(select(WatchItem).where(WatchItem.product_key.startswith("name:"))).scalars().all()
+        rows = db.execute(select(WatchItem).where(or_(*(WatchItem.product_key.startswith(kind) for kind in ("name:", "model:"))))).scalars().all()
         held = {(r.user_id, r.product_key) for r in rows}
         for row in rows:
             new = product_key(row.term if row.kind == "product" else row.note)
@@ -391,8 +392,10 @@ def rekey_products(session_factory: sessionmaker[Session], settings: Settings) -
                 row.product_key = new
                 held.add((row.user_id, new))
                 counts["watched"] += 1
+        counts["muted"] = rename_keys(db)
         if not flag.exists():  # worked out again a few at a time, by PriceHistory.fill_in_keys
-            counts["prices"] = db.execute(update(PricePoint).where(PricePoint.product_key.startswith("name:")).values(product_key=None)).rowcount
+            counts["prices"] = db.execute(update(PricePoint).where(or_(*(PricePoint.product_key.startswith(kind) for kind in ("name:", "model:"))))
+                                          .values(product_key=None)).rowcount
         db.commit()
     try:
         flag.parent.mkdir(parents=True, exist_ok=True)

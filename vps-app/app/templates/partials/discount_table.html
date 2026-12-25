@@ -19,6 +19,8 @@
     </form>
   {% endmacro %}
   {% if shop_discounts %}
+  {% set note = request.app.state.discounts.note(shop_discounts[0].user_id) %}
+  {% if note %}<p class="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200" role="status">{{ note }}</p>{% endif %}
   <div class="space-y-2">{% for d in shop_discounts %}{{ rates(d) }}{% endfor %}</div>
   {% endif %}
   {% if discount_examples %}

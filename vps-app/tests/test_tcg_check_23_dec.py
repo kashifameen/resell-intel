@@ -178,7 +178,7 @@ def test_the_watchlist_and_price_history_move_to_the_new_names(app, client, test
                     PricePoint(key="a", title=trek, price_gbp=250, product_key="name:booster box collector gathering magic star trek"),
                     PricePoint(key="b", title="Mystery box", price_gbp=5, product_key="")])
         db.commit()
-    assert rekey_products(session_factory, settings) == {"watched": 2, "prices": 1}
+    assert rekey_products(session_factory, settings) == {"watched": 2, "prices": 1, "muted": 0}
     history = PriceHistory(session_factory)
     assert history.fill_in_keys() == 1 and history.fill_in_keys() == 0
     with session_factory() as db:
@@ -187,7 +187,7 @@ def test_the_watchlist_and_price_history_move_to_the_new_names(app, client, test
         assert [p.product_key for p in db.query(PricePoint).order_by(PricePoint.key)] == [product_key(trek), ""]
     hits = Watchlist(session_factory).check(f"Title: {trek}\nURL: https://shop.co.uk/products/trek\nPrice: £250", ["https://shop.co.uk/products/trek"])
     assert len(hits) == 1
-    assert rekey_products(session_factory, settings) == {"watched": 0, "prices": 0}  # at the next start there is nothing to do
+    assert rekey_products(session_factory, settings) == {"watched": 0, "prices": 0, "muted": 0}  # at the next start there is nothing to do
 
 
 def test_card_dead_ends_are_tried_again_with_the_better_search():

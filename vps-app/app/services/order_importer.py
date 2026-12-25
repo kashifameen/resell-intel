@@ -214,7 +214,8 @@ def _is_order_number(text: str) -> bool:
 
 def _same_shop(one: str, other: str) -> bool:
     """"Amazon.co.uk" in the confirmation and "Amazon UK" in the next e-mail. A name that is missing says nothing against it."""
-    return not one or not other or shop_key(one) == shop_key(other)
+    of_both = {"shark": "sharkninja", "ninja": "sharkninja"}  # one shop, one row of order numbers
+    return not one or not other or len({of_both.get(key, key) for key in (shop_key(one), shop_key(other))}) == 1
 
 
 @dataclass

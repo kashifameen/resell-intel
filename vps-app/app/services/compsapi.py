@@ -181,6 +181,10 @@ class CompsApi:
         now = self._now()
         return min(1.0, (now.hour + now.minute / 60 + self.settings.search_head_start_hours) / 24)
 
+    def _kept_for_proven(self) -> float:
+        now = self._now()
+        return self.settings.search_keep_for_proven * min(1.0, (24 - now.hour - now.minute / 60) / 4)
+
     def on_pace(self, *, for_shops: bool = False, for_lane: bool = False) -> int:
         """How many more searches the channels that are not proven may use between them by now. Every search counts, whoever
         made it: at any time of day, the share for the hours still to come is there for the proven ones. What the shops and the
@@ -188,9 +192,7 @@ class CompsApi:
         if not self.paid_plan:
             return 0
         total = self.day_total()
-        now = self._now()
-        kept = self.settings.search_keep_for_proven * min(1.0, (24 - now.hour - now.minute / 60) / 4)
-        open_to_all = total * (1 - kept) - self.settings.search_keep_for_boxes
+        open_to_all = total * (1 - self._kept_for_proven()) - self.settings.search_keep_for_boxes
         left = self.left_today()
         ready = ceil(self.released() * max(0.0, open_to_all) - (total - left)) - (0 if for_shops else self.shops_now()) \
             - (0 if for_lane else self.lanes_now())
@@ -209,8 +211,9 @@ class CompsApi:
         used = self.day_total() - self.left_today()
         waits = 1 if self.spare_used() * 4 >= used else 0
         ready = min(self.on_pace(for_shops=for_shops, for_lane=for_lane) - waits, ceil(self.released() * max(0.0, part) - self.spare_used()))
-        if for_shops or for_lane:  # their own slice is there whatever the others have used
-            ready = max(ready, min(self.shops_now() if for_shops else self.lanes_now(), self.left_today() - self.settings.search_keep_for_boxes))
+        if for_shops or for_lane:  # their own slice is there whatever the other weak channels have used, but never out of the proven ones' part
+            ready = max(ready, min(self.shops_now() if for_shops else self.lanes_now(),
+                                   self.left_today() - self.settings.search_keep_for_boxes - ceil(self._kept_for_proven() * self.day_total())))
         return max(0, ready)
 
     def has_spare(self, *, for_shops: bool = False, for_lane: bool = False) -> bool:

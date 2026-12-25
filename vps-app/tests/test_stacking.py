@@ -56,7 +56,7 @@ def setting(app, **kw):
     ("The Fragrance Shop", "https://www.thefragranceshop.co.uk/x"),
     ("Games Workshop", "Warhammer", "warhammer.com", "https://www.warhammer.com/en-GB/shop/x", "https://www.games-workshop.com/x", "Games Workshop Ltd", "Black Library"),
     ("Pop Mart", "POP MART UK", "https://www.popmart.com/gb/products/1", "PopMart"),
-    ("Shark", "Ninja", "https://www.sharkninja.co.uk/x", "https://ninjakitchen.co.uk/x", "sharkclean.co.uk"),
+    ("Shark", "Shark UK", "https://www.sharkclean.co.uk/p/1", "sharkclean.co.uk"), ("Ninja", "Ninja Kitchen", "https://ninjakitchen.co.uk/x"), ("SharkNinja", "https://www.sharkninja.co.uk/x"),
     ("My Nintendo Store", "Nintendo", "https://store.nintendo.co.uk/en/x"),
     ("The Entertainer", "https://www.thetoyshop.com/x"), ("Zatu", "Zatu Games", "zatu.com", "https://www.board-game.co.uk/x"), ("Disney Store", "https://www.disneystore.co.uk/x"),
     ("The Game Collection", "https://www.thegamecollection.net/x"), ("The Range", "https://www.therange.co.uk/x"), ("Goldsboro", "Goldsboro Books", "goldsborobooks.com"),
@@ -225,6 +225,43 @@ def test_two_lines_of_one_shop_become_one(app, client):
     with app.state.session_factory() as db:
         row = db.query(RetailerDiscount).one()
         assert (row.shop_key, row.gift_pct) == ("perfume", 7.0)
+
+
+def _table(app):
+    with app.state.session_factory() as db:
+        return [(r.shop, r.gift_pct, r.gift_via, r.cashback_pct, r.cashback_via) for r in db.query(RetailerDiscount).order_by(RetailerDiscount.id)]
+
+
+def _old_lines(app, *lines):
+    """Saved before 24 Dec, each under a key of its own."""
+    with app.state.session_factory() as db:
+        for n, (key, shop, gift, gift_via, back, back_via) in enumerate(lines):
+            db.add(RetailerDiscount(user_id=1, shop_key=key, shop=shop, gift_pct=gift, gift_via=gift_via, cashback_pct=back, cashback_via=back_via,
+                                    checked_at=datetime.now(timezone.utc) - timedelta(days=9 - n)))
+        db.commit()
+    app.state.discounts.forget()
+
+
+def test_shark_and_ninja_have_a_rate_each(app, client):
+    _old_lines(app, ("shark", "Shark", 0, "", 6.0, "TopCashback"), ("ninja", "Ninja", 5.0, "EverUp", 0, ""))
+    label = lambda url, shop: getattr(app.state.discounts.rate_for(deal(buy_url=url, retailer=shop), 1), "label", None)  # noqa: E731
+    assert label("https://sharkclean.co.uk/p/1", "Shark") == "TopCashback 6%" and label("https://ninjakitchen.co.uk/p/1", "Ninja") == "EverUp 5%"
+    assert client.post("/settings/discounts", data={"shop": "Ninja", "gift_pct": "4", "gift_via": "EverUp"}, follow_redirects=False).status_code == 303
+    assert _table(app) == [("Shark", 0, "", 6.0, "TopCashback"), ("Ninja", 4.0, "EverUp", 0, "")] and "is the same shop as" not in client.get("/settings").text
+
+
+def test_no_rate_goes_without_a_word(app, client):
+    _old_lines(app, ("perfume", "The Perfume Shop", 8.0, "JamDoughnut", 0, ""), ("theperfumeshop", "theperfumeshop.com", 0, "", 4.0, "TopCashback"),
+               ("gamesworkshop", "Games Workshop", 0, "", 3.0, "Quidco"), ("blacklibrary", "Black Library", 0, "", 2.0, "TopCashback"))
+    rate = lambda url: app.state.discounts.rate_for(deal(buy_url=url, retailer=""), 1).label  # noqa: E731
+    assert rate("https://www.theperfumeshop.com/p/1") == "JamDoughnut 8%" and rate("https://www.warhammer.com/en-GB/shop/x") == "TopCashback 2%"  # own name, then the newest
+    client.post("/settings/discounts", data={"shop": "The Perfume Shop", "gift_pct": "8", "gift_via": "JamDoughnut"}, follow_redirects=False)
+    assert _table(app)[0] == ("The Perfume Shop", 8.0, "JamDoughnut", 4.0, "TopCashback") and len(_table(app)) == 3
+    assert "theperfumeshop.com (TopCashback 4%) is the same shop as The Perfume Shop, so both are on one line now." in client.get("/settings").text
+    client.post("/settings/discounts", data={"shop": "The Perfume Shop", "gift_pct": "8", "gift_via": "JamDoughnut"}, follow_redirects=False)
+    assert _table(app)[0] == ("The Perfume Shop", 8.0, "JamDoughnut", 0, "") and "is the same shop as" not in client.get("/settings").text  # one line: cleared means cleared
+    client.post("/settings/discounts", data={"shop": "Games Workshop", "cashback_pct": "3", "cashback_via": "Quidco"}, follow_redirects=False)
+    assert "Black Library (TopCashback 2%) is the same shop as Games Workshop, so its line made way for this one." in client.get("/settings").text and len(_table(app)) == 2
 
 
 def test_suggested_rates_count_for_nothing_until_they_are_saved(app, client):

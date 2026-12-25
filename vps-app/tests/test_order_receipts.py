@@ -692,3 +692,40 @@ def test_short_numbers_of_one_shop_with_two_names(app):
     assert len(_rows(app)) == 1
     _read(app, Answer("Element Games", "10231", (LEVIATHAN, 1, 150.0)), "Order Number 10231", n=9)
     assert len(_rows(app)) == 2
+
+
+PS5 = "Sony PlayStation 5 Pro Console"
+
+
+@pytest.mark.parametrize("rows,left_to_pay", [
+    ("Qty: 1\n£699.99\nGift card -£500.00\nTotal £199.99", 199.99), ("Qty: 1\n£699.99\nGift card\n-£500.00\nTotal £199.99", 199.99),
+    ("Qty: 1\n£699.99\nGift card ending 1111 -£200.00\nGift card ending 2222 -£300.00\nTotal £199.99", 199.99), ("Qty: 1 £699.99 Gift card -£500.00 Total £199.99", 199.99),
+    ("Qty: 1\n£699.99\nDeposit paid £10.00\nTotal £10.00", 10.0), ("Qty: 1\n£699.99\nPoints used -£40.00\nYou pay £659.99", 659.99),
+])
+def test_what_was_left_to_pay_is_not_the_price(app, rows, left_to_pay):
+    """The confirmation, and then the dispatch e-mail without a subtotal: one console at what it cost."""
+    answer = Answer("Argos", "0123456789", (PS5, 1, 699.99), order_total_gbp=left_to_pay)
+    _read(app, answer, f"Order number 0123456789\n{PS5}\n{rows}")
+    assert _held(app) == [(PS5, 1, 699.99)] and (left_to_pay == 10.0 or _looks(app) == [])
+    _read(app, Answer("Argos", "0123456789", (PS5, 1, 699.99), order_total_gbp=699.99), f"Order number 0123456789\n{PS5} £699.99\nTotal £699.99", n=2)
+    assert _held(app) == [(PS5, 1, 699.99)]
+
+
+@pytest.mark.parametrize("rows", [
+    " £699.99\nPaid with PayPal\n3 x £233.33\nTotal £699.99", "\n£699.99\n3 x £233.33\nTotal £699.99", " £699.99\nTotal £699.99\n£233.33 x 3", " £699.99\n3 x £233.33\nPay in 3 with Klarna\nTotal £699.99",
+])
+def test_paying_in_parts_is_one_console(app, rows):
+    _read(app, Answer("Argos", "0123456789", (PS5, 1, 699.99), order_total_gbp=699.99), f"Order 0123456789\n{PS5} £699.99\nTotal £699.99")
+    _read(app, Answer("Argos", "0123456789", (PS5, 1, 699.99), order_total_gbp=699.99), f"Order 0123456789\n{PS5}{rows}", n=2)
+    assert _held(app) == [(PS5, 1, 699.99)]
+
+
+def test_six_paid_with_paypal_are_six(app):
+    _read(app, Answer("Pop Mart", "PM123456", ("Skullpanda Figures", 1, 72.0), order_total_gbp=72.0), "Order PM123456\nSkullpanda Figures\n6 x £12.00\nPaid with PayPal\nTotal £72.00")
+    assert _held(app) == [("Skullpanda Figures", 6, 12.0)]
+
+
+def test_shark_and_ninja_are_one_shop_for_an_order_number(app):
+    for n, shop in enumerate(("Ninja", "SharkNinja", "ninjakitchen.co.uk")):
+        _read(app, Answer(shop, "SN1234567", ("Ninja Creami NC300UK", 1, 149)), "order SN1234567", n=n)
+    assert _held(app) == [("Ninja Creami NC300UK", 1, 149.0)]
