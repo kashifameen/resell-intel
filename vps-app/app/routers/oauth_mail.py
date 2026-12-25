@@ -109,7 +109,7 @@ async def inbound_forwarded_email(
         raise HTTPException(status_code=404, detail="Unknown forwarding address.")
 
     body = payload.text or html_to_text(payload.html)
-    kept = take_in(request.app.state.session_factory, user.id, sender=payload.from_, subject=payload.subject, body=body, message_id=payload.message_id)
+    kept = take_in(request.app.state.session_factory, user.id, sender=payload.from_, subject=payload.subject, body=body, message_id=payload.message_id, page=payload.html)
     if isinstance(kept, ForwardingVerification):
         return {"status": "forwarding_verification"}
     if kept is None:  # no room, so the relay should send it again
@@ -119,4 +119,6 @@ async def inbound_forwarded_email(
         return {"status": "waiting"}  # kept here, and tried again
     if result.skipped_duplicates:
         return {"status": "duplicate"}
+    if result.auctions is not None:
+        return {"status": "auctions", "new": result.auctions}
     return {"status": "processed", "purchases": result.purchases, "ledger_rows": result.ledger_rows, "matched_deals": result.matched_deals}

@@ -34,7 +34,7 @@
       </a>
 
       <nav class="ml-2 hidden min-w-0 flex-1 items-center gap-0.5 lg:flex" aria-label="Pages">
-        {% for key, href, label in [("feed", "/", "Feed"), ("holdings", "/holdings", "Holdings"), ("ledger", "/ledger", "Ledger"), ("watchlist", "/watchlist", "Watchlist"), ("raffles", "/raffles", "Raffles"), ("scan", "/scan", "Scan")] + ([("analytics", "/analytics", "Analytics")] if admin else []) %}
+        {% for key, href, label in [("feed", "/", "Feed"), ("holdings", "/holdings", "Holdings"), ("ledger", "/ledger", "Ledger"), ("watchlist", "/watchlist", "Watchlist"), ("auctions", "/auctions", "Auctions"), ("raffles", "/raffles", "Raffles"), ("scan", "/scan", "Scan")] + ([("analytics", "/analytics", "Analytics")] if admin else []) %}
         <a href="{{ href }}" class="rounded-lg px-2.5 py-1.5 text-sm font-medium transition-colors {% if active_nav == key %}bg-raised text-white{% else %}text-slate-400 hover:text-white{% endif %}" {% if active_nav == key %}aria-current="page"{% endif %}>{{ label }}</a>
         {% endfor %}
       </nav>
@@ -68,7 +68,7 @@
       {% for key, href, label in [("feed", "/", "Feed"), ("scan", "/scan", "Scan"), ("holdings", "/holdings", "Holdings"), ("ledger", "/ledger", "Ledger")] %}
       <a href="{{ href }}" class="flex h-14 flex-col items-center justify-center gap-1 {% if active_nav == key %}text-emerald-300{% else %}text-slate-400 active:text-white{% endif %}" {% if active_nav == key %}aria-current="page"{% endif %}>{{ icon(key, 22) }}<span>{{ label }}</span></a>
       {% endfor %}
-      <button type="button" data-open-box="moreSheet" class="flex h-14 flex-col items-center justify-center gap-1 {% if active_nav in ('watchlist', 'raffles', 'analytics', 'alerts', 'settings') %}text-emerald-300{% else %}text-slate-400 active:text-white{% endif %}" aria-haspopup="dialog">{{ icon("more", 22) }}<span>More</span></button>
+      <button type="button" data-open-box="moreSheet" class="flex h-14 flex-col items-center justify-center gap-1 {% if active_nav in ('watchlist', 'auctions', 'raffles', 'analytics', 'alerts', 'settings') %}text-emerald-300{% else %}text-slate-400 active:text-white{% endif %}" aria-haspopup="dialog">{{ icon("more", 22) }}<span>More</span></button>
     </div>
   </nav>
 
@@ -79,7 +79,7 @@
         <button type="button" data-close-box aria-label="Close" class="btn btn-quiet btn-icon">{{ icon("close") }}</button>
       </div>
       <div class="overflow-y-auto p-2">
-        {% for key, href, label, says in [("watchlist", "/watchlist", "Watchlist", "Products to be told about"), ("raffles", "/raffles", "Raffles and drops", "Upcoming releases and draws")] + ([("analytics", "/analytics", "Analytics", "Channels, drop times and what-if")] if admin else []) + [("alerts", "/alerts", "Alerts", "What your phone is told about"), ("settings", "/settings", "Settings", "Profit bar, fees and discounts")] %}
+        {% for key, href, label, says in [("watchlist", "/watchlist", "Watchlist", "Products to be told about"), ("auctions", "/auctions", "Auctions", "eBay auctions under your max bid"), ("raffles", "/raffles", "Raffles and drops", "Upcoming releases and draws")] + ([("analytics", "/analytics", "Analytics", "Channels, drop times and what-if")] if admin else []) + [("alerts", "/alerts", "Alerts", "What your phone is told about"), ("settings", "/settings", "Settings", "Profit bar, fees and discounts")] %}
         <a href="{{ href }}" class="flex min-h-[56px] items-center gap-3 rounded-lg px-3 py-2 {% if active_nav == key %}bg-raised text-emerald-300{% else %}text-slate-200 active:bg-raised{% endif %}">{{ icon(key, 22) }}<span><span class="block text-[15px] font-semibold">{{ label }}</span><span class="block text-xs text-slate-400">{{ says }}</span></span></a>
         {% endfor %}
         <button type="button" data-install hidden class="flex min-h-[56px] w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-slate-200 active:bg-raised">{{ icon("install", 22) }}<span><span class="block text-[15px] font-semibold">Install the app</span><span data-install-how class="block text-xs text-slate-400">Opens full screen from your home screen</span></span></button>

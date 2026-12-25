@@ -65,6 +65,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("last_win_at", "DATETIME"),
             ("expires_at", "DATETIME"),
             ("dismissed", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("auctions_checked_at", "DATETIME"),
         ],
         "search_misses": [("few_json", "TEXT")],
         "deals": [
@@ -113,6 +114,13 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("link_unknown_streak", "INTEGER NOT NULL DEFAULT 0"),
         ],
         "app_settings": [
+            ("auction_min_profit_gbp", "FLOAT NOT NULL DEFAULT 15.0"),
+            ("auction_min_roi_pct", "FLOAT NOT NULL DEFAULT 25.0"),
+            ("auction_digest", "BOOLEAN NOT NULL DEFAULT 1"),
+            ("auction_alerts", "BOOLEAN NOT NULL DEFAULT 1"),
+            ("auction_digest_day", "VARCHAR(10) NOT NULL DEFAULT ''"),
+            ("auction_results_per_day", "INTEGER NOT NULL DEFAULT 20"),
+            ("auction_checks_per_day", "INTEGER NOT NULL DEFAULT 2"),
             ("notify_high_roi", "BOOLEAN NOT NULL DEFAULT 1"),
             ("notify_categories", "TEXT NOT NULL DEFAULT ''"),
             ("user_id", "INTEGER REFERENCES users(id) ON DELETE CASCADE"),
