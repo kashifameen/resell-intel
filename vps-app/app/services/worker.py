@@ -833,7 +833,10 @@ class DealWorkerPool:
             lead.twin.price_signal += preorder_note(lead.unified_text)
             deal = await self.process_lead(lead.twin)
             self.stats["raffle_priced_on_ebay" if deal else "raffle_no_ebay_price"] += 1
-        if scanner is None or (lead.sales_only and deal is None):
+        if scanner is not None and lead.repeat_price and deal is None:
+            await scanner.price_known(lead)
+            return
+        if scanner is None:
             return
         found = scanner.priced(lead, deal) if deal is not None else await scanner.process(lead)
         self.stats["raffle_ok" if found else "raffle_skipped"] += 1

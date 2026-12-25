@@ -20,6 +20,7 @@ from app.services.normalizer import (
     forget_seen_lead,
     flatten_payload,
     is_clothing_post,
+    is_duplicate_within_24h,
     is_ignored_channel,
     leave_for_others,
     normalize_ingest_payload,
@@ -37,7 +38,7 @@ from app.services.fast_price import read_plain_post
 from app.services.lanes import why_not_worth
 from app.services.lego import post_is_accessory
 from app.services.monitor_embed import read_monitor_post
-from app.services.prefilter import is_bulky, is_hyped_offer, is_sold_out, no_margin_at_rrp, old_price
+from app.services.prefilter import is_bulky, is_hyped_offer, is_sold_out, no_margin_at_rrp, old_price, says_on_sale
 from app.services.product_memory import post_title
 from app.services.said_elsewhere import full_title
 
@@ -249,8 +250,12 @@ def _priced_twin(app, db, payload: IngestPayload, runtime, by_invitation: bool =
                 and not (memory is not None and memory.knows(text)) and _too_weak(app, channel, lead, post, _lane_room(app.state.worker_pool, channel, post, text)):
             return None
     if by_invitation:  # the same page open to everybody a few hours later is news, not a repeat
-        lead.dedup_hash, *lead.extra_hashes = (hashlib.sha256(f"invitation|{h}".encode()).hexdigest() for h in (lead.dedup_hash, *lead.extra_hashes))
+        lead.dedup_hash, *lead.extra_hashes = _as_invitation(lead)
     return lead if claim_lead_if_new(db, lead) else None
+
+
+def _as_invitation(lead) -> list[str]:
+    return [hashlib.sha256(f"invitation|{h}".encode()).hexdigest() for h in (lead.dedup_hash, *lead.extra_hashes)]
 
 
 def _lane_room(worker_pool, channel: str, post, text: str) -> bool:
@@ -339,7 +344,8 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
         if page_prices is not None and post is not None:  # before the claim: a repeat at another price is news for the card
             named = full_title(post.title, lead.unified_text, post.product_url) or post.title  # as its deal is called: with the size
             page_prices.note(post.product_url, named, post.price, parse_posted(payload.timestamp))
-        if not claim_lead_if_new(db, lead):
+        # another monitor's post of an invitation that does not say it is one: news only when it says that anybody can buy it
+        if (not says_on_sale(lead.unified_text) and is_duplicate_within_24h(db, _as_invitation(lead))) or not claim_lead_if_new(db, lead):
             worker_pool.stats["ingest_duplicate_24h"] += 1
             return {"status": "ignored", "reason": "duplicate_24h"}
         account, lane_room = getattr(app.state, "comps_api", None), _lane_room(worker_pool, payload.channel_name, post, lead.unified_text)

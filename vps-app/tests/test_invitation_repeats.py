@@ -11,6 +11,7 @@ from app.models import Deal, Raffle, SeenLead
 from app.schemas import NormalizedLead
 from app.services import fast_price, worker
 from app.services.market_check import MarketCheck
+from app.services.prefilter import says_on_sale
 from test_hobby_boxes import launch, sale  # noqa: F401
 from test_invites import BOX, post
 
@@ -260,13 +261,44 @@ def test_stock_at_another_shop_is_news_when_only_an_invitation_was_told(launch):
     assert len(alerts) == 2 and "smyths" in alerts[-1].buy_url and alerts[-1].stock_urgency != "Restock"
 
 
-def test_the_next_round_of_an_invitation_is_news(app, launch, later):  # noqa: F811
-    launch(SALES, invite())
-    later(2)
+@pytest.mark.parametrize("line", ["Order until 11:58pm for next day delivery", "Offer ends tonight"])
+def test_a_time_in_the_post_does_not_bring_it_back_every_day(launch, later, line):  # noqa: F811
+    for day in range(4):
+        assert len(launch(SALES, post(BOX, PAGE, channel="pokemon-aio-scraper", about=f"{line}, day {day}", Price="£79.99", Type="Restock", Status="Invite Only"))[0]) == 1
+        later(1.1)
+
+
+def test_the_price_was_all_that_was_missing(app, launch, later):  # noqa: F811
+    """Told without a price, though what it resells for was known: the first post with a price says the profit, for no search or estimate more."""
+    engine, asked = app.state.worker_pool.raffle_scanner.engine, []
+
+    async def ground(**k):
+        asked.append(1)
+        return '{"est_resale_low_gbp": 150, "est_resale_high_gbp": 190, "hype": "high", "reasons": ["Demand: high"]}', []
+
+    engine._generate_grounded = ground
+    told = launch([], post(BOX, PAGE, channel="pokemon-aio-scraper", Type="Restock", Status="Invite Only"))[1]
+    assert len(told) == 1 and "unknown" in told[0]
+    before = len(asked)
+    later(1.1)
+    told = launch([], invite())[1]
+    assert len(told) == 2 and "Enter" in told[1] and "unknown" not in told[1] and len(asked) == before
     with app.state.session_factory() as db:
-        db.execute(select(Raffle)).scalar_one().closes_at = datetime.now(timezone.utc) - timedelta(days=1)
-        db.commit()
-    assert len(launch(SALES, invite())[0]) == 2
+        card = db.execute(select(Raffle)).scalar_one()
+        assert card.retail_price_gbp == 79.99 and card.notified_at and "Demand: high" in card.verdict_note and "unknown" not in card.verdict_note
+    later(1.1)
+    assert len(launch([], invite())[1]) == 2 and launch.answer["reason"] == "invitation_told"
+
+
+@pytest.mark.parametrize("url", [PAGE, "https://www.amazon.co.uk/Pokemon-Box/dp/B0F2BDXW4J"])
+def test_another_monitor_that_does_not_say_by_invitation(launch, url):  # noqa: F811
+    launch(SALES, invite())
+    assert len(launch(SALES, post(BOX, url, channel="amazon-uk-restocks", Price="£79.99", Type="Restock"))[0]) == 1
+
+
+@pytest.mark.parametrize("text, said", [("Status: In Stock", True), ("Not in stock", False), ("Type: Restock", False), ("Now available to everyone", True), ("in-stock", True)])
+def test_says_on_sale(text, said):
+    assert says_on_sale(text) is said
 
 
 def test_a_radar_product_by_invitation_is_not_in_stock(app, launch):  # noqa: F811

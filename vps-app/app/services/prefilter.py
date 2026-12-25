@@ -103,6 +103,14 @@ def is_sold_out(text: str) -> bool:
     return bool(options) and all(o.strip().upper() == "OOS" for o in options)
 
 
+_ON_SALE_RE = re.compile(r"(?<!\bnot )(?<!\bno longer )\bin[ -]stock\b|\badd to (?:basket|cart|bag)\b|\bavailable to (?:all|everyone|everybody)\b", re.IGNORECASE)
+
+
+def says_on_sale(text: str) -> bool:
+    """The post says that anybody can buy it now. "Restock" alone does not: monitors say so of invitations too."""
+    return bool(_ON_SALE_RE.search(text or ""))
+
+
 _RESTOCK_CHANNEL_RE = re.compile(r"restock|in-?stock|monitor|oos", re.IGNORECASE)
 
 

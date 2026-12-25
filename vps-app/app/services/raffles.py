@@ -254,15 +254,14 @@ def _same_product(page: str, text: str, other: str) -> bool:
 
 
 def _told_of(db: Session, url: str, text: str, price: float | None) -> list[Raffle]:
-    """The invitations to this product that were told in the last week and cost no more than it does now. Not one whose closing time is
-    over: the next round is news."""
-    page, now = _shop_page(url), datetime.now(timezone.utc)
+    """The invitations to this product that were told in the last week and cost no more than it does now. The closing time says nothing:
+    "order until 11:58pm" is read as one, and comes every day."""
+    page = _shop_page(url)
     if "/" not in page.strip("/"):
         return []
-    rows = db.execute(select(Raffle).where(Raffle.created_at >= now - timedelta(days=INVITE_REPEAT_DAYS), Raffle.source != "radar",
-                                           Raffle.notified_at.is_not(None))).scalars()
+    since = datetime.now(timezone.utc) - timedelta(days=INVITE_REPEAT_DAYS)
+    rows = db.execute(select(Raffle).where(Raffle.created_at >= since, Raffle.source != "radar", Raffle.notified_at.is_not(None))).scalars()
     return [r for r in rows if _shop_page(r.entry_url) == page and is_invite_text(r.raw_text) and _same_product(page, text, r.raw_text)
-            and not (r.closes_at and _aware(r.closes_at) < now)
             and not (price and r.retail_price_gbp and price < r.retail_price_gbp - 0.01)]
 
 
@@ -270,10 +269,10 @@ def invitation_told(db: Session, lead: NormalizedLead, price: float | None) -> b
     """The user was told of this very invitation in the last week, and it costs no less now. You can only ask once, so a monitor
     that posts it every day has no news. The same product simply on sale is another matter, and never comes here.
 
-    Told as "profit unknown", it is let through once a day for eBay's sales alone (``sales_only``): a known profit is news."""
+    Told as "profit unknown", it is let through once a day for eBay's sales alone (``repeat_price``): a known profit is news."""
     told = _told_of(db, lead.canonical_url or "", lead.unified_text, price) if lead.by_invitation else []
     if told and price and all(r.est_profit_gbp is None for r in told):
-        lead.sales_only = True
+        lead.repeat_price = price
         lead.extra_hashes = [*lead.extra_hashes, hashlib.sha256(f"invitation:{_shop_page(lead.canonical_url or '')}".encode()).hexdigest()]
         return False
     return bool(told)
@@ -624,6 +623,23 @@ Return ONLY a raw JSON object:
         self._bump("stored")
         await self._maybe_notify(raffle)
         return raffle
+
+    async def price_known(self, lead: NormalizedLead) -> None:
+        """A repeat of an invitation told as "profit unknown", without sales on eBay. When its card lacked only the price, this post has it."""
+        with self.session_factory() as db:
+            cards = [r for r in _told_of(db, lead.canonical_url or "", lead.unified_text, lead.repeat_price) if not r.retail_price_gbp and r.est_resale_low_gbp]
+            for raffle in cards:
+                raffle.retail_price_gbp = lead.repeat_price
+                raffle.est_profit_gbp, raffle.est_profit_high_gbp = self.profit(raffle), self.profit(raffle, high=True)
+                apply_verdict(raffle, {"reasons": (raffle.verdict_note or "").split("\n")[1:]}, self.profit_bar())
+                if raffle.recommendation == "enter":
+                    raffle.notified_at = None
+            db.commit()
+            for raffle in cards:
+                db.refresh(raffle)
+                db.expunge(raffle)
+        for raffle in cards:
+            await self._maybe_notify(raffle)
 
     async def revalue_pending(self) -> int:
         """Value raffles that were deferred for budget, once search allowance is released, and those whose estimate failed."""

@@ -31,6 +31,7 @@ from app.services.monitor_embed import (branded_title, first_shop_url, names_bra
                                         without_brand)
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
+from app.services.prefilter import says_on_sale
 from app.services.price_basis import ASK_ESTIMATE
 from app.services.product_key import plain_title
 from app.services.research import calculate_uk_roi
@@ -401,8 +402,9 @@ class ProductMemory:
             age = datetime.now(timezone.utc) - _aware(known.ingested_at)
             same_shop = bool(shop) and _host(shop) == _host(known.buy_url)
             known_dead = (known.link_status or "") in ("sold", "expired")  # its link died: this post is a restock
-            # that card was an invitation or a launch draw (worker._raffle), nothing to simply buy: plain stock is news, at any shop
-            on_sale_now = (known.price_signal or "").startswith("🎟️") and getattr(lead, "kind", "") != "draw"
+            # that card was an invitation or a launch draw (worker._raffle), nothing to simply buy: plain stock is news. At the same shop only
+            # when the post says so, else it is another monitor's word of the same draw
+            on_sale_now = (known.price_signal or "").startswith("🎟️") and getattr(lead, "kind", "") != "draw" and (not same_shop or says_on_sale(text))
             if known.qualified and not known_dead and not on_sale_now and price >= known.buy_price_gbp - 0.01:
                 if same_shop and age < timedelta(hours=REPEAT_HOURS):
                     self.stats["repeat_post"] += 1
