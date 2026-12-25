@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import select
 
 from app.models import Deal, Raffle, SeenLead
+from app.schemas import NormalizedLead
 from app.services import fast_price, worker
 from app.services.market_check import MarketCheck
 from test_hobby_boxes import launch, sale  # noqa: F401
@@ -181,15 +182,91 @@ def test_told_by_the_second_ebay_lookup_counts_too(app, launch, later, monkeypat
     assert len(launch(SALES, invite())[0]) == 1 and launch.answer["reason"] == "invitation_told"
 
 
-def test_a_lane_product_by_invitation_is_no_plain_stock(launch, later):  # noqa: F811
-    airwrap = "Dyson Airwrap i.d. Multi-Styler and Dryer Straight+Wavy"
-    sales = [sale(p, f"{airwrap} Brand New", n) for n, p in enumerate((415, 420, 425, 428), 1)]
-    alerts, _, _ = launch(sales, invite("£249.99", title=airwrap))
-    assert len(alerts) == 1 and "By invitation" in alerts[0].price_signal
+@pytest.mark.parametrize("page", ["https://www.warhammer.com/en-GB/shop/horus-heresy-saturnine-battleforce", "https://store.nintendo.co.uk/en/nintendo-switch-console"])
+def test_what_an_advert_adds_to_a_link_is_no_other_page(launch, later, page):  # noqa: F811
+    for day, extra in enumerate(("?utm_source=x&utm_campaign=day0", "?utm_source=x&utm_campaign=day1", "?srsltid=Abc123", "?ref=home")):
+        assert len(launch(SALES, invite(url=page + extra))[0]) == 1, extra
+        later(1.1)
+
+
+def test_a_perfume_called_by_invitation_is_an_ordinary_offer(launch, later):  # noqa: F811
+    name = "Michael Buble By Invitation Eau de Parfum 100ml"
+    launch([sale(p, f"{name} New Sealed", n) for n, p in enumerate((75, 78, 80, 82), 1)], invite("£24.99", url="https://www.boots.com/x-10312345", title=name, status="In Stock"))
+    assert launch.answer.get("reason") not in ("raffle", "invitation_told")
+
+
+def test_an_unknown_profit_costs_one_search_a_day_and_no_guess(app, launch, later, no_estimate):  # noqa: F811
+    engine = app.state.worker_pool.raffle_scanner.engine
+    no_estimate(engine)
+    launch([], invite())
+    asked = []
+
+    async def ask(**k):
+        asked.append(1)
+        raise TimeoutError
+    engine._generate_grounded = ask
+    for _ in range(3):
+        later(1.1)
+        before = len(launch.queries)
+        for url in (PAGE, "https://www.amazon.co.uk/dp/B0F2BDXW4J", "https://www.amazon.co.uk/Pokemon-Box/dp/B0F2BDXW4J/ref=x"):
+            launch([], invite(url=url))
+        assert len(launch.queries) - before <= 1 and not asked
+    with app.state.session_factory() as db:
+        assert len(db.execute(select(Raffle)).scalars().all()) == 1  # and one card
+
+
+def test_the_deal_alert_marks_only_the_card_of_its_own_post(app, launch):  # noqa: F811
+    """Two launch draws on one page: the alert of the second said nothing of the first, which still waits for its estimate."""
+    deal = launch(SALES, invite())[0][-1]
+    scanner = app.state.worker_pool.raffle_scanner
+    with app.state.session_factory() as db:
+        first = db.execute(select(Raffle)).scalar_one()
+        first.notified_at = first.closing_alert_at = first.est_profit_gbp = None
+        first.valuation_state, first.recommendation, url, text = "pending", "", first.entry_url, first.raw_text
+        db.add(Raffle(dedup_hash="b", title="Another box", entry_url=url, raw_text="another post", status="open", source="", valuation_state="retry"))
+        db.commit()
+    for post_text in ("another post", "a repeat that has no card of its own"):
+        scanner.told_as_a_deal(NormalizedLead(guild_name="g", channel_name="c", channel_id="1", timestamp="", unified_text=post_text, dedup_hash=post_text, item_fingerprint=""), deal)
+    with app.state.session_factory() as db:
+        rows = {r.raw_text: r for r in db.execute(select(Raffle)).scalars()}
+        assert rows[text].notified_at is None and rows[text].valuation_state == "pending" and len(rows) == 3
+        for told in (rows["another post"], rows["a repeat that has no card of its own"]):
+            assert told.notified_at and told.closing_alert_at and told.valuation_state == "valued" and told.recommendation == "enter" and told.est_profit_gbp > 0
+
+
+def test_two_products_of_one_general_page_are_two_invitations(launch, later):  # noqa: F811
+    page, other = "https://www.smythstoys.com/uk/en-gb/brand/pokemon", "Pokemon TCG: Ascended Heroes Elite Trainer Box"
+    launch(SALES, invite(url=page))
     later(1.1)
-    assert len(launch(sales, invite("£249.99", title=airwrap))[0]) == 1 and launch.answer["reason"] == "invitation_told"
-    launch(sales, invite("£24.99", url="https://www.amazon.co.uk/dp/B0KETTLE01", title="Russell Hobbs Honeycomb Kettle 1.7L"))
-    assert launch.answer.get("reason") != "raffle"
+    assert len(launch([sale(p, f"{other} Sealed UK", n) for n, p in enumerate((165, 170, 172, 168), 1)], invite(url=page, title=other))[0]) == 2
+    later(1.1)
+    launch(SALES, invite(url=page))
+    assert launch.answer["reason"] == "invitation_told"
+
+
+def test_open_to_everybody_later_the_same_day_is_news(launch):  # noqa: F811
+    launch(SALES, invite())
+    alerts = launch(SALES, invite(status="In Stock"))[0]
+    assert len(alerts) == 2 and "invitation" not in alerts[-1].price_signal
+    launch(SALES, invite(status="In Stock"))
+    assert launch.answer["reason"] == "duplicate_24h"
+    alerts = launch(SALES, invite("£84.99", status="In Stock", url="https://www.smythstoys.com/uk/en-gb/p/246813"))[0]
+    assert len(alerts) == 2  # the second shop goes on the card, as ever
+
+
+def test_stock_at_another_shop_is_news_when_only_an_invitation_was_told(launch):  # noqa: F811
+    launch(SALES, invite())
+    alerts = launch(SALES, invite("£84.99", status="In Stock", url="https://www.smythstoys.com/uk/en-gb/p/246813"))[0]
+    assert len(alerts) == 2 and "smyths" in alerts[-1].buy_url and alerts[-1].stock_urgency != "Restock"
+
+
+def test_the_next_round_of_an_invitation_is_news(app, launch, later):  # noqa: F811
+    launch(SALES, invite())
+    later(2)
+    with app.state.session_factory() as db:
+        db.execute(select(Raffle)).scalar_one().closes_at = datetime.now(timezone.utc) - timedelta(days=1)
+        db.commit()
+    assert len(launch(SALES, invite())[0]) == 2
 
 
 def test_a_radar_product_by_invitation_is_not_in_stock(app, launch):  # noqa: F811

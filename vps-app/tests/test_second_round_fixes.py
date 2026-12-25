@@ -244,7 +244,9 @@ def test_an_invitation_is_told_when_its_estimate_fails_and_the_estimate_is_tried
     scanner = app.state.worker_pool.raffle_scanner
     assert asyncio.run(scanner.revalue_pending()) == 0 and _state(app).valuation_state == "retry2"
     assert asyncio.run(scanner.revalue_pending()) == 1 and _state(app).est_profit_gbp > 30
-    assert len(told) == 1 and engine.asked == 3  # told once
+    assert len(told) == 2 and engine.asked == 3 and "unknown" not in told[1] and "profit" in told[1]  # what the first message was waiting for
+    asyncio.run(scanner.revalue_pending())
+    assert len(told) == 2 and engine.asked == 3
 
 
 def test_a_failed_estimate_is_asked_for_twice_more_and_never_over_the_ceiling(app, launch, monkeypatch):  # noqa: F811

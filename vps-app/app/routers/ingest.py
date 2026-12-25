@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
 import json
 import logging
@@ -227,7 +228,7 @@ def _too_weak(app, channel: str, lead, post, lane_room: bool) -> str:
     return ""
 
 
-def _priced_twin(app, db, payload: IngestPayload, runtime):
+def _priced_twin(app, db, payload: IngestPayload, runtime, by_invitation: bool = False):
     """The same post as an ordinary lead, when it names a product, its price and the shop's page: real eBay sales can price that
     at once, and nothing is lost if the raffle words were about something else. None when it does not, when an ordinary post of it
     would be left out too, or when that offer has been priced already today."""
@@ -247,6 +248,8 @@ def _priced_twin(app, db, payload: IngestPayload, runtime):
         if not app.state.settings.deal_ai_enabled and not app.state.channel_picker.is_proven(channel) and not is_release_box(post.title) \
                 and not (memory is not None and memory.knows(text)) and _too_weak(app, channel, lead, post, _lane_room(app.state.worker_pool, channel, post, text)):
             return None
+    if by_invitation:  # the same page open to everybody a few hours later is news, not a repeat
+        lead.dedup_hash, *lead.extra_hashes = (hashlib.sha256(f"invitation|{h}".encode()).hexdigest() for h in (lead.dedup_hash, *lead.extra_hashes))
     return lead if claim_lead_if_new(db, lead) else None
 
 
@@ -294,7 +297,7 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             if not claim_lead_if_new(db, raffle):
                 worker_pool.stats["ingest_raffle_duplicate"] += 1
                 return {"status": "ignored", "reason": "duplicate_24h"}
-            raffle.twin = _priced_twin(app, db, payload, runtime_settings)
+            raffle.twin = _priced_twin(app, db, payload, runtime_settings, raffle.by_invitation)
             queued = worker_pool.enqueue_nowait(raffle)
             worker_pool.channels.record(payload.channel_id, payload.channel_name, "raffles")
             worker_pool.stats["ingest_raffle_queued" if queued else "ingest_queue_full"] += 1

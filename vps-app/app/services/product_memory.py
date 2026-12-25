@@ -401,7 +401,9 @@ class ProductMemory:
             age = datetime.now(timezone.utc) - _aware(known.ingested_at)
             same_shop = bool(shop) and _host(shop) == _host(known.buy_url)
             known_dead = (known.link_status or "") in ("sold", "expired")  # its link died: this post is a restock
-            if known.qualified and not known_dead and price >= known.buy_price_gbp - 0.01:
+            # that card was an invitation or a launch draw (worker._raffle), nothing to simply buy: plain stock is news, at any shop
+            on_sale_now = (known.price_signal or "").startswith("🎟️") and getattr(lead, "kind", "") != "draw"
+            if known.qualified and not known_dead and not on_sale_now and price >= known.buy_price_gbp - 0.01:
                 if same_shop and age < timedelta(hours=REPEAT_HOURS):
                     self.stats["repeat_post"] += 1
                     return MemoryResult("skip", why="same shop and price as a card already on the feed")
