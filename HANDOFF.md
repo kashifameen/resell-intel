@@ -36,10 +36,16 @@ _Last updated: 24 Dec 2026, late evening (money upgrades on a branch, not merged
 - Seen and left: searches held back for proven channels and `restock-oos-monitor` (the user's own caps). Full-price posts of the "LEGO Deals Monitor" do not say LEGO in the title. The daily task's stored prompt still says "fast-forward main"; the rule above wins.
 - The suite: 3,024 pass.
 
-**25 Dec, on a branch (pull request): "Watch for restock", and alerts on the watch** (the user asked for both; `tests/test_watch_for_restock.py`):
+**25 Dec, live (pull request 9, `393a627`): "Watch for restock", and alerts on the watch** (the user asked for both; `tests/test_watch_for_restock.py`):
 - A radar release no UK shop has today gets the verdict `restock` instead of Buy or Maybe (`raffles.sold_out_now`: the research's new `availability` field, else plain words such as "restock watch" or "sold out at every UK shop"; "pre-orders sold out in minutes" does not count). It stays on the watchlist and in shop matching, is not under "Pre-order now", and is told once more when the research says "open now" and it is a Buy again. Stored ones are put right at the start of the app.
-- Watch: the phone passes alerts on, the server cannot reach a watch itself. Every push now has the same settings as deal alerts (`notifier._android_alert`: the loud channel, never `local_only`). Steps per watch are on the Alerts and Settings pages (`partials/watch_help.html`). Which watch the user has is not known, and it has not been tried on one.
-- The suite: 3,039 pass.
+- Watch: the phone passes alerts on, the server cannot reach a watch itself. Every push now has the same settings as deal alerts (`notifier._android_alert`: the loud channel, never `local_only`). Steps per watch are on the Alerts and Settings pages (`partials/watch_help.html`). The user has a Samsung Galaxy Watch; alerts reach the phone and the watch (confirmed 25 Dec).
+- The suite: 3,043 pass.
+
+**25 Dec, on a branch (pull request): the same invitation is told once a week** (the user: "why is it repeatedly showing me the pokemon amazon link"; `tests/test_invitation_repeats.py`):
+- A monitor posts Amazon's "Invite Only" pages again every day or so. The repeat check forgets after 24 hours, and product memory then called each one "Winner back in stock" without the note that it is by invitation.
+- `raffles.invitation_told`: the same shop page (Amazon: the same ASIN) told in the last 7 days, at a price no lower, is left out (`ingest_invitation_told`). A lower price, or the product on ordinary sale, is still told.
+- A deal priced from memory now carries its own post's note (`price_signal`), and a draw or invitation is never "Restock".
+- `test_stranger_input.py::test_a_hostile_post_is_read_at_once` measures time and can fail when the machine is busy; it passes on its own.
 
 **Waiting for the user:** merge the pull request; set `OPEN_REGISTRATION=false` with a `REGISTRATION_INVITE_CODE`, `BACKUP_PASSPHRASE` and a new `NTFY_TOPIC` in the VPS `.env`; protect `main` on GitHub; say whether the daily triage task (`trig_013SCZd5PhmuGTkkSWNHsxEN`), whose instructions still say "fast-forward main", should open a pull request instead; optionally an Awin feed address.
 
