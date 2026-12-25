@@ -609,7 +609,7 @@ def _needed(want: frozenset[str] | set[str], got: frozenset[str], a: str, b: str
 
 # In a long title one word may be missing from the sale, but none of these: they are what makes it dearer
 _TELLS_EDITIONS = frozenset("""signed autographed numbered limited special exclusive deluxe collector collectors anniversary ultimate premium complete definitive gold steelbook
-    refurbished refurb pro max plus ultra mini xl se bundle set gift kit duo twin case refill tester zoetrope hardback hardcover paperback""".split())
+    refurbished refurb pro max plus ultra mini xl se edge elite lite slim bundle set gift kit duo twin case refill tester zoetrope hardback hardcover paperback""".split())
 
 # ... but not in a toy's long official name, of which there is no plain version
 _IN_A_TOYS_NAME_RE = re.compile(r"\bpremium(?=\s+(?:electronic|role\s?play|collectible)\b)|\bcollector'?s?(?=\s+(?:doll|figure)s?\b)")

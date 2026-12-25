@@ -512,6 +512,8 @@ def test_the_rog_ally_and_the_ally_x_are_never_priced_together():
     ("ASUS ROG Ally X", "ASUS ROG Ally X-Box Brand New Sealed", False), ("ASUS ROG Ally X", "ASUS ROG Ally x Xbox New Sealed", False), ("ASUS ROG Ally X", "ASUS ROG Ally-X New Sealed", True),
     ("Shark Stratos Cordless Stick Vacuum Cleaner", "Shark Stratos Upright Vacuum Cleaner Brand New", False), ("Shark Stratos Upright Vacuum Cleaner", "Shark Stratos Upright Vacuum New", True),
     ("Shark Stratos Cordless Stick Vacuum Cleaner", "Shark Stratos Cordless Vacuum Cleaner New", True), ("Ninja Woodfire Electric BBQ Grill & Smoker", "Ninja Woodfire Electric Oven New", False),
+    ("DualSense Edge Wireless Controller 30th Anniversary Limited Edition", "DualSense Wireless Controller 30th Anniversary Limited Edition New", False),  # £300 and £120: a long title may not lose that word
+    ("DualSense Edge Wireless Controller 30th Anniversary Limited Edition", "DualSense Edge Wireless Controller 30th Anniversary Limited Edition New", True),
     ("Nintendo Switch 2", "Nintendo Switch 2 Brand New Sealed", True), ("Sony PlayStation 5", "Sony PlayStation 5 Brand New Sealed", True), ("Nintendo Switch 2", "Nintendo Switch 2 Game Brand New Sealed", False),
     ("Nintendo Switch 2", "Nintendo Switch 2 Mario Kart World New", False), ("Nintendo Switch 2", "Nintendo Switch Brand New", False), ("Sony PlayStation 5", "Sony PlayStation 5 Pro New", False)])
 def test_two_machines_two_forms_and_a_bare_console(post, sale, same):
