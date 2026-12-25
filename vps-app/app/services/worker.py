@@ -40,11 +40,11 @@ from app.services.search_guard import DEAD_END, OVER_CAP, RESERVED, is_strict
 from app.services.gems import is_gem
 from app.services.lanes import NO_EDGE, UNSAID
 from app.services.new_release import NO_ANSWER
-from app.services.mutes import users_who_muted
+from app.services.mutes import is_muted, users_who_muted
 from app.services.monitor_embed import first_shop_url, honest_retailer, is_shop_url, read_monitor_post, retailer_name
 from app.services.product_memory import REPEAT_DRAW, post_title
 from app.services.lego import names_lego_set, number_in_post
-from app.services.raffles import LONDON, SALES_SAY_NO, _shop_page, invitation_told, parse_closes_at, preorder_note, profit_range
+from app.services.raffles import LONDON, SALES_SAY_NO, _shop_page, _told_name, invitation_told, parse_closes_at, preorder_note, profit_range
 from app.services.valuation import judge_deal
 from app.services.payouts import FeeConfig as _FeeConfig, compute_payout_matrix as _compute_payout_matrix
 from app.services.research import MarketResearchEngine, calculate_uk_roi
@@ -836,6 +836,10 @@ class DealWorkerPool:
                 if invitation_told(db, lead, lead.shown_price or None):
                     self.stats["invitation_told_meanwhile"] += 1
                     return
+                people = db.scalars(select(User.id)).all()
+                if lead.by_invitation and people and all(is_muted(db, who, _told_name(lead.unified_text), lead.canonical_url or "") for who in people):
+                    self.stats["invitation_muted"] += 1  # nobody would hear of it, so it costs no estimate and leaves no card
+                    return
             await self._draw(lead)
 
     async def _draw(self, lead: NormalizedLead) -> None:
@@ -846,7 +850,7 @@ class DealWorkerPool:
             lead.twin.price_signal = ("🎟️ By invitation: ask for one on the shop's page, it is free" if lead.by_invitation else "🎟️ Launch draw: enter on the shop's page") + (
                 f" before {closes.astimezone(LONDON):%H:%M on %-d %b}" if closes else ". You pay only if you are chosen" if lead.by_invitation else ". Winning is not certain")
             lead.twin.price_signal += preorder_note(lead.unified_text)
-            lead.twin.shown_price = lead.shown_price
+            lead.twin.shown_price, lead.twin.repeat_price = lead.shown_price, lead.repeat_price
             deal = await self.process_lead(lead.twin)
             self.stats["raffle_priced_on_ebay" if deal else "raffle_no_ebay_price"] += 1
             if lead.twin.not_priced == REPEAT_DRAW:
@@ -855,7 +859,7 @@ class DealWorkerPool:
             if saved is not None and scanner is not None and (not lead.repeat_price or scanner.worth_entering(saved)):  # (no second card to say "a loss")
                 deal = saved
         if scanner is not None and lead.repeat_price and deal is None:
-            if lead.twin is None or lead.twin.not_priced not in SALES_SAY_NO:
+            if lead.twin is None or lead.twin.not_priced not in SALES_SAY_NO and not lead.twin.lookup_failed:  # (eBay is asked again in 30 seconds)
                 await scanner.price_known(lead)
             return
         if scanner is None:
@@ -882,6 +886,8 @@ class DealWorkerPool:
                 deal = await self.process_lead(lead)
             if scanner is not None:
                 await scanner.priced_later(lead, deal or lead.saved_sales)
+                if lead.repeat_price and deal is None and lead.not_priced not in (REPEAT_DRAW, *SALES_SAY_NO):
+                    await scanner.price_known(lead)  # no sales there after all
         return deal
 
     async def _worker_loop(self, worker_id: int) -> None:

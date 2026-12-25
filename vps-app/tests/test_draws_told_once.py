@@ -37,16 +37,18 @@ GUESS = {"est_resale_low_gbp": 150, "est_resale_high_gbp": 190, "hype": "high", 
 
 class Estimator:
     def __init__(self):
-        self.asked, self.answer = 0, None
+        self.asked, self.answer, self.read, self.wait = 0, None, 0, (0,)
 
     def can_search(self):
         return True
 
     async def _call_model(self, **k):
+        self.read += 1
         raise TimeoutError
 
     async def _generate_grounded(self, **k):
         self.asked += 1
+        await asyncio.sleep(self.wait[min(self.asked, len(self.wait)) - 1])
         if self.answer is None:
             raise TimeoutError
         return json.dumps(self.answer), []
@@ -85,9 +87,12 @@ def feed(app, test_settings, monkeypatch):
     pool.fast_price = FastPrice(cfg.model_copy(update={"fast_price_enabled": True}))
     pool.raffle_scanner = RaffleScanner(cfg, sessions, ai, notify=raffle_message)
 
-    async def work():
-        while queue:
-            lead = queue.pop(0)
+    async def work(once=False, only=""):
+        for _ in range(len(queue) if once else 1000):
+            lead = next((lead for lead in queue if only in lead.unified_text), None)
+            if lead is None:
+                break
+            queue.remove(lead)
             await (pool._raffle(lead) if lead.kind == "raffle" else pool._draw_again(lead) if lead.kind == "draw" else pool.process_lead(lead))
 
     def run(*posts, sold=(), found=True, then=None):
@@ -111,7 +116,7 @@ def feed(app, test_settings, monkeypatch):
                 if hours >= 24:
                     db.delete(row)
             for row in [*db.execute(select(Raffle)).scalars(), *db.execute(select(Deal)).scalars()]:
-                for name in ("created_at", "ingested_at", "posted_at", "notified_at"):
+                for name in ("created_at", "ingested_at", "posted_at", "notified_at", "closes_at"):
                     if getattr(row, name, None):
                         setattr(row, name, getattr(row, name) - timedelta(hours=hours))
             db.commit()
@@ -126,6 +131,7 @@ def feed(app, test_settings, monkeypatch):
             mute(db, db.execute(select(User)).scalars().first().id, db.execute(select(Deal)).scalars().first())
             db.commit()
 
+    run.work, run.ebay, run.pool, run.app, run.told = work, ebay, pool, app, told
     run.later, run.wait, run.mute, run.ai, run.sessions, run.settings = later, quarter_of_an_hour, press_mute, ai, sessions, cfg
     return run
 
@@ -213,6 +219,86 @@ def test_a_price_from_what_shops_ask_is_not_called_sales(feed):
     with feed.sessions() as db:
         card = db.execute(select(Raffle)).scalar_one()
         assert "eBay sold" not in (card.sources_json or "") and card.notified_at is None
+
+
+def test_ebay_is_asked_again_after_a_guess_was_told(feed):
+    """The guess is out, half a minute later eBay answers: the real price is news. The guess had ended the second lookup."""
+    feed.ai.answer = GUESS
+    told = feed(invite(), found=False, then=BOX_WINS)
+    assert kinds(told) == ["raffle", "deal"] and "Estimate only" in told[0][2] and told[1][1].net_profit_gbp > 50
+
+
+def test_two_monitors_and_a_guess_are_one_real_price(feed):
+    feed.ai.answer = GUESS
+    again = invite(url="https://www.amazon.co.uk/Pokemon-Box/dp/B0F2BDXW4J", channel="uk-restocks", Monitor="b")
+    assert kinds(feed(invite(), again, found=False, then=BOX_WINS)) == ["raffle", "deal"]
+
+
+@pytest.mark.parametrize("answer, told", [(sales(LEGO, 300, 302, 303, 305), []), (LEGO_WINS, ["deal"])])
+def test_the_estimate_of_the_quarter_hour_does_not_replace_sales_that_came_meanwhile(feed, answer, told):
+    """Two cards wait for an estimate. While the AI thinks about the second one, eBay answers for the first one: its sales stand."""
+    other = ballot(url=SMYTHS, title="LEGO Star Wars Millennium Falcon 75192", channel="uk-raffles")
+
+    async def go():
+        feed.ebay["answer"] = [], False
+        for p in (ballot(), other):
+            await handle_payload(feed.app, p)
+        await feed.work(once=True)  # both lookups fail, both estimates too
+        feed.ai.asked, feed.ai.wait, feed.ai.answer = 0, (0, 0.3), GUESS | {"est_resale_low_gbp": 400, "est_resale_high_gbp": 420}
+        feed.ebay["answer"] = answer, True
+        round_ = asyncio.create_task(feed.pool.raffle_scanner.maintain())
+        await asyncio.sleep(0.1)
+        await feed.work(only="Bugle")
+        await round_
+
+    asyncio.run(go())
+    assert [t[0] for t in feed.told if "Falcon" not in str(t[1])] == told
+    with feed.sessions() as db:
+        card = db.execute(select(Raffle).where(Raffle.title.contains("Bugle"))).scalar_one()
+        assert "eBay sold" in card.sources_json and card.est_resale_low_gbp != 400
+
+
+@pytest.mark.parametrize("then, told", [(BOX_LOSES, []), (BOX_WINS, ["deal"]), ([], ["raffle"])])
+def test_a_repeat_with_its_price_waits_for_ebay(feed, then, told):
+    """Told without a price yesterday, today with one, and eBay is away for a moment: no guess before it has answered."""
+    feed.ai.answer = GUESS
+    (kind, title, _), = feed(invite(price=""))
+    assert kind == "raffle"
+    feed.later(25)
+    assert kinds(feed(invite(), found=False, then=then)) == told
+
+
+def test_a_muted_invitation_costs_nothing(feed):
+    assert kinds(feed(stock(), sold=BOX_WINS)) == ["deal"]
+    feed.mute()
+    feed.ai.read = 0
+    for _ in range(3):
+        feed.later(25)
+        assert not feed(invite(price=""))
+    assert not feed.ai.asked and not feed.ai.read
+    with feed.sessions() as db:
+        assert not db.execute(select(Raffle)).scalars().all()
+
+
+def test_the_missing_price_comes_after_the_card_closed(feed):
+    feed.ai.answer = GUESS
+    assert len(feed(invite(price="", Info="Order until 11:58pm"))) == 1
+    feed.later(25)
+    feed.wait()
+    with feed.sessions() as db:
+        assert db.execute(select(Raffle)).scalar_one().status == "closed"
+    (kind, title, _), = feed(invite())
+    assert kind == "raffle" and "profit unknown" not in title and feed.ai.asked == 1
+    feed.later(25)
+    assert not feed(invite(channel="amazon-invites")) and feed.ai.asked == 1
+
+
+def test_few_sales_and_what_shops_ask_in_plain_words(feed):
+    feed.pool.fast_price.asks = feed.pool.ask_estimator
+    for url, shop in ((SMYTHS, "Smyths"), (ARGOS, "Argos"), ("https://www.very.co.uk/lego/1600.prd", "Very")):
+        feed.app.state.price_history.observe(url, LEGO, shop, 485.0)
+    (kind, title, text), = feed(ballot(), sold=sales(LEGO, 510, 515))
+    assert kind == "raffle" and "what other UK shops ask; 2 recent eBay UK sales at £510 to £515." in text and "no sales exist" not in text
 
 
 # ---- one message for one draw
