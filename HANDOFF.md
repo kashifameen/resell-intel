@@ -4,7 +4,7 @@ _Last updated: 25 Dec 2026 (new resell lanes on a branch, not merged). Update th
 
 ## New resell lanes: on `feat/new-resell-lanes-v2`, NOT on `main` (25 Dec 2026)
 
-Asked for on 24 Dec: price guards for eight new kinds of goods, calendars of scheduled drops, a check of the Discord channels, and what was left of the money upgrades. **The user's rules are the ones in the next section** (never push to `main`; no scrapers or evasion; new and sealed only; no cap, reserve or ceiling loosened; nothing private in this public repository). **State on 25 Dec: on the branch only, with `main` up to pull request 9 merged into it; reviewed in eight rounds; the pull request is the user's to merge.**
+Asked for on 24 Dec: price guards for eight new kinds of goods, calendars of scheduled drops, a check of the Discord channels, and what was left of the money upgrades. **The user's rules are the ones in the next section** (never push to `main`; no scrapers or evasion; new and sealed only; no cap, reserve or ceiling loosened; nothing private in this public repository). **State on 25 Dec: on the branch only, with `main` up to pull request 11 merged into it; reviewed in eight rounds; the pull request is the user's to merge.**
 
 **The lanes:** Jellycat, Pop Mart, Warhammer (with Black Library), special-edition books, vinyl, limited games, perfume, beauty tech (Dyson, Shark, Ninja, Oral-B and the like).
 
@@ -29,11 +29,12 @@ Asked for on 24 Dec: price guards for eight new kinds of goods, calendars of sch
 - A wrong match sets a wrong price, a missed sale only costs one. In doubt stay strict. Before a rule is loosened, lay every post beside every sale of its lane and read what is newly accepted: that found faults the pairs did not (Percy Jackson for Heroes of Olympus).
 - Words that must never be waved through when only one title has them: a name after "by" that is no known writer, binding, signed/numbered, how many, figure/plush/charm, for whom, tester/refill/empty, perfume strength, colour, size, exclusives, region.
 
-**What the daily research task has to look up now.** The release and raffle radar (issue #3) can carry a `"drops"` list, and **its stored text does not ask for one yet: until it does, Warhammer, the book shops and Pop Mart are not on the calendar at all.** Add this to it (the format is in README, "Release Radar"):
+**What the daily research task has to look up now.** The release and raffle radar (issue #3) carries a `"drops"` list. **Its stored text asks for one since 25 Dec, 16:46 UTC** (the user said yes; part 1f and the format in step 2). The live version ignores the list until this branch is merged. A trial run found nine drops up to February (Illumicrate, The Broken Binding, one Black Library book) and none at Goldsboro or Pop Mart. What was asked for:
 1. Warhammer: what the Sunday Preview announced (Sundays about 18:00 UK, for sale the next Saturday 10:00; special-edition books often on a Wednesday 15:00). Only Black Library special or limited editions, army sets and battleforces. Search results and shops' pages, never warhammer-community.com itself, which is closed to AI readers.
 2. Books: the next signed, numbered or exclusive editions of Goldsboro Books, The Broken Binding and Illumicrate, with the opening time and whether only members may buy.
 3. Pop Mart UK: launches of whole sets and limited figures (The Monsters/Labubu, Skullpanda, Crybaby) with a stated date.
 4. Same title every day for the same drop, no guessed hours (`"time_stated": false` when it is a guess), `null` for what is not known, nothing without a date. `"kind": "book"` is what makes a Black Library book alert. The lane is one of `warhammer`, `book`, `popmart`, `jellycat`, `vinyl`, `game`, `diecast`, `doll`, `collectible`; any other word and the entry is left out.
+5. Found in the trial and written into the text: an army set or battleforce needs exactly that word as its `"kind"` (with `"box"` it is left out); `"edition"` must end in "Edition" ("Signed" alone gives no message); the sale for everybody, not the subscribers' earlier one; single books without a number, a signature or a stated run are left out, they resell for too little; something worth £30 or more goes in `"releases"` only, or it would be told four times; the issue stays under 60,000 characters. Not to be used: lazybookcollector.com (its `robots.txt` shuts out AI readers) and blacklibrary.com (captcha).
 
 **Which sources may be read** (24 and 25 Dec, `robots.txt` first, plain requests):
 - Read: Super Rare Games, Mattel Creations UK, Bad World, Blood Records (site map and product pages), LEGO.com's last-chance page.
@@ -51,10 +52,11 @@ Asked for on 24 Dec: price guards for eight new kinds of goods, calendars of sch
 - Ninja air fryers stay out as bulky (the user's rule). £30 profit needs roughly £35 → £80 or £50 → £97: ordinary Jellycats, single blind boxes and book-box books cannot get there.
 - Perfume goes by Royal Mail inside the UK only: 150 ml a bottle, 4 a parcel, over the counter; not Evri or InPost. eBay forbids testers and decants.
 - Known and left: `research.py`'s AI way can pay for a search outside the guard, only with `deal_ai_enabled` (off). A Ninja CREAMi post without a model number is priced from whatever model the sales name. A post that leaves the binding open gets no price when every sale says hardback. A server with its own `DEAL_FEED_TAGS` in `.env` does not get the new tags.
-- Tests: 5,015 pass, 1 skipped (it needs the `discord` package, which only the bot has).
+- Tests: 5,027 pass, 1 skipped (it needs the `discord` package, which only the bot has).
 - The phone alert names the profit on eBay, the same as the card. Another place to sell is a line of its own, and Vinted only when it has sales of its own. HIGH PRIORITY and the push bar still look at the best exit as before, which for Vinted without sales is eBay's price without fees: worth a decision.
 - An order whose lines do not come to the printed total is marked on `/ledger` and `/holdings` until "Done" is pressed (`mail_queue.to_check`).
 - An invitation or raffle whose estimate failed is told at once and valued again twice (`raffles.TRIED_AGAIN`).
+- **Invitations, after pull request 11 was merged in** (`raffles._page_told`, asked when a post comes in and again just before telling): "profit unknown" does not silence the later post whose profit is known; an affiliate link counts as the page it leads to; a lower price typed by hand is news; two monitors in the same minute are one message; a Dyson or other lane product by invitation is no plain stock. Left, and the same on `main`: an entry the user put on the watch list is told at every repost; when an invitation was told and the same page is open to everybody within 24 hours, that post counts as a repeat; the same product at another shop for the same price within 48 hours is only added to the card; HotUKDeals and a monitor count as two pages.
 - **Sizes:** a post that names its storage is priced only from sales of that storage or of none (`same_item.of_one_storage`). Before, "iPad Air with M3 chip 128GB" was priced from the 256GB one, on `main` too, because everything behind "with" is left out of the comparison. An SSD "for PS5" is no console, and a memory card a seller adds is no storage of the camera.
 - **Machines:** parts that lie in the box anyway ("with Diffuser and Styling Concentrator") are no other machine (`edition_guard._IN_THE_BOX`); the part alone, a second battery and another model are.
 - **Pop Mart and perfume:** "plush" said by half of the sellers settles nothing unless figures of the same thing are sold too. One odd sale without "Men" does not take a perfume's price away; two that agree on another price, or a name two scents share (`_FOR_BOTH_RE`), do. Books stay strict: a post that leaves the binding open while all sales are hardbacks has no price.
@@ -66,7 +68,7 @@ Asked for on 24 Dec: price guards for eight new kinds of goods, calendars of sch
 **Checklist for the user, in this order**
 1. Merge the pull request (a merge to `main` deploys at once). Protect `main` on GitHub (Settings → Branches) if that is not done yet.
 2. VPS `.env`: `OPEN_REGISTRATION=false` with a `REGISTRATION_INVITE_CODE`, a `BACKUP_PASSPHRASE`, a new `NTFY_TOPIC`. If it has its own `DEAL_FEED_TAGS`, add `shark,ninja,oral-b,fragrance,warhammer,vinyl` or remove the line. Nothing else is needed: `LANE_SEARCH_CAPS` and `LANE_SEARCH_CAP_ALL` have good defaults.
-3. Change the text of the daily research task as above, and of the daily triage task, whose text still says "fast-forward main".
+3. The daily triage task (`trig_013SCZd5PhmuGTkkSWNHsxEN`) still says "fast-forward main". The user wants a pull request instead, but its text can only be changed in the conversation it belongs to, or by the user in the app: they have the new text. The daily research task is done.
 4. Settings → discounts: tap the example rates (Argos 4%, John Lewis 5%, Currys 3%) and check them against today's. Optional: an Awin feed address under Settings → Integrations.
 5. Settings → channels: switch on the skipped release channels you want.
 6. 15 minutes after the deploy: `/health` → `drop_calendar`, `search_guard.lanes_today`, `merchant_feeds`, `retiring_lego`.
@@ -107,10 +109,16 @@ Asked for on 24 Dec: price guards for eight new kinds of goods, calendars of sch
 
 **25 Dec, live (pull request 9, `393a627`): "Watch for restock", and alerts on the watch** (the user asked for both; `tests/test_watch_for_restock.py`):
 - A radar release no UK shop has today gets the verdict `restock` instead of Buy or Maybe (`raffles.sold_out_now`: the research's new `availability` field, else plain words such as "restock watch" or "sold out at every UK shop"; "pre-orders sold out in minutes" does not count). It stays on the watchlist and in shop matching, is not under "Pre-order now", and is told once more when the research says "open now" and it is a Buy again. Stored ones are put right at the start of the app.
-- Watch: the phone passes alerts on, the server cannot reach a watch itself. Every push now has the same settings as deal alerts (`notifier._android_alert`: the loud channel, never `local_only`). Steps per watch are on the Alerts and Settings pages (`partials/watch_help.html`). Which watch the user has is not known, and it has not been tried on one.
-- The suite: 3,039 pass.
+- Watch: the phone passes alerts on, the server cannot reach a watch itself. Every push now has the same settings as deal alerts (`notifier._android_alert`: the loud channel, never `local_only`). Steps per watch are on the Alerts and Settings pages (`partials/watch_help.html`). The user has a Samsung Galaxy Watch; alerts reach the phone and the watch (confirmed 25 Dec).
+- The suite: 3,043 pass.
 
-**Waiting for the user:** merge the pull request of the new lanes (top of this file); set `OPEN_REGISTRATION=false` with a `REGISTRATION_INVITE_CODE`, `BACKUP_PASSPHRASE` and a new `NTFY_TOPIC` in the VPS `.env`; protect `main` on GitHub; say whether the daily triage task (`trig_013SCZd5PhmuGTkkSWNHsxEN`), whose instructions still say "fast-forward main", should open a pull request instead; optionally an Awin feed address.
+**25 Dec, live (pull request 11, `579fc89`): the same invitation is told once a week** (the user: "why is it repeatedly showing me the pokemon amazon link"; `tests/test_invitation_repeats.py`):
+- A monitor posts Amazon's "Invite Only" pages again every day or so. The repeat check forgets after 24 hours, and product memory then called each one "Winner back in stock" without the note that it is by invitation.
+- `raffles.invitation_told`: the same shop page (Amazon: the same ASIN) told in the last 7 days, at a price no lower, is left out (`ingest_invitation_told`). A lower price, or the product on ordinary sale, is still told.
+- A deal priced from memory now carries its own post's note (`price_signal`), and a draw or invitation is never "Restock".
+- `test_stranger_input.py::test_a_hostile_post_is_read_at_once` measures time and can fail when the machine is busy; it passes on its own.
+
+**Waiting for the user:** merge the pull request of the new lanes (top of this file); set `OPEN_REGISTRATION=false` with a `REGISTRATION_INVITE_CODE`, `BACKUP_PASSPHRASE` and a new `NTFY_TOPIC` in the VPS `.env`; protect `main` on GitHub; put the new text into the daily triage task (`trig_013SCZd5PhmuGTkkSWNHsxEN`), so that it opens a pull request instead of pushing to `main`; optionally an Awin feed address.
 
 ## v2 upgrade: merged into `main` on 24 Dec 2026
 

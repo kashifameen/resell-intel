@@ -856,6 +856,8 @@ class DealWorkerPool:
                     await self._raffle(lead)
                     continue
                 deal = await self.process_lead(lead)
+                if deal is not None and deal.notified_at and lead.kind == "draw" and (scanner := getattr(self, "raffle_scanner", None)) is not None:
+                    scanner.told_as_a_deal(lead, deal)  # its first eBay lookup had failed, so its card on the Raffles page does not know
                 self._checked(lead)
                 if deal is None:
                     self.stats["analysis_skipped"] += 1

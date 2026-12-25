@@ -1,0 +1,203 @@
+"""The user, 25 Dec: "why is it repeatedly showing me the pokemon amazon link". A monitor posted the same Amazon invitation again and
+again: after a day each one was a "winner back in stock", with no word that it is by invitation."""
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from sqlalchemy import select
+
+from app.models import Deal, Raffle, SeenLead
+from app.services import fast_price, worker
+from app.services.market_check import MarketCheck
+from test_hobby_boxes import launch, sale  # noqa: F401
+from test_invites import BOX, post
+
+PAGE = "https://www.amazon.co.uk/-/en/gp/product/B0F2BDXW4J/?tag=zephyrmonitorsuk-20"
+SALES = [sale(p, f"{BOX} Sealed UK", n) for n, p in enumerate((165, 170, 172, 168), 1)]
+
+
+def invite(price="£79.99", url=PAGE, status="Invite Only", title=BOX):
+    return post(title, url, channel="pokemon-aio-scraper", Price=price, Type="Restock", ASIN="B0F2BDXW4J", Seller="Sold by Amazon", Status=status)
+
+
+@pytest.fixture()
+def later(app):
+    def pass_days(days):
+        back = timedelta(days=days)
+        with app.state.session_factory() as db:
+            for row in db.execute(select(SeenLead)).scalars():
+                db.delete(row)  # the 24 hours are over
+            for row in [*db.execute(select(Raffle)).scalars(), *db.execute(select(Deal)).scalars()]:
+                for name in ("created_at", "ingested_at", "notified_at"):
+                    if getattr(row, name, None):
+                        setattr(row, name, getattr(row, name) - back)
+            db.commit()
+    return pass_days
+
+
+def test_the_same_invitation_is_told_once_a_week(app, launch, later):  # noqa: F811
+    alerts, _, _ = launch(SALES, invite())
+    assert len(alerts) == 1
+    for url in (PAGE, "https://www.amazon.co.uk/dp/B0F2BDXW4J", "https://www.amazon.co.uk/gp/product/b0f2bdxw4j?psc=1"):
+        later(2)
+        assert len(launch(SALES, invite(url=url))[0]) == 1 and launch.answer["reason"] == "invitation_told"
+    with app.state.session_factory() as db:
+        assert len(db.execute(select(Raffle)).scalars().all()) == 1  # and one card
+    later(2)  # eight days
+    assert len(launch(SALES, invite())[0]) == 2
+
+
+def test_a_lower_price_or_plain_stock_is_news(app, launch, later):  # noqa: F811
+    launch(SALES, invite())
+    later(1.1)
+    assert len(launch(SALES, invite("£69.99"))[0]) == 2
+    later(1.1)
+    alerts = launch(SALES, invite("£69.99", status="In Stock"))[0]  # anyone can buy it now
+    assert len(alerts) == 3 and alerts[-1].stock_urgency == "Restock" and "invitation" not in alerts[-1].price_signal
+
+
+def test_an_invitation_never_says_back_in_stock(launch, later):  # noqa: F811
+    launch(SALES, invite(status="In Stock"))
+    later(1.1)
+    alert = launch(SALES, invite())[0][-1]  # priced from memory
+    assert alert.model_used.startswith("Saved price") and "By invitation" in alert.price_signal and alert.stock_urgency != "Restock"
+
+
+def test_another_product_or_one_nobody_was_told_of_still_comes(app, launch, later):  # noqa: F811
+    launch(SALES, invite())
+    with app.state.session_factory() as db:
+        db.execute(select(Raffle)).scalar_one().notified_at = None
+        db.commit()
+    later(1.1)
+    assert len(launch(SALES, invite())[0]) == 2
+    launch(SALES, invite(url="https://www.amazon.co.uk/dp/B0DXYZ1234", title="Pokemon TCG: Ascended Heroes Elite Trainer Box"))
+    assert launch.answer["reason"] == "raffle"
+
+
+AWIN = "https://www.awin1.com/cread.php?awinmid=1&ued="
+
+
+def test_an_affiliate_link_is_the_page_it_leads_to(launch, later):  # noqa: F811
+    launch(SALES, invite(url=AWIN + "https%3A%2F%2Fwww.argos.co.uk%2Fproduct%2F1234567"))
+    later(1.1)
+    for url in (AWIN + "https%3A%2F%2Fwww.argos.co.uk%2Fproduct%2F1234567", "https://www.argos.co.uk/product/1234567"):
+        assert len(launch(SALES, invite(url=url))[0]) == 1 and launch.answer["reason"] == "invitation_told"
+    other = AWIN + "https%3A%2F%2Fwww.smythstoys.com%2Fuk%2Fen-gb%2Fp%2F7654321"  # the same affiliate, another shop and product
+    launch(SALES, invite(url=other, title="Pokemon TCG: Ascended Heroes Elite Trainer Box"))
+    assert launch.answer["reason"] == "raffle"
+
+
+def test_an_address_that_names_the_product_behind_the_question_mark(launch, later):  # noqa: F811
+    launch(SALES, invite(url="https://www.very.co.uk/product.page?id=111"))
+    later(1.1)
+    launch(SALES, invite(url="https://www.very.co.uk/product.page?id=222", title="Pokemon TCG: Ascended Heroes Elite Trainer Box"))
+    assert launch.answer["reason"] == "raffle"
+    launch(SALES, invite(url="https://www.very.co.uk/product.page?id=111"))
+    assert launch.answer["reason"] == "invitation_told"
+
+
+@pytest.fixture()
+def no_estimate(launch, monkeypatch):  # noqa: F811
+    async def broken(**k):
+        raise TimeoutError
+
+    def estimates_fail(engine):
+        monkeypatch.setattr(engine, "_generate_grounded", broken)
+    return estimates_fail
+
+
+def test_a_known_profit_is_news_after_an_unknown_one(app, launch, later, no_estimate):  # noqa: F811
+    """eBay had no sales and the estimate failed: "profit unknown, asking is free". The next day's sales say £60, and that must be told."""
+    no_estimate(app.state.worker_pool.raffle_scanner.engine)
+    deals, raffles, _ = launch([], invite())
+    assert not deals and len(raffles) == 1 and "profit unknown" in raffles[0]
+    later(1.1)
+    launch([], invite())
+    assert not deals and len(raffles) == 1  # still unknown: no news
+    later(1.1)
+    launch(SALES, invite())
+    assert len(deals) == 1 and len(raffles) == 1 and "By invitation" in deals[0].price_signal
+    later(1.1)
+    launch(SALES, invite())
+    assert len(deals) == 1 and launch.answer["reason"] == "invitation_told"
+
+
+def test_two_monitors_in_the_same_minute_are_one_message(app, launch, no_estimate, monkeypatch):  # noqa: F811
+    from app.routers.ingest import handle_payload
+
+    pool = app.state.worker_pool
+    no_estimate(pool.raffle_scanner.engine)
+    _, raffles, _ = launch([], invite(url="https://www.argos.co.uk/product/9999999", title="Pokemon TCG: Ascended Heroes Elite Trainer Box"))
+    waiting = []
+    monkeypatch.setattr(pool, "enqueue_nowait", lambda lead: waiting.append(lead) or True)
+    for url, channel in (("https://www.amazon.co.uk/dp/B0F2BDXW4J?tag=one", "pokemon-aio-scraper"), ("https://www.amazon.co.uk/gp/product/B0F2BDXW4J?tag=two", "uk-restocks")):
+        asyncio.run(handle_payload(app, post(BOX, url, channel=channel, Price="£79.99", Status="Invite Only", Monitor=channel)))
+    for lead in waiting:
+        asyncio.run(pool._raffle(lead))
+    assert len(waiting) == 2 and len(raffles) == 2  # the box at Argos, and this one once
+
+
+def test_a_lower_price_typed_by_hand_is_news(launch, later):  # noqa: F811
+    typed = "{} - {}\nRequest an invitation\nhttps://www.amazon.co.uk/dp/B0F2BDXW4J"
+    for price, told in (("£79.99", 1), ("£79.99", 1), ("£49.99", 2)):
+        payload = invite()
+        payload.content, payload.embeds = typed.format(BOX, price), []
+        assert len(launch(SALES, payload)[0]) == told, price
+        later(1.1)
+
+
+def test_told_by_the_second_ebay_lookup_counts_too(app, launch, later, monkeypatch):  # noqa: F811
+    """The first lookup broke and the estimate saw no profit in it: the deal alert came half a minute later, and again the next day."""
+    pool = app.state.worker_pool
+    pool.raffle_scanner.engine.range = (60.0, 70.0)
+    queued, answers = [], [([], False), (SALES, True)]
+
+    async def lookup(query, **kw):
+        return answers.pop(0) if len(answers) > 1 else answers[0]
+
+    async def go():
+        from app.routers.ingest import handle_payload
+
+        await handle_payload(app, invite())
+        await pool._raffle(queued.pop())
+        await asyncio.sleep(0.05)
+        pool.queue, pool._running = asyncio.Queue(), True
+        pool.queue.put_nowait(queued.pop())
+        loop = asyncio.create_task(pool._worker_loop(1))
+        await pool.queue.join()
+        pool._running = False
+        loop.cancel()
+
+    launch([], invite(url="https://www.argos.co.uk/product/9999999", title="Pokemon TCG: Ascended Heroes Elite Trainer Box"))
+    monkeypatch.setattr(fast_price, "fetch_ebay_uk_sold_comps_checked", lookup)
+    monkeypatch.setattr(worker, "RETRY_SECONDS", 0.01)
+    monkeypatch.setattr(pool, "enqueue_nowait", lambda lead: queued.append(lead) or True)
+    asyncio.run(go())
+    with app.state.session_factory() as db:
+        row = db.execute(select(Raffle).where(Raffle.entry_url.contains("B0F2BDXW4J"))).scalar_one()
+        assert row.notified_at is not None
+    later(1.1)
+    assert len(launch(SALES, invite())[0]) == 1 and launch.answer["reason"] == "invitation_told"
+
+
+def test_a_lane_product_by_invitation_is_no_plain_stock(launch, later):  # noqa: F811
+    airwrap = "Dyson Airwrap i.d. Multi-Styler and Dryer Straight+Wavy"
+    sales = [sale(p, f"{airwrap} Brand New", n) for n, p in enumerate((415, 420, 425, 428), 1)]
+    alerts, _, _ = launch(sales, invite("£249.99", title=airwrap))
+    assert len(alerts) == 1 and "By invitation" in alerts[0].price_signal
+    later(1.1)
+    assert len(launch(sales, invite("£249.99", title=airwrap))[0]) == 1 and launch.answer["reason"] == "invitation_told"
+    launch(sales, invite("£24.99", url="https://www.amazon.co.uk/dp/B0KETTLE01", title="Russell Hobbs Honeycomb Kettle 1.7L"))
+    assert launch.answer.get("reason") != "raffle"
+
+
+def test_a_radar_product_by_invitation_is_not_in_stock(app, launch):  # noqa: F811
+    with app.state.session_factory() as db:
+        db.add(Raffle(dedup_hash="radar-1", source="radar", title=BOX, retailer="Amazon UK", entry_url="https://www.amazon.co.uk/dp/B0F2BDXW4J",
+                      retail_price_gbp=79.99, est_resale_low_gbp=160, est_resale_high_gbp=190, hype="high", valuation_state="valued", status="open",
+                      recommendation="enter", raw_text="", verdict_note="x"))
+        db.commit()
+    alert, = launch([], invite())[0]
+    assert alert.price_basis_note.startswith("On the release radar") and "By invitation" in alert.price_signal and alert.stock_urgency == "Check Stock"
+    assert not MarketCheck._count_missing(alert)  # no paid count of a release that has no sales yet

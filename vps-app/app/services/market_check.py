@@ -150,7 +150,7 @@ class MarketCheck:
 
     @staticmethod
     def _count_missing(deal: Deal) -> bool:
-        return deal.sold_30d_count is None and deal.stock_urgency != "Hot list"
+        return deal.sold_30d_count is None and deal.stock_urgency != "Hot list" and not (deal.price_basis_note or "").startswith("On the release radar")
 
     async def _sold_30d(self, deal: Deal, query: str, wanted: bool = True) -> int | None:
         """Recent sales of a winner nobody counted yet. A new release has none to count, and no match at all says more

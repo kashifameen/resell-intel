@@ -24,7 +24,7 @@ from app.services.normalizer import (
     normalize_ingest_payload,
     why_excluded,
 )
-from app.services.raffles import invite_lead, raffle_lead
+from app.services.raffles import invitation_told, invite_lead, raffle_lead
 from app.services.worker import get_or_create_runtime_settings
 
 logger = logging.getLogger("resell-intel.ingest")
@@ -285,6 +285,12 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             if why.startswith("skip") or why == "skipped by admin":
                 worker_pool.stats["ingest_raffle_not_watched"] += 1
                 return {"status": "ignored", "reason": "not_watched"}
+            shown = read_monitor_post(raffle.unified_text, list(raffle.urls or []))
+            if shown is None or not shown.price:  # typed by hand
+                shown = read_plain_post(raffle.unified_text, list(raffle.urls or []))
+            if invitation_told(db, raffle, shown.price if shown is not None else None):
+                worker_pool.stats["ingest_invitation_told"] += 1
+                return {"status": "ignored", "reason": "invitation_told"}
             if not claim_lead_if_new(db, raffle):
                 worker_pool.stats["ingest_raffle_duplicate"] += 1
                 return {"status": "ignored", "reason": "duplicate_24h"}

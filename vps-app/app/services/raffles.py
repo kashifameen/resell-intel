@@ -35,6 +35,7 @@ from app.schemas import IngestPayload, NormalizedLead
 from app.services.ai_budget import AIBudgetExceeded
 from app.services.blocked_log import tidy
 from app.services.ebay_uk import fetch_ebay_uk_active_asks
+from app.services.lanes import held_lane
 from app.services.link_checker import unwrap_affiliate
 from app.services.monitor_embed import read_monitor_post
 from app.services.normalizer import (
@@ -51,6 +52,7 @@ from app.services.prefilter import is_hyped_offer
 from app.services.product_key import plain_title
 from app.services.product_memory import post_title
 from app.services.shop_list import known_shop
+from app.services.safe_web import split_url
 
 logger = logging.getLogger("resell-intel.raffles")
 LONDON = ZoneInfo("Europe/London")
@@ -226,13 +228,47 @@ def is_invite_text(text: str) -> bool:
     return False
 
 
+INVITE_REPEAT_DAYS = 7  # as long as an entry without a closing time stays on the Raffles page
+_ASIN_RE = re.compile(r"/(?:dp|gp/product|gp/aw/d)/([A-Z0-9]{10})(?![A-Z0-9])", re.IGNORECASE)
+
+
+def _shop_page(url: str) -> str:
+    """The shop's page, however its address is written: Amazon has several for one product, and an affiliate link hides the page."""
+    parts = split_url(unwrap_affiliate(url or ""))
+    host = (parts.hostname or "").lower().removeprefix("www.")
+    asin = _ASIN_RE.search(parts.path) if host.startswith("amazon.") else None
+    if asin:
+        return f"{host}/{asin[1].upper()}"
+    which = f"?{parts.query}" if parts.query and not re.search(r"\d", parts.path) else ""  # "/product.page?id=111": the path alone is no product
+    return f"{host}{parts.path.rstrip('/')}{which}".lower()
+
+
+def _page_told(db: Session, url: str, price: float | None, *, may_know_more: bool, but: int | None = None) -> bool:
+    """An invitation on this page was told in the last week. Not when it costs less now, nor (``may_know_more``) when the user was only
+    told that its profit is unknown."""
+    page = _shop_page(url)
+    if "/" not in page.strip("/"):
+        return False
+    since = datetime.now(timezone.utc) - timedelta(days=INVITE_REPEAT_DAYS)
+    rows = db.execute(select(Raffle).where(Raffle.created_at >= since, Raffle.source != "radar", Raffle.notified_at.is_not(None))).scalars()
+    return any(r.id != but and _shop_page(r.entry_url) == page and is_invite_text(r.raw_text)
+               and not (price and r.retail_price_gbp and price < r.retail_price_gbp - 0.01)
+               and not (may_know_more and r.est_profit_gbp is None) for r in rows)
+
+
+def invitation_told(db: Session, lead: NormalizedLead, price: float | None) -> bool:
+    """The user was told of this very invitation in the last week, and it costs no less now. You can only ask once, so a monitor
+    that posts it every day has no news. The same product simply on sale is another matter, and never comes here."""
+    return lead.by_invitation and _page_told(db, lead.canonical_url or "", price, may_know_more=bool(price))
+
+
 def invite_lead(payload: IngestPayload) -> NormalizedLead | None:
     """The same for a hyped product a known shop sells by invitation. Brand-new retail only, like any other post, but a missing
     price is no reason to drop it: these posts often leave it out."""
     text, urls = flatten_payload(payload)
     shop_link = next((to for u in urls if not _FOREIGN_AMAZON_RE.match(to := unwrap_affiliate(u)) and (known_shop(to) or _AMAZON_SHORT_RE.match(to))), "")
     title = post_title(text) or text[:300]
-    if not shop_link or not is_invite_text(text) or not is_hyped_offer(title, shop_link, text) or COMMUNITY_GIVEAWAY_RE.search(text) \
+    if not shop_link or not is_invite_text(text) or not (is_hyped_offer(title, shop_link, text) or held_lane(title, shop_link)) or COMMUNITY_GIVEAWAY_RE.search(text) \
             or _NO_PRODUCT_RE.search(title):
         return None
     lead, why = normalize_ingest_payload(payload)
@@ -505,6 +541,18 @@ Return ONLY a raw JSON object:
         self._bump("priced_from_sales")
         return raffle
 
+    def told_as_a_deal(self, lead: NormalizedLead, deal: Any) -> None:
+        """The deal alert went out after all: the card of this draw counts as told, with its profit, or tomorrow's repeat would be news."""
+        page, since = _shop_page(lead.canonical_url or deal.buy_url or ""), datetime.now(timezone.utc) - timedelta(days=1)
+        with self.session_factory() as db:
+            for raffle in db.execute(select(Raffle).where(Raffle.created_at >= since, Raffle.source != "radar", Raffle.status == "open")).scalars():
+                if _shop_page(raffle.entry_url) == page and (raffle.notified_at is None or raffle.est_profit_gbp is None):
+                    raffle.notified_at = raffle.notified_at or deal.notified_at
+                    raffle.retail_price_gbp = raffle.retail_price_gbp or deal.buy_price_gbp
+                    if raffle.est_profit_gbp is None:
+                        raffle.est_profit_gbp = raffle.est_profit_high_gbp = deal.net_profit_gbp
+            db.commit()
+
     async def process(self, lead: NormalizedLead) -> Raffle | None:
         post = read_monitor_post(lead.twin.unified_text, lead.twin.urls) if lead.twin is not None else None
         if post is not None and post.title and post.price:  # the post says it all: no AI needed to read it
@@ -590,6 +638,11 @@ Return ONLY a raw JSON object:
     async def _maybe_notify(self, raffle: Raffle) -> None:
         if self.notify is None or raffle.notified_at or raffle.status != "open" or not ((expected_profit(raffle) or 0) > 0 or free_to_ask(raffle)):
             return
+        if (raffle.source or "") != "radar" and is_invite_text(raffle.raw_text):  # another monitor's post of it was told since this one came in
+            with self.session_factory() as db:
+                if _page_told(db, raffle.entry_url or "", raffle.retail_price_gbp, may_know_more=raffle.est_profit_gbp is not None, but=raffle.id):
+                    self._bump("invitation_told")
+                    return
         try:
             sent = await self.notify(raffle)
         except Exception as exc:
