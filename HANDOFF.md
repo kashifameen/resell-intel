@@ -28,6 +28,8 @@ _Last updated: 24 Dec 2026, late evening (money upgrades on a branch, not merged
 - Tests: **3,011 pass**, 1 skipped (it needs the `discord` package, which only the bot has). Two independent reviews. The first read the whole branch, the second the fixes for the first. What they found is fixed, with tests, except the case below. The worst one: shop finds with a basket link were thrown away before their price check, because the queue read the shop's name from the last field of a post (`shop_watch.shop_of` now reads it by name).
 - Known and left: when the AI reads the same order twice with different quantities, and the e-mail prints no totals, the extra units are booked a second time.
 
+**25 Dec, on a branch (pull request): a tap on a raffle or release alert opens that entry.** The user: "I got a notification for duskblood but when I clicked onto it, it went nowhere". The alert opened the top of `/raffles`. Now `/raffles?show=<id>#raffle-<id>` scrolls to the card, rings it, or says it has closed; ntfy gets an "Open shop page" button (`tests/test_raffle_alert_link.py`). Not done: the radar says "Buy" for a release its own note calls sold out. The suite: 3,015 pass.
+
 **Waiting for the user:** merge the pull request; set `OPEN_REGISTRATION=false` with a `REGISTRATION_INVITE_CODE`, `BACKUP_PASSPHRASE` and a new `NTFY_TOPIC` in the VPS `.env`; protect `main` on GitHub; say whether the daily triage task (`trig_013SCZd5PhmuGTkkSWNHsxEN`), whose instructions still say "fast-forward main", should open a pull request instead; optionally an Awin feed address.
 
 ## v2 upgrade: merged into `main` on 24 Dec 2026
