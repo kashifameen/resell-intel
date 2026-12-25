@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from itertools import islice
 from threading import Lock
+from types import SimpleNamespace
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -27,12 +28,13 @@ from app.services.edition_guard import by_name, priced_from_another, same_name, 
 from app.services.fast_price import MAX_MARKUP
 from app.services.gems import is_gem
 from app.services.lego import may_be_accessory
+from app.services.link_checker import unwrap_affiliate
 from app.services.monitor_embed import (branded_title, first_shop_url, names_brand, post_brand, read_monitor_post, retailer_name,
                                         without_brand)
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
 from app.services.prefilter import says_none_left, says_on_sale
-from app.services.price_basis import ASK_ESTIMATE
+from app.services.price_basis import ASK_ESTIMATE, VERIFIED
 from app.services.product_key import plain_title
 from app.services.research import calculate_uk_roi
 from app.services.safe_web import host_of
@@ -45,6 +47,7 @@ LOSER_HOURS = 48
 ASK_HOURS = 24  # priced from other shops for want of sales: by tomorrow there may be some
 VERIFIED_DAYS = 14  # priced from real eBay sales: win or lose, reused for longer (instant, and no lookup)
 MOST_ALIKE = 8  # deals of one product looked at, newest first
+KNOWN_LOSER, REPEAT_DRAW = "known_loser", "repeat_draw"  # NormalizedLead.not_priced: no profit by saved sales; this draw has its card already
 REPEAT_HOURS = 6  # the same shop at the same price inside this window is the same post again
 _TITLE_RE = re.compile(r"^[^\S\n]*Title:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
 
@@ -146,13 +149,25 @@ def post_title(text: str) -> str:
     return m.group(1).strip() if m else ""
 
 
+_DRAW_WORD_RE = re.compile(r"raffle|ballot|\bdraws?\b|\bentries\b|\bwin\b|\bwinners?\b", re.IGNORECASE)
+
+
+def _nothing_to_buy(signal: str, text: str) -> bool:
+    """An invitation or a real draw, by the label of worker._draw and the post's own words. "Queue is live, enter now" has the label too."""
+    return signal.startswith("🎟️") and ("By invitation" in signal or bool(_DRAW_WORD_RE.search(text)))
+
+
 def _is_draw(deal: Deal) -> bool:
-    """Told as an invitation or a launch draw (worker._raffle)."""
-    return (deal.price_signal or "").startswith("🎟️")
+    return _nothing_to_buy(deal.price_signal or "", deal.raw_text or "")
 
 
 def _host(url: str) -> str:
     return host_of(url).removeprefix("www.")
+
+
+def _shop_of(url: str | None) -> str:
+    """The shop, also behind an affiliate link."""
+    return _host(unwrap_affiliate(url or ""))
 
 
 def _aware(dt: datetime | None) -> datetime:
@@ -276,6 +291,15 @@ class ProductMemory:
             self.stats["priced_from_another_edition"] += 1  # it is priced anew
         return None
 
+    def _last_at(self, db: Session, text: str, shop: str, *, told_as_draw: bool = False) -> Deal | None:
+        """This shop's own last card of the product, or its last one that was told as a draw."""
+        for found in islice(self._finds(text, self._recent(db)), MOST_ALIKE):
+            deal = db.get(Deal, found)
+            if deal is not None and _shop_of(deal.buy_url) == _shop_of(shop) and not self._of_another(text, deal) \
+                    and (not told_as_draw or deal.notified_at is not None and (deal.price_signal or "").startswith("🎟️")):
+                return deal
+        return None
+
     @staticmethod
     def _radar_rows(db: Session) -> list[Raffle]:
         return list(db.execute(
@@ -391,7 +415,8 @@ class ProductMemory:
             return None
         with self.session_factory() as db:
             draw = getattr(lead, "kind", "") == "draw"
-            known = self._match_told_alike(db, text, draw)
+            to_enter = draw and _nothing_to_buy(getattr(lead, "price_signal", "") or "", text)
+            known = self._match_told_alike(db, text, to_enter)
             if known is None:
                 raffle = self._radar_match(db, text)
                 return self._from_radar(db, raffle, lead, runtime, price, shop, text, shop_name) if raffle is not None else None
@@ -409,23 +434,37 @@ class ProductMemory:
                 min_roi_pct=runtime.min_roi_pct, min_net_profit_gbp=runtime.min_net_profit_gbp,
             cashback_pct=getattr(runtime, "default_cashback_pct", 0.0) or 0.0,
             )
+            age = datetime.now(timezone.utc) - _aware(known.ingested_at)
             if not roi.qualified:
                 self.stats["known_loser"] += 1
-                lead.not_priced = "known_loser"
+                lead.not_priced = KNOWN_LOSER
+                if draw and known.price_basis == VERIFIED and (age < timedelta(hours=LOSER_HOURS) or roi.net_profit_gbp >= max(0.01, runtime.min_net_profit_gbp or 0)):
+                    # entering ties up no money, so the £ bar alone decides (raffles.tell_priced), and real sales of these days go before an AI's guess.
+                    # No card of it in this memory: it would hide older stock
+                    lead.saved_sales = SimpleNamespace(
+                        title=known.title, retailer=shop_name or known.retailer, buy_url=shop or "", buy_price_gbp=roi.buy_price_gbp, avg_sold_price_gbp=roi.avg_sold_price_gbp,
+                        net_profit_gbp=roi.net_profit_gbp, qualified=False, notified_at=None, price_basis=known.price_basis, price_basis_note=known.price_basis_note,
+                        comps=[SimpleNamespace(price_gbp=c.price_gbp, url=c.url) for c in known.comps])
                 return MemoryResult("skip", why="checked recently: no profit at this price")
-            age = datetime.now(timezone.utc) - _aware(known.ingested_at)
             same_shop = bool(shop) and _host(shop) == _host(known.buy_url)
             known_dead = (known.link_status or "") in ("sold", "expired")  # its link died: this post is a restock
-            # a card of an invitation or a launch draw (worker._raffle) is nothing to simply buy: plain stock is news after it. At the same shop
-            # only when the post says so, else it is another monitor's word of the same draw
-            said, was_draw = says_on_sale(text), _is_draw(known)
-            if said and shop and not same_shop and not was_draw:  # another shop's stock came in between: this shop's own last card may be the draw
-                own = next((d for d in (db.get(Deal, i) for i in islice(self._finds(text, self._recent(db)), MOST_ALIKE))
-                            if d is not None and _host(d.buy_url) == _host(shop)), None)
-                was_draw = own is not None and _is_draw(own)
-            on_sale_now = was_draw and (said if same_shop else not says_none_left(text))
-            # and a draw is no repeat of stock: what was told of it already is asked elsewhere (raffles.invitation_told)
-            if known.qualified and not known_dead and not on_sale_now and not draw and price >= known.buy_price_gbp - 0.01:
+            # A draw is nothing to simply buy, so plain stock is news after it, and a draw is after stock. At the draw's own shop only when the post
+            # says that it is in stock: else it is another monitor's word of the same draw
+            here, said = bool(shop) and _shop_of(shop) == _shop_of(known.buy_url), says_on_sale(text)
+            if draw:  # one of an invitation is asked elsewhere, by its page (raffles.invitation_told)
+                own = self._last_at(db, text, shop, told_as_draw=True) if shop and "By invitation" not in (lead.price_signal or "") else None
+            else:
+                own = known if here else self._last_at(db, text, shop) if shop else None
+            after_a_draw = own is not None and (draw or _is_draw(own))
+            on_sale_now = not draw and (said if after_a_draw else _is_draw(known) and not says_none_left(text))
+            # (stock that this shop's own last card told, too, when a draw elsewhere came in between)
+            if own is not None and (not on_sale_now if after_a_draw else own.qualified) and price >= own.buy_price_gbp - 0.01 and (own.link_status or "") not in ("sold", "expired") \
+                    and datetime.now(timezone.utc) - _aware(own.ingested_at) < timedelta(hours=REPEAT_HOURS):
+                self.stats["repeat_post"] += 1
+                if draw:
+                    lead.not_priced = REPEAT_DRAW
+                return MemoryResult("skip", why="another post of what this shop's last card says")
+            if known.qualified and not known_dead and not on_sale_now and not to_enter and price >= known.buy_price_gbp - 0.01:
                 if same_shop and age < timedelta(hours=REPEAT_HOURS):
                     self.stats["repeat_post"] += 1
                     return MemoryResult("skip", why="same shop and price as a card already on the feed")

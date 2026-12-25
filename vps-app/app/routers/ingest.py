@@ -9,9 +9,12 @@ import json
 import logging
 import time
 import zlib
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
+from sqlalchemy import select
 
+from app.models import Raffle
 from app.schemas import ChannelCatalogue, ForwarderHeartbeat, IngestPayload
 from app.services.shop_list import SHOP_GUILD, shop_bucket
 from app.services.normalizer import (
@@ -26,7 +29,7 @@ from app.services.normalizer import (
     normalize_ingest_payload,
     why_excluded,
 )
-from app.services.raffles import invitation_told, invite_lead, raffle_lead
+from app.services.raffles import _shop_page, invitation_told, invite_lead, raffle_lead
 from app.services.worker import get_or_create_runtime_settings
 
 logger = logging.getLogger("resell-intel.ingest")
@@ -229,7 +232,7 @@ def _too_weak(app, channel: str, lead, post, lane_room: bool) -> str:
     return ""
 
 
-def _priced_twin(app, db, payload: IngestPayload, runtime, by_invitation: bool = False):
+def _priced_twin(app, db, payload: IngestPayload, runtime):
     """The same post as an ordinary lead, when it names a product, its price and the shop's page: real eBay sales can price that
     at once, and nothing is lost if the raffle words were about something else. None when it does not, when an ordinary post of it
     would be left out too, or when that offer has been priced already today."""
@@ -249,12 +252,22 @@ def _priced_twin(app, db, payload: IngestPayload, runtime, by_invitation: bool =
         if not app.state.settings.deal_ai_enabled and not app.state.channel_picker.is_proven(channel) and not is_release_box(post.title) \
                 and not (memory is not None and memory.knows(text)) and _too_weak(app, channel, lead, post, _lane_room(app.state.worker_pool, channel, post, text)):
             return None
-    if by_invitation:  # the same page open to everybody a few hours later is news, not a repeat
-        lead.dedup_hash, *lead.extra_hashes = _as_invitation(lead)
+    lead.dedup_hash, *lead.extra_hashes = _as_draw(lead)  # the same page open to everybody a few hours later is news, not a repeat
     return lead if claim_lead_if_new(db, lead) else None
 
 
-def _as_invitation(lead) -> list[str]:
+def _under_the_draw(db, lead, post) -> bool:
+    """This post names a lower price than today's draws or invitations of its page."""
+    post = post or read_plain_post(lead.unified_text, list(lead.urls or []))
+    if post is None or not post.price or not lead.canonical_url:
+        return False
+    rows = db.execute(select(Raffle.entry_url, Raffle.retail_price_gbp).where(
+        Raffle.created_at >= datetime.now(timezone.utc) - timedelta(hours=24), Raffle.source != "radar", Raffle.retail_price_gbp > 0)).all()
+    asked = [price for url, price in rows if _shop_page(url) == _shop_page(lead.canonical_url)]
+    return bool(asked) and post.price < min(asked) - 0.01
+
+
+def _as_draw(lead) -> list[str]:
     return [hashlib.sha256(f"invitation|{h}".encode()).hexdigest() for h in (lead.dedup_hash, *lead.extra_hashes)]
 
 
@@ -303,7 +316,7 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             if not claim_lead_if_new(db, raffle):
                 worker_pool.stats["ingest_raffle_duplicate"] += 1
                 return {"status": "ignored", "reason": "duplicate_24h"}
-            raffle.twin = _priced_twin(app, db, payload, runtime_settings, raffle.by_invitation)
+            raffle.twin = _priced_twin(app, db, payload, runtime_settings)
             queued = worker_pool.enqueue_nowait(raffle)
             worker_pool.channels.record(payload.channel_id, payload.channel_name, "raffles")
             worker_pool.stats["ingest_raffle_queued" if queued else "ingest_queue_full"] += 1
@@ -345,8 +358,8 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
         if page_prices is not None and post is not None:  # before the claim: a repeat at another price is news for the card
             named = full_title(post.title, lead.unified_text, post.product_url) or post.title  # as its deal is called: with the size
             page_prices.note(post.product_url, named, post.price, parse_posted(payload.timestamp))
-        # another monitor's post of an invitation that does not say it is one: news only when it says that anybody can buy it
-        if (not says_on_sale(lead.unified_text) and is_duplicate_within_24h(db, _as_invitation(lead))) or not claim_lead_if_new(db, lead):
+        # another monitor's post of a draw or an invitation that does not say it is one: news only when it says that anybody can buy it, or a lower price
+        if (not says_on_sale(lead.unified_text) and is_duplicate_within_24h(db, _as_draw(lead)) and not _under_the_draw(db, lead, post)) or not claim_lead_if_new(db, lead):
             worker_pool.stats["ingest_duplicate_24h"] += 1
             return {"status": "ignored", "reason": "duplicate_24h"}
         account, lane_room = getattr(app.state, "comps_api", None), _lane_room(worker_pool, payload.channel_name, post, lead.unified_text)

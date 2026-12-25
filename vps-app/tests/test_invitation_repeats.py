@@ -230,7 +230,7 @@ def test_the_deal_alert_marks_only_the_card_of_its_own_post(app, launch):  # noq
         db.add(Raffle(dedup_hash="b", title="Another box", entry_url=url, raw_text="another post", status="open", source="", valuation_state="retry"))
         db.commit()
     for post_text in ("another post", "a repeat that has no card of its own"):
-        scanner.told_as_a_deal(NormalizedLead(guild_name="g", channel_name="c", channel_id="1", timestamp="", unified_text=post_text, dedup_hash=post_text, item_fingerprint=""), deal)
+        asyncio.run(scanner.priced_later(NormalizedLead(guild_name="g", channel_name="c", channel_id="1", timestamp="", unified_text=post_text, dedup_hash=post_text, item_fingerprint=""), deal))
     with app.state.session_factory() as db:
         rows = {r.raw_text: r for r in db.execute(select(Raffle)).scalars()}
         assert rows[text].notified_at is None and rows[text].valuation_state == "pending" and len(rows) == 3

@@ -103,17 +103,20 @@ def is_sold_out(text: str) -> bool:
     return bool(options) and all(o.strip().upper() == "OOS" for o in options)
 
 
-_ON_SALE_RE = re.compile(r"\bin[ -]stock\b|\badd to (?:basket|cart|bag)\b|\bavailable to (?:all|everyone|everybody)\b", re.IGNORECASE)
+_ON_SALE_RE = re.compile(r"\bin[ -]stock\b|\badd to (?:basket|cart|bag)\b(?![^\[\]\n]{0,40}\]\()|\bavailable to (?:all|everyone|everybody)\b", re.IGNORECASE)
 
 
 _NOT_THE_POST_RE = re.compile(r"^(?:Footer|Author|URL):", re.IGNORECASE)  # "UK In Stock Monitor" is who posts it
 _LINK_RE = re.compile(r"https?://\S+")
 _NOT_YET_RE = re.compile(r"\b(?:not|no longer|never|cannot|can'?t|isn'?t|won'?t|when|once|if|until|will|expected|due)\b", re.IGNORECASE)
-_NOT_NOW_RE = re.compile(r"^\W*(?:soon|no|none|false|0|from\s+(?!£)|on\s+\d|(?:\d{1,2}(?:st|nd|rd|th)?\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|monitor|alerts?)\b|^[\s:=*_-]*[❌🔴✖✗]", re.IGNORECASE)
+_NO = r"no(?!\s+(?!longer|more|stock)\w)"  # "In stock: No", but not "In stock - no limit"
+_MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may(?=\W*(?:$|\||\d))|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+_NOT_NOW_RE = re.compile(rf"^\W*(?:soon|{_NO}|none|false|0|from\s+(?!£)|on\s+\d|(?:\d{{1,2}}(?:st|nd|rd|th)?\s+)?{_MONTH}|monitor|alerts?)\b|^[\s:=*_-]*[❌🔴✖✗]", re.IGNORECASE)
 
 
 def says_on_sale(text: str) -> bool:
-    """The post says that anybody can buy it now. "Restock" alone does not: monitors say so of invitations too."""
+    """The post says that anybody can buy it now. "Restock" alone does not: monitors say so of invitations too, and put a link
+    "[Add to Basket](...)" under every post."""
     for line in (text or "").replace("’", "'").splitlines():
         if not _NOT_THE_POST_RE.match(line.strip()):
             line = _LINK_RE.sub(" ", line)
@@ -124,7 +127,8 @@ def says_on_sale(text: str) -> bool:
     return False
 
 
-_NONE_RE = re.compile(r"\b(?:out[ -]of[ -]stock|(?:not|n't)\s+(?:\w+\s+)?in[ -]stock|sold[ -]out|(?:coming|back in stock)\s+soon|in[ -]stock\W{1,4}(?:no|false|0)\b)", re.IGNORECASE)
+_NONE_RE = re.compile(rf"\b(?:out[ -]of[ -]stock|(?:\w+n't|not|no longer)\s+(?:\w+\s+)?in[ -]stock|sold[ -]out|(?:coming|back in stock)\s+soon|in[ -]stock\W{{1,4}}(?:{_NO}|false|0)\b)"
+                      r"|:\s*(?:oos|(?:currently\s+)?unavailable)\W*$", re.IGNORECASE | re.MULTILINE)
 
 
 def says_none_left(text: str) -> bool:

@@ -51,6 +51,7 @@ _POUNDS_RE = re.compile(r"(?<!save )(?<!saves )(?<!saves you )(?<!save up to )(?
                         r"(?![\d.,]*\d)(?!\s*(?:off|delivery|postage|shipping|cashback|p&p|discount|savings?|saved|cheaper|less|voucher|credit|"
                         r"(?:a|per|each|/)\s*(?:month|mo|week)|/\s*(?:mth|m|wk)|monthly|pm|pcm|p/m)\b)", re.IGNORECASE)
 DOUBT_MARKUP = 2.0  # a LEGO title that might be an accessory's, worth over 2x as the set: let the hourly check read it
+NO_PROFIT_AT_BEST = "no_profit_at_best_sale"
 MAX_MARKUP = 4.0  # selling for over 4x the buy price is more often a wrong match than a miracle: let the AI look
 
 
@@ -249,7 +250,7 @@ class FastPrice:
 
         def unsettled(reason: str) -> None:
             if same and not self._could_profit(post, max(same), runtime):
-                reason = "no_profit_at_best_sale"  # settled after all: no need for the hourly check
+                reason = NO_PROFIT_AT_BEST  # settled after all: no need for the hourly check
                 lead.no_profit = True
             lead.not_priced = reason
             self.stats[reason] += 1
