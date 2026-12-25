@@ -16,7 +16,7 @@ from sqlalchemy import select
 
 from app.models import Raffle
 from app.schemas import ChannelCatalogue, ForwarderHeartbeat, IngestPayload
-from app.services.shop_list import SHOP_GUILD, shop_bucket
+from app.services.shop_list import SHOP_GUILD, known_shop, shop_bucket
 from app.services.normalizer import (
     claim_lead_if_new,
     dedup_with_price,
@@ -252,7 +252,7 @@ def _priced_twin(app, db, payload: IngestPayload, runtime):
         if not app.state.settings.deal_ai_enabled and not app.state.channel_picker.is_proven(channel) and not is_release_box(post.title) \
                 and not (memory is not None and memory.knows(text)) and _too_weak(app, channel, lead, post, _lane_room(app.state.worker_pool, channel, post, text)):
             return None
-    lead.dedup_hash, *lead.extra_hashes = _as_draw(lead)  # the same page open to everybody a few hours later is news, not a repeat
+    lead.dedup_hash, *lead.extra_hashes = _as_draw(lead, claim=True)  # the same page open to everybody a few hours later is news, not a repeat
     return lead if claim_lead_if_new(db, lead) else None
 
 
@@ -267,8 +267,14 @@ def _under_the_draw(db, lead, post) -> bool:
     return bool(asked) and post.price < min(asked) - 0.01
 
 
-def _as_draw(lead) -> list[str]:
-    return [hashlib.sha256(f"invitation|{h}".encode()).hexdigest() for h in (lead.dedup_hash, *lead.extra_hashes)]
+def _as_draw(lead, *, claim: bool = False) -> list[str]:
+    """The same words at another shop are no repeat of a draw: they count for its own shop, or where a link does not say which shop it is."""
+    keys, shop = [lead.dedup_hash, *lead.extra_hashes], known_shop(lead.canonical_url or "")
+    if claim:
+        keys += [f"{shop}|{h}" for h in keys]
+    elif shop:
+        keys = [keys[0], *(f"{at}|{h}" for at in (shop, "") for h in keys)]
+    return [hashlib.sha256(f"invitation|{h}".encode()).hexdigest() for h in keys]
 
 
 def _lane_room(worker_pool, channel: str, post, text: str) -> bool:

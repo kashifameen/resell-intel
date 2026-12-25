@@ -3,6 +3,7 @@ nothing at all for a product the user muted. Every case here went wrong in a ver
 
 import asyncio
 import json
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -10,6 +11,7 @@ from sqlalchemy import select
 
 from app.models import Deal, Raffle, SeenLead, User
 from app.routers.ingest import handle_payload
+from app.schemas import IngestPayload
 from app.services import alert_speed, fast_price, worker
 from app.services.fast_price import FastPrice
 from app.services.link_checker import LinkCheck
@@ -442,16 +444,89 @@ def test_words_of_an_offer(line):
     assert not is_raffle_post(f"Title: {BOX}\n{line}\nPrice: £79.99", [SMYTHS], "uk-restocks")
 
 
-@pytest.mark.parametrize("text", ["In stock, no limit per customer", "In stock now: Marvel Super Heroes at Amazon!", "Back in stock: Mario Kart World at Argos", "In Stock: Yes", "No longer by invitation, in stock"])
+ONE_LEFT = '"English" [442]: [ATC1](https://thecardvault.co.uk/cart/1:1)\n"Japanese" [443]: OOS'
+BASKET = "https://www.amazon.co.uk/gp/aws/cart/add.html?ASIN.1=B0F2BDXW4J&Quantity.1=1"
+
+
+@pytest.mark.parametrize("text", [
+    "In stock, no limit per customer", "In stock now: Marvel Super Heroes at Amazon!", "Back in stock: Mario Kart World at Argos", "In Stock: Yes", "No longer by invitation, in stock",
+    "In stock, next day delivery", "In stock. Next day delivery", "In stock, free next day delivery", "In stock. Friday delivery if you order today", "In stock within 5 miles of you", "Add to basket now",
+    "Button: Add to Basket", "Stock: 12", "**Stock:** 3", "Stock Level: 4", "Available now", "On general sale now", "Status: Out of Stock → In Stock", "Previously sold out, now available again",
+    "Sold out online, in stock at your local store", ONE_LEFT])
 def test_in_stock(text):
     assert says_on_sale(text) and not says_none_left(text)
 
 
-@pytest.mark.parametrize("text", ["Links: [Add to Basket](https://www.amazon.co.uk/gp/aws/cart/add.html)", "[Add To Cart x1](https://a.co/x)", "Expected in stock 4 March", "Stock: OOS", "It isn't in stock"])
+@pytest.mark.parametrize("text", [
+    f"Links: [Add to Basket]({BASKET})", "[Add To Cart x1](https://a.co/x)", f"Add to Basket: [1]({BASKET}) [2]({BASKET})", f"**Add to Cart:** {BASKET}", "Expected in stock 4 March", "In stock from 14 January",
+    "Stock: 10 January", "Stock: Low", "Not available now", "On general sale tomorrow", "Footer: UK In Stock Monitor", "Type: Restock"])
 def test_not_said_to_be_in_stock(text):
     assert not says_on_sale(text)
 
 
-@pytest.mark.parametrize("text", ["Stock: OOS", "Status: Currently unavailable", "It isn't in stock", "No longer in stock"])
+@pytest.mark.parametrize("text", [
+    "Stock: OOS", "Stock: 0", "**Stock Level:** 0", "Status: Currently unavailable", "Status: Not available", "Status: OutOfStock", "It isn't in stock", "No longer in stock", "No stock", "Went OOS", "In Stock: No",
+    "Sold out", "This item is sold out", "Sold out online", "Temporarily out of stock online", "Coming soon to Argos", "Unavailable - sold out", f"Title: {BOX} (Sold Out)", "Back in stock soon", "Back in stock tomorrow",
+    "Back in stock Friday 10am", "In stock next week", "In stock within 7 days", "Status: In Stock → Out of Stock", '"Default Title" [442]: OOS'])
 def test_none_left(text):
-    assert says_none_left(text)
+    assert says_none_left(text) and not says_on_sale(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Sold out everywhere else", "Sold out at Smyths and Argos, still here", "Sold out in minutes last time, now live", "Out of stock at Argos, live at Currys", "Not sold out yet", "Restock",
+    "New stock coming soon in stores, order online now", "Home delivery not available, click and collect only", "No stock limit"])
+def test_said_of_others_or_of_another_time(text):
+    assert not says_none_left(text)
+
+
+def test_long_posts_of_these_words_are_read_quickly():
+    started = time.perf_counter()
+    for text in ("not " * 20000, "in stock " * 8000, "not" + " " * 60000, "stock: " * 9000, "stock:" + "*" * 60000, "\n*" * 30000, "sold out at " * 5000, "sold out at " + "x" * 60000, "sold out in " + "a " * 30000,
+                 '"a" [' * 12000, "in stock within " + "1" * 60000, ":" + " " * 60000, "add to basket " * 4000, "in stock" + " " * 60000):
+        says_on_sale(text), says_none_left(text)
+    assert time.perf_counter() - started < 3
+
+
+# ---- the words above, after a draw
+
+
+VAULT, CURRYS = "https://thecardvault.co.uk/products/prismatic-evolutions-super-premium-collection", "https://www.currys.co.uk/products/x-10271234.html"
+SONY = "Sony WH-1000XM6 Wireless Noise Cancelling Headphones Black"
+SONY_WINS = sales(SONY, 398, 402, 405, 400)
+
+
+def typed_ballot(url=SMYTHS):
+    return IngestPayload(guild_name="G", channel_name="uk-raffles", channel_id="uk-raffles", message_id="1", timestamp="", content=f"{BOX} £79.99\nBallot open now\n{url}")
+
+
+def options(url, **rows):
+    return post(BOX, url, channel="pokemon-aio-scraper", Status="Restock", Price="£79.99", SKU="spc", **{f'"{name}" [{4420496998423 + n}]': value for n, (name, value) in enumerate(rows.items())})
+
+
+CART = "[ATC1](https://thecardvault.co.uk/cart/44204969984238:1)"
+
+
+@pytest.mark.parametrize("then, told", [
+    (options(VAULT, English=CART, Japanese="OOS"), 1), (options(VAULT, English="OOS", Japanese="OOS"), 0), (stock(Status="Restock", Note="Sold out everywhere else"), 1),
+    (stock(Status="Not available"), 0), (stock(Status="In stock next week"), 0), (stock(Status="Restock", Stock="0"), 0), (stock(Status="Restock", Stock="12"), 1)])
+def test_another_shop_after_a_ballot(feed, then, told):
+    assert len(feed(typed_ballot(), sold=BOX_WINS)) == 1
+    feed.later(2)
+    assert len(feed(then, sold=BOX_WINS)) == told
+
+
+@pytest.mark.parametrize("then, told", [
+    (stock(SMYTHS, Status="Available now"), 1), (stock(SMYTHS, Status="Restock", Stock="12"), 1), (stock(SMYTHS, Status="In stock, next day delivery"), 1), (stock(SMYTHS, Status="Restock"), 0),
+    (stock(SMYTHS, Status="Restock", **{"Add to Basket": f"[1]({BASKET}) [2]({BASKET})"}), 0), (stock(SMYTHS, Status="Back in stock tomorrow"), 0)])
+def test_the_page_of_a_ballot_later(feed, then, told):
+    assert len(feed(typed_ballot(), sold=BOX_WINS)) == 1
+    feed.later(8)
+    assert len(feed(then, sold=BOX_WINS)) == told
+
+
+@pytest.mark.parametrize("url, told", [(CURRYS, 1), ("https://bit.ly/xyz123", 0), (SMYTHS.replace("/p/", "/toys/p/"), 0)])
+def test_the_same_words_at_another_shop_are_no_repeat_of_the_ballot(feed, url, told):
+    """One monitor's posts look alike: only the link says that this one is of another shop. A short link does not say it."""
+    assert len(feed(post(SONY, SMYTHS, channel="uk-raffles", Price="£239.99", Status="Raffle open"), sold=SONY_WINS)) == 1
+    feed.later(2)
+    assert len(feed(post(SONY, url, channel="uk-raffles", Price="£239.99", Status="Available"), sold=SONY_WINS)) == told

@@ -103,7 +103,9 @@ def is_sold_out(text: str) -> bool:
     return bool(options) and all(o.strip().upper() == "OOS" for o in options)
 
 
-_ON_SALE_RE = re.compile(r"\bin[ -]stock\b|\badd to (?:basket|cart|bag)\b(?![^\[\]\n]{0,40}\]\()|\bavailable to (?:all|everyone|everybody)\b", re.IGNORECASE)
+# Also a field "Stock: 12" and an option of a list with its basket link, but not a field "Add to Basket: <links>"
+_ON_SALE_RE = re.compile(r"\bin[ -]stock\b|\badd to (?:basket|cart|bag)\b(?![^\[\]\n]{0,40}\]\()(?!\W{0,3}[:\[])|\bavailable to (?:all|everyone|everybody)\b|"
+                         r"\b(?:available now|now available|on general sale now|now on general sale)\b|^\W*stock(?: level)?\W{0,3}:\W*(?=[1-9])|" + r'^"[^\n]*" \[\d+\]: *\[', re.IGNORECASE)
 
 
 _NOT_THE_POST_RE = re.compile(r"^(?:Footer|Author|URL):", re.IGNORECASE)  # "UK In Stock Monitor" is who posts it
@@ -111,7 +113,8 @@ _LINK_RE = re.compile(r"https?://\S+")
 _NOT_YET_RE = re.compile(r"\b(?:not|no longer|never|cannot|can'?t|isn'?t|won'?t|when|once|if|until|will|expected|due)\b", re.IGNORECASE)
 _NO = r"no(?!\s+(?!longer|more|stock)\w)"  # "In stock: No", but not "In stock - no limit"
 _MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may(?=\W*(?:$|\||\d))|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
-_NOT_NOW_RE = re.compile(rf"^\W*(?:soon|{_NO}|none|false|0|from\s+(?!£)|on\s+\d|(?:\d{{1,2}}(?:st|nd|rd|th)?\s+)?{_MONTH}|monitor|alerts?)\b|^[\s:=*_-]*[❌🔴✖✗]", re.IGNORECASE)
+_LATER = r"[\s:]*(?:tomorrow|next\s+(?:week|month|year)|within\s+\d+\s+(?:working\s+)?(?:days?|weeks?)|(?:(?:on|this|next)\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b"  # not "next day delivery"
+_NOT_NOW_RE = re.compile(rf"^{_LATER}|^\W*(?:out of stock|soon|{_NO}|none|false|0|from\s+(?!£)|on\s+\d|(?:\d{{1,2}}(?:st|nd|rd|th)?\s+)?{_MONTH}|monitor|alerts?)\b|^[\s:=*_-]*[❌🔴✖✗]", re.IGNORECASE)
 
 
 def says_on_sale(text: str) -> bool:
@@ -127,8 +130,11 @@ def says_on_sale(text: str) -> bool:
     return False
 
 
-_NONE_RE = re.compile(rf"\b(?:out[ -]of[ -]stock|(?:\w+n't|not|no longer)\s+(?:\w+\s+)?in[ -]stock|sold[ -]out|(?:coming|back in stock)\s+soon|in[ -]stock\W{{1,4}}(?:{_NO}|false|0)\b)"
-                      r"|:\s*(?:oos|(?:currently\s+)?unavailable)\W*$", re.IGNORECASE | re.MULTILINE)
+# "Sold out everywhere else", "sold out in minutes last time", "out of stock at Argos, live at Currys": said of others, or of another time
+_PRAISE = r"\W{1,3}(?:everywhere|elsewhere|yet|last\s+time|in\s+(?:\w+\s+){0,2}(?:seconds|min(?:ute)?s|hours?|days?)|at\s[^\n.]{1,60},)"
+_NONE_RE = re.compile(rf"\b(?:(?<!not )(?<!previously )(?:out[ -]?of[ -]?stock|sold[ -]out)(?!{_PRAISE})|(?:\w+n't|not|no longer)\s+(?:\w+\s+)?in[ -]stock|(?:coming|back in stock)\s+soon(?!\s+in\s+stores?\b)|"
+                      rf"in[ -]stock(?:\W{{1,4}}(?:{_NO}|false|0)\b|{_LATER})|(?:went|now) oos\b|no stock[^\w\n]{{0,6}}$)"
+                      r"|:\s*(?:oos|(?:currently\s+)?unavailable|not available)\W*$|^[ \t*_-]{0,6}stock(?: level)?[*_ ]{0,3}:[*_ ]{0,3}0\b", re.IGNORECASE | re.MULTILINE)
 
 
 def says_none_left(text: str) -> bool:
