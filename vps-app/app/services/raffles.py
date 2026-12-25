@@ -371,6 +371,7 @@ def profit_range(raffle: Raffle) -> str:
 
 
 SALES_SAY_NO = (KNOWN_LOSER, NO_PROFIT_AT_BEST)
+SHOPS_ASK = "set under what other UK shops ask"
 TRIED_AGAIN = ("retry", "retry2")  # an estimate that failed (a timeout, an unreadable answer) is asked for twice more, 15 minutes apart
 RECOMMENDATIONS = {"enter": "Enter", "maybe": "Maybe", "skip": "Skip", "restock": "Watch for restock"}
 
@@ -565,6 +566,8 @@ Return ONLY a raw JSON object:
             recommendation="enter" if deal.qualified else "maybe" if deal.net_profit_gbp > 0 else "skip",
             verdict_note=f"Profit if won: about £{deal.net_profit_gbp:.0f} after fees and postage.\n" + (
                 f"Price: {len(sold)} recent eBay UK sale{'s' if len(sold) > 1 else ''} at £{sold[0]:.0f} to £{sold[-1]:.0f}." if sold else
+                f"Price: {SHOPS_ASK}; {len(deal.comps)} recent eBay UK sale{'s' if len(deal.comps) > 1 else ''} at £{min(c.price_gbp for c in deal.comps):.0f} to "
+                f"£{max(c.price_gbp for c in deal.comps):.0f}." if deal.price_basis == ASK_ESTIMATE and deal.comps else
                 f"Price: {(deal.price_basis_note or 'an estimate, no recent eBay UK sales').strip()[:280]}"))
 
     def priced(self, lead: NormalizedLead, deal: Any) -> Raffle:
@@ -599,7 +602,8 @@ Return ONLY a raw JSON object:
         """Another monitor's post of this invitation got its eBay sales, and was told with them, while this one waited for its second lookup."""
         with self.session_factory() as db:
             return is_invite_text(lead.unified_text) and any(
-                r.est_profit_gbp is not None for r in _told_of(db, lead.canonical_url or "", lead.unified_text, lead.shown_price or None))
+                r.est_profit_gbp is not None and r.raw_text != lead.unified_text[:4000]  # (this post's own card only holds a guess so far)
+                for r in _told_of(db, lead.canonical_url or "", lead.unified_text, lead.shown_price or None))
 
     async def priced_later(self, lead: NormalizedLead, deal: Any) -> None:
         """The first eBay lookup of a draw had failed, and now it has answered: the card made from this very post says so."""
@@ -707,7 +711,7 @@ Return ONLY a raw JSON object:
                 raffle.est_profit_gbp, raffle.est_profit_high_gbp = self.profit(raffle), self.profit(raffle, high=True)
                 apply_verdict(raffle, {"reasons": (raffle.verdict_note or "").split("\n")[1:]}, self.profit_bar())
                 if raffle.recommendation == "enter":
-                    raffle.notified_at = None
+                    raffle.notified_at, raffle.status, raffle.closes_at = None, "open", parse_closes_at(lead.unified_text)  # ("order until 11:58pm" had closed it)
             db.commit()
             for raffle in cards:
                 db.refresh(raffle)
@@ -723,6 +727,7 @@ Return ONLY a raw JSON object:
             rows = db.execute(
                 select(Raffle).where(Raffle.status == "open", Raffle.valuation_state.in_(("pending", *TRIED_AGAIN))).limit(5)
             ).scalars().all()
+            before = {raffle.id: raffle.valuation_state for raffle in rows}
             for raffle in rows:
                 if not self.engine.can_search():
                     break
@@ -733,6 +738,12 @@ Return ONLY a raw JSON object:
                 done += raffle.valuation_state == "valued"
                 if unknown and raffle.recommendation == "enter":
                     raffle.notified_at = None  # told as "profit unknown" a few minutes ago: this is what it was waiting for
+            with self.session_factory() as fresh:  # eBay's sales may have come in while the AI was thinking: they stand
+                since = dict(fresh.execute(select(Raffle.id, Raffle.valuation_state).where(Raffle.id.in_(before))).all())
+            for raffle in rows:
+                if since.get(raffle.id) != before[raffle.id]:
+                    db.expunge(raffle)
+            rows = [raffle for raffle in rows if raffle in db]
             db.commit()
             for raffle in rows:
                 db.refresh(raffle)
@@ -976,6 +987,8 @@ def raffle_alert_text(raffle: Raffle, kind: str = "") -> tuple[str, str]:
             if invite else f"{raffle.retailer or 'UK retailer'} raffle, retail ") + f"£{raffle.retail_price_gbp or 0:.2f}. "
     if '"eBay sold"' in (raffle.sources_json or ""):  # priced from real sales (_from_sales): no guess
         return title, body + f"Sells for about £{raffle.est_resale_low_gbp or 0:.0f} on eBay UK.{_why(raffle)}"
+    if SHOPS_ASK in (raffle.verdict_note or ""):  # few sales, and shops that ask less (_from_sales)
+        return title, body + f"Est. resale about £{raffle.est_resale_low_gbp or 0:.0f}.{_why(raffle)}"
     return title, (body + f"New release, est. resale £{raffle.est_resale_low_gbp or 0:.0f}–£{raffle.est_resale_high_gbp or 0:.0f} "
                    f"({raffle.hype or 'unknown'} hype).{_why(raffle)} Estimate only: no sales exist yet.")
 
