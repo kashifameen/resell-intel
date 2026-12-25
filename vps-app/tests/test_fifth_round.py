@@ -29,6 +29,9 @@ def whole(title, url="", *lines):
 # ---- 1. a shop that sells only downloads -----------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("title,url,line", [
     (GOW, "", "Retailer: PlayStation Store"), (GOW, "", "Retailer: PSN"), (GOW, "", "Retailer: CDKeys"), (GOW, "", "Retailer: Loaded"), (GOW, "", "Retailer: PlayStation Store (via HotUKDeals)"),
+    *((GOW, "", f"Retailer: {shop}") for shop in ("PlayStation PSN", "PlayStation Network", "PlayStation Store (PSN)", "PS Store", "CDKeys.com", "Loaded (CDKeys)", "Loaded.com", "Eneba.com UK")),
+    *((f"Halo Infinite {of}", "", f"Retailer: {shop}") for of in ("(Xbox Series X)", "(Xbox)") for shop in ("Xbox", "Xbox.com", "Microsoft", "Microsoft Store UK")),
+    (ZELDA, "", "Description: Nintendo eShop download"), (ZELDA, "", "Description: You get an eShop code by email."),
     (ZELDA, "", "Retailer: Nintendo eShop"), ("Pokemon Scarlet (Nintendo Switch)", "", "Retailer: Nintendo eShop"), ("Persona 3 Reload (Xbox Series X|S / Xbox One)", "", "Retailer: Microsoft Store"),
     (GOW, "https://store.playstation.com/en-gb/product/EP9000-PPSA08330_00", ""), (GOW, "https://www.cdkeys.com/playstation-network-psn/god-of-war", ""),
     (ZELDA, "https://www.nintendo.com/en-gb/Games/Nintendo-Switch-games/The-Legend-of-Zelda-1576884.html", ""), (f"{ZELDA} @ Nintendo eShop", "", ""),
@@ -42,7 +45,13 @@ def test_a_game_from_a_download_shop_is_a_download(title, url, line):
     (GOW, ARGOS, "Retailer: Argos"), (GOW, ARGOS, "Description: Also available as a digital download from the PlayStation Store"), (GOW, ARGOS, "Description: Cheaper than the PlayStation Store"),
     (GOW, ARGOS, "Description: Includes a digital download of the soundtrack"), ("PlayStation 5 Slim Console", "", "Retailer: PlayStation Store"),
     ("Xbox Wireless Controller Carbon Black", "https://www.microsoft.com/en-gb/store/x", "Retailer: Microsoft Store"), ("Pokemon 151 Elite Trainer Box", "", "Retailer: Loaded"),
-    ("LEGO Star Wars Millennium Falcon 75192", "", "Retailer: Microsoft Store")])
+    ("LEGO Star Wars Millennium Falcon 75192", "", "Retailer: Microsoft Store"),
+    *((console, "https://www.microsoft.com/en-gb/store/x", "Retailer: Microsoft Store") for console in (
+        "Xbox Series X Diablo IV Bundle", "Xbox Series S \u2013 Starter Bundle", "Xbox Series X Galaxy Black Special Edition", "ASUS ROG Xbox Ally X")),
+    ("PS5 Fortnite Flowering Chaos Bundle", ARGOS, "Description: This is the Digital Edition."), ("Marvel's Spider-Man 2 Collector's Edition (PS5)", ARGOS, "Description: Statue, SteelBook and more. Digital code"),
+    ("Cyberpunk 2077 Ultimate Edition (Nintendo Switch 2)", ARGOS, "Description: Full game on the 64GB cartridge, no eShop download needed."),
+    ("Metroid Prime 4 Beyond (Nintendo Switch 2)", ARGOS, "Description: Physical cartridge. Update requires an eShop download."), (GOW, ARGOS, "Description: This is not a digital copy."),
+    (GOW, "", "Retailer: The Game Collection"), (GOW, "", "Retailer: ShopTo"), (GOW, "", "Retailer: PlayStation Direct (via HotUKDeals)")])
 def test_a_box_stays_a_box_whoever_sells_it(title, url, line):
     assert whole(title, url, line) == title and not never_worth(whole(title, url, line), 40.0, url)
 
@@ -117,6 +126,18 @@ def test_two_that_agree_on_less_may_be_another_scent(app, launch):  # noqa: F811
     assert not any("Women" in c.title for c in agreeing(name, sold))
     launch(sold, post(name, 58, "https://www.notino.co.uk/x/p-1/"))
     assert all(tier != "high" for _, tier, _ in deals(app))
+
+
+def test_two_cheap_ones_do_not_outweigh_nine_that_say_men(app, launch):  # noqa: F811
+    name = "Paco Rabanne Invictus Eau de Toilette 100ml"
+    sold = sales((58, 9, f"{name} for Men New Sealed"), (44, 1, f"{name} New Sealed"), (46, 1, f"{name} BNIB"))
+    assert len([c for c in agreeing(name, sold) if "Men" in c.title]) == 9
+
+
+def test_noir_extreme_is_a_mans_scent_and_noir_is_not():
+    extreme, noir = "Tom Ford Noir Extreme Eau de Parfum 100ml", "Tom Ford Noir Eau de Parfum 100ml"
+    assert same(extreme, f"{extreme} for Men New Sealed") and same(extreme, "Tom Ford Noir Extreme EDP 100ml Mens New")
+    assert not same(noir, f"{noir} for Women New Sealed") and not same(noir, f"{extreme} New Sealed")
 
 
 # ---- 5. "Airwrap dupe" -----------------------------------------------------------------------------------------------------------------------------------

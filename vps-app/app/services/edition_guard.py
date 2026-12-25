@@ -319,7 +319,7 @@ _FOR_BOTH_RE = _rx(r"(?:jimmy\s+choo|coach|lacoste|burberry|versace|bvlgari|gues
     r"tommy(?:\s+hilfiger)?|diesel|dunhill|kenzo|issey\s+miyake|cartier|givenchy|azzaro|montblanc|roberto\s+cavalli)(?:\s+new\s+york)?(?=\s*(?:-\s*)?(?:(?:pour|for)\s+)?(?:(?:(?:wo)?men'?s?|him|her|ladies|gents|homme|femme|eau|ed[pt])(?!\w)|\d))|"
     r"212(?!\s+vip)|black\s+xs|fuel\s+for\s+life|desire|club\s+de\s+nuit(?!\s+intense)|l'eau\s+d'issey|romance|safari|first\s+instinct|authentic|contradiction|"
     r"(?:brit\s+)?rhythm|burberry\s+london|instinct|zen|devotion|happy|pleasures|be\s+delicious|seductive|potion|diamonds|unforgivable|beckham|fakhar(?!\s+(?:black|rose|gold))|"
-    r"ch|prada\s+amber|l'instant(?!\s+magi)|givenchy\s+play|(?:calvin\s+klein|ck)\s+reveal|eclat\s+d'arpege|tom\s+ford\s+noir|tiffany\s+(?:&|and)\s+love")
+    r"ch|prada\s+amber|l'instant(?!\s+magi)|givenchy\s+play|(?:calvin\s+klein|ck)\s+reveal|eclat\s+d'arpege|tom\s+ford\s+noir(?!\s+(?:extreme|de\s+noir|anthracite))|tiffany\s+(?:&|and)\s+love")
 _FOR_WHOM_RE = re.compile(r"\bpour\s+(homme|femme)\b|\b(uomo|donna|homme|femme)\b|\bfor\s+(her|women|him|"
     r"men)\b(?=.*?(?:\bparfum|\btoilette|\bed[pt]\b|\d\s?ml))")
 _HOUSE_NAMES = tuple((re.compile(rf"\b(?:{words})\b"), ours) for words, ours in (
@@ -1779,8 +1779,8 @@ def one_kind(title: str, kept: list, comps: Iterable) -> list:
                 if len(silent) <= len(named) and max(asked) > min(asked) * 1.25:
                     return []
                 kept = silent
-            elif len(asked) == 2 and max(asked) <= min(asked) * 1.15 and not _near(median(asked), usual):
-                return []  # two that agree on a price of their own may well be another scent
+            elif len(asked) == 2 and max(asked) <= min(asked) * 1.15 and not _near(median(asked), usual) and len(named) < 8:
+                return []  # two that agree on a price of their own may well be another scent, unless nearly all name this one
             else:  # one odd sale, or two that do not agree, prove no second scent
                 kept = [c for c in kept if any(c is n for n in named) or _near(c.price_gbp, usual)]
     kinds = ["form", "how many"] if POPMART in which else []
