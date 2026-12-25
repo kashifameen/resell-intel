@@ -23,7 +23,7 @@ from app.config import Settings
 from app.models import BacklogLead, Deal, SeenLead
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
 from app.services.alert_speed import parse_posted
-from app.services.lanes import has_edge, never_worth
+from app.services.lanes import DIGITAL, has_edge, never_worth
 from app.services.links import marketplace_from_url
 from app.services.monitor_embed import first_shop_url, is_shop_url
 from app.services.normalizer import is_excluded_category, is_second_hand, is_single_card, is_unsealed_lego
@@ -31,7 +31,7 @@ from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.price_basis import AI_FOUND, VERIFIED, classify_single, realistic_of, verified_median
 from app.services.release_radar import feed_payload
 from app.services.research import LeadAnalysis, SaturationResult, calculate_uk_roi
-from app.services.said_elsewhere import contradicts_itself
+from app.services.said_elsewhere import contradicts_itself, told_title
 
 logger = logging.getLogger("resell-intel.backlog")
 
@@ -161,7 +161,8 @@ class ClaudeBacklog:
         """
         if not self.settings.backlog_enabled:
             return False
-        if is_backlog_junk(f"{query} {(lead.unified_text or '')[:600]}", buy_price) or contradicts_itself(lead.unified_text or ""):
+        if is_backlog_junk(f"{query} {(lead.unified_text or '')[:600]}", buy_price) or contradicts_itself(lead.unified_text or "") \
+                or never_worth(told_title(lead.unified_text or ""), buy_price) == DIGITAL:  # (says the shop's name)
             self.junk_skipped += 1
             return False
         if est_profit is None and self._priority(lead.channel_name, query, lead.unified_text or "", buy_price) < self.settings.backlog_min_priority:

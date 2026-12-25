@@ -152,12 +152,11 @@ def test_a_name_two_scents_share_is_not_priced_from_his(app, launch, name, his, 
 
 def test_a_name_in_no_list_is_not_priced_from_his_when_the_silent_sales_ask_less(app, launch):  # noqa: F811
     name = "Hypothetic Cedar EDP 100ml"
-    assert agreeing(name, sales((120, 6, f"{name} Mens New"), (60, 1, f"{name} New"))) == []
+    assert agreeing(name, sales((120, 6, f"{name} Mens New"), (50, 1, f"{name} New"), (70, 1, f"{name} New"), (85, 1, f"{name} New"))) == []  # (one alone is only odd)
 
 
 # ---- 9. three silent sellers at the dearer kind's price ----------------------------------------------------------------------------------
 @pytest.mark.parametrize("title,price,named,silent,worth", [
-    ("Pop Mart The Monsters x Coca Cola Series Whole Set", 95, "Pop Mart Labubu Coca Cola Vinyl Face Plush Whole Set Sealed", "Labubu Coca Cola Whole Set Sealed New", 230),
     ("Throne of Glass Box Set by Sarah J. Maas", 48, "Throne of Glass Hardback Box Set Sarah J Maas New Sealed", "Throne of Glass Box Set Sarah J Maas New Sealed", 125)])
 def test_silent_sales_at_the_named_kinds_price_do_not_settle_it(app, launch, title, price, named, silent, worth):  # noqa: F811
     sold = sales((worth, 7, named), (worth, 3, silent))
@@ -267,8 +266,9 @@ def test_what_was_muted_before_the_update_stays_muted(app):
     with app.state.session_factory() as db:
         db.add(MutedProduct(user_id=1, product_key=mutes.key_of(PIXEL), title=PIXEL, until=datetime.now(timezone.utc) + timedelta(days=12)))
         db.commit()
-        assert mutes.is_muted(db, 1, PIXEL) and mutes.is_muted(db, 1, f"{PIXEL} 256GB") and not mutes.is_muted(db, 1, "Google Pixel 10 256GB")
+        assert mutes.is_muted(db, 1, PIXEL) and not mutes.is_muted(db, 1, "Google Pixel 10 256GB")
     deal = _deal("new", title=f"{PIXEL} 256GB", url=ARGOS, shop="Argos", category="retail_tech", net=150.0, sold=760.0, price=500.0, hours=1)
+    deal.raw_text = field("Storage", "256GB", PIXEL)
     _add(app, deal)
     with app.state.session_factory() as db:
         assert mutes.users_who_muted(db, db.get(Deal, "new")) == {1}

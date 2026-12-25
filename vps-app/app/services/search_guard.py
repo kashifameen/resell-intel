@@ -19,6 +19,8 @@ One burst of designer clothes used 200 searches in minutes, and #70-90-discount 
 * The resell lanes (services/lanes.py): from a channel that has not proven itself, a Jellycat, Pop Mart, Warhammer, book, record,
   fragrance or beauty tech post is held to its lane's few searches an hour and a day as well, one for each post, never from the
   reserve. Most of them sell for what the shop asks. A small slice of the spare searches waits for them too. Games are no such lane.
+  Nor is a Dyson, ghd, Shark, Oral-B or Ninja at 25% or more under the old price its post gives (``lanes.reduced_machine``): that is
+  branded clearance, and it goes by the rules for any other post. ``reduced`` says so below; the caller knows the prices.
 
 Counts are kept on disk, so an update does not hand a capped channel a fresh hour.
 """
@@ -42,7 +44,7 @@ from app.schemas import SoldCompItem
 from app.services import ebay_uk
 from app.services.card_box import is_release_box
 from app.services.channel_picker import plain_channel_name
-from app.services.lanes import ALL as LANES, GAME, held_lane
+from app.services.lanes import ALL as LANES, BEAUTY_TECH, GAME, held_lane
 from app.services.prefilter import is_hype, opens_reserve
 from app.services.shop_list import SHOP_KINDS, SHOPS, shop_bucket
 
@@ -158,9 +160,9 @@ class SearchGuard:
         return sum(used for n, used in self._data["today"].items() if feed(n) == source and n != "hotukdeals-trending-deals")
 
     # ---- the resell lanes ------------------------------------------------------------------------------------
-    def lane(self, channel: str, title: str, url: str = "") -> str:
-        """The lane whose few searches this post would use, or "": a proven channel's posts and new hobby boxes use none."""
-        return "" if self._proven(channel) or is_release_box(title) else held_lane(title, url)
+    def lane(self, channel: str, title: str, url: str = "", *, reduced: bool = False) -> str:
+        """The lane whose few searches this post would use, or "": a proven channel's posts, new hobby boxes and reduced machines use none."""
+        return "" if reduced or self._proven(channel) or is_release_box(title) else held_lane(title, url)
 
     def _lane_full(self, lane: str, under_way: Counter | None = None) -> bool:
         self._roll()
@@ -270,14 +272,14 @@ class SearchGuard:
             return min(own, self.room_together())
         return own if ebay_uk.COMPSAPI is not None and ebay_uk.COMPSAPI.left_today() > 0 else 0
 
-    def one_search_only(self, channel: str, title: str, url: str = "") -> bool:
+    def one_search_only(self, channel: str, title: str, url: str = "", *, reduced: bool = False) -> bool:
         """A post like this never gets a second search, however many are left."""
-        return bool(bucket(channel) in self.caps or self._held(channel) or self.lane(channel, title, url))
+        return bool(bucket(channel) in self.caps or self._held(channel) or self.lane(channel, title, url, reduced=reduced))
 
-    def spend(self, channel: str, title: str, *, second: bool = False, url: str = "") -> str:
+    def spend(self, channel: str, title: str, *, second: bool = False, url: str = "", reduced: bool = False) -> str:
         """"" and the search is counted, or why this post may not have one. ``url``: the shop, which can say what lane it is."""
-        name, why, comps, lane = bucket(channel), "", ebay_uk.COMPSAPI, self.lane(channel, title, url)
-        if self.last_hour(channel) >= self.cap(channel, title, url) or (second and self.one_search_only(channel, title, url)):
+        name, why, comps, lane = bucket(channel), "", ebay_uk.COMPSAPI, self.lane(channel, title, url, reduced=reduced)
+        if self.last_hour(channel) >= self.cap(channel, title, url) or (second and self.one_search_only(channel, title, url, reduced=reduced)):
             why = OVER_CAP
         elif lane and self._lane_full(lane):
             why = OVER_CAP
@@ -305,9 +307,9 @@ class SearchGuard:
         self.note(channel, 1, spare=not self._favoured(channel, title, url))
         return ""
 
-    def refund(self, channel: str, title: str, *, url: str = "") -> None:
+    def refund(self, channel: str, title: str, *, url: str = "", reduced: bool = False) -> None:
         """That search got no answer, so it was not charged and does not count."""
-        lane = self.lane(channel, title, url)
+        lane = self.lane(channel, title, url, reduced=reduced)
         entry = [bucket(channel), lane] if lane else [bucket(channel)]
         for i in range(len(self._data["recent"]) - 1, -1, -1):
             if self._data["recent"][i][1:] == entry:
@@ -325,9 +327,11 @@ class SearchGuard:
 
     def note(self, channel: str, searches: int, *, spare: bool | None = None, title: str = "", url: str = "") -> None:
         """Count searches towards the channel's day. The last look at a winner (services/market_check.py) adds its own here,
-        with its ``title``: a lane's winner uses its lane's searches of the day too."""
+        with its ``title``: a lane's winner uses its lane's searches of the day too. Not a machine: nearly every one that wins is a
+        reduced one, and a sale day's would leave the Jellycats and records none."""
         self._roll()
-        self._count_lane(channel, self.lane(channel, title, url) if title else "", searches)
+        lane = self.lane(channel, title, url) if title else ""
+        self._count_lane(channel, "" if lane == BEAUTY_TECH else lane, searches)
         name = bucket(channel)
         if self._held(channel) if spare is None else spare:
             self._data["spare"] = max(0, self._data["spare"] + searches)

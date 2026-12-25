@@ -291,13 +291,13 @@ def test_a_perfume_without_its_size_is_not_searched_for(shop, app):
 def test_a_lane_product_without_sales_is_searched_for_once_a_week(shop):
     """It never gets the second search, so that one search is all there is to know: reposts must not pay for it day after day."""
     for n in range(4):
-        lead = lead_of(STYLER, 180.0, was=270.0, n=n, channel=f"weak-{n}")
+        lead = lead_of(STYLER, 180.0, n=n, channel=f"weak-{n}")
         asyncio.run(shop.pool.process_lead(lead))
         shop.day.clock.now += timedelta(hours=7)
     assert len(shop.asked) == 1 and lead.not_priced == DEAD_END and lead.too_few_sales
-    asyncio.run(shop.pool.process_lead(lead_of(STYLER, 180.0, was=270.0, n=9, channel=PROVEN)))
+    asyncio.run(shop.pool.process_lead(lead_of(STYLER, 180.0, n=9, channel=PROVEN)))
     assert len(shop.asked) == 3  # a proven channel may ask twice, so half an answer does not close it
-    asyncio.run(shop.pool.process_lead(lead_of(STYLER, 180.0, was=270.0, n=10, channel=PROVEN)))
+    asyncio.run(shop.pool.process_lead(lead_of(STYLER, 180.0, n=10, channel=PROVEN)))
     assert len(shop.asked) == 3
 
 
@@ -326,14 +326,14 @@ def test_a_proven_channel_needs_no_old_price(shop):
 def test_a_post_without_its_old_price_does_not_close_the_offer_to_other_channels(shop, other):
     from app.routers.ingest import handle_payload
 
-    queued, link = [], "https://www.zavvi.com/p/4242/"
+    queued, link, patrol = [], "https://www.zavvi.com/p/4242/", "Warhammer 40,000 Combat Patrol: Blood Angels"
     shop.pool.enqueue_nowait = lambda lead: queued.append(lead) or True
-    shop.sales = _sold(STYLER, 290, 292, 295, 294)
-    asyncio.run(handle_payload(shop.app, _post(STYLER, 160, url=link)))
+    shop.sales = _sold(patrol, 148, 150, 152, 151)
+    asyncio.run(handle_payload(shop.app, _post(patrol, 95, url=link)))
     lead = queued.pop()
     assert asyncio.run(shop.pool.process_lead(lead)) is None and lead.not_priced == NO_EDGE and shop.asked == []
-    assert asyncio.run(handle_payload(shop.app, _post(STYLER, 160, url=link)))["reason"] == "duplicate_24h"  # its own repost still is one
-    assert asyncio.run(handle_payload(shop.app, _post(STYLER, 160, was=270, url=link, channel=other)))["status"] == "queued"
+    assert asyncio.run(handle_payload(shop.app, _post(patrol, 95, url=link)))["reason"] == "duplicate_24h"  # its own repost still is one
+    assert asyncio.run(handle_payload(shop.app, _post(patrol, 95, was=150, url=link, channel=other)))["status"] == "queued"
     assert asyncio.run(shop.pool.process_lead(queued.pop())).qualified
 
 
@@ -383,7 +383,7 @@ def test_lane_goods_are_let_in_when_the_other_weak_channels_used_their_part(shop
 
 # --------------------------------------------------------------------------------------------- 2. worth a search?
 @pytest.mark.parametrize("title,price,was", [
-    *[(t, 40, None) for t in EACH if t != STYLER], (STYLER, 180, 270),
+    *[(t, 40, None) for t in EACH if t != STYLER], (STYLER, 180, 270), (STYLER, 240, 270), (STYLER, 180, None),
     ("Jellycat Amuseable Fish & Chips Event Exclusive", 35, None), ("Jellycat Bartholomew Bear Large", 30, 50),
     ("Pop Mart MEGA Space Molly 400%", 170, None), ("Pop Mart Hirono Little Mischief Secret Figure", 60, None),
     ("Pop Mart The Monsters Sealed Case of 6", 90, None),
@@ -403,7 +403,7 @@ def test_worth_a_search(title, price, was):
     ("Jellycat Bashful Beige Bunny Medium", 25, None, NO_EDGE), ("Jellycat Bartholomew Bear Large", 40, 50, NO_EDGE),
     ("Pop Mart Labubu Exciting Macaron Blind Box", 17.5, None, NO_EDGE), ("Combat Patrol: Tyranids Warhammer 40k", 85, 100, NO_EDGE),
     ("Atomic Habits Hardcover", 12, 16.99, NO_EDGE), ("Fleetwood Mac Rumours Vinyl LP", 20, 25, NO_EDGE),
-    ("Dior Sauvage Eau de Toilette 100ml", 70, 90, NO_EDGE), (STYLER, 240, 270, NO_EDGE), (STYLER, 180, None, NO_EDGE),
+    ("Dior Sauvage Eau de Toilette 100ml", 70, 90, NO_EDGE),
     ("Labubu Outfit Clothes for 17cm Doll", 9, 30, "lane_accessory"), ("Protective Case for Labubu Clear", 9, 30, "lane_accessory"),
     ("Lafufu Labubu Style Plush Keychain", 9, 30, "lane_copy"), ("Oral-B iO Replacement Brush Heads 8 Pack", 25, 60, "lane_accessory"),
     ("Dyson V11 Filter", 15, 40, "lane_accessory"), ("Filter Compatible with Dyson V11 Vacuum", 9, 30, "lane_accessory"),

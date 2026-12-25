@@ -57,11 +57,44 @@ def best_case_profit(price: float, was_price: float | None, *, fee_pct: float, s
 _OPTION_RE = re.compile(r'^"[^\n]*?" \[\d+\]: *(.*)$', re.MULTILINE)
 
 
-def old_price(post) -> float | None:
-    """What the shop asked before, given as such or worked out from the discount in the post."""
-    if post.was_price or not post.price or not post.discount_pct or not 0 < post.discount_pct < 100:
+def old_price(post, text: str = "") -> float | None:
+    """What the shop asked before, given as such or worked out from the discount in the post, else what its words say (``text``)."""
+    if post.was_price or not post.price:
         return post.was_price
-    return post.price / (1 - post.discount_pct / 100)
+    if post.discount_pct and 0 < post.discount_pct < 100:
+        return post.price / (1 - post.discount_pct / 100)
+    return told_old_price(text, post.title, post.price)
+
+
+# "usually £599", "RRP £599.99", "RRP of £599", "£599 RRP", "(was £599)", "down from £599"
+_TOLD_WAS_RE = re.compile(r"(?<!\w)(?:was|(?:rrp|list\s+price)(?:\s+(?:of|is|was))?|usually|normally|(?:down|reduced)\s+from|instead\s+of)[\s:*_~]*£\s*(\d[\d,]*(?:\.\d{1,2})?)|"
+                          r"£\s*(\d[\d,]*(?:\.\d{1,2})?)\s*rrp\b(?!\W*(?:(?:of|is|was)\s*)?£)", re.IGNORECASE)
+# Any other price, but not "save £270", "£20 off" or "£4.99 delivery"
+_ASKED_RE = re.compile(r"(?<!save )(?<!saving )(?<!delivery )£\s*(\d[\d,]*(?:\.\d{1,2})?)(?![\d.,]*\d)(?!\s*(?:off|saving|delivery|postage|cashback|voucher))", re.IGNORECASE)
+_NAME_RE = re.compile(r"(?<!at )(?<!from )(?<!via )\b(?:[A-Z][\w+'-]*|[\w+-]*\d[\w+-]*)")  # a word written like a name or a model number
+_NO_NAME = set("was rrp usually normally free great good best hot huge big massive lowest cheapest price prices deal deals sale drop dropped now only just new "
+               "today back in stock black friday boxing day january clearance reduced offer gw games workshop list this these the it its is and for with code currently".split())
+
+
+def told_old_price(text: str, title: str, price: float) -> float | None:
+    """The first price the title, the description or the message above calls the old one, when it is this product's: nothing between it and
+    this post's own price (or the start of its sentence) names something else, and the price it goes with is this post's."""
+    ours = {word.lower() for word in re.findall(r"[\w+'-]+", title or "")} | _NO_NAME
+    message, _, first = (text or "")[:4000].partition("[Embed 1]")
+    for in_post, part in ((False, message if first else ""), (True, (first or message).partition("[Embed 2]")[0])):
+        for line in part.splitlines():
+            told = list(_TOLD_WAS_RE.finditer(line))
+            asked = [m for m in _ASKED_RE.finditer(line) if not any(was.start() < m.start() < was.end() for was in told)]
+            for was in told:
+                before = [m for m in asked if m.end() <= was.start()]
+                goes_with = before[-1] if before else next((m for m in asked if m.start() >= was.end()), None)
+                if goes_with is None and not in_post or goes_with is not None and float(goes_with[1].replace(",", "")) != price:
+                    continue  # another product's, or a message that does not say whose it is
+                between = re.split(r"[.!?|]\s|^(?:Title|Description):", line[before[-1].end() if before else 0:was.start()])[-1]
+                value = float((was[1] or was[2]).replace(",", ""))
+                if value > price and all(word.lower() in ours for word in _NAME_RE.findall(re.sub(r"£\s?[\d.,]+|\d+\s?%", " ", between))):
+                    return value
+    return None
 
 
 def is_sold_out(text: str) -> bool:

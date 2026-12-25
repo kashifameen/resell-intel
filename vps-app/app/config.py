@@ -207,7 +207,8 @@ class Settings(BaseSettings):
     # The rest of the day's searches are let out hour by hour (services/compsapi.py). Proven channels never wait for the clock.
     search_head_start_hours: float = 2.0  # how far ahead of the clock the other channels may be
     search_keep_for_proven: float = 0.1  # of each day's searches, never used by any other channel
-    # The resell lanes (services/lanes.py) are held tighter, on top of the caps above: "lane:searches an hour/a day". Proven channels are not
+    # The resell lanes (services/lanes.py) are held tighter, on top of the caps above: "lane:searches an hour/a day". Proven channels are not,
+    # nor is a Dyson, ghd, Shark, Oral-B or Ninja at 25% or more under the old price its post gives: that is searched for like any other post
     lane_search_caps: str = "warhammer:3/6,jellycat:3/5,popmart:3/5,beauty_tech:3/8,book:2/4,vinyl:2/3,fragrance:2/4"
     lane_search_cap_all: str = "6/24"  # all the lanes together, an hour/a day
     lane_search_set_aside: float = 0.06  # of a day's searches, kept for them out of the spare 40%, never out of the reserve

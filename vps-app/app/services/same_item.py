@@ -611,6 +611,9 @@ def _needed(want: frozenset[str] | set[str], got: frozenset[str], a: str, b: str
 _TELLS_EDITIONS = frozenset("""signed autographed numbered limited special exclusive deluxe collector collectors anniversary ultimate premium complete definitive gold steelbook
     refurbished refurb pro max plus ultra mini xl se bundle set gift kit duo twin case refill tester zoetrope hardback hardcover paperback""".split())
 
+# ... but not in a toy's long official name, of which there is no plain version
+_IN_A_TOYS_NAME_RE = re.compile(r"\bpremium(?=\s+(?:electronic|role\s?play|collectible)\b)|\bcollector'?s?(?=\s+(?:doll|figure)s?\b)")
+
 
 # What kind of machine it is, which each seller calls something else: "ghd Chronos Styler" is the "Chronos Hair Straightener". (Not "fryer" or "blender":
 # Ninja's have no other name)
@@ -674,6 +677,8 @@ def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None)
     a, b, whole = norm(title), norm(sold), norm(full)
     if _USED_COND.search(comp.condition or "") or _worn(b) != _worn(whole) or other_version(full, comp.title):
         return False
+    if _with_a_card(full, sold):
+        return False  # its price is of two things
     if "lego" in b and is_accessory(full) != is_accessory(sold):
         return False  # a light kit for a set and the set
     if "lego" in b and (number := _set_number(a)) and number in b and not re.search(r"\b(?:no|without|missing)\b", b):
@@ -687,7 +692,8 @@ def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None)
     machine = BEAUTY_TECH in edition_guard.lanes_of(full)
     sold = without_chatter(sold[:400])  # "collect only", "never used"
     if machine and re.search(r"\bcase\b", full, re.IGNORECASE):
-        sold = _WITH_ITS_CASE_RE.sub(" ", sold)
+        title, sold = _WITH_ITS_CASE_RE.sub(" ", title), _WITH_ITS_CASE_RE.sub(" ", sold)
+        a = norm(title)
     b = norm(sold)
     got = _tokens(b)
     volts, theirs = _volts(whole), _volts(b)
@@ -758,7 +764,7 @@ def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None)
     if "cellular" in want - got:
         return False  # the one without a SIM is cheaper
     # a long title may have a word that sellers leave out, but not one they swap for another ("Rebirth" for "Remake")
-    if left_out := (want - got) & _TELLS_EDITIONS:
+    if left_out := (want - got) & _TELLS_EDITIONS - {_stem(w) for w in _IN_A_TOYS_NAME_RE.findall(a)}:
         if left_out != {"exclusive"} or not any(shop in got and word == "exclusive" for shop, word in zip(seq, seq[1:])):
             return False  # ("Costco" says as much as "Costco Exclusive")
     swapped = {w for w in got - _tokens(a) - _BENIGN - _DESCRIBES if not w.isdigit()}
@@ -768,7 +774,11 @@ def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None)
 MEMORY_GB = 24
 _STORAGE_RE = re.compile(r"(?<![\w.])(\d{1,4})\s?(gb|tb)\b", re.IGNORECASE)
 # Sold with one storage, and hardly a seller names it. (An Xbox Series X nearly always has 1TB, and half the sellers leave it out)
-ONE_STORAGE_RE = re.compile(r"\b(?:ps|play\s?station)\s?[1-5]\b|\bswitch\b|\bxbox\s+series\s+x\b", re.IGNORECASE)
+_ONE_STORAGE = r"\b(?:(?:ps|play\s?station)\s?[1-5]|switch|xbox\s+series\s+x)\b"
+_ONE_STORAGE_RE = re.compile(_ONE_STORAGE, re.IGNORECASE)
+# But not what is made for it: an SSD "for PS5" comes with 1TB, 2TB or 4TB
+_FOR_THAT_CONSOLE_RE = re.compile(r"\b(?:ssd|nvme|m\.2|hdd|(?<!disc )(?<!disk )drives?|heat\s?sink|memory|storage|expansion|(?:micro\s?)?sd(?:hc|xc)?|compatible|"
+                                  rf"wd(?:_black)?|western\s+digital|seagate|sandisk|samsung|crucial|lexar|corsair|kingston)\b|\b(?:for|fits)\b.*{_ONE_STORAGE}", re.IGNORECASE)
 
 
 def storages(text: str) -> set[int]:
@@ -777,14 +787,33 @@ def storages(text: str) -> set[int]:
     return {n for n in named if n > MEMORY_GB} or named
 
 
+# "Nextbase 522GW Dash Cam 32GB SD Card": what one seller adds to a camera, a console or a drone. It is no size of the camera
+_CARD = r"(?:(?:micro\s?-?\s?)?sd(?:hc|xc)?|(?:memory|tf)\s+cards?)\b"
+_CARD_RE = re.compile(rf"\b{_CARD}", re.IGNORECASE)
+_WITH_A_CARD_RE = re.compile(rf"(?<![\w.])\d{{1,4}}\s?[gt]b\s+(?:(?:sandisk|samsung|kingston|lexar|integral|extreme|ultra|evo|plus|class\s?10|u3)\s+)*(?:{_CARD}|cards?\b)|"
+                             rf"\b{_CARD}(?:\s+card)?\W{{0,3}}\d{{1,4}}\s?[gt]b\b", re.IGNORECASE)
+
+
+def _with_a_card(post: str, sale: str) -> bool:
+    """Is there a memory card in the sale that the post does not name? Not the size the post is sold in: "SanDisk Extreme 128GB"."""
+    return any(not storages(m[0]) <= storages(post) for m in _WITH_A_CARD_RE.finditer(sale)) and not _CARD_RE.search(post)
+
+
+def has_one_storage(title: str) -> bool:
+    """Is this a console that is sold with one storage size, so that its size tells nothing?"""
+    return bool(_ONE_STORAGE_RE.search(title)) and not _FOR_THAT_CONSOLE_RE.search(title)
+
+
 def of_one_storage(title: str, comps: list[SoldCompItem]) -> list[SoldCompItem]:
     """"Google Pixel 10 Pro" may be the one with 128GB, and most sales are of the 256GB one: the smallest that its own sales name has to
-    pay for it, with those that name none at its price. All of the sales when the post says which one it is, or there is only one.
+    pay for it, with those that name none at its price. A post that says which one it is gets the sales of that one, and those that name none.
 
     The size itself stays out of the comparison: "1TB" beside a title without it is refused (that is a console sold with the game), so an SSD of
     1TB, 2TB or 4TB was the 2TB one. Where the smallest has 1TB, only the sales that name no size are left to price it."""
-    named = {id(c): max(storages(c.title), default=0) for c in comps}
-    if storages(title) or ONE_STORAGE_RE.search(title) or len({*named.values()} - {0}) < 2:
+    named = {id(c): 0 if _with_a_card(title, c.title) else max(storages(c.title), default=0) for c in comps}
+    if own := storages(title):  # said behind a "with" it is not compared with the sales': "Apple iPad Air with M3 chip 128GB"
+        return [c for c in comps if not named[id(c)] or named[id(c)] in own]
+    if has_one_storage(title) or len({*named.values()} - {0}) < 2:
         return comps
     fit = [c for c in comps if named[id(c)] and is_same_item(title, c.model_copy(update={"title": _STORAGE_RE.sub(" ", c.title)}))]
     sizes = {named[id(c)] for c in fit}

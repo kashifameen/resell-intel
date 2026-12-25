@@ -36,6 +36,10 @@ _TITLE = {
     BEAUTY_TECH: _rx(r"dyson|shark|ninja|oral[\s-]?b|ghd"),
 }
 _TOY_VINYL_RE = _rx(r"vinyl\s+(?:plush|face|figures?|dolls?|toys?|pendants?)|funko|flooring|wallpaper|sticker")
+# HMV sells Funko's figures as "Pop Vinyl", without the maker's name. "K-Pop Vinyl", "Pop Vinyl LP" and "Pop Vinyl 12 inch" are records
+_POP_FIGURE_RE = re.compile(r"(?<![\w-])pop!?\s+vinyls?(?!\w)", re.IGNORECASE)
+_RECORD_WORD_RE = _rx(r"(?:\d\s?x?\s?)?lps?|eps?|(?:7|12)(?:\s?-?\s?inch|\s?\"|\s?'')|colou?red|pressing|repress(?:ed)?|reissue|records?(?!\s+player)|albums?|singles?|soundtrack|"
+                      r"gatefold|picture\s+disc|zoetrope|splatter|marbled?|(?:140|180)\s?g(?:ram)?|rsd")
 # Things of another kind that carry a lane's word
 _NOT_A_LANE_RE = _rx(r"lego|ninjago|pok[eé]mon|tcg|funko|topps|panini|playmobil|monopoly|jigsaw|puzzle|cricut|littlest\s+pet\s+shop|"
                      r"(?:barbie|monster\s+high|american\s+girl)(?=.*\bdolls?\b)")
@@ -70,7 +74,7 @@ def lanes(title: str) -> frozenset[str]:
     if other_goods(text):
         return frozenset()
     found = {lane for lane, words in _TITLE.items() if words.search(text)}
-    if VINYL in found and (POPMART in found or _TOY_VINYL_RE.search(text)):
+    if VINYL in found and (POPMART in found or _TOY_VINYL_RE.search(text) or (_POP_FIGURE_RE.search(text) and not _RECORD_WORD_RE.search(text))):
         found.discard(VINYL)
     if WARHAMMER in found and _GAME_TOO_RE.search(text):
         found.discard(WARHAMMER)  # a video game of it
@@ -98,6 +102,8 @@ def lane_of(title: str, url: str = "") -> str:
 # ---- worth a paid search? ----------------------------------------------------------------------------------------
 # At a £30 bar an ordinary £25 Jellycat has to sell for £68 and a £14 blind box for £56: they never do. What does is retired, signed,
 # numbered, a whole set, or well under its old price. So a post is asked for that first, which is free (services/fast_price.py).
+# Dyson, ghd, Shark, Oral-B and Ninja are ordinary branded goods and are asked for no edge: one that says what it cost before is priced
+# like any other post (``reduced_machine``), one that does not is held to its lane's few searches (owner, 25 Dec).
 DIGITAL, NO_EDGE, PART, SAMPLE, COPY, NEVER, UNSAID = REASONS = (
     "digital_code", "lane_no_edge", "lane_accessory", "lane_sample", "lane_copy", "lane_never_sells", "lane_no_size_given")
 CHEAPER_BY = {JELLYCAT: 30, POPMART: 30, WARHAMMER: 30, BOOK: 30, VINYL: 30, FRAGRANCE: 40, BEAUTY_TECH: 25}  # % under the old price
@@ -143,6 +149,7 @@ _JOINED_RE = re.compile(r"(?<!\w)(?:with|w/|incl?\w*|plus|and)(?!\w)|[+&]", re.I
 _E_BOOK_RE = _rx(r"e-?books?|audio\s?books?|kindle\s+edition|mp3")
 _PAPERBACK_RE = _rx(r"paper\s?backs?|mass\s+market|mmpb")
 _CD_RE = re.compile(r"\s[-–]\s.*(?<!\w)(?:\d\s?x?\s?)?cds?\W*$|(?<!\w)(?:audio\s+cds?|cd\s+(?:album|single|digipak))(?!\w)|[(\[]\s*(?:\d\s?x?\s?)?cds?\s*[)\]]", re.IGNORECASE)
+_SIGNED_RE = _rx(r"(?:hand[\s-]?)?signed|autographed")
 _RECORD_RE = _rx(r"vinyl|(?:\d\s?x?\s?)?lps?|box\s?set|dvd|players?|boom\s?box|radio|stereo|hi-?fi|system")
 _JELLYCAT_NEVER_RE = _rx(r"(?:board\s?)?books?|soothers?|comforters?|blankies?")
 _TOY_EXTRA_RE = _rx(
@@ -150,6 +157,7 @@ _TOY_EXTRA_RE = _rx(
     r"dust\s?-?\s?(?:covers?|bags?)|empty\s+box|(?:box|card)\s+only|for\s+(?:\w+\s+){0,2}labubus?")
 _COPY_RE = _rx(r"la\s?fu\s?fu|replicas?|fakes?|knock-?\s?offs?|dupes?|look-?\s?alikes?|inspired\s+(?:by|labubu|fragrance|perfume)|smells?\s+like|unbranded|"
                r"labubu[\s-]+(?:style|type|like)")
+_AIRWRAP_DUPE_RE = _rx(r"(?:dyson(?:'s)?\s+)?(?:airwrap|supersonic|airstrait|corrale)\s+(?:dupe|look-?\s?alike|alternative)")  # what people call a genuine Shark
 _OWN_REPLICA_RE = re.compile(r"\breplicas?\b(?!\s+of\b)(?=.*\bmargiela\b)|(?<=\bmargiela )replica\b(?!\s+of\b)", re.IGNORECASE)  # the name of Margiela's own perfumes
 _SAMPLE_RE = _rx(r"testers?|decants?|decanted|samples?|vials?|miniatures?")
 _BODY_SPRAY_RE = _rx(r"body\s+(?:sprays?|mists?)|hair\s+mists?")
@@ -230,7 +238,7 @@ def never_worth(title: str, price: float | None = None, url: str = "") -> str:
     if (code := _DIGITAL_RE.search(text)) and lane != BEAUTY_TECH and not _BOXED_RE.search(text) \
             and not _COMES_WITH_RE.search(text[:code.start()]) and not _in_a_box(text[:code.start()], price):
         return DIGITAL
-    if _CD_RE.search(text) and not _RECORD_RE.search(text):
+    if _CD_RE.search(text) and not _RECORD_RE.search(text) and not _SIGNED_RE.search(text):
         return NEVER
     if not lane:
         return ""
@@ -238,7 +246,8 @@ def never_worth(title: str, price: float | None = None, url: str = "") -> str:
         return NEVER
     if lane == JELLYCAT and _JELLYCAT_NEVER_RE.search(text):
         return NEVER
-    if lane in (POPMART, FRAGRANCE, JELLYCAT) and _COPY_RE.search(_OWN_REPLICA_RE.sub(" ", text)):
+    named = _AIRWRAP_DUPE_RE.sub(" ", text) if re.match(r"\W*shark\b", text, re.IGNORECASE) else _OWN_REPLICA_RE.sub(" ", text)
+    if lane in (POPMART, FRAGRANCE, JELLYCAT, BEAUTY_TECH) and _COPY_RE.search(named):
         return COPY
     if lane == BEAUTY_TECH:
         refill = _REFILL_RE.search(text) and price and price < REFILLS_FROM
@@ -253,11 +262,20 @@ def never_worth(title: str, price: float | None = None, url: str = "") -> str:
     return ""
 
 
+def _well_under(lane: str, price: float | None, was_price: float | None) -> bool:
+    return bool(price and was_price and price <= was_price * (1 - CHEAPER_BY[lane] / 100) + 0.005)
+
+
+def reduced_machine(title: str, price: float | None, was_price: float | None, url: str = "") -> bool:
+    """A Dyson, ghd, Shark, Oral-B or Ninja itself, no part or copy of one, at 25% or more under the old price the post gives. It is
+    ordinary branded clearance: its searches go by the rules for any other post and not by the lane's (services/search_guard.py)."""
+    return held_lane(title, url) == BEAUTY_TECH and _well_under(BEAUTY_TECH, price, was_price) and not never_worth(title, price, url)
+
+
 def why_not_worth(title: str, price: float | None, was_price: float | None, url: str = "") -> str:
     """Why a post is not worth a paid search, or "". Free: it only reads the title and the two prices."""
     lane = held_lane(title, url)
     why = never_worth(title, price, url)
-    if why or not lane or has_edge(title, url):
+    if why or not lane or lane == BEAUTY_TECH or has_edge(title, url):
         return why
-    cheaper = price and was_price and price <= was_price * (1 - CHEAPER_BY[lane] / 100) + 0.005
-    return "" if cheaper or _only_the_shop_says(title, url) else NO_EDGE
+    return "" if _well_under(lane, price, was_price) or _only_the_shop_says(title, url) else NO_EDGE

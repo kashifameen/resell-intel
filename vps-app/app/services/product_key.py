@@ -55,6 +55,10 @@ _LEGO_EXTRA_RE = re.compile(r"\b(?:stands?|covers?|mounts?|lights?|lighting|led|
                             r"keyrings?|keychains?|magnets?|book)\b", re.IGNORECASE)
 
 
+# "Shark FlexStyle HD440UK - the Dyson Airwrap dupe": what people call a genuine Shark
+_THE_DUPE_RE = re.compile(r"(?<=\w)[\s,|(–-]+(?:(?:the|a)\s+)?(?:dyson\s+)?(?:airwrap|supersonic|airstrait|corrale)\s+(?:dupe|look-?\s?alike|alternative)\b\)?", re.IGNORECASE)
+
+
 def _one_spelling(title: str) -> str:
     """The same words however the shop writes them: "RTX 5070 Ti", "Series X", "Booster Display", "24/25"."""
     t = _GPU_RE.sub(lambda m: re.sub(r"\s", "", f"{m[1]}{m[2]}{m[3] or ''}"), one_spelling(season_as_word(title or "")))
@@ -71,6 +75,8 @@ def _storage(title: str) -> set[str]:
 def plain_title(title: str) -> str:
     """The title without trade marks, a leading "1 ×" and, for a boxed product, its pack count: "Booster Box (36x Packs)" is one
     box, not 36 things."""
+    if re.match(r"\W*shark\b", title or "", re.IGNORECASE):
+        title = _THE_DUPE_RE.sub("", title)
     return without_pack_count(card_games.plain(without_box_count(just_one(re.sub(r"[®™©]", " ", title or "")))))
 
 

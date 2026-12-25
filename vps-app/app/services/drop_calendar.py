@@ -342,12 +342,14 @@ def _same_drop(row: Drop, found: dict[str, Any]) -> bool:
     """An AI writes the research list anew each day: "Fire Caste", "Fire Caste by Peter Fehervari" and "Fire Caste (Peter Fehervari)" are one book.
 
     A name that is only alike never moves a drop to another time: "Hollow Knight" on Tuesday and "Hollow Knight Silksong" next Monday are two.
-    A second row costs a message, but one row for two drops costs an opening."""
+    Nor is the members' opening the general one, on whatever page. A second row costs a message, but one row for two drops costs an opening."""
     if row.source != RESEARCH or row.lane != found["lane"] or shop_key(row.shop) != shop_key(found["shop"]) \
             or abs(moment(row.opens_at_uk) - moment(found["opens_at_uk"])) > SAME_WITHIN:
         return False
     times = row.opens_at_uk, found["opens_at_uk"]
     one_time = times[0] == times[1] or times[0][:10] == times[1][:10] and not (row.time_stated and found["time_stated"])
+    if row.members_only != found["members_only"] and not one_time:
+        return False
     if row.lane != lanes.WARHAMMER and row.url and found["url"]:  # Games Workshop's news is another page every day
         if page_key(row.url) != page_key(found["url"]):
             return False  # a page each
@@ -444,10 +446,12 @@ def read_entry(item: Any, now: datetime) -> dict[str, Any]:
             url, shop, is_known = url or GAMES_WORKSHOP, "Warhammer", True
     else:
         wanted = ALERT if _LIMITED_RE.search(f"{whole} {scarce}") else SHOW
-    return {"key": drop_key(lane, title, edition), "lane": lane, "title": title, "edition": edition if edition.lower() not in title.lower() else "", "url": url,
+    members = _yes(item, "members_only", False)
+    return {"key": drop_key(lane, title, f"{edition} members only" if members else edition), "lane": lane, "title": title,
+            "edition": edition if edition.lower() not in title.lower() else "", "url": url,
             "shop": shop or named or "UK shops", "opens_at_uk": opens, "time_stated": stated and "T" in opens, "price_gbp": _number(item, "price_gbp", 5000),
             "run_size": _number(item, "run_size", 1_000_000, whole=True), "per_customer": _number(item, "per_customer", 100, whole=True),
-            "members_only": _yes(item, "members_only", False), "source": RESEARCH,
+            "members_only": members, "source": RESEARCH,
             # a message that says "be quick" must not lead to a shop the app has never heard of: that one is only shown, by its address
             "alerts": wanted == ALERT and is_known}
 
@@ -793,8 +797,8 @@ class DropCalendar:
         self.stats["taken off by the shop"] += 1
 
     # ---- what is known ----------------------------------------------------------------------------------------
-    def put(self, found: dict[str, Any], listed: Iterable[str] = ()) -> str:
-        """Store a drop, or bring the one there is up to date: "new", "moved" or "same". ``listed``: the keys of the research list it stands in."""
+    def put(self, found: dict[str, Any], listed: Iterable[dict[str, Any]] = ()) -> str:
+        """Store a drop, or bring the one there is up to date: "new", "moved" or "same". ``listed``: the entries of the research list it stands in."""
         now, outcome = self._now(), "same"
         with self.session_factory() as db:
             row = self._known(db, found, now, listed)
@@ -827,17 +831,26 @@ class DropCalendar:
         return outcome
 
     @staticmethod
-    def _known(db: Session, found: dict[str, Any], now: datetime, listed: Iterable[str] = ()) -> Drop | None:
+    def _known(db: Session, found: dict[str, Any], now: datetime, listed: Iterable[dict[str, Any]] = ()) -> Drop | None:
         """By its page when a shop's own reader is on one side, else by its name. Two entries of the research list may share one page:
-        Games Workshop's list of pre-orders. A row that this very list names as well is another drop, however alike the names."""
+        Games Workshop's list of pre-orders. A row that this very list names as well is another drop, however alike the names. So is one
+        whose time is nearer to that of another entry for the same product's page: the early opening and the general one."""
         today = now.astimezone(LONDON).date().isoformat()
         rows = db.execute(select(Drop).where(or_(Drop.key == found["key"], Drop.opens_at_uk >= today))).scalars().all()
         page = page_key(found["url"])
         same_page = (r for r in rows if page and page_key(r.url) == page and not (r.source == found["source"] == RESEARCH))
         if row := next(same_page, None) or next((r for r in rows if r.key == found["key"]), None):
             return row
-        alike = [r for r in rows if found["source"] == RESEARCH and r.key not in listed and _same_drop(r, found)]
-        return min(alike, key=lambda r: (abs(len(r.title) - len(found["title"])), r.id), default=None)
+
+        def apart(row: Drop, entry: dict[str, Any]) -> timedelta:
+            return abs(moment(row.opens_at_uk) - moment(entry["opens_at_uk"]))
+
+        keys, beside = {entry["key"] for entry in listed}, []
+        if found["lane"] != lanes.WARHAMMER and _PRODUCT_PAGE_RE.search(found["url"]):
+            beside = [entry for entry in listed if entry is not found and page_key(entry["url"]) == page]
+        alike = [r for r in rows if found["source"] == RESEARCH and r.key not in keys and _same_drop(r, found)
+                 and not any(apart(r, entry) < apart(r, found) for entry in beside)]
+        return min(alike, key=lambda r: (apart(r, found), abs(len(r.title) - len(found["title"])), r.id), default=None)
 
     async def take_in_research(self, items: Any) -> int:
         """The "drops" of a research list. Returns how many were stored or were known already. Never raises: the list has other parts."""
@@ -853,13 +866,12 @@ class DropCalendar:
             except Exception as exc:
                 left_out["error"] += 1
                 logger.warning("A drop of the research list could not be read: %s", exc)
-        listed = {found["key"] for found in entries}
         self._taking_in = True
         try:
             for found in entries:
                 await asyncio.sleep(0)  # here too: each is looked for among all that are coming
                 try:
-                    self.put(found, listed)
+                    self.put(found, entries)
                     stored += 1
                 except Exception as exc:
                     left_out["error"] += 1

@@ -21,7 +21,7 @@ from app.services import ebay_uk
 from app.services.ebay_uk import fetch_ebay_uk_sold_comps_checked
 from app.services.edition_guard import leaves_out
 from app.services.lego import may_be_accessory, names_lego_set, names_two_sets, number_in_post, post_is_accessory
-from app.services.lanes import NO_EDGE, UNSAID, why_not_worth
+from app.services.lanes import NO_EDGE, UNSAID, reduced_machine, why_not_worth
 from app.services.model_check import model_numbers
 from app.services.monitor_embed import (MonitorPost, brand_words, first_shop_url, is_unbranded, names_brand, post_brand, read_monitor_post,
                                         retailer_name, sold_as, without_brand)
@@ -152,7 +152,9 @@ class FastPrice:
         if maker and not names_brand(query, maker):  # its words are ones a search leaves out ("On", "A.P.C.", "Off White")
             query = " ".join(dict.fromkeys([*brand_words(maker).split(), *query.split()]))
         # a Steam key, a tester, an ordinary £25 Jellycat: nobody pays more for it, so it is not searched for either (services/lanes.py)
-        if why := why_not_worth(shop_title, post.price, max(old_price(post) or 0, _usual_price(getattr(lead, "price_signal", ""))), shop):
+        was = old_price(post, text) or 0
+        reduced = reduced_machine(shop_title, post.price, was, shop)  # a Dyson in the sale is priced by the rules for any other post
+        if why := why_not_worth(shop_title, post.price, max(was, _usual_price(getattr(lead, "price_signal", ""))), shop):
             # (a proven channel posts one because it is worth more: it has a search for it, within its own cap)
             if why != NO_EDGE or (paid and not ebay_uk.is_cached(query) and not (self.guard is not None and self.guard.has_proven_itself(lead.channel_name))):
                 lead.not_priced = why
@@ -169,7 +171,7 @@ class FastPrice:
         guard = self.guard if paid else None
         product = query if number else " ".join(sorted(title_tokens(post.title)))
         # what one search alone found is a dead end for the posts that never get a second one, and for them only
-        ends = [product, f"{product}|one search"] if guard is not None and guard.one_search_only(lead.channel_name, post.title, shop) else [product]
+        ends = [product, f"{product}|one search"] if guard is not None and guard.one_search_only(lead.channel_name, post.title, shop, reduced=reduced) else [product]
         known = ebay_uk.is_cached(query)
         if guard is not None and not known and ebay_uk.COMPSAPI.left_today() <= self.settings.search_keep_for_boxes:
             # on the renewal day nothing seems to be left until the service is asked how many there are now (free, every 10 minutes at most)
@@ -177,7 +179,7 @@ class FastPrice:
                 await asyncio.wait_for(ebay_uk.COMPSAPI.refresh_quota(), 3)
         if guard is not None:
             ended = next((p for p in ends if guard.is_dead_end(p, lambda best: self._could_profit(post, best, runtime))), "")
-            refused = DEAD_END if ended else "" if known else guard.spend(lead.channel_name, post.title, url=shop)
+            refused = DEAD_END if ended else "" if known else guard.spend(lead.channel_name, post.title, url=shop, reduced=reduced)
             if refused:
                 lead.not_priced = refused
                 self.stats[refused] += 1
@@ -197,7 +199,7 @@ class FastPrice:
             speed.record_stage("ebay_lookup" if ok else "ebay_lookup_failed", time.monotonic() - started)
         if not ok:
             if guard is not None and not known and time.monotonic() - asked < ebay_uk.QUICK_SECONDS:
-                guard.refund(lead.channel_name, post.title, url=shop)  # refused at once: nothing was charged. A slow one may have been
+                guard.refund(lead.channel_name, post.title, url=shop, reduced=reduced)  # refused at once: nothing was charged. A slow one may have been
                 lead.searches -= 1
             lead.not_priced = "not_priced_no_ebay"
             self.stats["not_priced_no_ebay"] += 1
@@ -221,7 +223,7 @@ class FastPrice:
         if set(query.split()) <= set(shorter.split()) and ebay_uk.was_all(query):
             shorter = query  # the same words and more can find nothing that was not in the first answer
         if len(matches) < 2 and paid and shorter != query:
-            thorough = ebay_uk.is_cached(shorter) or not guard.spend(lead.channel_name, post.title, second=True, url=shop) \
+            thorough = ebay_uk.is_cached(shorter) or not guard.spend(lead.channel_name, post.title, second=True, url=shop, reduced=reduced) \
                 if guard is not None else ebay_uk.COMPSAPI.has_spare()
         if len(matches) < 2 and paid and shorter != query and thorough:
             # every searched word must be in a listing's title: ask again with fewer, and judge the titles just as strictly
@@ -235,7 +237,7 @@ class FastPrice:
                 more, answered = [], False
             thorough = answered  # no answer is no dead end
             if guard is not None and not answered and not known and time.monotonic() - asked < ebay_uk.QUICK_SECONDS:
-                guard.refund(lead.channel_name, post.title, url=shop)
+                guard.refund(lead.channel_name, post.title, url=shop, reduced=reduced)
                 lead.searches -= 1
             wider = usable_of(more)
             found = agreeing(post.title, wider)[:30]

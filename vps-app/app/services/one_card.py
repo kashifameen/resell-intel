@@ -32,7 +32,7 @@ from app.services.link_checker import DEAD_STATUSES, NOW_ASKS, unwrap_affiliate
 from app.services.price_history import page_key, shop_id
 from app.services.product_key import _PACKS_RE, comparable, plain_title, product_key
 from app.services.safe_web import split_url
-from app.services.said_elsewhere import split_told
+from app.services.said_elsewhere import names_a_fact, split_told
 from app.services.same_item import _other_colour, kind_conflict
 from app.services.user_state import not_dismissed, visible_to
 
@@ -223,9 +223,15 @@ def _one_thing(title: str, other: str) -> bool:
 def same_page_product(title: str, other: str) -> bool:
     """Two titles read on one page: the same product? One may say less than the other. When each says something the other does not
     ("256GB" and "512GB", "Sylveon" and "Umbreon"), the page lists several."""
+    if _alike(title, other):
+        return True
+    # one monitor has a field "Size: 100ml" or "Storage: 256GB", and the other does not
     (name, told), (other_name, other_told) = split_told(title), split_told(other)
-    if told != other_told and (told <= other_told or other_told <= told):  # one monitor has a field "Size: 100ml" or "Storage: 256GB", the other does not
-        title, other = name, other_name
+    says_less = name if told < other_told else other_name if other_told < told else ""
+    return bool(says_less) and not names_a_fact(says_less) and _alike(name, other_name)
+
+
+def _alike(title: str, other: str) -> bool:
     if not _agree(title, other):
         return False
     if _plain(title) == _plain(other):

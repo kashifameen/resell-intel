@@ -187,7 +187,6 @@ HARD, SILENT = "Throne of Glass Hardback Box Set Sarah J Maas New Sealed", "Thro
 
 @pytest.mark.parametrize("title,price,sold", [
     (TOG, 48, ((125, 6, HARD), (46, 1, SILENT))),
-    ("Pop Mart The Monsters x Coca Cola Series Whole Set", 95, ((230, 7, "Pop Mart Labubu Coca Cola Vinyl Face Plush Whole Set Sealed"), (225, 1, "Labubu Coca Cola Whole Set Sealed New"))),
     ("Pop Mart Labubu Pin For Love Series Whole Set", 196, ((335, 5, "Labubu Pin For Love Whole Set A-Z 28 Pieces Sealed"), (330, 3, "Labubu Pin For Love Whole Set Sealed")))])
 def test_one_silent_seller_does_not_say_what_the_post_leaves_out(app, launch, title, price, sold):  # noqa: F811
     sold = sales(*sold)

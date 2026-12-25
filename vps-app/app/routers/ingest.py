@@ -245,17 +245,17 @@ def _priced_twin(app, db, payload: IngestPayload, runtime):
             return None
         memory, channel = getattr(app.state.worker_pool, "product_memory", None), payload.channel_name
         if not app.state.settings.deal_ai_enabled and not app.state.channel_picker.is_proven(channel) and not is_release_box(post.title) \
-                and not (memory is not None and memory.knows(text)) and _too_weak(app, channel, lead, post, _lane_room(app.state.worker_pool, channel, post)):
+                and not (memory is not None and memory.knows(text)) and _too_weak(app, channel, lead, post, _lane_room(app.state.worker_pool, channel, post, text)):
             return None
     return lead if claim_lead_if_new(db, lead) else None
 
 
-def _lane_room(worker_pool, channel: str, post) -> bool:
+def _lane_room(worker_pool, channel: str, post, text: str) -> bool:
     """A post of a resell lane that has an edge, while that lane may still search: it is priced on arrival, whatever the other
     weak channels have used (services/search_guard.py)."""
     guard = worker_pool.fast_price.guard
     return guard is not None and post is not None and bool(post.title) and guard.lane_room(channel, post.title, post.product_url) \
-        and not why_not_worth(post.title, post.price, old_price(post), post.product_url)
+        and not why_not_worth(post.title, post.price, old_price(post, text), post.product_url)
 
 
 async def _handle_payload(app, payload: IngestPayload) -> dict:
@@ -333,7 +333,7 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
         if not claim_lead_if_new(db, lead):
             worker_pool.stats["ingest_duplicate_24h"] += 1
             return {"status": "ignored", "reason": "duplicate_24h"}
-        account, lane_room = getattr(app.state, "comps_api", None), _lane_room(worker_pool, payload.channel_name, post)
+        account, lane_room = getattr(app.state, "comps_api", None), _lane_room(worker_pool, payload.channel_name, post, lead.unified_text)
         waits = account is not None and account.paid_plan and account.on_pace() <= 0 and not picker.is_proven(payload.channel_name) and not lane_room \
             and not is_release_box(post.title if post is not None else "")
         if not shop_post and (waits or worker_pool.fast_price.never(payload.channel_name)):

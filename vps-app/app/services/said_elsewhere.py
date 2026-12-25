@@ -16,7 +16,7 @@ from app.services.card_box import is_card_product
 from app.services.edition_guard import _COLOURS, _CONSOLES, _HARDWARE_RE, _PLATFORMS, _plain, _size, _sizes_ml, lanes_of, read
 from app.services.lanes import BOOK, FRAGRANCE, GAME, JELLYCAT, POPMART, VINYL, other_goods
 from app.services.monitor_embed import _TITLE_RE, first_shop_url
-from app.services.same_item import MEMORY_GB, ONE_STORAGE_RE, storages
+from app.services.same_item import MEMORY_GB, has_one_storage, storages
 
 
 def _rx(words: str) -> re.Pattern:
@@ -49,7 +49,7 @@ _ANOTHER_ONE_RE = re.compile(r"\b(?:also|other|available\s+(?:in|as)|both|or)\b"
 # "This is the 128GB model". A size that a sentence only mentions is as a rule the other one: "The 256GB version is £289"
 _THIS_STORAGE_RE = re.compile(r"(?<!\w)(?:this|it)(?:\s+is|'s)\s+(?:only\s+)?(?:for\s+)?(?:the|an?)\s+(\d{1,4}\s?(?:gb|tb))(?=\s+(?:model|version|variant|one|edition)\b)")
 # What a "Platform" is only what it fits: beside _HARDWARE_RE, whose words are safe in the name of a game
-_GEAR_RE = _rx(r"wireless|wired|bluetooth|steel\s?series|razer|turtle\s+beach|logitech|thrustmaster|hyper\s?x|corsair|seagate|sandisk|western\s+digital|wd|crucial|kingston|nacon|scuf|"
+_GEAR_RE = _rx(r"wireless|wired|bluetooth|steel\s?series|razer|turtle\s+beach|logitech|thrustmaster|hyper\s?x|corsair|seagate|sandisk|samsung|lexar|heat\s?sink|expansion\s+cards?|western\s+digital|wd(?:_black)?|crucial|kingston|nacon|scuf|"
                r"8bitdo|power\s?a|hori|astro\s+a\d0|sennheiser|jbl|pulse\s+(?:elite|explore|3d)|racing\s+(?:seat|cockpit|pedals?)|pedals?|remote\s+player|disc\s+drive|console\s+covers?|"
                r"(?:ps|play\s?station)\s?5\s+(?:slim|pro|disc|digital|\+)|series\s+[xs]\s+(?:1tb|2tb|512gb|digital|console)|[a-z]{1,3}\d{3,}\w*")
 _DENIED_RE = re.compile(r"\b(?:not?|never|isn'?t|aren'?t|nor|than|instead\s+of)\s+(?:(?:an?|the|any|just|as|from|with|of|sold|this|is|it's)\s+){0,3}$")
@@ -57,12 +57,25 @@ _DENIED_RE = re.compile(r"\b(?:not?|never|isn'?t|aren'?t|nor|than|instead\s+of)\
 # and nothing it belongs to behind it ("comes with tester packaging")
 _EXTRA_TESTER_RE = re.compile(r"(?:(?<!\w)(?:incl(?:ud\w+)?|with|plus|free|bonus)|(?:[+&]|(?<!\w)and)(?=(?:\s+an?)?\s+(?:free|sample|mini|\d)))(?:\s+(?:an?|its|free|bonus|small|mini|sample|\d(?:\.\d)?\s?ml))*\s+testers?"
                               r"(?=\W*$|\s*[^\w\s]|\s+(?:so|to|for|and|as|too|worth)\b)|(?<![\w.])\d(?:\.\d)?\s?ml\s+testers?(?!\w)")
+# Shops that sell nothing but downloads. (The My Nintendo Store and direct.playstation.com sell boxes)
+_DOWNLOAD_SHOPS = r"playstation\s+(?:network\s+)?store|psn(?:\s+store)?|(?:nintendo\s+)?e-?shop|(?:microsoft|xbox)\s+store|cd\s?keys|loaded|eneba|kinguin|g2a|gamivo|instant\s+gaming|" \
+                  r"(?:humble|fanatical|green\s?man\s+gaming|steam)(?:\s+(?:store|bundle))?"
+_DOWNLOAD_SHOP_RE = re.compile(rf"^[^\w\n]*(?:retailer|shop|store|merchant)[*_ ]*:\W*(?:{_DOWNLOAD_SHOPS})\s*(?:uk)?\W*(?:via\b.*)?$", re.IGNORECASE | re.MULTILINE)
+_AT_A_DOWNLOAD_SHOP_RE = re.compile(rf"(?:@|\b(?:at|from|via|on))\s*(?:the\s+)?(?:{_DOWNLOAD_SHOPS})\W*$", re.IGNORECASE)
+_DOWNLOAD_LINK_RE = re.compile(r"^https?://(?:(?:[\w-]+\.)*(?:store\.playstation|cdkeys|loaded|eneba|kinguin|g2a|gamivo|instant-gaming|humblebundle|fanatical|greenmangaming|steampowered)\.com/|"
+                               r"(?:www\.)?nintendo\.com/.*/games/|(?:www\.)?(?:xbox|microsoft)\.com/.*/(?:games/)?store/)", re.IGNORECASE)
+# "Digital download from the PlayStation Store", "Digital code only, no physical copy". Not what comes with a box, or could be bought instead
+_ONLY_DIGITAL_RE = re.compile(rf"\bdigital\s+(?:codes?|copy|versions?|downloads?|games?)\s+only\b|\b(?:it|this)(?:\s+is|'s)\s+(?:only\s+)?(?:an?\s+|the\s+)?digital\s+(?:code|copy|version|download|game|edition)\b|"
+                              rf"^\W*(?:an?\s+)?(?:digital|download)\s+(?:codes?|copy|version|download|only)\b(?:\W*$|\s*[,.(]|\s+(?:from|via|at|on)\s+(?:the\s+)?(?:{_DOWNLOAD_SHOPS}))|\be-?shop\s+(?:code|download)\b", re.IGNORECASE)
+_NOT_ONLY_RE = re.compile(r"\b(?:also|or|incl\w*|with|plus|free|bonus|dlc|upgrades?|soundtrack|artbook|art\s+book|season\s+pass|extras?|cheaper)\b", re.IGNORECASE)
 _CONSOLE_NAMES = {"ps5": "PS5", "ps4": "PS4", "switch 2": "Switch 2", "switch": "Nintendo Switch", "xbox": "Xbox"}
 CONSOLES = frozenset(_CONSOLE_NAMES.values())
+DOWNLOAD = "Digital Download"  # nobody can sell it on, and lanes.never_worth says so for nothing
 # All that ``full_title`` puts behind a title, but for "Whole Set" and "Single Box": one page sells both of those
-_TOLD_RE = re.compile(r"\s+(?:Nintendo (?=Switch 2$))?(\d+(?:\.\d+)?(?:ml|cm|GB|TB)|" + "|".join(sorted(map(re.escape, [
+_FACTS = r"(\d+(?:\.\d+)?(?:ml|cm|GB|TB)|" + "|".join(sorted(map(re.escape, [
     *(name for name, _ in (*_BINDINGS, *_FORMATS, *_FORMS, *_JELLY_SIZES)), *_CONSOLE_NAMES.values(), "Bookplate", "Tester", "Refill", "Gift Set", "Digital Edition",
-    "Game-Key Card", "Code in Box"]), key=len, reverse=True)) + r")$")
+    "Game-Key Card", "Code in Box", DOWNLOAD]), key=len, reverse=True)) + ")"
+_TOLD_RE, _A_FACT_RE = re.compile(rf"\s+(?:Nintendo (?=Switch 2$))?{_FACTS}$"), re.compile(rf"(?<!\w)(?:{_FACTS}|disc)(?!\w)", re.IGNORECASE)
 
 
 def split_told(title: str) -> tuple[str, frozenset[str]]:
@@ -73,6 +86,11 @@ def split_told(title: str) -> tuple[str, frozenset[str]]:
         title = title[:found.start()]
         told.add(found[1])
     return title, frozenset(told)
+
+
+def names_a_fact(title: str) -> bool:
+    """Does a title name anything of the kind itself, wherever it stands? Then what another title says of it may be the other one."""
+    return bool(_A_FACT_RE.search(title))
 
 
 def _in_link(title: str, url: str) -> str:
@@ -109,6 +127,13 @@ def _sentences(text: str) -> list[str]:
     return [said for line in lines for part in re.split(r"(?<=[.!?;])\s+", re.sub(r"https?://\S+", " ", line)) if (said := _plain(part))]
 
 
+def _sold_as_a_download(title: str, text: str, url: str, sentences: list[str]) -> bool:
+    """A game from a shop that has only downloads, by its name or its link, or that the post itself calls nothing else."""
+    if _DOWNLOAD_SHOP_RE.search(text) or _DOWNLOAD_LINK_RE.match(url or "") or _AT_A_DOWNLOAD_SHOP_RE.search(title):
+        return True
+    return any(_ONLY_DIGITAL_RE.search(s) and not _NOT_ONLY_RE.search(s) for s in sentences)
+
+
 def _gear(own: str) -> bool:
     """A console or something for it, no game: its "Platform" is only what it fits, and a "Digital" one has no disc drive."""
     return bool(_HARDWARE_RE.search(own) or _GEAR_RE.search(own)) or not set(re.findall(r"[a-z0-9]+", own)) - _CONSOLES - _COLOURS - {"edition", "standard", "new", "the"}
@@ -138,10 +163,15 @@ def full_title(title: str, text: str, url: str = "") -> str:
         picked = [_plain(one) for label, value in raw if label in ("size", "variant", "variation", "option") for one in re.split(r"[|,;/\n]", value) if one.strip()]
         if len(picked) == 1 and _PACK_RE.search(picked[0]):
             return ""  # "Hobby Box", and "Variant: Hobby Pack". ("Type: Booster Packs" is where the shop keeps it)
-    if other_goods(title):
-        return title
-    sentences = _sentences(text)
+    sentences, gear = _sentences(text), _gear(own)
     about = " | ".join(sentences)
+    only_a_code = not gear and not re.search(r"\b(?:code|download|digital)\b", own) and (
+        _says(_NO_DISC_RE, f"{said} | {about} | {link}") or _says(_CODE_RE, " | ".join([said, *(value for _, value in fields)]))
+        or "bundle" not in own and any(_only_digital(value) for _, value in fields))
+    download = not gear and not re.search(r"\b(?:code|download|digital|physical)\b", own) and _sold_as_a_download(title, text, url, sentences)
+    if other_goods(title):
+        game = _platforms(" ".join([own, *(value for label, value in fields if label in ("platform", "console"))])) and not is_card_product(title)
+        return f"{title} {DOWNLOAD if download else 'Code in Box'}" if game and (download or only_a_code) else title  # "Pokemon Violet (Nintendo Switch)"
     if not agrees(_told(_BINDINGS, said, "paperback" if "/paperback/" in url.lower() else "hardback" if "/hardback/" in url.lower() else link,
                         " | ".join(s for s in sentences if not _ANOTHER_ONE_RE.search(s)) if BOOK in which else ""), _told(_BINDINGS, own)):
         return ""
@@ -164,7 +194,6 @@ def full_title(title: str, text: str, url: str = "") -> str:
             more.extend(told - {"Blu-ray"} - mine)
         elif not agrees(told, mine):
             return ""
-    gear = _gear(own)
     if not gear and not which & {BOOK, VINYL, JELLYCAT, POPMART, FRAGRANCE}:
         platforms, mine = {name for label, value in fields if label in ("platform", "console") for name in _platforms(value)}, _platforms(own)
         if not (platforms == {"Nintendo Switch"} and "Switch 2" in mine) and not agrees(platforms, mine):  # ("Switch 2 Edition" of a Switch game)
@@ -177,9 +206,8 @@ def full_title(title: str, text: str, url: str = "") -> str:
     elif GAME in which or not gear and GAME in lanes_of(" ".join([title, *more])):  # (the console may stand in a field only)
         if _says(_KEY_CARD_RE, f"{said} | {about} | {link}") and not _KEY_CARD_RE.search(own):
             more.append("Game-Key Card")
-        elif (_says(_NO_DISC_RE, f"{said} | {about} | {link}") or _says(_CODE_RE, " | ".join([said, *(value for _, value in fields)])) or "bundle" not in own and any(
-                _only_digital(value) for _, value in fields)) and not re.search(r"\b(?:code|download|digital)\b", own):
-            more.append("Code in Box")
+        elif download or only_a_code:
+            more.append(DOWNLOAD if download else "Code in Box")
     if POPMART in which:
         e = read(title, which)
         if not agrees(_told(_HOW_MANY, said), {"Whole Set"} & {f.title() for f in e.said} | ({"Single Box"} if "one box" in e.said else set())):
@@ -190,7 +218,7 @@ def full_title(title: str, text: str, url: str = "") -> str:
             return ""
     if JELLYCAT in which and not agrees(_told(_JELLY_SIZES, said, link), {_size(read(title, which)).title()} - {""}):
         return ""
-    if (not which or which == {GAME} and gear) and ((mine := storages(own)) or not ONE_STORAGE_RE.search(own)):
+    if (not which or which == {GAME} and gear) and ((mine := storages(own)) or not has_one_storage(own)):
         told = storages(" ".join(value for label, value in fields if label not in ("platform", "console"))) or storages(" ".join(_THIS_STORAGE_RE.findall(about)))
         if told and mine and (max(told) > MEMORY_GB) != (max(mine) > MEMORY_GB):  # one of the two is its memory
             told, mine = (told, set()) if max(told) > MEMORY_GB else (set(), mine)

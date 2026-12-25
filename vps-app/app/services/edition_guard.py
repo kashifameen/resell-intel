@@ -319,7 +319,7 @@ _FOR_BOTH_RE = _rx(r"(?:jimmy\s+choo|coach|lacoste|burberry|versace|bvlgari|gues
     r"tommy(?:\s+hilfiger)?|diesel|dunhill|kenzo|issey\s+miyake|cartier|givenchy|azzaro|montblanc|roberto\s+cavalli)(?:\s+new\s+york)?(?=\s*(?:-\s*)?(?:(?:pour|for)\s+)?(?:(?:(?:wo)?men'?s?|him|her|ladies|gents|homme|femme|eau|ed[pt])(?!\w)|\d))|"
     r"212(?!\s+vip)|black\s+xs|fuel\s+for\s+life|desire|club\s+de\s+nuit(?!\s+intense)|l'eau\s+d'issey|romance|safari|first\s+instinct|authentic|contradiction|"
     r"(?:brit\s+)?rhythm|burberry\s+london|instinct|zen|devotion|happy|pleasures|be\s+delicious|seductive|potion|diamonds|unforgivable|beckham|fakhar(?!\s+(?:black|rose|gold))|"
-    r"ch|prada\s+amber|l'instant(?!\s+magi)|givenchy\s+play|(?:calvin\s+klein|ck)\s+reveal|eclat\s+d'arpege")
+    r"ch|prada\s+amber|l'instant(?!\s+magi)|givenchy\s+play|(?:calvin\s+klein|ck)\s+reveal|eclat\s+d'arpege|tom\s+ford\s+noir|tiffany\s+(?:&|and)\s+love")
 _FOR_WHOM_RE = re.compile(r"\bpour\s+(homme|femme)\b|\b(uomo|donna|homme|femme)\b|\bfor\s+(her|women|him|"
     r"men)\b(?=.*?(?:\bparfum|\btoilette|\bed[pt]\b|\d\s?ml))")
 _HOUSE_NAMES = tuple((re.compile(rf"\b(?:{words})\b"), ours) for words, ours in (
@@ -383,15 +383,21 @@ _MACHINES_RE = _rx(  # words that split two machines of one name
     r"complete(?:\s+long)?|origin|nural|absolute|animal|deluxe|swirl|max|xl|professional|pro|diffuse|chronos|long|short|slim|twist|outsize|submarine|"
     r"fluffy|extra|total\s+clean|motorhead|advanced|platinum|(?<!rose )gold|unplugged|helios|glide|duet|"
     r"curve|flexfusion|ion\s?curl|next\s+gen|i\.?d\.?|co\s?-?anda|r(?=\s+hair)|limited|exclusive|scoop|slush\s?assist|double\s+stack|dual\s+zone|"
-    r"speedi|woodfire|power\s?detect|pet|anti\s+hair\s+wrap|cross\s?action|sensitive|smart|genius|vitality|kids?|junior")
+    r"speedi|woodfire|power\s?detect|pet|cross\s?action|sensitive|"
+    r"smart(?!\s+(?:pressure|timer|scalp|desk))|genius|vitality|kids?|junior")
 _PARTS_RE = _rx(r"diffusers?|filters?(?:\s+cages?)?|brush\s?heads?|toothbrush\s+heads?|replacement\s+heads?|heads|tubs?|pints?|lids?|handles?|"
     r"chargers?|barrels?|stands?|motor\s+bases?|base\s+unit|accessor(?:y|ies)|batter(?:y|ies)|docks?|wands?|hoses?|paddles?|blades?|liners?|baskets?|"
     r"travel\s+case|"
                 r"concentrators?|combs?|nozzles?|serum|heat\s+mat|attachments?(?!\s+included)|adapt[eo]rs?|skins?|decals?|covers?|holders?|"
                 r"wall\s+mounts?|cleaning\s+(?:kit|brush)")
-_WITH_PARTS_RE = re.compile(r"(?:\bwith\b|\binc(?:l(?:uding|udes|\.)?)?\b|\+|&|\bw/)\s*(?:its\s+|a\s+)?(?:\d+\s+)?(?:styling\s+|"
-    r"interchangeable\s+)?(?:attachments?|accessories|heads|tubs|(?:storage|travel|presentation|carry|charging\s+travel)\s+case)\b|"
+# What lies in the box anyway. Said alone it is the part: "Dyson Supersonic Diffuser"
+_IN_THE_BOX = (r"(?:its\s+|an?\s+)?(?:\d+\s+)?(?:styling\s+|interchangeable\s+)?(?:attachments?|accessories|heads|tubs|(?:storage|travel|presentation|carry|charging\s+travel)\s+case|"
+    r"flyaway\s+(?:attachment|smoother)|smart\s+charger|(?:laser\s+)?(?:slim\s+)?fluffy(?:\s+(?:cleaner\s+)?heads?)?|auto-?\s?wrap\s+curlers|(?:paddle|oval|round)\s+brush|"
+    r"(?:(?:curl[\s-]defining|smoothing|gentle\s+air|wide[\s-]tooth|detangling|display|magnetic|hepa|pet|animal|1|one)\s+){0,2}"
+    r"(?:attachment|diffusers?|concentrators?|nozzles?|combs?|charger|stand|filter|tools?|(?:tooth)?brush\s*heads?))(?![\w-])")
+_WITH_PARTS_RE = re.compile(rf"(?:\bwith\b|\binc(?:l(?:uding|udes|\.)?)?\b|\+|&|\bw/)\s*{_IN_THE_BOX}(?:\s*(?:,\s*and\b|,|\band\b|[&+])\s*{_IN_THE_BOX})*|"
     r"\b\d+\s+(?:styling\s+)?attachments\b")
+_HEPA_RE = re.compile(r"(?<=,)\s*hepa\s+filter(?:ation|s)?\b")
 _PLUG_RE = _rx(r"eu(?:ro(?:pean)?)?\s+(?:plug|version|2\s?pin)|2\s?-?\s?pin(?:\s+plug)?|110\s?v|120\s?v|us\s+(?:plug|version)")
 _PAIR_RE = _rx(r"duo(?:\s+pack)?|twin(?:\s+pack)?|(?:2|two)\s?-?\s?(?:pack|handles?)|pack\s+of\s+(?:2|two)|bundles?|with\s+extra\s+\w+|"
     r"\d\s+extra\s+\w+")
@@ -1023,6 +1029,8 @@ def _beauty_tech(r: _Reader, which: frozenset[str]) -> None:
     r.text = re.sub(r"\bplatinum\s?(?:\+|plus\b)", " platinum ", r.text)
     r.take("plug", _PLUG_RE), r.take("pair", _PAIR_RE)
     r.cut(_WITH_PARTS_RE)
+    if r.text.count(",") > 2:  # a shop's list of features, "..., LED Lights, HEPA Filter, Blue". The filter alone has no such name
+        r.cut(_HEPA_RE)
     r.said |= {f"part:{w.rstrip('s')}" for w in _PARTS_RE.findall(r.text) if isinstance(w, str)}
     r.said |= {f"machine:{re.sub(r'[^a-z]', '', w)}" for w in _MACHINES_RE.findall(r.text)}
 
@@ -1520,6 +1528,7 @@ _TWICE_RE = re.compile(r"(?<![\w'-])([a-z]{4,20})\s\1(?![\w'-])")
 
 
 _JOINED_RE = re.compile(r"(?:[+&/]|\b(?:and|plus|with)\b)\s*(?:the\s+)?(([a-z][a-z0-9'-]{2,})(?:\s+[a-z0-9'-]+)?)")
+_SHADES = frozenset("light dark deep bright pale".split())  # "Light Purple/Light Green"
 _SAID_TWICE = _TALK_WORDS | _FACT_WORDS | _CONSOLES | frozenset("game vinyl record free deluxe blind figure plush spray".split())
 
 
@@ -1535,7 +1544,7 @@ def _named_again(title: str, joined: re.Pattern = _JOINED_RE) -> set[str]:
     comma = _NAMED_BEHIND_A_COMMA_RE.search(text)  # "Hollow Knight, Hollow Knight Silksong": only the first words of the name count here
     first = {comma[2] or comma[3]} - _SAID_TWICE if comma else set()
     return first | {m[2] for m in joined.finditer(text) if m[2] not in _SAID_TWICE  # ("Red & Red Marble" is one record, "Red Dead Redemption & Red Dead Redemption 2" two games)
-            and re.search(rf"(?<![\w'-]){re.escape(m[1] if m[2] in _COLOURS else m[2])}(?![\w'-])", text[:m.start()])}
+            and re.search(rf"(?<![\w'-]){re.escape(m[1] if m[2] in _COLOURS or m[2] in _SHADES and m[1].split()[-1] in _COLOURS else m[2])}(?![\w'-])", text[:m.start()])}
 
 
 @lru_cache(REMEMBER)
@@ -1764,11 +1773,16 @@ def one_kind(title: str, kept: list, comps: Iterable) -> list:
             if len(men) > 1 and len(women) > 1 or len(silent) < max(3, len(theirs)):
                 return []
             kept = silent  # one seller's "for Women" among a dozen that say nothing: a scent for both, and what he took for it is his affair
-        elif named and sum(not _near(price, median(c.price_gbp for c in named)) for price in asked) * 2 >= len(asked) > 0:
-            # most say "Men" and the rest cost something else: "Carolina Herrera CH Men" is not "CH"
-            if len(silent) <= len(named) and (len(silent) < 2 or max(asked) > min(asked) * 1.25):
-                return []
-            kept = silent
+        elif named and sum(not _near(price, usual := median(c.price_gbp for c in named)) for price in asked) * 2 >= len(asked) > 0:
+            if len(asked) > 2 and not _near(median(asked), usual):
+                # most say "Men" and the rest cost something else: "Carolina Herrera CH Men" is not "CH"
+                if len(silent) <= len(named) and max(asked) > min(asked) * 1.25:
+                    return []
+                kept = silent
+            elif len(asked) == 2 and max(asked) <= min(asked) * 1.15 and not _near(median(asked), usual):
+                return []  # two that agree on a price of their own may well be another scent
+            else:  # one odd sale, or two that do not agree, prove no second scent
+                kept = [c for c in kept if any(c is n for n in named) or _near(c.price_gbp, usual)]
     kinds = ["form", "how many"] if POPMART in which else []
     if BOOK in which and WARHAMMER not in which and not _some(mine.said, "house:", "tier:", "edges", "signed:", "leather", "slipcase"):
         kinds.append("binding")
@@ -1779,13 +1793,13 @@ def one_kind(title: str, kept: list, comps: Iterable) -> list:
             if (said := _kind(theirs, kind)) and said != own and (kind != "how many" or int(said) > 9) and _alike_but_for(kind, mine, theirs, which):
                 others.setdefault(said, []).append(c.price_gbp)
         silent = [c for c in kept if not _kind(read(c.title, which), kind)]
-        if not others or not silent and own:
-            continue
+        if not others or not silent and own or kind == "form" and not own and len(others) < 2:
+            continue  # (a Labubu is plush whether its seller says so or not, unless figures of it are on sale too)
         ours = [c.price_gbp for c in kept if own and _kind(read(c.title, which), kind) == own]
         if own or kind == "how many":
             theirs_too = [c for c in silent if any(_near(c.price_gbp, median(prices)) for prices in others.values()) and not (ours and _near(c.price_gbp, median(ours)))]
             kept = [c for c in kept if not any(c is x for x in theirs_too)]
-        elif set(others) != {"figure"} and (len(kept) - len(silent) > 1 or (len(kept) - len(silent)) * 3 >= len(kept)):
+        elif len(kept) - len(silent) > 1 or (len(kept) - len(silent)) * 3 >= len(kept):
             if len(silent) <= len(kept) - len(silent):  # most sellers name it. Those who do not, and ask as much, have the same one
                 silent = [c for c in silent if not any(_near(c.price_gbp, median(prices)) for prices in others.values())]
             prices = [c.price_gbp for c in silent]
