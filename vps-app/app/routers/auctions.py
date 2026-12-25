@@ -39,7 +39,7 @@ async def auctions_page(request: Request):
     return app.state.templates.TemplateResponse(
         request=request, name="auctions.html",
         context={**page, "first_hunts": FIRST_HUNTS, "apify": hunter.poll.status() if user.is_admin else None, "now": datetime.now(timezone.utc),
-                 "auctions_on": app.state.settings.auctions_enabled, "current_user": user, "active_nav": "auctions"})
+                 "by_email": app.state.settings.auctions_enabled, "by_apify": hunter.poll.enabled, "current_user": user, "active_nav": "auctions"})
 
 
 @router.post("/auctions/{auction_id}/hide")

@@ -51,6 +51,7 @@ NOT_THE_SET = "not clearly the whole LEGO set"
 ENDING_SOON, FEW_BIDS = timedelta(hours=6), 3
 WELL_UNDER = 0.8  # of what the whole thing may cost at the safe price
 ALERT_WITHIN, ALERT_UNDER = timedelta(hours=2), 0.7  # ends that soon, and the bid is at most this part of the Safe Max Bid
+VERY_CHEAP = 0.2  # of what it sells for: when it is nearly over, more often a part or an empty box than luck, whatever its title says
 TOO_LATE = timedelta(minutes=3)  # nobody gets there in time
 FRESH_BID = timedelta(minutes=45)  # a bid this new needs no last look
 OLD_BID = timedelta(hours=24)  # ... and one this old is no ground for an alert
@@ -70,7 +71,8 @@ def aware(dt: datetime | None) -> datetime | None:
 # ---- what we do not deal in ------------------------------------------------------------------------------------------------
 _NOT_NEW_RE = re.compile(r"\bused\b|pre-?owned|refurb|for\s+parts|open(?:ed)?\s+box|\bopened\b|new\s*\(?\s*other|new\s+without|with\s+defects|worn", re.IGNORECASE)
 _NEW_CUE_RE = re.compile(r"\b(?:new|sealed|unopened|bnib|bnisb|bnwt|bnip|misb|nib|nisb|unused|factory\s+sealed)\b", re.IGNORECASE)
-_OPENED_RE = re.compile(r"\b(?:as|like|nearly|almost|practically|virtually)[\s-]+new\b|\bseals?\s+(?:is\s+|are\s+|has\s+been\s+)?(?:broken|cut|split|torn|opened|removed)\b|\b(?:broken|split|torn|cut)\s+seals?\b", re.IGNORECASE)
+_OPENED_RE = re.compile(r"\b(?:as|like|nearly|almost|practically|virtually)[\s-]+new\b|\bseals?\s+(?:is\s+|are\s+|has\s+been\s+)?(?:broken|cut|split|torn|opened|removed)\b|\b(?:broken|split|torn|cut)\s+seals?\b"
+                        r"|\b(?:no|not|non|without|missing|w/o|minus)[\s-]+(?:(?:the|any|its|factory|original|outer|plastic)\s+){0,2}(?:shrink(?:[\s-]?wrap\w*)?|cellophane|cello|film|wrap(?:p(?:er|ing|ed))?|seals?|sealed)\b|\bshrink(?:[\s-]?wrap)?\s+(?:is\s+|has\s+been\s+)?removed\b|\bunwrapped\b", re.IGNORECASE)
 _PART_RE = re.compile(r"\b(?:box|case|instructions?|manual|sleeve|poster|code|insert|card)\s+only\b|\bempty\s+(?:box|tin|case|packaging)\b|\bno\s+(?:box|game|disc|figures?|minifig\w*)\b|\bspares?\s+(?:or|and|&|/)\s+repairs?\b"
                       r"|\b(?:light(?:ing)?|led)\s+kits?\b|\b(?:display|wall)\s+(?:stand|mount|bracket)\b|\b(?:replacement|compatible)\b|\bfaulty\b|\bdamaged\b|\bjob\s*lot\b", re.IGNORECASE)
 
@@ -133,6 +135,7 @@ class Look:
     signals: list[str] = field(default_factory=list)  # why it may go cheap
     flags: list[str] = field(default_factory=list)  # look twice
     doubtful: bool = False  # one of the flags is about the seller or the item itself: no alert, and further down the list
+    very_cheap: bool = False  # for one that is nearly over
     sleeper: bool = False
     ends_in: timedelta | None = None
     ends: str = ""
@@ -180,7 +183,8 @@ def look_at(row: Auction, runtime, now: datetime, own_target: float | None = Non
     if not _NEW_CUE_RE.search(f"{row.title} {row.condition}"):
         out.flags.append("Does not say new or sealed")
         out.doubtful = True
-    if row.product and (more := extra_words(row.product, row.title)):
+    more = extra_words(row.product, row.title) if row.product else ()
+    if more:
         out.flags.append(f"The title also says: {', '.join(more[:4])}. Check it is the whole item")
         out.doubtful = out.doubtful or len(more) > 1
     if row.title_cut:
@@ -194,6 +198,10 @@ def look_at(row: Auction, runtime, now: datetime, own_target: float | None = Non
 
     # why it may go cheap
     soon = out.ends_in is not None and timedelta(0) < out.ends_in <= ENDING_SOON
+    out.very_cheap = soon and total is not None and total < VERY_CHEAP * ((row.low_gbp or row.market_gbp) if bids is not None else own_target or 0)
+    if out.very_cheap:
+        out.flags.append("Very cheap for one that is nearly over: look at the photos first")
+        out.doubtful = out.doubtful or bool(more)
     few = row.bids is not None and row.bids <= FEW_BIDS
     well_under = total is not None and safe > 0 and total <= WELL_UNDER * (safe + postage)
     if soon and few and well_under:
@@ -416,7 +424,7 @@ class AuctionHunter:
                 known = targets.get(new.query.lower())
                 targets[new.query.lower()] = new if known is None else replace(known, most=max(known.most, new.most), items=known.items + new.items)
             missing = db.scalars(select(Auction.item_number).where(
-                Auction.user_id.in_(users or [0]), Auction.left_out == "", Auction.dismissed.is_(False), Auction.checked_at.is_not(None), Auction.market_gbp > 0,
+                Auction.user_id.in_(users or [0]), self._wanted_source(), Auction.left_out == "", Auction.dismissed.is_(False), Auction.checked_at.is_not(None), Auction.market_gbp > 0,
                 Auction.details_asked_at.is_(None), Auction.kind != "fixed", or_(Auction.ends_at.is_(None), Auction.price_gbp.is_(None)),
                 or_(Auction.ends_at.is_(None), Auction.ends_at > now)).order_by(Auction.seen_at.desc()).limit(40)).all()
         return users, list(targets.values())[:MOST_TARGETS], list(dict.fromkeys(missing))[:20]
@@ -437,11 +445,15 @@ class AuctionHunter:
             db.commit()
 
     # ---- telling the user ----------------------------------------------------------------------------------------------------
+    def _wanted_source(self):
+        """The two switches are apart: what came by e-mail is not announced while that one is off."""
+        return Auction.source != ("" if self.settings.auctions_enabled else "email")
+
     def looks(self, db, user_id: int, runtime) -> list[Look]:
         """Every auction that may still be won for less than it is worth, the one that ends first on top, those of unknown end last."""
         now = self._now()
         targets = {i.id: i.target_price_gbp for i in db.scalars(_active(user_id)) if i.target_price_gbp and not i.source}
-        rows = db.scalars(select(Auction).where(Auction.user_id == user_id, Auction.left_out == "", Auction.dismissed.is_(False), Auction.checked_at.is_not(None),
+        rows = db.scalars(select(Auction).where(Auction.user_id == user_id, self._wanted_source(), Auction.left_out == "", Auction.dismissed.is_(False), Auction.checked_at.is_not(None),
                                                 or_(Auction.ends_at.is_(None), Auction.ends_at > now))).all()
         found = [x for x in (look_at(row, runtime, now, targets.get(row.watch_item_id)) for row in rows) if x.worth_it]
         return sorted(found, key=lambda x: (x.row.ends_at is None, aware(x.row.ends_at) or now, -x.score))
@@ -456,8 +468,7 @@ class AuctionHunter:
             tried = self._undelivered.get((user_id, number))
             if tried is not None and self._now() - tried < TRY_AGAIN:
                 continue
-            if tried is None:  # a message that did not go out must not cost another result
-                await self._last_look(user_id, number)
+            gone = tried is None and await self._last_look(user_id, number)  # a message that did not go out must not cost another result
             look = await asyncio.to_thread(self._one_ending, user_id, number)
             if look is None:
                 continue
@@ -466,8 +477,10 @@ class AuctionHunter:
             minutes = max(1, int(look.ends_in.total_seconds() // 60))
             left = f"{minutes // 60} h {minutes % 60} min" if minutes >= 60 else f"{minutes} min"
             more = f" Its title also says: {', '.join(words[:4])}." if row.product and (words := extra_words(row.product, row.title)) else ""
-            body = (f"“{row.title[:90]}”\n£{row.price_gbp:,.2f} + {_postage(look)}, {bids}, seen {look.seen}. Ends {look.ends} (in {left}).\n"
-                    f"Bid up to £{look.safe_bid:,.2f} to be safe, £{look.market_bid:,.2f} at most. £{look.profit:,.2f} profit at this price.{more}")
+            more += " Very cheap this late: look at the photos first." if look.very_cheap else ""
+            more += " It was not found just now, so it may be over already." if gone else ""
+            body = (f"“{row.title[:90]}”{more}\n£{row.price_gbp:,.2f} + {_postage(look)}, {bids}, seen {look.seen}. Ends {look.ends} (in {left}).\n"  # a phone shows the first 240 letters
+                    f"Bid up to £{look.safe_bid:,.2f} to be safe, £{look.market_bid:,.2f} at most. £{look.profit:,.2f} profit at this price.")
             if not await self.alert(user_id, f"Auction ending: {row.product or row.title}"[:110], body, True):
                 self.stats["alerts_not_sent"] += 1
                 self._undelivered[(user_id, number)] = self._now()
@@ -490,19 +503,21 @@ class AuctionHunter:
                     out += [(user_id, x.row.item_number) for x in self.looks(db, user_id, runtime) if x.row.alerted_at is None and self._is_alert(x, now)]
         return out
 
-    async def _last_look(self, user_id: int, number: str) -> None:
-        """The bid as it is now, for one result of the day's cap; without that, the last one we know has to do."""
-        def known() -> tuple[bool, datetime | None]:
+    async def _last_look(self, user_id: int, number: str) -> bool:
+        """The bid as it is now, for one result of the day's cap; without that, the last one we know has to do. True when it was asked for
+        and not there: ended early by its seller, or eBay could not be read, so that is said and no reason to keep quiet."""
+        def known() -> tuple[list[int], datetime | None]:
             with self.session_factory() as db:
-                return user_id in self.admins(db), aware(db.scalar(select(Auction.seen_at).where(Auction.user_id == user_id, Auction.item_number == number)))
+                return self.admins(db), aware(db.scalar(select(Auction.seen_at).where(Auction.user_id == user_id, Auction.item_number == number)))
 
-        mine, seen_at = await asyncio.to_thread(known)
-        if not mine or seen_at is None or self._now() - seen_at < FRESH_BID or self.poll.room(last_look=True) < 1:
-            return
+        admins, seen_at = await asyncio.to_thread(known)
+        if user_id not in admins or seen_at is None or self._now() - seen_at < FRESH_BID or self.poll.room(last_look=True) < 1:
+            return False
         rows = await self.poll.look_at([number])
-        if rows:
-            await asyncio.to_thread(self._keep, [user_id], [(row, None) for row in rows], [], [])
+        if rows:  # for every admin who has it: it must not be paid for twice
+            await asyncio.to_thread(self._keep, admins, [(row, None) for row in rows], [], [])
             await self._match()
+        return rows == []
 
     def _one_ending(self, user_id: int, number: str) -> Look | None:
         with self.session_factory() as db:
@@ -597,7 +612,7 @@ def _digest_line(look: Look, now: datetime) -> str:
     """In the seller's own words: a title cut short may hide that it is only a part."""
     row = look.row
     seen = "now" if now - aware(row.seen_at) <= FRESH_BID else look.seen
-    look_twice = ["title cut short, read it on eBay"] * row.title_cut + ["may not be an auction"] * (row.kind != "auction")
+    look_twice = ["title cut short, read it on eBay"] * row.title_cut + ["may not be an auction"] * (row.kind != "auction") + ["very cheap: look at the photos first"] * look.very_cheap
     return (f"• {row.title[:70]}{'…' if row.title_cut or len(row.title) > 70 else ''}: £{row.price_gbp:,.2f} {seen}, bid up to £{look.safe_bid:,.2f}"
             + (f", ends {look.ends}" if look.ends else ", see eBay for its end") + (f" ({'; '.join(look_twice)})" if look_twice else ""))
 

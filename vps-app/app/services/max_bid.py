@@ -33,7 +33,7 @@ from app.services.lego import _NOT_THE_SET_RE, is_accessory, is_lego_set, number
 from app.services.postage import with_postage
 from app.services.price_basis import VERIFIED
 from app.services.product_key import comparable, product_key
-from app.services.same_item import _stem, _tokens, _unknown, _worn, is_card_product, is_multi, is_same_item, norm
+from app.services.same_item import _FUNKO_SPECIAL_RE, _PART_RE as _SPARE_PART_RE, _stem, _tokens, _unknown, _worn, is_card_product, is_multi, is_same_item, norm
 from app.services.valuation import FEW, STALE_DAYS
 from app.services.watchlist import term_matches
 
@@ -101,7 +101,8 @@ def bids_for(market: float, low: float, runtime, title: str, category: str = "")
 _BLIND_BOX_RE = re.compile(r"\bpop\s?mart\b|\blabubus?\b|\bblind\s*box(?:es)?\b|\bsonny\s+angels?\b|\bskull\s?panda\b|\bsmiski\b|\bmystery\s+figures?\b", re.IGNORECASE)
 _WHOLE_SET_RE = re.compile(
     r"\b(?:whole|full|complete|entire|sealed)\s+(?:set|case|box\s+set|series|display|tray)\b|\bset\s+of\s+\d+|\b(?:case|box|tray|display)\s+of\s+\d+"
-    r"|\b(?:[2-9]|\d\d)\s*(?:x\s*)?(?:pcs?|pieces?|(?:blind\s*)?boxes|figures?|blind\s*box(?:es)?)\b|\bwhole\s+(?:box|display)\b|\bdisplay\s+(?:box|case)\b", re.IGNORECASE)
+    r"|\bwhole\s+(?:box|display)\b|\bdisplay\s+(?:box|case)\b", re.IGNORECASE)
+_SOME_RE = re.compile(r"\b([2-9]|\d\d)\s*(?:x\s*)?(?:pcs?|pieces?|(?:blind\s*)?boxes|figures?|blind\s*box(?:es)?)\b", re.IGNORECASE)
 _JUST_ONE_RE = re.compile(r"\bsingles?\b|\bblind\s*box\b|\b(?:1|one)\s*(?:x\s*)?(?:pc|piece|box|figure)\b|\b(?:x\s*1|1\s*x)\b|\bindividual\b|\brandom\b|\bconfirmed\b|\bsecret\b|\bchase\b", re.IGNORECASE)
 
 
@@ -116,7 +117,7 @@ def blind_box_part(title: str) -> str:
         return ""
     if _OUT_OF_A_SET_RE.search(title):
         return "one"  # "1 box from whole set"
-    return "set" if _WHOLE_SET_RE.search(title) else "one" if _JUST_ONE_RE.search(title) else "?"
+    return "set" if _WHOLE_SET_RE.search(title) else f"{some[1]} of them" if (some := _SOME_RE.search(title)) else "one" if _JUST_ONE_RE.search(title) else "?"
 
 
 _LEGO_BOX_TALK_RE = re.compile(r"\b(?:new|sealed|brand\s+new|factory\s+sealed)(?:\s*(?:&|and|\+|,|-|/)?\s*(?:in|sealed|unopened|unused|boxed))*\s+(?:original\s+|sealed\s+)?box(?:ed)?\b", re.IGNORECASE)
@@ -124,10 +125,13 @@ _LEGO_BOX_TALK_RE = re.compile(r"\b(?:new|sealed|brand\s+new|factory\s+sealed)(?
 
 # Parts of a set, sold under its number. "with 9 minifigures" is the whole set; "7541 pieces" is how big it is
 _LEGO_PART_RE = re.compile(
-    r"(?<!with )(?<!with \d )(?<!with \d\d )(?<!incl )(?<!includes )(?<!including )(?<!inc )(?<!all )(?<!and )(?<!& )\bminifig(?:ure)?s?\b(?!\s+(?:included|incl))|\bonly\b"
+    r"(?<!with )(?<!with \d )(?<!with \d\d )(?<!incl )(?<!includes )(?<!including )(?<!inc )\bminifig(?:ure)?s?\b(?!\s+(?:included|incl))|\bonly\b"
     r"|(?<!\d )(?<!\d\d )\b(?:pieces?|parts?|bricks?)\b(?!\s*count)|(?<!poly )(?<!gift )(?<!paper )\bbags?\b"
     r"|\b(?:canopy|cockpit|torsos?|helmets?|capes?|weapons?|tiles?|baseplates?|hull|wheels?|figures?|polybags?|magazine|flags?|dish|radar|turrets?|landing\s+gear|cards?|t-?\s?shirts?|key\s?(?:chains?|rings?)|plaque|mug|posters?|prints?)\b", re.IGNORECASE)
-_WITH_FIGURES_RE = re.compile(r"(?:\bwith|\bw/|\bincl(?:udes?|uding)?\.?|\+|&|\bplus|\ball)\s+(?:(?!only\b)[\w'’-]+\s+){0,5}?(?:mini\s?)?fig(?:ure)?s?\b", re.IGNORECASE)
+_WITH_FIGURES_RE = re.compile(r"(?:(?:\bwith|\bw/|\binc(?:l(?:udes?|uding)?)?\.?|\bplus)\s+(?:(?!only\b)(?:[\w'’-]+,?|&|\+)\s+){0,7}?|(?:&|\+|\band)\s+(?:all\s+)?(?:\d+\s+)?)(?:mini\s?)?fig(?:ure)?s?\b"
+                              r"|\b\d+\s+(?:mini\s?)?fig(?:ure)?s?\s+included\b", re.IGNORECASE)
+_COUNTED_FIGURES_RE = re.compile(r"(?<!all )(?<!only )(?<!just )\b\d{1,2}\s+mini\s?fig(?:ure)?s?\b(?!\s+(?:only|from|bundle|lot|set|new\s*$))", re.IGNORECASE)  # beside a piece count or "sealed": how big it is
+_WHOLE_LEGO_RE = re.compile(r"\b\d[\d,]{2,5}\s*(?:pcs?|pieces?|parts|bricks)\b|\bsealed\b|\bbnisb\b|\bmisb\b", re.IGNORECASE)
 _PIECE_COUNT_RE = re.compile(r"\b\d[\d,]{2,5}\s*(?:pcs?|pieces?|parts|bricks)\b", re.IGNORECASE)  # "10001 pieces" is no second set number
 _FIGURE_NUMBER_RE = re.compile(r"\b(?:adp|bat|cas|col(?:hp|mar)?|cty|dp|frnd|hol|hp|iaj|idea|jw|loc|lor|mar|min|nex|njo|pi|poc|sc|sh|soc|spd|st|sw|tlm|toy|trn|twn|uni)\d{3,4}[a-z]?\b", re.IGNORECASE)  # BrickLink's
 _PROMO_RE = re.compile(r"(?<!with )(?<!and )(?<!includes )(?<!& )(?<!\+ )\b(?:promo(?:tional)?|code|stamped|metal|energy)\s+cards?\b", re.IGNORECASE)
@@ -135,25 +139,32 @@ _PROMO_RE = re.compile(r"(?<!with )(?<!and )(?<!includes )(?<!& )(?<!\+ )\b(?:pr
 # "Han Solo from set 75192", "metal card out of the 151 UPC". Not "from a smoke free home" or "from Argos"
 _FROM_RE = re.compile(r"\b(?:from|out\s+of|taken\s+(?:from|out)|removed\s+from)\s+(?!(?:an?\s+|the\s+|our\s+|my\s+)?(?:print\b|stock\b|production\b|box\b|smoke|pet|clean|uk\b|u\.k|england|london|shop|store|retailer|official|argos|smyths|amazon|ebay|"
                       r"john\s+lewis|currys|tesco|asda|entertainer|pok[eé]mon\s+cent|games\s+workshop|stock\b|new\b|£|lego(?!\s+(?:set\b|\d))))", re.IGNORECASE)
-_WITH_THE_REST_RE = re.compile(r"(?:\bwith|\bw/|\bincl(?:udes?|uding)?\b\.?|\binc\b\.?|\bfeaturing|\bcontains|\bcomes\s+with|\bplus\s+(?=free\b)|\bfree\s+(?!p|d|uk|fast|ship|home))(?!.*\bonly\b).*$"
+_WITH_THE_REST_RE = re.compile(r"(?:\bwith\b|\bw/|\bincl(?:udes?|uding)?\b\.?|\binc\b\.?|\bfeaturing|\bcontains|\bcomes\s+with|\bplus\s+(?=free\b)|\bfree\s+(?!p|d|uk|fast|ship|home))(?!.*\bonly\b).*$"
                                r"|\(\s*(?:with|incl?|includes|including|contains|[2-9]\s|\d\d\s)[^)]*\)", re.IGNORECASE)  # "with 16 packs, metal card and playmat"
 # What comes out of a box or off a product and is sold new under the product's whole name
 _LOOSE = (r"(?:ear\s*|replacement\s+)?cushions?|ear\s?(?:pads?|tips?|hooks?)|slider(?:\s+arm)?s?|yokes?|(?:speaker|audio)\s+drivers?|driver\s+units?|hinges?|head\s?band\s+(?:pad|cover|cushion)s?"
-          r"|(?:usb(?:[\s-]?c)?|charg(?:er|ing)|power|mains|aux|audio|hdmi)\s+(?:lead|cable|adapt[eo]r|brick|plug|cord)s?|pcbs?|(?:logic|circuit|mother|main)\s?boards?|(?:storage|carry(?:ing)?|travel|outer|retail|shipping)\s+(?:box|case|bag|pouch|carton)|display\s+case|acrylic"
-          r"|disc\s+drives?|play\s?mats?|(?:box\s+)?toppers?|dice|dividers?|binders?|coins?|tokens?|metal\s+cards?|energy\s+cards?|energies|code\s+cards?|base\s+set|sleeves|wrappers?|inserts?|booklets?|manuals?|instructions?|posters?|slip\s?(?:case|cover)s?|dust\s?(?:jacket|cover)s?|obi(?:\s+strip)?|"
-          r"skins?|faceplates?|side\s?plates?|cover\s?plates?|shells?|housings?|joy-?\s?cons?\b(?!.*\bconsole)|dock(?:ing\s+station)?s?|stands?|remotes?|straps?|bands?|filters?|blades?|nozzles?|(?<!\dh )(?<!hour )(?<!hr )(?<!long )(?<!no )batter(?:y|ies)\b(?!\s+(?:life|pack|powered|included|operated))|heatsinks?|brackets?|cadd(?:y|ies)|enclosures?|trays?")
+          r"|(?:usb(?:[\s-]?c)?|charg(?:er|ing)|power|mains|aux|audio|hdmi)\s+(?:lead|cable|adapt[eo]r|brick|plug|cord)s?|pcbs?|(?:logic|circuit|mother|main|microphone|mic|charging|power|usb|button)\s?boards?|(?:ear\s?)?bud|(?:storage|carry(?:ing)?|travel|outer|retail|shipping)\s+(?:box|case|bag|pouch|carton)|display\s+case|acrylic"
+          r"|disc\s+drives?\b(?!.*\bconsole)|play\s?mats?|(?:box\s+)?toppers?|dice|dividers?|binders?|coins?|tokens?|metal\s+cards?|energy\s+cards?|energies|code\s+cards?|base\s+set|sleeves|wrappers?|inserts?|booklets?|manuals?|instructions?|posters?|slip\s?(?:case|cover)s?|dust\s?(?:jacket|cover)s?|obi(?:\s+strip)?|"
+          r"skins?|faceplates?|side\s?plates?|cover\s?plates?|shells?|housings?|joy-?\s?cons?\b(?!.*\bconsole)|dock(?:ing\s+station)?s?|stands?|remotes?|straps?|bands?|filters?|blades?|nozzles?|(?<!\dh )(?<!hour )(?<!hr )(?<!long )(?<!no )batter(?:y|ies)\b(?!\s+(?:life|pack|powered|included|operated))|(?<!no )(?<!non )(?<!without )heatsinks?|brackets?|cadd(?:y|ies)|enclosures?|trays?")
 _LOOSE_RE = re.compile(rf"\b(?:{_LOOSE})\b", re.IGNORECASE)
 _IN_ITS_CASE = r"\bin\s+(?:(?:an?|its|the|original)\s+)?(?:(?:hard|soft|carry(?:ing)?|storage|travel)\s+)+(?:case|bag|pouch)\b"
 _COMES_WITH_RE = re.compile(rf"{_IN_ITS_CASE}|{_WITH_THE_REST_RE.pattern}", re.IGNORECASE)
 _CHARGING_CASE_RE = re.compile(r"(?<!with )(?<!and )(?<!& )(?<!\+ )(?<!incl )(?<!includes )(?<!including )(?<!inc )\b(?:(?:magsafe|wireless|lightning|usb[\s-]?c|replacement|genuine|original)\s+)*charging\s+case\b", re.IGNORECASE)
 _WITH_CHARGING_CASE_RE = re.compile(r"(?:\bw/|\bwith|\band|&|\+|\binc(?:l(?:udes?|uding)?)?\.?)\s+(?:[\w-]+\s+){0,3}charging\s+case\b", re.IGNORECASE)
-_JUST_THE_BOX_RE = re.compile(r"\b(?:\d+\s?[gt]b|console|headphones|earbuds|handset|phone|watch|pro|max|plus|ultra|mini|oled)\s+(?:(?:black|white|blue|silver|gold|grey|gray|titanium|natural|green|pink|orange)\s+)?box\b(?!\s+(?:sealed|unopened|unlocked))", re.IGNORECASE)
-_WITHOUT_RE = re.compile(r"\b(?:no|without|missing|minus|excluding|excludes)\s+(?:the\s+|any\s+)?(?:booster\s+)?(?:packs?|boosters?|cards?|codes?|contents?|inner|controllers?|remote|accessories|disc|discs|lid|slip\s?case|records?|vinyl|figures?)\b", re.IGNORECASE)
-_PACKS_OF_IT_RE = re.compile(r"\b(?:etb|trainer\s+box|upc|(?:ultra|super)?\s*premium\s+collection|trove)[^|(+]{0,30}\bbooster\s+packs?\b", re.IGNORECASE)
+_JUST_THE_BOX_RE = re.compile(r"\b(?:\d+\s?[gt]b|\d+mm|\w+-?\d+xm\d|console|headphones|earbuds|handset|phone|watch|pro|max|plus|ultra|mini|oled|amoled|sapphire)\s+(?:(?!(?:new|sealed|in|with|and|original|unopened|unused|boxed|full|brand|factory|the|its|a)\b)[a-z]+\s+){0,3}box\b(?!\s+(?:sealed|unopened|unlocked|set))", re.IGNORECASE)
+_ENDS_IN_BOX_RE = re.compile(r"(?<!sealed )(?<!unopened )(?<!new )(?<!original )(?<!blind )\bbox\b(?:\W+(?:(?:brand\s+)?new|genuine|official|(?:and|&)\s+(?:instructions?|manual)))*\W*$", re.IGNORECASE)  # "Dyson V15 Detect Box New"
+_IN_THE_BOX_RE = re.compile(r"(?:\b(?:in|with|inc|incl)|\bw/|[&+])\s*(?:[\w-]+\s+){0,4}box\b", re.IGNORECASE)
+_WITHOUT_RE = re.compile(r"\b(?:no|without|missing|minus|excluding|excludes)\s+(?:the\s+|any\s+)?(?:booster\s+)?(?:packs?|boosters?|cards?|codes?|contents?|inner|controllers?|remote|accessories|disc|discs|lid|slip\s?case|records?|vinyl|(?:mini\s?)?fig(?:ure)?s?|paddles?|bowls?|drawers?|jugs?)\b(?!\s+(?:needed|required))", re.IGNORECASE)
+_NO_BATTERY_RE = re.compile(r"\b(?:no|without|missing|minus|excluding)\s+(?:the\s+|any\s+)?batter(?:y|ies)\b(?!\s+(?:needed|required))", re.IGNORECASE)
+_LEGO_WITHOUT_RE = re.compile(r"\b(?:no|without|missing|minus)\s+(?!(?:longer|reserve|returns?|damage|dents?|offers?|time|box\s+damage|hassle|vat|import|marks?|tears?|rips?|more)\b)[a-z]", re.IGNORECASE)
+_PACKS_OF_IT_RE = re.compile(r"\b(?:etb|trainer\s+box|upc|(?:ultra|super)?\s*premium\s+collection|trove)[^|(+]{0,30}\b(?:packs?|boosters|1\s+booster|deck\s+box)\b(?!\s+fresh)"
+                             r"|\b(?:booster|hobby)\s+box\b(?:[^|(+]{0,30}?\s)?(?:1\s+(?:booster|pack)|(?<!\d )(?<!\dx )(?<!\d x )booster\s+packs?|(?<!\d )(?<!\dx )(?<!\d x )(?<!booster )packs?)\b(?!\s+(?:fresh|per))", re.IGNORECASE)
 _ONE_CARD_RE = re.compile(r"\b(?!trading\b|game\b|playing\b|tcg\b|sports?\b|football\b|the\b|pok[eé]mon\b)[a-z]+\s+card\b(?!\s*(?:game|set|box|pack|collection|tcg|case|booster|tin|bundle|display|deck|\())", re.IGNORECASE)
 _LANGUAGE_RE = re.compile(r"\b(italian|spanish|portuguese|dutch|polish|french|german|korean|chinese|thai|indonesian|japanese|russian|czech)\b", re.IGNORECASE)
-_CONSOLE_RE = re.compile(r"\b(?:xbox|play\s?station|ps\s?[345]|switch|steam\s+deck|rog\s+ally|legion\s+go|iphone|ipad|galaxy|pixel|watch|macbook)\b", re.IGNORECASE)
-_PART_OF_A_CONSOLE_RE = re.compile(r"\bhard\s+drives?\b|(?<!inch )(?<!\" )\bscreens?\b|\bdisplay\s+(?:assembly|panel)\b|\bback\s+(?:glass|cover)\b|\bfans?\b", re.IGNORECASE)
+_CONSOLE_RE = re.compile(r"\b(?:garmin|fenix|fitbit|xbox|play\s?station|ps\s?[345]|switch|steam\s+deck|rog\s+ally|legion\s+go|iphone|ipad|galaxy|pixel|watch|macbook)\b", re.IGNORECASE)
+_PART_OF_A_CONSOLE_RE = re.compile(r"\bhard\s+drives?\b|(?<!inch )(?<!\" )(?<!hdr oled )(?<!touch )\bscreens?\b|\bdisplay\s+(?:assembly|panel)\b|\bback\s+(?:glass|cover)\b|\bfans?\b"
+                                   r"|(?<!mp )(?<!action )(?<!security )(?<!with )\bcameras?\b(?!\s+(?:control|system|phone|smartphone))|\b(?:memory\s+cards?|lcds?|ssds?|buttons?|speakers?|microphones?|sensors?|crowns?)\b(?=\W*(?:(?:brand|new|sealed|genuine|official|oem|original|boxed|bnib|uk|black|white|replacement)\b\W*)*$)", re.IGNORECASE)
+_KITCHEN_PART_RE = re.compile(r"(?<!\d )(?<!\d-)(?<!dual )(?<!double )(?<!twin )(?<!two )(?<!with )\b(?:drawers?|jugs?|lids?|paddles?|bowls?|crisper\s+plates?|baskets?|tanks?)\b(?=\W*(?:(?:brand|new|sealed|genuine|official|original|boxed|bnib|uk|black|white|grey|x?\d)\b\W*)*$)", re.IGNORECASE)
 _BOX_SET_RE, _VINYL_RE = re.compile(r"\bbox\s?-?\s?set\b", re.IGNORECASE), re.compile(r"\bvinyl\b|\b\d?\s?x?\s?lps?\b", re.IGNORECASE)
 
 
@@ -165,25 +176,48 @@ def part_of(ours: str, theirs: str) -> bool:
     """The listing is for something out of our product's box, or for the product with something missing: it has a word for that which our
     own title does not have. No such list is complete; ``extra_words`` is for the rest."""
     alone = _COMES_WITH_RE.sub(" ", theirs)  # without what it says comes with the product
-    if _WITHOUT_RE.search(theirs) and not _WITHOUT_RE.search(ours) or _FROM_RE.search(theirs) and not re.search(r"\b(?:from|out\s+of)\b", ours, re.IGNORECASE) \
+    if _WITHOUT_RE.search(theirs) and not _WITHOUT_RE.search(ours) or _NO_BATTERY_RE.search(theirs) and not re.search(r"\bbody\b|\bbare\b|\bno\b|\bwithout\b", ours, re.IGNORECASE) \
+            or _FROM_RE.search(theirs) and not re.search(r"\b(?:from|out\s+of)\b", ours, re.IGNORECASE) \
             or _PROMO_RE.search(alone) and not _PROMO_RE.search(ours):
         return True
     if is_lego_set(theirs):
-        return bool(_FIGURE_NUMBER_RE.search(theirs)) or bool(_found(_LEGO_PART_RE, _WITH_FIGURES_RE.sub(" ", _PIECE_COUNT_RE.sub(" ", theirs))) - _found(_LEGO_PART_RE, ours))
+        return bool(_LEGO_WITHOUT_RE.search(theirs)) or bool(_FIGURE_NUMBER_RE.search(theirs)) or bool(_found(_LEGO_PART_RE, _WITH_FIGURES_RE.sub(" ", _PIECE_COUNT_RE.sub(" ", _COUNTED_FIGURES_RE.sub(" ", theirs) if _WHOLE_LEGO_RE.search(theirs) else theirs))) - _found(_LEGO_PART_RE, ours))
     if blind_box_part(theirs) and re.search(r"\bcards?\b", theirs, re.IGNORECASE) and not re.search(r"\bcards?\b", ours, re.IGNORECASE):
         return True
     if card_games.is_card_game(theirs) and _ONE_CARD_RE.search(alone) and not re.search(r"\bcards?\b", ours, re.IGNORECASE):
         return True  # "151 UPC Mew card"
     if _found(_LOOSE_RE, alone) - _found(_LOOSE_RE, ours) or _PACKS_OF_IT_RE.search(alone) and not re.search(r"\bpacks?\b", ours, re.IGNORECASE):
         return True
-    if _CHARGING_CASE_RE.search(_WITH_CHARGING_CASE_RE.sub(" ", theirs)) and not _CHARGING_CASE_RE.search(ours) or _JUST_THE_BOX_RE.search(theirs) and not re.search(r"\bbox\b", ours, re.IGNORECASE):
+    if _CHARGING_CASE_RE.search(_WITH_CHARGING_CASE_RE.sub(" ", theirs)) and not _CHARGING_CASE_RE.search(ours) or _only_the_box(ours, theirs):
+        return True
+    if _found(_KITCHEN_PART_RE, alone) - _found(_KITCHEN_PART_RE, ours):
         return True
     return bool(_CONSOLE_RE.search(ours) and _found(_PART_OF_A_CONSOLE_RE, theirs) - _found(_PART_OF_A_CONSOLE_RE, ours))
 
 
+# Said of a thing made for the product. Some of it may stand in a genuine title too: that costs a chance, never money
+_ADD_ON_RE = re.compile(r"\b(?:(?<!in )(?<!charging )cases?|covers?|chargers?|cables?|skins?|straps?|stands?|holders?|mounts?|docks?|stickers?|decals?|protectors?|sleeves?|shells?|adapt[eo]rs?|key\s?(?:chains?|rings?)|grips?|keyboards?|pouch(?:es)?|"
+                        r"earbud|earpieces?|left|right|fits|compatible|replacement|spares?|bumpers?|lens(?:es)?|films?|tempered\s+glass)\b", re.IGNORECASE)
+_DESCRIBED = {"screen", "head", "feet", "body", "motor"}  # "7.9 inch screen", "Motorhead": part_of has looked at the screens
+
+
+def _only_the_box(ours: str, theirs: str) -> bool:
+    if re.search(r"\bbox\b", ours, re.IGNORECASE) or card_games.is_card_game(norm(theirs)) or is_card_product(theirs):
+        return False
+    return bool(_JUST_THE_BOX_RE.search(theirs) or _ENDS_IN_BOX_RE.search(theirs) and not _IN_THE_BOX_RE.search(theirs))
+
+
 def less_than_the_product(entry: str, title: str) -> bool:
     """For a watchlist entry matched by its words alone: the auction is for a part of it, one box of a set, or more than one."""
-    return part_of(entry, title) or is_multi(title) != is_multi(entry) or blind_box_part(title) == "one" != blind_box_part(entry) or _worn(norm(title))
+    if part_of(entry, title) or is_multi(title) != is_multi(entry) or blind_box_part(title) not in ("", "?", "set", blind_box_part(entry)) or _worn(norm(title)):
+        return True
+    alone = _COMES_WITH_RE.sub(" ", _WITH_CHARGING_CASE_RE.sub(" ", title))
+    a, b = norm(entry), norm(alone)
+    if _found(_ADD_ON_RE, b) - _found(_ADD_ON_RE, a) or not is_lego_set(title) and {_stem(w) for w in _SPARE_PART_RE.findall(b)} - {_stem(w) for w in _SPARE_PART_RE.findall(a)} - _DESCRIBED:
+        return True
+    if _only_the_box(entry, title):  # part_of leaves a LEGO set's box to same_product
+        return True
+    return bool(re.search(rf"\bfor\s+(?:the\s+|your\s+|use\s+with\s+)?(?:\w+\s+){{0,2}}?{re.escape(entry.split()[0])}\b", title, re.IGNORECASE)) if entry.split() else False
 
 
 def _one_way(title: str) -> str:
@@ -193,6 +227,10 @@ def _one_way(title: str) -> str:
     if re.search(r"\bhard\s+(?:drive|disk)\b", title, re.IGNORECASE):
         title = re.sub(r"\bsurveillance\b|\bsata(?:\s*(?:iii|3))?\b|\b[23]\.5\s*(?:\"|”|''|-?\s?inch\b)", " ", title, flags=re.IGNORECASE)
     return re.sub(r"\bm\.2\b", "M2", re.sub(r"\b40(?:,?\s?000|\s?k)\b", "40k", title, flags=re.IGNORECASE), flags=re.IGNORECASE)
+
+
+def _funko_sort(title: str) -> set[str]:
+    return {"glow" if w.startswith(("glow", "gitd")) else w for w in _FUNKO_SPECIAL_RE.findall(norm(title))} - {"exclusive", "limited", "convention", "sdcc", "nycc", "protector", "case"}
 
 
 def same_product(ours: str, theirs: str, condition: str = "") -> bool:
@@ -213,6 +251,8 @@ def same_product(ours: str, theirs: str, condition: str = "") -> bool:
         return False  # the box set costs four times what the album does
     if (card_games.is_card_game(norm(theirs)) or is_card_product(theirs)) and _found(_LANGUAGE_RE, norm(theirs)) != _found(_LANGUAGE_RE, norm(ours)):
         return False
+    if "funko" in norm(ours) and _funko_sort(ours) != _funko_sort(theirs):
+        return False  # the Chase has the number of the common one, and five times its price
     sale = SoldCompItem(title=theirs, price_gbp=1.0, condition=condition)
     return is_same_item(ours, sale) and comparable(ours, theirs) and comparable(theirs, ours)
 
@@ -344,9 +384,17 @@ class PriceBook:
             return _best(ours)
         if key.startswith("lego:"):
             return None
-        # another shop's words for it. Nearly all the words of the name we know must be there, or the full test below fails anyway
-        near = [p for p in prices if not (key and p.key == key) and len(p.words & words) >= max(2, 0.6 * len(p.words))]
-        found = [p for p in sorted(near, key=lambda p: -len(p.words & words))[:40] if same_product(p.title, title, condition)]
+        # another shop's words for it. Nearly all the words of the name we know must be there, or the full test below fails anyway.
+        # Every title of a product gets its turn: the newest one may be its other colour
+        near: dict[tuple[str, str], list[KnownPrice]] = {}
+        for p in (*(p for name, same in by_key.items() if name != key for p in same), *(p for p in prices if not p.key)):
+            if len(p.words & words) >= max(2, 0.6 * len(p.words)):
+                near.setdefault((p.key, p.title.lower()), []).append(p)
+        fits: dict[str, list[KnownPrice]] = {}
+        for (name, spelling), same in sorted(near.items(), key=lambda x: -len(x[1][0].words & words))[:80]:
+            if same_product(same[0].title, title, condition):
+                fits.setdefault(name or spelling, []).extend(same)
+        found = [_best(sorted(same, key=lambda p: p.on, reverse=True)) for same in fits.values()]
         if not found:
             return None
         cheapest = min(found, key=lambda p: p.low)
@@ -361,8 +409,10 @@ class PriceBook:
         """The price behind a watchlist entry, and how many products it could be. An entry typed by hand ("labubu whole set") may fit
         several: the cheapest of them is given, so that its max bid is never too high for the others."""
         prices, by_key = self._book(user_id)
-        if item.product_key and by_key.get(item.product_key):
-            return _best(by_key[item.product_key]), 1
+        named = item.note or (item.term if item.kind != "url" else "")
+        same = [p for p in by_key.get(item.product_key, ()) if not named or comparable(p.title, named) and comparable(named, p.title)] if item.product_key else []
+        if same:  # one key can stand for two products ("ROG Ally" and "ROG Ally X"): only what is comparable counts, as on the watchlist
+            return _best(same), 1
         for title in dict.fromkeys(t for t in (item.note, item.term if item.kind != "url" else "") if t):
             if p := self.price_of(user_id, title):
                 return p, 1

@@ -39,6 +39,7 @@ CHECK_HOURS = {1: (17,), 2: (7, 17), 3: (7, 13, 19), 4: (7, 12, 17, 22)}  # UK t
 FOR_LAST_LOOKS = 0.2  # of the day's results
 PER_PRODUCT = 5  # results one product may take
 MOST_RUNS = 30  # a day; a run that finds nothing costs nothing, but it is still a request to somebody's service
+RUNS_KEPT = 8  # ... of these, for last looks: checks that find nothing would use up all of them by five o'clock
 WITHIN_HOURS = 24
 TIMEOUT = 90  # seconds
 REFUSED = (401, 402, 403, 404, 429)  # it never ran. A run that ran and failed answers 400, and may have been charged
@@ -68,6 +69,8 @@ class ApifyAuctions:
         self._now = now or (lambda: datetime.now(timezone.utc))
         self.stats: Counter[str] = Counter()
         self.last_problem = ""
+        self._ran = False  # whether the last thing asked for may have run (and been charged), answer or not
+        self._failed: Counter[str] = Counter()  # item numbers in runs that failed
 
     @property
     def enabled(self) -> bool:
@@ -92,7 +95,7 @@ class ApifyAuctions:
         if not self.enabled:
             return 0
         use = self.apify.auction_use()
-        if use["runs_today"] >= MOST_RUNS:
+        if use["runs_today"] >= MOST_RUNS - (0 if last_look else RUNS_KEPT):
             return 0
         kept_back = 0 if last_look else math.ceil(self.per_day * FOR_LAST_LOOKS) if self.per_day > 1 else 0
         return max(0, min(self.per_day - kept_back - use["today"], use["room"]))
@@ -107,32 +110,35 @@ class ApifyAuctions:
         slot = self.slot() if self.enabled else ""
         return bool(slot) and slot > self.apify.auction_use()["last_check"]
 
-    def share(self) -> int:
-        """What this check may use: the later ones of the day get as much."""
+    def share(self) -> tuple[int, int]:
+        """What this check may use, results and runs: the later ones of the day get as much."""
         now = self._now().astimezone(UK)
         left = sum(1 for h in CHECK_HOURS[self.checks] if h > now.hour) + 1
-        return math.ceil(self.room() / left)
+        return math.ceil(self.room() / left), math.ceil(max(0, MOST_RUNS - RUNS_KEPT - self.apify.auction_use()["runs_today"]) / left)
 
     # ---- asking ----------------------------------------------------------------------------------------------------------
     async def check(self, targets: list[Target], missing: list[str]) -> tuple[list[tuple[Listing, Target | None]], list[int], list[str]]:
         """One check: the auctions found, the watchlist entries that were looked for, and the numbers in ``missing`` (from e-mails) that
         were asked about."""
         self.apify.note_auction_check(self.slot())  # first: a crash half way must not start it again and again
-        left, found, looked, asked = self.share(), [], [], []
+        (left, runs), found, looked, asked = self.share(), [], [], []
         if missing and left > 0:
-            asked = missing[:max(1, left // 2)]
+            asked, runs, self._ran = missing[:max(1, left // 2)], runs - 1, False
             rows = await self.look_at(asked, last_look=False)
-            if rows is None:
-                asked = []
+            if rows is None:  # once more next time, but not for ever: one bad number may be what makes the whole group fail
+                self._failed.update(asked if self._ran else [])
+                asked = [n for n in asked if self._failed[n] > 1]
             else:
                 found += [(row, None) for row in rows]
             left -= len(rows or ())
         for target in targets:
-            if left <= 0:
+            if left <= 0 or runs <= 0:
                 break
+            runs, self._ran = runs - 1, False
             rows = await self._ask(self._search(target, min(left, PER_PRODUCT)), min(left, PER_PRODUCT), last_look=False)
-            if rows is None:
-                break  # switched off, out of allowance or not answering: nothing more now
+            if rows is None:  # switched off, out of allowance or not answering: nothing more now
+                looked += target.items if self._ran else ()  # ... and the others first next time, or one that always fails would keep them all waiting
+                break
             looked += target.items
             left -= len(rows)
             found += [(row, target) for row in map(self.listing, rows) if row is not None]
@@ -164,6 +170,7 @@ class ApifyAuctions:
             logger.warning("Auction check: %s", self.last_problem)
             return None
         self.stats["runs"] += 1
+        self._ran = True
         body = {"ebaySite": "ebay.co.uk", "includeItemDetails": True, "includeSummary": False, "maxItems": count, "proxyConfiguration": {"useApifyProxy": False}, **what}
         try:
             if self._client is None:
@@ -182,6 +189,7 @@ class ApifyAuctions:
             self.last_problem = f"Apify answered HTTP {resp.status_code}"
             if resp.status_code in REFUSED:
                 self.apify.take_for_auctions(-count)
+                self._ran = False
             logger.info("Auction check: %s", self.last_problem)
             return None
         self.last_problem = ""

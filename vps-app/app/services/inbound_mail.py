@@ -86,11 +86,14 @@ def message_page(msg: EmailMessage) -> str:
 
 
 def message_date(msg: EmailMessage) -> datetime | None:
+    """When it was sent, in UTC: the database keeps no zone. From the header as it came, because the e-mail package turns eBay's old
+    "GMT-07:00" into "no zone known"."""
+    said = next((" ".join(str(v).split()) for k, v in msg.raw_items() if k.lower() == "date"), "")
     try:
-        sent = parsedate_to_datetime(str(msg.get("Date", "") or ""))
-    except (TypeError, ValueError):
+        sent = parsedate_to_datetime(re.sub(r"\b(?:GMT|UTC)\s?([+-]\d{2}):?(\d{2})\b", r"\1\2", said[:200]))
+        return sent.astimezone(timezone.utc) if sent.tzinfo else sent.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError, OverflowError):
         return None
-    return sent if sent.tzinfo else sent.replace(tzinfo=timezone.utc)
 
 
 def fallback_message_id(sender: str, subject: str, body: str) -> str:

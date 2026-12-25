@@ -147,6 +147,21 @@ PARTS = {  # every one of these was matched to the whole product until the revie
     "The Rolling Stones Goats Head Soup Vinyl Box Set": ["The Rolling Stones Goats Head Soup Vinyl LP New Sealed"],
     SET_OF_BOXES: [f"Pop Mart Labubu The Monsters Big Into Energy Series {x}" for x in ("1 Box from Whole Set New", "One Box from Whole Set New", "1 Box out of Whole Set", "1 Box from Whole Set of 6", "one box from sealed set", "Whole Set cards")],
     "Pop Mart Labubu Big Into Energy Sealed Case": ["Pop Mart Labubu Big Into Energy 1 piece from sealed case", "Pop Mart Labubu Big Into Energy confirmed from sealed case"],
+    # found by the second review
+    "LEGO Marvel 76269 Avengers Tower": ["LEGO Marvel 76269 Avengers Tower All 31 Minifigures New", "LEGO 76269 Avengers Tower all figures New", "LEGO 76269 Avengers Tower Thor & Loki Minifigures New", "LEGO 76269 Avengers Tower Thor + Loki Minifigs New",
+                                         "LEGO 76269 Avengers Tower 31 Minifigures New", "LEGO 76269 Avengers Tower without Hulk New", "LEGO 76269 Avengers Tower no minifigures new sealed bags", "LEGO 76269 Avengers Tower Box New"],
+    "Nintendo Switch 2": ["Nintendo Switch 2 Camera Brand New Sealed", "Nintendo Switch 2 Memory Card New"],
+    "Samsung Galaxy S25 Ultra 256GB": ["Samsung Galaxy S25 Ultra 256GB Titanium Black Box New"],
+    "Garmin Fenix 8 47mm AMOLED Sapphire": ["Garmin Fenix 8 47mm AMOLED Sapphire Screen New", "Garmin Fenix 8 47mm AMOLED Sapphire Box New"],
+    "Steam Deck OLED 512GB": ["Steam Deck OLED 512GB SSD New"],
+    "Ninja Foodi MAX Dual Zone Air Fryer AF400UK": ["Ninja Foodi MAX Dual Zone Air Fryer AF400UK Drawer New"],
+    "Dyson V15 Detect Absolute": ["Dyson V15 Detect Absolute Box New", "Dyson V15 Detect Absolute no battery New"],
+    "Pop Mart Labubu The Monsters Have a Seat Vinyl Plush Whole Set": [f"Pop Mart Labubu The Monsters Have a Seat Vinyl Plush {x} New Sealed" for x in ("2 pcs", "3 pieces", "2 figures")],
+    "Pokemon Destined Rivals Elite Trainer Box": ["Pokemon Destined Rivals ETB 9 Packs New Sealed", "Pokemon Destined Rivals ETB Deck Box New", "Pokemon Destined Rivals ETB 9 Boosters New"],
+    "Pokemon Surging Sparks Booster Box": ["Pokemon Surging Sparks Booster Box 1 Booster New", "Pokemon Surging Sparks Booster Box Booster Pack New"],
+    "Pokemon 151 Ultra Premium Collection": ["Pokemon 151 UPC Packs New Sealed"],
+    "Funko Pop! Marvel Spider-Man 1435 Chase": ["Funko Pop! Marvel Spider-Man 1435 New"],
+    "Funko Pop! Animation Dragon Ball Z Vegeta 1888 Glow in the Dark Chase": ["Funko Pop! Animation Dragon Ball Z Vegeta 1888 New"],
     "WD Purple 12TB Hard Drive": ["WD Purple 12TB Hard Drive PCB", "WD Purple 12TB Hard Drive Caddy", "WD Purple Pro 12TB HDD"],
 }
 
@@ -163,6 +178,10 @@ def test_a_part_under_the_products_whole_name_is_not_the_product(ours, theirs):
     ("Warhammer 40,000: Combat Patrol: Necrons", "Warhammer 40k Combat Patrol Necrons New Sealed"), ("Warhammer 40k Leviathan", "Warhammer 40000 Leviathan New"),
     (PS5, "PS5 Pro 2TB Console Brand New Sealed"), (AIRPODS, "Apple AirPods Pro 3 with MagSafe Charging Case New"), (AIRPODS, "Apple AirPods Pro 3 Brand New Sealed in Box"),
     (UPC, "Pokemon 151 Ultra Premium Collection with 16 Booster Packs, Metal Card, Playmat New Sealed"), (ETB, "Pokemon Prismatic Evolutions Elite Trainer Box (9 booster packs) sealed"),
+    ("LEGO Marvel 76269 Avengers Tower", "LEGO Marvel 76269 Avengers Tower 31 Minifigures 5201 Pieces New Sealed"), ("LEGO Marvel 76269 Avengers Tower", "LEGO 76269 Avengers Tower inc 31 Minifigures New Sealed"),
+    ("LEGO Marvel 76269 Avengers Tower", "LEGO 76269 Avengers Tower with Thor & Loki Minifigures New Sealed No Reserve"), ("Pokemon Surging Sparks Booster Box", "Pokemon Surging Sparks Booster Box 36 Booster Packs New Sealed"),
+    ("WD Black SN850X 4TB NVMe SSD", "WD Black SN850X 4TB NVMe SSD No Heatsink New"), ("Steam Deck OLED 512GB", "Steam Deck OLED 512GB HDR OLED Screen New Sealed"), ("Dyson V15 Detect Absolute", "Dyson V15 Detect Absolute New in Box"),
+    ("Funko Pop! Marvel Spider-Man 1435 Chase", "Funko Pop Marvel Spider-Man 1435 Chase New"), ("Pop Mart Labubu The Monsters Have a Seat Vinyl Plush Whole Set", "Pop Mart Labubu The Monsters Have a Seat Vinyl Plush Whole Set 6 pcs New Sealed"),
     ("WD Purple 12TB Surveillance Hard Drive", "Western Digital Purple 12TB HDD Brand New Sealed"), ("WD Purple 12TB Hard Drive", 'WD Purple 12TB 3.5" SATA HDD brand new sealed'),
 ])
 def test_sellers_ways_of_writing_it_still_find_their_price(hunt, ours, theirs):
@@ -186,7 +205,11 @@ def test_words_nobody_can_explain_are_shown_and_two_of_them_stop_an_alert(rt):
 
 @pytest.mark.parametrize("entry, title, less", [
     ("75192", "LEGO 75192 Millennium Falcon Bag 12 New Sealed", True), ("75192", "LEGO Star Wars 75192 Porg minifigure New", True), ("75192", "2 x LEGO 75192 New", True), ("75192", "LEGO 75192 New Sealed", False),
-    ("labubu big into energy", "Pop Mart Labubu Big Into Energy Blind Box New Sealed", True), ("labubu blind box", "Pop Mart Labubu Big Into Energy Blind Box New Sealed", False), ("wh-1000xm5", "Sony WH-1000XM5 Ear Cushions New", True)])
+    ("labubu big into energy", "Pop Mart Labubu Big Into Energy Blind Box New Sealed", True), ("labubu blind box", "Pop Mart Labubu Big Into Energy Blind Box New Sealed", False), ("wh-1000xm5", "Sony WH-1000XM5 Ear Cushions New", True),
+    ("airpods pro 3", "Apple AirPods Pro 3 Silicone Case New", True), ("airpods pro 3", "Case for AirPods Pro 3 New", True), ("airpods pro 3", "Apple AirPods Pro 3 Left Earbud New", True), ("quest 3s", "Meta Quest 3S Charger New", True),
+    ("dyson v15", "Dyson V15 Detect Crevice Tool New", True), ("10316", "LEGO 10316 Rivendell Box New", True), ("iphone 17 pro", "iPhone 17 Pro Case Clear New", True),
+    ("airpods pro 3", "Apple AirPods Pro 3 with MagSafe Charging Case New Sealed", False), ("quest 3s", "Meta Quest 3S 128GB VR Headset New Sealed", False), ("dyson v15", "Dyson V15 Detect Absolute New in Box", False),
+    ("10316", "LEGO 10316 Rivendell New Sealed", False), ("iphone 17 pro", "Apple iPhone 17 Pro 256GB Silver Sealed Box New", False)])
 def test_a_target_typed_by_hand_is_for_the_whole_thing(entry, title, less):
     assert less_than_the_product(entry, title) is less
 
@@ -212,7 +235,13 @@ def test_never_used_is_not_used(title):
     assert why_left_out(title, "Brand New", "auction") == ""
 
 
-@pytest.mark.parametrize("title", ["LEGO 75192 Millennium Falcon as new", "LEGO 75192 like new", "Sony WH-1000XM5 nearly new", "LEGO 75192 new seals broken", "Pokemon 151 ETB new, seal is split", "LEGO 75192 broken seal new"])
+@pytest.mark.parametrize("title", ["Pokemon 151 ETB New with shrink wrap", "Pokemon 151 ETB sealed in shrink wrap", "Pokemon 151 ETB New not resealed", "LEGO 75192 New Sealed No Reserve"])
+def test_a_wrapped_box_is_not_an_opened_one(title):
+    assert why_left_out(title, "Brand New", "auction") == ""
+
+
+@pytest.mark.parametrize("title", ["LEGO 75192 Millennium Falcon as new", "LEGO 75192 like new", "Sony WH-1000XM5 nearly new", "LEGO 75192 new seals broken", "Pokemon 151 ETB new, seal is split", "LEGO 75192 broken seal new",
+                                   "Pokemon Destined Rivals ETB no shrink wrap New", "Pokemon 151 ETB without cellophane New", "Topps Chrome Hobby Box New not sealed", "Pokemon 151 ETB shrink wrap removed", "Pokemon 151 ETB New No Seal"])
 def test_as_new_and_a_broken_seal_are_not_new(title):
     assert why_left_out(title, "Brand New", "auction") == "used or opened"
 
@@ -289,6 +318,9 @@ def test_forwarded_by_hand_as_text_with_a_mail_programs_own_links():
     ("eBay <ebay@ebay.com-mail.example>", "lego: 2 new matches", "https://www.ebay.co.uk/itm/123456789012 &_svsrch=1"),
     ("x <a@notebay.com>", "lego: 2 new matches", "&_svsrch=1"),
     (EBAY, "Order confirmed: 2 New Pokemon Elite Trainer Boxes", "Your saved searches &_svsrch=1 https://www.ebay.co.uk/itm/123456789012"),  # it must not lose a purchase
+    *((EBAY, subject, "Total £820.00 paid https://www.ebay.co.uk/mye/myebay/savedsearches https://www.ebay.co.uk/itm/123456789012") for subject in (
+        "Thanks for your order: 2 New LEGO sets", "Order placed: 2 items", "You\u2019ve won: 2 New LEGO sets", "You've paid for: 2 New LEGO sets", "Your order from The LEGO Store Leeds is confirmed: 2 items", "Order placed: 2 New Match Attax tins",
+        "Payment sent: 2 items", "Out for delivery: 3 items", "Weekend deals: 50 items under £300")),
     ("Me <me@example.com>", "Fwd: Order confirmed: 3 items", "From: eBay <ebay@ebay.co.uk>\nhttps://www.ebay.co.uk/mye/myebay/savedsearches https://www.ebay.co.uk/itm/123456789012"),
 ])
 def test_orders_and_strangers_are_not_taken_for_alerts(sender, subject, body):
@@ -394,6 +426,69 @@ def test_an_alert_forwarded_by_hand_is_as_old_as_the_original(app, client, monke
         assert (row.seen_at.day, row.seen_at.hour, row.ends_at.day, row.ends_at.hour) == (21, 10, 22, 14)
 
 
+@pytest.mark.parametrize("line, at", [
+    ("Date: 21/12/2026  10:16  (GMT+00:00)", (12, 21, 10, 16)), ("Date: 21/12/2026 10:16", (12, 21, 10, 16)), ("Date: 01/07/2026 10:16 (GMT+01:00)", (7, 1, 9, 16)), ("Date: 1.7.2026 10:16", (7, 1, 9, 16)), ("Date: 2026-12-21 10:16", (12, 21, 10, 16)),
+    ("Date: Mon, 21 Dec 2026 04:16:12 -0700", (12, 21, 11, 16)), ("Sent: 21 December 2026 10:16 PM", (12, 21, 22, 16)), ("Date: 12/21/26 10:16", None), ("Date: 00.00.2026 10:16", None), ("Date: 31/02/2026 10:16", None), ("Date: 21/12/2026 10:16 -9999", None)])
+def test_the_date_above_a_forwarded_email(line, at):
+    assert auction_mail.sent_time(f"From: eBay <ebay@ebay.co.uk>\n{line}\nSubject: x") == (datetime(2026, *at, tzinfo=timezone.utc) if at else None)
+
+
+def test_thunderbirds_header_is_a_table():
+    page = _mail(_item("407286422177", FALCON)).replace("<body>", "<body><table><tr><th>Date: </th><td>Mon, 21 Dec 2026 10:16:12 +0000</td></tr><tr><th>From: </th><td>eBay <a href='mailto:ebay@ebay.co.uk'>&lt;ebay@ebay.co.uk&gt;</a></td></tr></table>")
+    assert auction_mail.is_alert("Me <me@example.com>", "Fwd: lego 75192: Only 1 match", page) and auction_mail.sent_time(page) == datetime(2026, 12, 21, 10, 16, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize("title, price", [("LEGO 75192 Millennium Falcon New Sealed £1 start", 455), ("LEGO 75192 Falcon RRP £734.99 New", 120), ("Sony WH-1000XM5 Headphones Never Used Sealed", 60), ("LEGO 75192 Falcon Free P&P no bids", 80)])
+def test_what_a_title_says_is_not_taken_for_the_price_or_the_condition(title, price):
+    """A linked mailbox gives text, where a picture is "[Image of ...]"."""
+    link = "<https://www.ebay.co.uk/itm/407286422177>"
+    text = f"1 new: lego<https://www.ebay.co.uk/sch/i.html?_nkw=lego&LH_Auction=1&LH_ItemCondition=1000&_svsrch=1>\n[Image of {title}]{link}\n{title}{link}\n£{price}.00\n"
+    for body in (text, text.replace("[Image of", "[ Image of").replace("]<", "] <"), _mail(_item("407286422177", title, f"£{price}.00"))):
+        (one,) = auction_mail.read_alert("lego: Only 1 match", body, NOW).listings
+        assert (one.title, one.price_gbp, one.condition, one.postage_gbp, one.bids) == (title, price, "Brand New", None, None)
+
+
+@pytest.mark.parametrize("days", [12, 29, 31, 45])
+def test_an_old_alert_read_late_is_as_old_as_it_is(hunt, days):
+    """A mailbox linked again after five weeks brought "1h 30m left" of an auction long over, as an urgent alert."""
+    _deal(hunt)
+    now = hunt.clock.now = datetime.now(timezone.utc)
+    page = _mail(_item("407286422177", f"{FALCON} New Sealed", more="<p>0 bids</p><p>1h 30m left</p><p>Free postage</p>"))
+    assert auction_mail.take(hunt.factory, 1, sender=EBAY, subject="lego 75192: Only 1 match", body=page, message_id="<o>", received=now - timedelta(days=days)) == 1
+    asyncio.run(hunt.it.tick())
+    assert hunt.told == [] and _all(hunt, "id") == []
+
+
+@pytest.mark.parametrize("zone", ["+0000", "GMT", "-0700", "GMT-07:00", "+0100"])
+def test_the_senders_time_zone_is_taken_into_account(app, inbox, zone):
+    from email.message import EmailMessage
+
+    from app.services.inbound_mail import ForwardedReceiptHandler
+
+    sent = (datetime.now(timezone.utc) - timedelta(minutes=30)).replace(microsecond=0)
+    hours = {"-0700": -7, "GMT-07:00": -7, "+0100": 1}.get(zone, 0)
+    msg = EmailMessage()
+    msg["From"], msg["Subject"], msg["Message-ID"] = EBAY, "lego 75192: Only 1 match", "<z@ebay>"
+    msg.set_content("x")
+    msg.add_alternative(_mail(_item("407286422177", FALCON)), subtype="html")
+    raw = f"Date: {(sent + timedelta(hours=hours)):%a, %d %b %Y %H:%M:%S} {zone}\r\n".encode() + msg.as_bytes()
+    settings = app.state.settings
+    envelope = SimpleNamespace(original_content=raw, content=None, mail_from="x@y.z", rcpt_tos=[f"{inbox.token}@{settings.forwarding_email_domain}"])
+    assert asyncio.run(ForwardedReceiptHandler(app.state.session_factory, settings, app.state.mail_queue).handle_DATA(None, None, envelope)).startswith("250")
+    with app.state.session_factory() as db:
+        assert db.scalar(select(Auction.seen_at)).replace(tzinfo=timezone.utc) == sent
+
+
+@pytest.mark.parametrize("date", ["Fri, 31 Dec 9999 23:59:59 -0700", "rubbish", "Mon, 21 Dec 2026 10:16:12 GMT-99:99", "Mon, 01 Jan 0001 00:00:00 +0100", ""])
+def test_an_odd_date_is_no_reason_to_refuse_an_email(date):
+    from email import message_from_bytes, policy
+
+    from app.services.inbound_mail import message_date
+
+    at = message_date(message_from_bytes(f"Date: {date}\r\n\r\nx".encode(), policy=policy.default))
+    assert at is None or at.tzinfo is timezone.utc
+
+
 def test_an_alert_of_unknown_age_never_replaces_a_newer_bid(app, client):
     now, factory = datetime.now(timezone.utc), app.state.session_factory
     with factory() as db:
@@ -445,7 +540,7 @@ def test_an_address_in_a_text_email_is_not_html():
 
 @pytest.mark.parametrize("body", [
     "\n" * 60_000, "From:" * 60_000, "From: " + "a" * 200_000, "https://ebay.uk/sch/" * 25_000, "https://www.ebay.co.uk/sch/" + "a" * 400_000, "!" * 40_000 + "a", " " * 200_000 + "x", "<a href='" + "https://ebay.uk/sch/" * 20_000 + "'>x</a>",
-    "<" * 200_000, "<a " * 100_000, "<p>" + "!" * 300_000 + "</p>", "[" * 100_000, "£1 " * 100_000, "&lt;" * 100_000, "%25" * 150_000, "- " * 200_000, "@a.a.a.a." * 60_000, "end 1 jan " * 50_000, "Date: " + "1 " * 100_000])
+    "<" * 200_000, "<a " * 100_000, "<p>" + "!" * 300_000 + "</p>", "[" * 100_000, "£1 " * 100_000, "&lt;" * 100_000, "%25" * 150_000, "- " * 200_000, "@a.a.a.a." * 60_000, "end 1 jan " * 50_000, "Date: " + "1 " * 100_000, "".join(f"<p>a{i}" for i in range(60_000)), "<th>" * 100_000, "</td> <td" * 60_000, "[Image of " * 50_000])
 def test_a_hostile_email_is_read_at_once(body):
     import time
 
@@ -560,7 +655,7 @@ def test_the_months_allowance_is_shared_and_hard(poll):
 
 def test_the_count_stays_when_nobody_answers_and_goes_back_when_refused(poll):
     poll.tool.rows = httpx.ReadTimeout("slow")
-    assert asyncio.run(poll.it.check(_targets(3), []))[1] == [] and poll.sold.auction_use()["today"] == 5  # it may have run
+    assert asyncio.run(poll.it.check(_targets(3), []))[1] == [1] and poll.sold.auction_use()["today"] == 5  # it may have run; the others come first next time
     poll.tool.rows, poll.tool.status = {"error": "no"}, 402
     asyncio.run(poll.it.check(_targets(3), []))
     assert poll.sold.auction_use()["today"] == 5 and "402" in poll.it.last_problem
@@ -585,11 +680,50 @@ def test_a_count_that_could_not_be_written_once_does_not_stop_it_for_good(poll, 
     assert len(poll.tool.asked) == 3 and poll.it.last_problem == ""
 
 
-def test_runs_that_find_nothing_cost_nothing_but_are_not_endless(poll, monkeypatch):
-    monkeypatch.setattr("app.services.apify_auctions.MOST_RUNS", 9)
-    for _ in range(3):
+def test_runs_that_find_nothing_cost_nothing_but_are_not_endless(poll):
+    """Two checks of fourteen empty searches used up all thirty runs of the day, and the evening's alerts went out on the morning's bids."""
+    runs = []
+    for hour in (7, 17, 19):
+        poll.clock.now = NOW.replace(hour=hour)
         asyncio.run(poll.it.check(_targets(14), []))
-    assert len(poll.tool.asked) == 9 and poll.sold.auction_use()["today"] == 0
+        runs.append(len(poll.tool.asked))
+    assert runs == [11, 22, 22] and poll.sold.auction_use()["today"] == 0 and poll.it.room() == 0 and poll.it.room(last_look=True) == 20
+    for _ in range(12):
+        asyncio.run(poll.it.look_at(["123456789012"]))
+    assert len(poll.tool.asked) == 30
+
+
+@pytest.mark.parametrize("status", [400, 408, "timeout"])
+def test_a_product_that_always_fails_does_not_keep_the_others_waiting(hunt, status):
+    hunt.settings.apify_auctions_enabled = True
+    for i in range(6):
+        _deal(hunt, f"d{i}", f"LEGO Icons 1030{i} Set number {i}", 400, 380)
+        _watch(hunt, f"1030{i}", kind="sku", note=f"LEGO Icons 1030{i} Set number {i}", product_key=f"lego:1030{i}")
+
+    def answer(request):
+        body = json.loads(request.content)
+        asked.append(body["keywords"][0])
+        if body["keywords"] == ["lego 10300"]:
+            if status == "timeout":
+                raise httpx.ReadTimeout("slow")
+            return httpx.Response(status, json={"error": "failed"})
+        return httpx.Response(201, json=[])
+
+    asked = []
+    hunt.it.poll._client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+    for day in range(4):
+        for hour in (7, 17):
+            hunt.clock.now = (NOW + timedelta(days=day)).replace(hour=hour)
+            asyncio.run(hunt.it.tick())
+    assert all(asked.count(f"lego 1030{i}") >= 4 for i in range(6)), asked
+
+
+def test_an_emailed_auction_is_asked_about_once_more_after_a_failure_and_then_given_up(poll):
+    poll.tool.rows = httpx.ReadTimeout("slow")
+    numbers = ["223456789012", "323456789012"]
+    assert asyncio.run(poll.it.check([], numbers))[2] == [] and asyncio.run(poll.it.check([], numbers))[2] == numbers
+    poll.tool.rows, poll.tool.status = {"error": "no"}, 402  # it never ran
+    assert asyncio.run(poll.it.check([], ["423456789012"]))[2] == asyncio.run(poll.it.check([], ["423456789012"]))[2] == []
 
 
 def test_a_count_that_cannot_be_kept_stops_everything(poll, monkeypatch):
@@ -649,6 +783,16 @@ def test_a_sleeper_ends_soon_with_few_bids_well_under_the_safe_bid(rt):
         other = look_at(_auction(**kw), rt, NOW)
         assert not other.sleeper and other.score < look.score or kw == dict(bids=None) and not other.sleeper, kw
     assert look_at(_auction(ends_at=NOW + timedelta(hours=2)), rt, NOW).score > look.score  # 15:00 on a working day
+
+
+def test_a_price_far_too_low_near_the_end_is_said_whatever_the_title(rt):
+    """No list of words for parts is complete. £9 for a £100 thing with an hour to go is a part, an empty box or a rare chance."""
+    look = look_at(_auction(price_gbp=9.0, ends_at=NOW + timedelta(hours=1)), rt, NOW)
+    assert look.very_cheap and "look at the photos" in look.flags[-1] and look.sleeper and not look.doubtful
+    assert look_at(_auction(price_gbp=9.0, ends_at=NOW + timedelta(hours=1), product=FALCON, title="LEGO 75192 Falcon Porg New"), rt, NOW).doubtful  # with a word nobody can explain: no alert
+    for kw in (dict(ends_at=NOW + timedelta(hours=20)), dict(ends_at=None), dict(price_gbp=25.0)):  # every auction is cheap when it starts
+        assert not look_at(_auction(**{"price_gbp": 9.0, "ends_at": NOW + timedelta(hours=1), **kw}), rt, NOW).very_cheap
+    assert look_at(_auction(price_gbp=3.0, market_gbp=None, low_gbp=None), rt, NOW, own_target=150.0).very_cheap
 
 
 def test_postage_not_said_is_guessed_and_marked(rt):
@@ -745,6 +889,17 @@ def test_every_title_of_a_product_is_tried_and_not_only_the_newest(hunt):
     _deal(hunt, "name", FALCON, 610, 570, when=NOW - timedelta(days=2))
     hunt.it.book.forget()
     assert price("LEGO 75192 Porg New") is None and hunt.it.book.price_of(1, "LEGO 75192 Millennium Falcon New").title == FALCON
+
+
+def test_two_versions_under_one_key_are_two_prices(hunt):
+    """"ROG Ally" and "ROG Ally X" have one key: Quick Hunt gave the first the max bid of the second, £200 too much."""
+    for i, (title, market) in enumerate((("ASUS ROG Xbox Ally", 430), ("ASUS ROG Xbox Ally X", 740))):
+        _deal(hunt, f"d{i}", title, market, market - 20, when=NOW - timedelta(days=5 - i))
+        _watch(hunt, title, kind="product", note=title, product_key="name:ally asu rog xbox")
+    with hunt.factory() as db:
+        both = db.scalars(select(WatchItem).order_by(WatchItem.id)).all()
+        assert [hunt.it.book.price_of_entry(1, w)[0].market for w in both] == [430, 740]
+    assert hunt.it.book.price_of(1, "ASUS ROG Xbox Ally Handheld New Sealed").market == 430
 
 
 def test_the_users_own_target_does_not_let_a_part_back_in(hunt):
@@ -846,6 +1001,56 @@ def test_a_message_that_reached_nobody_is_sent_again(hunt):
         asyncio.run(hunt.it.tick())
     assert [t.urgent for t in hunt.told[2:]] == [True, False] and None not in _all(hunt, "alerted_at", "digested_at")[0]
     assert len(hunt.tool.asked) == 1  # the second try did not cost another result
+
+
+def _two_admins(app, hunt):
+    register_user(app, "owner@example.com")
+    with hunt.factory() as db:
+        db.get(User, 2).is_admin = True
+        db.commit()
+
+
+def test_a_last_look_serves_both_admins_and_is_paid_for_once(app, hunt):
+    _two_admins(app, hunt)
+    hunt.settings.apify_auctions_enabled = True
+    hunt.poll.sold.note_auction_check("2026-12-29 17")
+    _deal(hunt)
+    for user in (1, 2):
+        _seen(hunt, user_id=user, seen_at=NOW - timedelta(hours=5), ends_at=NOW + timedelta(minutes=100))
+    hunt.tool.rows = [_row(currentBid=260.0, bidCount=2, listingEndsAt="2026-12-22T14:40:00Z")]
+    asyncio.run(hunt.it.tick())
+    alerts = [t for t in hunt.told if t.urgent]
+    assert len(hunt.tool.asked) == 1 and sorted(t.user for t in alerts) == [1, 2] and all("£260.00" in t.body and "seen 0 min ago" in t.body for t in alerts)
+
+
+@pytest.mark.parametrize("rows, status, said", [([], 201, True), ([_row(itemLocation="Shenzhen, China")], 201, True), ({"error": "x"}, 500, False), ([_row(currentBid=250.0, listingEndsAt="2026-12-22T14:40:00Z")], 201, False)])
+def test_an_auction_the_last_look_does_not_find_may_be_over(hunt, rows, status, said):
+    hunt.settings.apify_auctions_enabled = True
+    hunt.poll.sold.note_auction_check("2026-12-29 17")
+    _deal(hunt)
+    _seen(hunt, seen_at=NOW - timedelta(hours=5), ends_at=NOW + timedelta(minutes=100))
+    hunt.tool.rows, hunt.tool.status = rows, status
+    asyncio.run(hunt.it.tick())
+    (alert,) = [t for t in hunt.told if t.urgent]
+    assert ("It was not found just now" in alert.body) is said
+
+
+def test_what_to_look_out_for_is_in_the_part_of_an_alert_a_phone_shows(hunt):
+    _deal(hunt)
+    _seen(hunt, title="LEGO Star Wars 75192 Millennium Falcon Ultimate Collector Series Porg New Sealed", ends_at=NOW + timedelta(minutes=100), bids=3)
+    asyncio.run(hunt.it.tick())
+    first = hunt.told[0].body[:240]  # what a push to the app shows
+    assert "Its title also says: porg." in first and "Bid up to £" in first and "at most" in first
+
+
+def test_each_switch_is_for_its_own_auctions(app, client, hunt):
+    hunt.settings.apify_auctions_enabled, hunt.settings.auctions_enabled = True, False
+    hunt.poll.sold.note_auction_check("2026-12-29 17")
+    _deal(hunt)
+    _seen(hunt, ends_at=NOW + timedelta(minutes=100), source="email")
+    _seen(hunt, "223456789012", price_gbp=240.0, ends_at=NOW + timedelta(minutes=100), source="apify")
+    asyncio.run(hunt.it.tick())
+    assert len(hunt.told) == 2 and all("£240.00" in t.body and "£250.00" not in t.body for t in hunt.told)
 
 
 def test_both_admins_are_served_from_one_allowance(app, client, hunt):

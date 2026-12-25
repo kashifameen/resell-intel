@@ -83,7 +83,7 @@
     {% else %}
     <div class="glass-card rounded-2xl border border-slate-800/90 p-5 text-sm text-slate-300" data-empty>
       <p class="font-semibold text-white">No auctions under your max bid right now.</p>
-      <p class="mt-1 text-slate-400">{% if auctions_on %}They come from eBay's own saved-search e-mails, forwarded to your address here. If you have not set those up yet, it takes about five minutes.{% else %}The auction hunter is switched off in Settings.{% endif %}</p>
+      <p class="mt-1 text-slate-400">{% if by_email %}They come from eBay's own saved-search e-mails, forwarded to your address here. If you have not set those up yet, it takes about five minutes.{% elif by_apify %}They come from the Apify check, a few times a day. The e-mails from your eBay saved searches are switched off in Settings.{% else %}The auction hunter is switched off in Settings.{% endif %}</p>
       <a href="/settings#auctions" class="btn mt-3">Open the setup guide</a>
     </div>
     {% endfor %}

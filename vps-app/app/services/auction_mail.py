@@ -41,6 +41,7 @@ _FORWARDED_RE = re.compile(rf"^[ \t>*]{{0,20}}(?:from|de|von)[ \t*]{{0,5}}:[^\n]
 _SENT_RE = re.compile(r"^[ \t>*]{0,20}(?:date|sent|datum|gesendet)[ \t*]{0,5}:[ \t*]{0,5}([^\n]{6,80})$", re.IGNORECASE | re.MULTILINE)
 _ITEM_RE = re.compile(r"\bebay\.[a-z]{2,3}(?:\.[a-z]{2})?/(?:ulk/)?itm/(?:[^/?#\s\"'<>]{1,200}/)?(\d{9,15})(?!\d)", re.IGNORECASE)
 _SUBJECT_RE = re.compile(r"^(?P<search>.+?)\s*:\s*(?:only\s+)?(?P<n>\d{1,4})\+?\s+(?:new\b\s*)?(?:match(?:es)?|items?|listings?|results?|new)\b|^\s*(?P<m>\d{1,4})\+?\s+new\b[^:]{0,20}:\s*(?P<other>.+)$", re.IGNORECASE)
+_MATCHES_RE = re.compile(r":\s*(?:only\s+)?\d{1,4}\+?\s+(?:new\s+)?match(?:es)?\b(?!\s+attax)", re.IGNORECASE)
 _ALERT_WORDS_RE = re.compile(r"\bsaved\s+search|\bsaved_?searches\b|email_savedsearch|[?&;]_svsrch=1|\bnew\s+(?:search\s+)?(?:matches|results|listings)\b|\bmatch(?:es)?\s+your\s+search", re.IGNORECASE)
 _OTHER_MAIL_RE = re.compile(r"\border\b.{0,20}\b(?:confirmed|confirmation|update|details|number)|\b(?:your|payment|purchase)\s+(?:receipt|invoice)|\boutbid\b|\byou(?:'ve|\s+have)?\s+won\b|\bdispatched\b|\bdelivered\b|\brefund\b|"
                             r"\bwatch(?:ed|ing)\s+item|\bverification\b|\bsecurity\s+code|\bpayment\s+(?:received|due)", re.IGNORECASE)
@@ -50,6 +51,7 @@ _NOT_A_TITLE_RE = re.compile(
     r"^(?:view|see|show|shop|bid|place|buy|watch|open|get|go\s+to|find|learn)\b.{0,24}$|^(?:image|picture|photo)(?:\s+of)?$|^new\s+listing$|^£|^gbp|^\$|^us\s*\$|^€|^(?:free\s+)?(?:postage|delivery|p\s*&\s*p)\b|^\+\s*£|^\d+\s+bids?\b|^time\s+left|^end(?:s|ing)\b|"
     r"^\W*\d*\W*$|^https?:|^brand\s+new\W*$|^new\W*$|^auction\W*$|^or\s+best\s+offer|^from\b.{0,20}$|^item\s+(?:number|listed)\b|^(?:seller|condition|sold\s+by)\b", re.IGNORECASE)
 _INVISIBLE_RE = re.compile(r"[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff]")
+_PICTURE_RE = re.compile(r"^\[?(?:(?:image|picture|photo)(?:\s+of\b|:)\s*)+(.*?)\]?$", re.IGNORECASE)  # "[Image of LEGO 75192]" in a text e-mail
 _CUT_RE = re.compile(r"\s*(?:…|\.{3})\s*$")
 
 _MONEY = r"(?:£|gbp\s*)\s*(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d{1,6}(?:\.\d{1,2})?)"
@@ -76,7 +78,7 @@ _CLOCK = r"[\s,]*(?:at\s+)?(\d{1,2})[:.](\d{2})(?::\d{2})?\s*([ap]\.?m\b)?"
 _ENDS_RE = re.compile(
     rf"\bend(?:s|ing|ed)?\b(?:\s+(?:on|time|date))?\s*:?\s*(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*[\s,]+)?"
     rf"(?:(?P<d>\d{{1,2}})(?:st|nd|rd|th)?[\s-]+(?P<m>{_M})(?:[\s,-]+(?P<y>20\d\d|\d\d(?![:.\d])))?|(?P<m2>{_M})\s+(?P<d2>\d{{1,2}})(?:st|nd|rd|th)?(?:,?\s+(?P<y2>20\d\d))?){_CLOCK}", re.IGNORECASE)
-_SENT_AT_RE = re.compile(rf"(?:(?P<d>\d{{1,2}})(?:st|nd|rd|th)?[\s-]+(?P<m>{_M})[\s,-]+(?P<y>20\d\d)|(?P<m2>{_M})\s+(?P<d2>\d{{1,2}})(?:st|nd|rd|th)?,?\s+(?P<y2>20\d\d)){_CLOCK}", re.IGNORECASE)
+_SENT_AT_RE = re.compile(rf"(?:(?P<y3>20\d\d)-(?P<m3>\d\d)-(?P<d3>\d\d)T?|(?P<d4>\d{{1,2}})[/.](?P<m4>\d{{1,2}})[/.](?P<y4>(?:20)?\d\d)|(?P<d>\d{{1,2}})(?:st|nd|rd|th)?[\s-]+(?P<m>{_M})[\s,-]+(?P<y>20\d\d)|(?P<m2>{_M})\s+(?P<d2>\d{{1,2}})(?:st|nd|rd|th)?,?\s+(?P<y2>20\d\d)){_CLOCK}", re.IGNORECASE)
 _ENDS_DAY_RE = re.compile(rf"(?:\bend(?:s|ing)?\b\s*:?\s*|\()(?P<w>today|tonight|tomorrow|(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*){_CLOCK}", re.IGNORECASE)
 
 
@@ -117,14 +119,12 @@ def is_alert(sender: str, subject: str, body: str) -> bool:
     body = (body or "")[:LONGEST_MAIL]
     if not (_EBAY_RE.search((sender or "")[:500]) or _FORWARDED_RE.search(_tagless(body[:60_000]))):
         return False
-    subject = _own_subject(subject[:1000])
+    subject = _own_subject(subject[:1000]).replace("\u2019", "'")
     if _OTHER_MAIL_RE.search(subject):
         return False  # "Order confirmed: 2 New Pokemon tins"
     links = body if "%3" not in body and "%2" not in body else body + unquote(body)  # a mail program may have wrapped them in its own
-    if not _ALERT_WORDS_RE.search(links) and not _ALERT_WORDS_RE.search(subject):
-        return bool(_SUBJECT_RE.match(subject) and _ITEM_RE.search(links))
-    # every eBay e-mail may have a link to "Saved searches" at its foot
-    return bool(_SUBJECT_RE.match(subject)) or "_svsrch=1" in links or "email_savedsearch" in links or bool(_ALERT_WORDS_RE.search(subject))
+    # "2 items" and "2 New ..." are said of an order too, and every eBay e-mail may have a link to "Saved searches" at its foot
+    return "_svsrch=1" in links or "email_savedsearch" in links or bool(_ALERT_WORDS_RE.search(subject)) or bool(_MATCHES_RE.search(subject) and _ITEM_RE.search(links))
 
 
 _INLINE_RE = re.compile(r"</?(?:a|b|i|u|em|strong|span|font)(?:\s[^<>]{0,2000})?>", re.IGNORECASE)
@@ -135,6 +135,7 @@ def _tagless(text: str) -> str:
     if "<" not in text or not re.search(r"</\w", text):
         return text
     text = " ".join(text.replace("&nbsp;", " ").split())
+    text = re.sub(r"</t[hd]> ?<t[hd]\b[^<>]{0,2000}>", " ", text, flags=re.IGNORECASE)  # Thunderbird's "From:" and the address are cells of one row
     text = re.sub(r"<[^<>]{0,2000}>", "\n", _INLINE_RE.sub("", text))
     return text.replace("&lt;", "‹").replace("&gt;", "›").replace("&#64;", "@")
 
@@ -272,8 +273,9 @@ def read_alert(subject: str, body: str, received: datetime | None = None, by_han
             continue
         if what == "words" and _SEE_ALSO_RE.match(text) and words:
             break  # eBay's suggestions follow, which nobody searched for
+        text = _PICTURE_RE.sub(r"\1", text)  # or the title would be read for the price: "New Sealed £1 start"
         if item and not _NOT_A_TITLE_RE.search(text):
-            titles.setdefault(item, []).append(re.sub(r"^(?:image|picture|photo)\s+of\s+", "", text, flags=re.IGNORECASE))
+            titles.setdefault(item, []).append(text)
         if what == "words" and current:
             words[current].append(text)
     if filters.get("_nkw"):
@@ -287,7 +289,8 @@ def read_alert(subject: str, body: str, received: datetime | None = None, by_han
         if not found:
             continue
         title = max(found, key=lambda t: (len(_CUT_RE.sub("", t)), not _CUT_RE.search(t)))
-        rest = " | ".join(t for t in said if t not in found)[:1500]
+        own = set(found)
+        rest = " | ".join(t for t in said if t not in own)[:1500]
         one = _facts(rest, base, by_hand)
         one.number, one.title_cut, one.title = number, bool(_CUT_RE.search(title)), _CUT_RE.sub("", title)[:300]
         if not one.kind and "1" in filters.get("LH_Auction", ()):
@@ -391,13 +394,16 @@ def end_time(text: str, base: datetime, by_hand: bool = False) -> datetime | Non
 
 def sent_time(body: str) -> datetime | None:
     """When the e-mail that was forwarded by hand had been sent, from the "Date:" or "Sent:" line above it. Mail programs give the reader's
-    own time, so UK time."""
+    own time, so UK time unless they say how far from Greenwich. "21/12/2026": Samsung's way, the day first."""
     m = _SENT_RE.search(_tagless(body[:60_000]))
     m = m and _SENT_AT_RE.search(m[1])
     if not m:
         return None
+    zone = re.match(r"[\s(]*(?:GMT|UTC)?\s*([+-])(\d\d):?(\d\d)\b", m.string[m.end():])
     try:
-        day = datetime(int(m["y"] or m["y2"]), _MONTHS[(m["m"] or m["m2"])[:3].lower()], int(m["d"] or m["d2"]), tzinfo=UK)
+        clock = timezone((-1 if zone[1] == "-" else 1) * timedelta(hours=int(zone[2]), minutes=int(zone[3]))) if zone else UK
+        month = int(m["m3"] or m["m4"]) if m["m3"] or m["m4"] else _MONTHS[(m["m"] or m["m2"])[:3].lower()]
+        day = datetime(int(m["y3"] or m["y4"] or m["y"] or m["y2"]) % 100 + 2000, month, int(m["d3"] or m["d4"] or m["d"] or m["d2"]), tzinfo=clock)
     except ValueError:
         return None
     at = _clock(day, *m.groups()[-3:])
@@ -458,9 +464,9 @@ def take(session_factory: sessionmaker[Session], user_id: int, *, sender: str, s
     now = datetime.now(timezone.utc)
     sent = received.replace(tzinfo=timezone.utc) if received is not None and received.tzinfo is None else received
     by_hand = not _EBAY_RE.search((sender or "")[:500])
-    if by_hand and (original := sent_time(body)) is not None and now - timedelta(days=30) < original < now + timedelta(hours=1):
+    if by_hand and (original := sent_time(body)) is not None and original < now + timedelta(hours=1):
         sent, by_hand = original, False  # as good as the e-mail itself
-    sent = min(sent, now) if sent is not None and sent > now - timedelta(days=30) else now
+    sent = min(sent, now).astimezone(timezone.utc) if sent is not None else now  # an old one is as old as it is: what has ended is cleared away
     try:
         alert = read_alert(subject, body, sent, by_hand=by_hand)
     except Exception:  # anyone can write to a forwarding address: one odd e-mail must not be sent again and again
