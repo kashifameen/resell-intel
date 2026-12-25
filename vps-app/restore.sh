@@ -68,7 +68,7 @@ if [[ "$TODO" == check ]]; then with_backup check; exit; fi
 
 # Ctrl-C ends it here and now, until the data is being swapped. Without this line bash forgets a Ctrl-C that comes just as
 # docker is done, and goes on to put the backup back after all.
-trap 'exit 130' INT
+trap 'trap "" INT TERM HUP; exit 130' INT  # and a second one must not cut off starting the app again
 say "Checking the backup ..."
 if ! with_backup check; then
   say "Nothing was changed."
@@ -94,8 +94,8 @@ settle() {
 } >/dev/null 2>&1
 finish() {
   local code=$? ended="The restore did NOT happen. The app is running with the data it had."
-  trap - EXIT
   trap '' INT TERM HUP
+  trap - EXIT
   [[ "$STOPPED" == 0 ]] || settle
   if [[ "$RESTORED" == 1 ]]; then ended="Done: the app is running with the restored data."
   elif [[ "$(database)" != "$BEFORE" ]]; then ended="The app is running with the restored data, but the restore was cut off near its end. Run the same command again to finish it."; fi

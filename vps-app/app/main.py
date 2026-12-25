@@ -121,7 +121,8 @@ def create_app(
                 sent = await send_user_alert(
                     app_settings, session_factory, user_id=user.id, topic=topic, title=title, body=body,
                     click_url=(raffle.entry_url if kind == "preorder" and raffle.entry_url
-                               else app_settings.normalized_base_url + "/raffles"),
+                               else f"{app_settings.normalized_base_url}/raffles?show={raffle.id}#raffle-{raffle.id}"),
+                    links=[("Open shop page", raffle.entry_url or "")],
                 ) or sent
             except Exception:  # one person's settings must not cost the others the alert
                 logging.getLogger("resell-intel.main").exception("Raffle alert failed for user %s", user.id)
