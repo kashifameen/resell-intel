@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import Settings
 from app.models import Deal, LedgerEntry, OAuthMailAccount, ProcessedEmail, User, UserDealState
 from app.security import TokenCipher
-from app.services import mail_queue, microsoft, order_lines
+from app.services import auction_mail, mail_queue, microsoft, order_lines
 from app.services.ai_budget import AIBudgetExceeded
 from app.services.lego import is_lego_set, number_in
 from app.services.purchase_match import is_of
@@ -54,6 +54,7 @@ class InboundEmail:
     sender: str
     body_text: str
     received_at: datetime | None = None
+    with_links: str = ""  # an eBay saved-search e-mail as it came, for services/auction_mail.py: ``body_text`` loses its links
 
     def __post_init__(self) -> None:
         self.internet_message_id, self.subject, self.sender, self.body_text = map(storable, (self.internet_message_id, self.subject, self.sender, self.body_text))
@@ -69,6 +70,7 @@ class ImportResult:
     skipped_duplicates: int = 0
     failed: int = 0  # could not be read this time
     unpaid: bool = False  # ... because the AI allowance is used up, which is not the e-mail's fault
+    auctions: int | None = None  # it was an eBay saved-search e-mail, with this many new auctions
 
 
 def _without_code(raw: str) -> str:
@@ -541,16 +543,19 @@ async def fetch_graph_messages(
                     continue
                 body = m.get("body") or {}
                 content = body.get("content") or m.get("bodyPreview") or ""
+                sender = ((m.get("from") or {}).get("emailAddress") or {})
+                sender = f"{sender.get('name', '')} <{sender.get('address', '')}>"
+                as_it_came = storable(content) if auction_mail.is_alert(sender, str(m.get("subject") or ""), content) else ""
                 if (body.get("contentType") or "").lower() == "html":
                     content = html_to_text(content)
-                sender = ((m.get("from") or {}).get("emailAddress") or {})
                 messages.append(
                     InboundEmail(
                         internet_message_id=message_id,
                         subject=str(m.get("subject") or ""),
-                        sender=f"{sender.get('name', '')} <{sender.get('address', '')}>",
+                        sender=sender,
                         body_text=order_lines.tidy(content)[:mail_queue.LONGEST],
                         received_at=received,
+                        with_links=as_it_came,
                     )
                 )
             url = data.get("@odata.nextLink")
@@ -596,7 +601,11 @@ async def sync_microsoft_account(
     for email in messages:
         kept = None
         try:
-            r = await import_email(session_factory, user_id, email, extractor)
+            if email.with_links and (new := auction_mail.take(session_factory, user_id, sender=email.sender, subject=email.subject, body=email.with_links,
+                                                              message_id=email.internet_message_id.strip(), received=email.received_at)) is not None:
+                r = ImportResult(processed=1, auctions=new)
+            else:
+                r = await import_email(session_factory, user_id, email, extractor)
         except Exception:  # one e-mail must not keep the others out
             logger.exception("An order email of user %s could not be imported", user_id)
             r = ImportResult(failed=1)

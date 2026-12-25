@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-
 import asyncio
 import contextlib
 import json
@@ -17,6 +16,7 @@ from sqlalchemy import func, select, update
 
 from app.auth import clear_session_cookie, get_current_user, login_redirect, request_is_https, set_session_cookie
 from app.models import DeviceToken, OAuthMailAccount, RetailerDiscount, User
+from app.routers.auctions import settings_panel
 from app.routers.auth_routes import start_microsoft_flow
 from app.security import TooBusy, check_password, hash_password_async, weak_password
 from app.services import mail_queue, microsoft, mutes
@@ -64,6 +64,7 @@ def _render_settings(
                                          .order_by(func.lower(RetailerDiscount.shop))).scalars())
         muted = mutes.current(db, user.id)
         unread_mail = mail_queue.subjects(db, user.id)
+        auction_panel = settings_panel(request, db, user) if template_name == "settings.html" else None
     ntfy_topic = runtime_settings.ntfy_topic or (settings.ntfy_topic if user.is_admin else "")
     ntfy_subscribe_url = f"{settings.ntfy_public_url.rstrip('/')}/{ntfy_topic.lstrip('/')}" if ntfy_topic else ""
     mail_status = request.query_params.get("mail", "")
@@ -89,6 +90,8 @@ def _render_settings(
             "shop_discounts": shop_discounts,
             "discount_examples": examples_for([d.shop for d in shop_discounts]),
             "alert_category_choices": ALERT_CATEGORY_CHOICES,
+            "auction_panel": auction_panel,
+            "auctions_saved": request.query_params.get("auctions", ""),
             "selected_alert_categories": runtime_settings.notify_category_set,
             "version_info": settings.read_version_info(),
             "saved": saved,

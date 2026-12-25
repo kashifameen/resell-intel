@@ -328,6 +328,60 @@
   </section>
   {% endif %}
 
+  <section id="auctions" class="glass-card scroll-mt-20 space-y-4 rounded-2xl border border-slate-800/90 p-5 sm:p-6">
+    <div>
+      <h2 class="text-[15px] font-bold text-white">eBay auctions</h2>
+      <p class="mt-1 text-xs text-slate-400">What a winning bid must leave you after eBay's fee, both postages and packaging. The <a href="/auctions" class="text-emerald-300 underline">Auctions tab</a> works out every max bid from these.</p>
+    </div>
+    {% if auctions_saved == "saved" %}<div class="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-200">Saved. Every max bid uses these now.</div>
+    {% elif auctions_saved == "error" %}<div class="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2 text-xs text-rose-200">Not saved: every box needs a number{% if current_user.is_admin %}, results a day 0 to {{ auction_panel.most_per_day }}, checks a day 1 to {{ auction_panel.most_checks }}{% endif %}.</div>{% endif %}
+    <form method="post" action="/settings/auctions" class="space-y-4">
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <label class="block text-xs font-medium text-slate-400">Least net profit (£)<input name="auction_min_profit_gbp" type="number" step="0.01" min="0" max="10000" required value="{{ '%.2f'|format(runtime_settings.auction_min_profit_gbp) }}" class="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none" /></label>
+        <label class="block text-xs font-medium text-slate-400">Least ROI (%)<input name="auction_min_roi_pct" type="number" step="0.1" min="0" max="1000" required value="{{ '%g'|format(runtime_settings.auction_min_roi_pct) }}" class="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none" /></label>
+        {% if current_user.is_admin %}
+        <label class="block text-xs font-medium text-slate-400">Apify results a day, at most<input name="auction_results_per_day" type="number" step="1" min="0" max="{{ auction_panel.most_per_day }}" required value="{{ auction_panel.apify.today_cap }}" class="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none" /></label>
+        <label class="block text-xs font-medium text-slate-400">Apify checks a day<select name="auction_checks_per_day" class="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none">{% for n, hours in auction_panel.check_hours.items() %}<option value="{{ n }}" {% if n == auction_panel.apify.checks_a_day %}selected{% endif %}>{{ n }}: {{ hours }}</option>{% endfor %}</select></label>
+        {% endif %}
+      </div>
+      {% if auction_panel.apify %}
+      <p class="text-xs text-slate-400" data-auction-apify>The Apify check is <strong class="text-slate-200">{{ "on" if auction_panel.apify.enabled else "off" }}</strong> (switch it under Deal sources, Watchlist). Used {{ auction_panel.apify.today_used }} of {{ auction_panel.apify.today_cap }} results today and {{ auction_panel.apify.month_used }} this month, out of the 1,200 it shares with the sold-price checks. {{ auction_panel.apify.today_cap }} a day is about {{ auction_panel.apify.today_cap * 30 }} a month.{% if auction_panel.apify.last_problem %} <span class="text-amber-200">{{ auction_panel.apify.last_problem }}.</span>{% endif %}</p>
+      {% endif %}
+      <div class="space-y-2 text-sm text-slate-200">
+        <label class="flex items-start gap-2.5"><input type="checkbox" name="auction_digest" value="1" {% if runtime_settings.auction_digest %}checked{% endif %} class="mt-0.5 h-4 w-4 accent-emerald-500" /><span>One list a day of the best auctions, from 08:00</span></label>
+        <label class="flex items-start gap-2.5"><input type="checkbox" name="auction_alerts" value="1" {% if runtime_settings.auction_alerts %}checked{% endif %} class="mt-0.5 h-4 w-4 accent-emerald-500" /><span>Alert me when one ends within 2 hours and is still 30% or more under its Safe Max Bid</span></label>
+      </div>
+      <button type="submit" class="btn btn-go">Save auction settings</button>
+    </form>
+
+    <details class="rounded-xl border border-slate-800 bg-slate-950/70 p-4" {% if not auctions_saved %}open{% endif %}>
+      <summary class="cursor-pointer text-sm font-semibold text-white">Setup guide: get eBay to e-mail you new auctions, free</summary>
+      <p class="mt-2 text-xs text-slate-400">Takes about five minutes. Copy it to do it on your computer, where saving searches is quickest.</p>
+      <button type="button" data-copy-from="#auction-guide" class="btn mt-3">Copy setup guide</button>
+      <textarea id="auction-guide" readonly rows="14" aria-label="Setup guide" class="mt-3 w-full rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] leading-relaxed text-slate-300">EBAY AUCTION ALERTS
+
+1. Sign in to eBay UK, then open each address below. Check that the filters say Condition: New, Buying format: Auction and Item location: UK Only.
+2. Press "Save this search" and leave e-mail alerts on. eBay usually e-mails once a day for each search.
+3. Send those e-mails on to this address:
+   {{ forwarding_address }}
+   Gmail: search for   from:(ebay.com OR ebay.co.uk) subject:(match OR matches OR new)   then Create filter, Forward it to, and pick the address.
+   Outlook: Settings, Mail, Rules, Add new rule. From includes "ebay" and Subject includes "match". Forward to the address.
+   If your Outlook mailbox is connected to this app already, skip this step.
+4. New auctions show up in the Auctions tab a minute or so after the e-mail arrives.
+
+SEARCHES TO SAVE
+{% for name, url in auction_panel.searches %}
+{{ loop.index }}. {{ name }}
+{{ url }}
+{% else %}
+Your watchlist is empty. Add products to it and their searches appear here.
+{% endfor %}</textarea>
+      {% if auction_panel.searches %}
+      <ol class="mt-3 list-decimal space-y-1.5 pl-5 text-xs text-slate-400" data-saved-searches>{% for name, url in auction_panel.searches %}<li class="break-words"><a href="{{ url }}" target="_blank" rel="noopener noreferrer" class="text-emerald-300 underline">{{ name }}</a></li>{% endfor %}</ol>
+      {% endif %}
+    </details>
+  </section>
+
   <section id="mail" class="glass-card rounded-2xl border border-slate-800/90 p-5 sm:p-6 space-y-4">
     <h2 class="text-[15px] font-bold text-white">Automated Order Email Sync</h2>
     {% if mail_status == 'connected' %}

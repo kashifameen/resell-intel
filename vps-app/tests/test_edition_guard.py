@@ -62,6 +62,7 @@ OTHER = [  # one title says something that the other does not: each pair is two 
     ("Shark FlexStyle HD440UK", "Shark FlexStyle HD440UK Gift Set"), ("Shark FlexStyle HD440UK", "Shark FlexStyle HD430UK"),
     ("Dyson Airwrap Origin", "Dyson Airwrap Complete Long"), ("Dyson Supersonic Hair Dryer", "Dyson Supersonic Hair Dryer EU plug"),
     ("Dyson Supersonic Hair Dryer", "Dyson Supersonic Hair Dryer refurbished"),
+    ("ASUS ROG Xbox Ally", "ASUS ROG Xbox Ally X"), ("ASUS ROG Xbox Ally", "ASUS ROG Xbox Ally X Handheld New Sealed"), ("ASUS ROG Ally", "ASUS ROG Ally X Handheld"),
     ("Combat Patrol: Orks", "Combat Patrol Orks new on sprue"), ("Angron The Red Angel (Hardback) Black Library", "Angron The Red Angel limited edition Black Library"),
     # these name no lane, and say it all the same
     ("Paco Rabanne 1 Million 100ml", "Paco Rabanne 1 Million 50ml"), ("Baccarat Rouge 540 70ml", "Baccarat Rouge 540 70ml tester"),
@@ -75,6 +76,8 @@ THE_SAME = [  # said another way, or chatter
     ("Jellycat Bashful Beige Bunny Little", "Jellycat Bashful Beige Bunny Small"), ("Jellycat Bashful Beige Bunny Original", "Jellycat Bashful Beige Bunny Medium 31cm"),
     ("THE MONSTERS Big Into Energy Series Vinyl Plush Pendant Blind Box", "Pop Mart Labubu Big Into Energy Blind Box"),
     ("Labubu Big Into Energy Blind Box RRP £25", "Pop Mart Labubu Big Into Energy Blind Box genuine"),
+    ("THE MONSTERS Have a Seat Vinyl Plush Whole Set", "Pop Mart Labubu Have a Seat Vinyl Plush Whole Set 6 pcs"), ("THE MONSTERS Have a Seat Vinyl Plush Whole Set", "Pop Mart Labubu Have a Seat Vinyl Plush Whole Set of 6 boxes"),
+    ("ASUS ROG Xbox Ally", "ASUS ROG Xbox Ally Handheld New Sealed"), ("ASUS ROG Xbox Ally X", "ASUS ROG Xbox Ally X Handheld New Sealed"),  # a console, not a game for the Xbox
     ("Astro Bot (PS5)", "Astro Bot PlayStation 5 CIB"), ("Clair Obscur Expedition 33 Collector's Edition PS5", "Clair Obscur Expedition 33 Collectors Edition PlayStation 5"),
     ("The Fires of December Signed Exclusive Edition Waterstones", "The Fires of December Signed Edition Waterstones"),
     ("The End and the Death: Volume II (Hardback)", "The End and the Death Volume 2 Hardback Siege of Terra Dan Abnett"),
@@ -490,3 +493,12 @@ def test_a_price_stored_from_another_edition_is_not_used_again(app):
     assert memory.knows(text) and memory.handle(lead, runtime) is not None
     stored("wrong", ["Resident Evil Requiem PS5 New Sealed", "Resident Evil Requiem Collector's Edition PS5 New"])
     assert memory.handle(lead, runtime) is None and memory.stats["priced_from_another_edition"] == 1
+
+
+def test_the_rog_ally_and_the_ally_x_are_never_priced_together():
+    """Both were priced from one list of sales, so an Ally for £430 looked like a bargain beside the Ally X for £740."""
+    sold = [SoldCompItem(title=f"ASUS ROG Xbox {name} New", price_gbp=price, condition="Brand New")
+            for name, price in (("Ally Handheld", 430), ("Ally", 420), ("Ally 512GB", 440), ("Ally X", 740), ("Ally X Handheld", 735), ("Ally X", 750))]
+    assert {c.price_gbp for c in agreeing("ASUS ROG Xbox Ally", sold)} == {430, 420, 440}
+    assert {c.price_gbp for c in agreeing("ASUS ROG Xbox Ally X", sold)} == {740, 735, 750}
+    assert product_key("ASUS ROG Xbox Ally") != product_key("ASUS ROG Xbox Ally X")

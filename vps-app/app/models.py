@@ -86,6 +86,16 @@ class AppSettings(Base):
     min_roi_box_pct: Mapped[float] = mapped_column(Float, default=8.0, nullable=False)  # new sealed hobby boxes (services/card_box.py)
     high_priority_on_stacked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # services/stacking.py
 
+    # eBay auctions (services/max_bid.py, services/auctions.py): what a bid must leave after all costs, and what to be told about
+    auction_min_profit_gbp: Mapped[float] = mapped_column(Float, default=15.0, nullable=False)
+    auction_min_roi_pct: Mapped[float] = mapped_column(Float, default=25.0, nullable=False)
+    auction_digest: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    auction_alerts: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)  # ends within 2 hours, 30% under the safe bid
+    auction_digest_day: Mapped[str] = mapped_column(String(10), default="", nullable=False)  # the last UK day that had its digest
+    # the admin's only: how much of the shared Apify allowance auctions may use (services/apify_auctions.py)
+    auction_results_per_day: Mapped[int] = mapped_column(Integer, default=20, nullable=False)
+    auction_checks_per_day: Mapped[int] = mapped_column(Integer, default=2, nullable=False)
+
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
     @property
@@ -650,11 +660,61 @@ class WatchItem(Base):
     last_win_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True, nullable=True)
     dismissed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # removed by the user until it expires
+    auctions_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # services/apify_auctions.py
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     @validates("last_hit_url")
     def _only_links(self, key: str, value: str | None) -> str:
         return web_link(value)
+
+
+class Auction(Base):
+    """An eBay UK auction one user was told about, by a saved-search e-mail or by Apify, and what we know of it. The app never opens
+    eBay itself, so the bid is as old as ``seen_at``. What may be bid is worked out when it is shown, from the prices kept here."""
+
+    __tablename__ = "auctions"
+    __table_args__ = (UniqueConstraint("user_id", "item_number", name="uq_auction_user_item"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    item_number: Mapped[str] = mapped_column(String(20), nullable=False)
+    source: Mapped[str] = mapped_column(String(8), default="email", nullable=False)  # email / apify: who saw it last
+    title: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    title_cut: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # eBay's e-mails end long titles in "…"
+    searched_for: Mapped[str] = mapped_column(String(200), default="", nullable=False)  # the saved search that found it
+    condition: Mapped[str] = mapped_column(String(60), default="", nullable=False)
+    kind: Mapped[str] = mapped_column(String(8), default="auction", nullable=False)  # auction / fixed (Buy It Now)
+    # None: not said, which is never the same as nought
+    price_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    postage_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    bids: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    seller: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    seller_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    seller_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True, nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
+    details_asked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # Apify was asked for what the e-mail left out
+
+    # filled in by services/auctions.py: which product it is and what that sells for, or why it is left out
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True, nullable=True)
+    left_out: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    product: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    category: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    market_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # eBay UK sold median
+    low_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # ... and 25th percentile
+    sales: Mapped[int] = mapped_column(Integer, default=0, nullable=False)  # how many sold prices it rests on
+    sold_30d: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    priced_on: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    watch_item_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("watch_items.id", ondelete="SET NULL"), nullable=True)
+
+    digested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    alerted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    dismissed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+
+    @property
+    def url(self) -> str:
+        return f"https://www.ebay.co.uk/itm/{self.item_number}"
 
 
 class PricePoint(Base):

@@ -226,7 +226,7 @@ _SIZE_RES = tuple((name, _rx(words)) for name, words, _, _ in _SIZES)
 _LITTLE_RE = _rx(r"little")
 
 _WHOLE_RE = _rx(
-    r"(?:whole|full|complete|entire)\s+(?:sealed\s+)?(?:sets?|case|box|display|tray|carton|collection)(?:\s+(?:of\s+)?(?:\d{1,2}))?|"
+    r"(?:whole|full|complete|entire)\s+(?:sealed\s+)?(?:sets?|case|box|display|tray|carton|collection)(?:\s+(?:of\s+)?(?:(?:[4-9]|1\d|2\d)\s?(?:pcs|pieces|boxes|figures)|\d{1,2}))?|"
     r"sets?\s+of\s+(?:all\s+)?\d{1,2}|(?:box|case|pack|display|carton)\s+of\s+(?:[4-9]|1\d|2\d)|"
     r"sealed\s+(?:case|set|carton|display|tray|box\s+of\s+\d+)|display(?:\s+box)?(?!\s+(?:case|stand))|carton|"
     r"(?:[4-9]|1\d|2\d)\s?-?\s?(?:x\s?)?(?:sealed\s+)?(?:blind\s+)?(?:box(?:es)?|packs?|pcs|pieces|figures?)(?:\s+set)?|"
@@ -367,7 +367,7 @@ _PLATFORMS = tuple((name, _rx(words)) for name, words in (
     ("3ds", r"(?:nintendo\s+)?(?:new\s+)?3ds"), ("ds", r"(?:nintendo\s+)?ds"), ("wii u", r"(?:nintendo\s+)?wii\s?u"), ("wii", r"(?:nintendo\s+)?wii"),
     ("pc", r"pc")))
 _HARDWARE_RE = _rx(  # (not "case", "light", "portal" or "quest": those are in games' names)
-    r"controllers?|headsets?|earbuds|dualsense|dualshock|joy\s?-?\s?cons?|consoles?|handheld|oled|switch\s+lite|\d+\s?(?:gb|tb)|game\s?pads?|"
+    r"rog\s+(?:xbox\s+)?ally|controllers?|headsets?|earbuds|dualsense|dualshock|joy\s?-?\s?cons?|consoles?|handheld|oled|switch\s+lite|\d+\s?(?:gb|tb)|game\s?pads?|"
     r"(?:thumb|touch)\s?pads?|chargers?|charging|docks?|docking|memory\s+cards?|ssd|hdd|"
     r"(?:playstation|ps)\s+portal|remote\s+play|media\s+remote|steering|racing\s+wheel|network|smart\s+(?:switch|plug|home)|"
     r"(?:light|dimmer|wall|power|foot|usb|hdmi|port|rocker|toggle)\s+switch(?:es)?|switch(?:es)?\s+(?:socket|plate)|kvm|poe|gigabit|"
@@ -590,6 +590,9 @@ def _sizes_ml(text: str) -> set[int]:
     return found
 
 
+_ALLY_X_RE = re.compile(r"\brog\s+(?:xbox\s+)?ally\s?x(?!\w)")  # £740, and the ROG Ally £430: one letter, which no other rule compares
+
+
 def _ordinary_facts(r: _Reader, which: frozenset[str]) -> None:
     """What can be compared on every product, as it costs nothing: many titles do not show their lane ("1 Million 100ml")."""
     for name, rx in _HANDLED:
@@ -597,6 +600,8 @@ def _ordinary_facts(r: _Reader, which: frozenset[str]) -> None:
             r.take(name, rx)
     if kind_of_box(r.raw) and r.has(_rx(r"box(?:es)?|cases?|delight")):
         r.cut(_IN_THE_BOX_OF_CARDS_RE)
+    if r.has(_ALLY_X_RE):
+        r.said.add("model:ally x")
     for name, rx in _SIGNED:
         if r.take(f"signed:{name}", rx):
             r.cut(_SIGNED[2][1])

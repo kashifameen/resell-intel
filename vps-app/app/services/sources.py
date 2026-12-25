@@ -71,6 +71,10 @@ SOURCES: tuple[Source, ...] = (
            "the ones selling well above retail. Needs the auto-watchlist on.", group=WATCH, channel=WEEKLY_CHECK),
     Source("retiring_lego_enabled", "Retiring LEGO sets", "LEGO's own list of sets it is about to stop making, read once a week. Each is watched at 30% off its UK "
            "retail price, to hold until it has sold out. Uses no searches. Needs the auto-watchlist on.", group=WATCH),
+    Source("auctions_enabled", "eBay auctions from your saved searches", "Reads the saved-search e-mails eBay sends you and tells you which auctions are well under what the "
+           "item sells for. Free: no searches, no AI.", group=WATCH),
+    Source("apify_auctions_enabled", "eBay auction check (Apify)", "Looks for auctions ending in the next 24 hours for the best products on your watchlist, inside a daily cap you set "
+           "under Auctions. Uses part of the 1,200 Apify results a month, never an eBay search. Needs an Apify token.", "apify_token", WATCH),
     Source("telegram_alerts_enabled", "Telegram alerts", "Deal alerts in your Telegram chat.", "telegram_bot_token,telegram_chat_id", ALERTS),
     Source("discord_alerts_enabled", "Discord webhook alerts", "Deal alerts in your own Discord server.", "discord_webhook_url", ALERTS),
 )
