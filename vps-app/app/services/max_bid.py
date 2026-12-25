@@ -305,9 +305,9 @@ class KnownPrice:
     sold_30d: int | None = None
     category: str = ""
     words: frozenset[str] = frozenset()
-    marks: frozenset[str] = frozenset()  # the model numbers, or a Jellycat's sizes, that its post and the sales behind it name
+    marks: frozenset[str] = frozenset()  # what its title, its post and the sales behind it name: ``edition_guard.marks``
     cm: str = ""  # "24cm" from a field of the post. Most sellers leave it out, so it is no part of the name
-    of_a_size: bool = False  # most of the sales name a size, and not a small one: an auction that names none may be the small one
+    of_a_size: bool = False  # of a size that is not a small one, and one has to say so: an auction that names none may be the small one
 
     def age_days(self, now: datetime) -> int:
         return max(0, (now - self.on).days)
@@ -323,13 +323,13 @@ def _sizes(marks: frozenset[str]) -> frozenset[str]:
 def _is_named_by(known: KnownPrice, title: str, marks: frozenset[str], condition: str = "") -> bool:
     """``same_product``, with what the post and the sales behind the price say beside its name: "Shark FlexStyle" from sales of the
     HD440UK is not the price of an HD430UK, and "Jellycat Snow Dragon" from sales of the 66cm one not that of a dragon of any size."""
-    if known.marks and marks and not known.marks & marks or known.of_a_size and not marks:
+    if known.marks and marks and not known.marks & marks or known.of_a_size and not _sizes(marks):
         return False
     return same_product(f"{known.title} {known.cm}" if known.cm and _sizes(marks) else known.title, title, condition)
 
 
 class Behind(NamedTuple):
-    """What a stored price is the price of. No name: of nothing we can name."""
+    """What a stored price is the price of. No name: of nothing we can name. (The sizes its sales named are known all the same.)"""
     name: str = ""
     marks: frozenset[str] = frozenset()
     cm: str = ""
@@ -341,23 +341,40 @@ def _name_behind(title: str, text: str, market: float, sales: list) -> Behind:
     name = told if told.lower().startswith(f"{title} ".lower()) else title  # "Google Pixel 10 Pro", and "Storage: 256GB" in a field
     height = told_height(title, text) if text and JELLYCAT in edition_guard.lanes_of(name) else 0.0
     cm, marks = f"{height:g}cm" if height else "", [edition_guard.marks(sale.title) for sale in sales]
+    nothing = Behind(marks=_sizes(frozenset().union(*marks)))
     # a sale that names its size is held against the size in the field, and one that does not against the name alone
     groups = [(name, [s for s, m in zip(sales, marks) if not cm or not _sizes(m)]), (f"{name} {cm}", [s for s, m in zip(sales, marks) if cm and _sizes(m)])]
     if height and any(other_height(height, s.title) for s in sales) or any(edition_guard.priced_from_another(called, [s.title for s in some]) for called, some in groups):
-        return Behind()
+        return nothing
     if name != title and sales:
         paid = [s.price_gbp for called, some in groups for s in some
                 if is_same_item(called, SoldCompItem(title=s.title, price_gbp=s.price_gbp, condition=s.condition or ""))]
         if not paid or median(paid) < 0.95 * market:
-            return Behind()  # the dearer sizes made that price
-    sized = [m for m in marks if _sizes(m)]
-    return Behind(name, frozenset().union(edition_guard.marks(f"{name} {cm}") if cm else (), *marks), cm,
-                  2 * len(sized) > len(sales) and not all(m <= _SMALL_SIZES for m in sized))
+            return nothing  # the dearer sizes made that price
+    named, said = [m for m in marks if _sizes(m)], frozenset().union(*marks)
+    # one seller of a pendant who counts "6 figures" tells nothing, and most of them do
+    said -= {m for m in said if m.startswith("form:") and 2 * sum(m in one for one in marks) <= len(sales)}
+    own = edition_guard.marks(f"{name} {cm}") if cm else frozenset()
+    has_to_say = 2 * len(named) >= max(1, len(sales)) or cm and edition_guard.always_in_sizes(name)
+    return Behind(name, said | own, cm, bool(has_to_say) and not _sizes(said | own) <= _SMALL_SIZES)
 
 
-def _all_sizes(prices: list[KnownPrice]) -> frozenset[str]:
-    """The sizes of a Jellycat that these prices are of: with two of them, an auction or an entry that names none may be either."""
-    return frozenset().union(*(_sizes(p.marks) for p in prices))
+def _each_size(prices: list[KnownPrice]) -> list[KnownPrice]:
+    """The best price of each size of a Jellycat among these (newest first): one for anything that has no sizes, or only one on file."""
+    if len(frozenset().union(*(_sizes(p.marks) for p in prices))) < 2:
+        return [_best(prices)]
+    by_size: dict[frozenset[str], list[KnownPrice]] = {}
+    for p in prices:
+        by_size.setdefault(_sizes(p.marks), []).append(p)
+    return [_best(same) for same in by_size.values()]
+
+
+class _Book(NamedTuple):
+    read_at: datetime
+    prices: list[KnownPrice]  # one for each product
+    by_key: dict[str, list[KnownPrice]]  # every price of each product that has a key, the newest first
+    toys: dict[frozenset[str], list[KnownPrice]]  # every price of each Jellycat, whatever its size, by its name without the size
+    sizes: dict[frozenset[str], set[str]]  # every size of it we have heard of, also from sales that made no price we can use
 
 
 def _best(prices: list[KnownPrice]) -> KnownPrice:
@@ -374,7 +391,7 @@ class PriceBook:
 
     def __init__(self, session_factory, now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> None:
         self.session_factory, self._now = session_factory, now
-        self._books: dict[int, tuple[datetime, list[KnownPrice], dict[str, list[KnownPrice]]]] = {}
+        self._books: dict[int, _Book] = {}
         self._keys: dict[tuple[str, str], tuple[str, frozenset[str]]] = {}
         self._told: dict[tuple[str, str, float, str], Behind] = {}
         self._lock = Lock()
@@ -390,7 +407,7 @@ class PriceBook:
             known = self._keys[(title, url)] = product_key(title, url), _tokens(norm(_one_way(title)))
         return known
 
-    def _read(self, user_id: int) -> Iterable[KnownPrice]:
+    def _read(self, user_id: int, sizes: dict[frozenset[str], set[str]]) -> Iterable[KnownPrice]:
         since = self._now() - timedelta(days=STALE_DAYS)
         with self.session_factory() as db:
             deals = db.execute(
@@ -405,8 +422,12 @@ class PriceBook:
                        LedgerEntry.value_market_gbp > 0, LedgerEntry.value_low_gbp > 0, LedgerEntry.value_comps > 0)).all()
             told = self._what_was_sold(db, deals, since)
         for deal_id, title, url, market, low, sales, on, sold_30d, category in deals:
-            if (it := told[deal_id]).name:
-                yield replace(self._known(it.name, url or "", market, low, sales, on, sold_30d, category or ""), marks=it.marks, cm=it.cm, of_a_size=it.of_a_size)
+            it = told[deal_id]
+            if it.marks and (toy := edition_guard.toy_name(title)):
+                sizes.setdefault(toy, set()).update(_sizes(it.marks))
+            if it.name:
+                p = self._known(it.name, url or "", market, low, sales, on, sold_30d, category or "")
+                yield replace(p, marks=p.marks | it.marks, cm=it.cm, of_a_size=it.of_a_size)
         for title, market, low, sales, on, sold_30d in held:
             yield self._known(title, "", market, low, sales, on, sold_30d, "")
 
@@ -436,29 +457,56 @@ class PriceBook:
         key, words = self._key(title, url)
         if key.startswith("lego:") and key[5:] not in title:
             title = f"{title} {key[5:]}"  # the shop gave the set's number in its link only
-        return KnownPrice(title=title, key=key, market=market, low=min(low, market), sales=sales or 0, on=_aware(on), sold_30d=sold_30d, category=category, words=words)
+        return KnownPrice(title=title, key=key, market=market, low=min(low, market), sales=sales or 0, on=_aware(on), sold_30d=sold_30d, category=category, words=words,
+                          marks=edition_guard.marks(title))
 
     def prices(self, user_id: int) -> list[KnownPrice]:
         """One price for each product, the best we have: the newest, unless that rests on one or two sales and a slightly older one does not."""
-        return self._book(user_id)[0]
+        return self._book(user_id).prices
 
-    def _book(self, user_id: int) -> tuple[list[KnownPrice], dict[str, list[KnownPrice]]]:
-        """(one price for each product, every price of each product that has a key, the newest first)"""
+    def _book(self, user_id: int) -> _Book:
         with self._lock:
             read = self._books.get(user_id)
-            if read is None or self._now() - read[0] > FRESH_FOR:
+            if read is None or self._now() - read.read_at > FRESH_FOR:
                 named: dict[str, list[KnownPrice]] = {}
-                for p in sorted(self._read(user_id), key=lambda p: p.on, reverse=True):
+                toys: dict[frozenset[str], list[KnownPrice]] = {}
+                sizes: dict[frozenset[str], set[str]] = {}
+                for p in sorted(self._read(user_id, sizes), key=lambda p: p.on, reverse=True):
                     named.setdefault(p.key or " ".join(p.title.lower().split()), []).append(p)
-                read = self._books[user_id] = self._now(), [_best(same) for same in named.values()], {name: same for name, same in named.items() if same[0].key}
-            return read[1], read[2]
+                    if toy := edition_guard.toy_name(p.title):
+                        toys.setdefault(toy, []).append(p)
+                        sizes.setdefault(toy, set()).update(_sizes(p.marks))
+                read = self._books[user_id] = _Book(self._now(), [_best(same) for same in named.values()], {name: same for name, same in named.items() if same[0].key}, toys, sizes)
+            return read
+
+    def _could_be(self, user_id: int, title: str, short: bool = False) -> tuple[frozenset[str], list[KnownPrice]]:
+        """The sizes of the Jellycat this title names, when it does not say which and we have heard of more than one, and the price of each
+        that has one. ``short``: the title may also be a part of the toy's name."""
+        toy, book = edition_guard.toy_name(title), self._book(user_id)
+        if not toy or _sizes(edition_guard.marks(title)):
+            return frozenset(), []
+        names = [name for name in book.sizes if name <= toy or short and toy <= name]
+        sizes, same = frozenset().union(*(book.sizes[name] for name in names)), [p for name in names for p in book.toys.get(name, ())]
+        if len(sizes) < 2:
+            return frozenset(), []
+        return sizes, _each_size(sorted(same, key=lambda p: p.on, reverse=True)) if same else []
+
+    def _cheapest_size(self, user_id: int, title: str) -> KnownPrice | None:
+        """The cheapest of ``_could_be``, or None when that is a big one and there is another without a price: that may be the small one."""
+        sizes, each = self._could_be(user_id, title)
+        one = min(each, key=lambda p: p.low, default=None)
+        own = _sizes(one.marks) if one else frozenset()
+        return one if sizes <= frozenset().union(*(p.marks for p in each)) or own and own <= _SMALL_SIZES else None
 
     def price_of(self, user_id: int, title: str, condition: str = "") -> KnownPrice | None:
         """The sold price of the product this title names, or None when we have none or cannot be sure which one it is."""
         title = " ".join((title or "").split())
         if len(title) < 4:
             return None
-        prices, by_key = self._book(user_id)
+        if self._could_be(user_id, title, short=True)[0]:
+            return None  # it may be the small one, and it may be one we have no price of
+        book = self._book(user_id)
+        prices, by_key = book.prices, book.by_key
         key, words = self._key(title)
         # one key can stand for several spellings, and not each of them passes: every title we have for it gets its turn
         marks = edition_guard.marks(title)
@@ -468,7 +516,7 @@ class PriceBook:
                     return None  # "LEGO 75192 Porg": one shop's title was no more than the number, another's says what the set is called
                 if not _name_words((best := _best(ours)).title):
                     return replace(best, title=max(ours, key=lambda p: len(_name_words(p.title))).title)
-            return _best(ours) if marks or len(_all_sizes(ours)) < 2 else None
+            return _best(ours)
         if key.startswith("lego:"):
             return None
         # another shop's words for it. Nearly all the words of the name we know must be there, or the full test below fails anyway.
@@ -482,8 +530,6 @@ class PriceBook:
             fit = {p: _is_named_by(replace(same[0], marks=p[0], cm=p[1], of_a_size=p[2]), title, marks, condition) for p in {(p.marks, p.cm, p.of_a_size) for p in same}}
             if same := [p for p in same if fit[p.marks, p.cm, p.of_a_size]]:
                 fits.setdefault(name or spelling, []).extend(same)
-        if not marks and len(_all_sizes([p for same in fits.values() for p in same])) > 1:
-            return None
         found = [_best(sorted(same, key=lambda p: p.on, reverse=True)) for same in fits.values()]
         if not found:
             return None
@@ -493,21 +539,24 @@ class PriceBook:
     def known_set(self, user_id: int, title: str) -> bool:
         """It has the number of a LEGO set we have a price for: when ``price_of`` still says no, it is not that set as a whole."""
         key = self._key(" ".join((title or "").split()))[0]
-        return key.startswith("lego:") and key in self._book(user_id)[1]
+        return key.startswith("lego:") and key in self._book(user_id).by_key
 
     def price_of_entry(self, user_id: int, item) -> tuple[KnownPrice, int] | None:
         """The price behind a watchlist entry, and how many products it could be. An entry typed by hand ("labubu whole set") may fit
         several: the cheapest of them is given, so that its max bid is never too high for the others."""
-        prices, by_key = self._book(user_id)
+        book = self._book(user_id)
+        prices, by_key = book.prices, book.by_key
         named = item.note or (item.term if item.kind != "url" else "")
+        if sizes := self._could_be(user_id, named)[0]:
+            return (one, len(sizes)) if (one := self._cheapest_size(user_id, named)) else None
         same = [p for p in by_key.get(item.product_key, ()) if not named or comparable(p.title, named) and comparable(named, p.title)] if item.product_key else []
         if same:  # one key can stand for two products ("ROG Ally" and "ROG Ally X"): only what is comparable counts, as on the watchlist
-            sizes = 0 if edition_guard.marks(named) else len(_all_sizes(same))
-            return (min(same, key=lambda p: p.low), sizes) if sizes > 1 else (_best(same), 1)
+            return _best(same), 1
         for title in dict.fromkeys(t for t in (item.note, item.term if item.kind != "url" else "") if t):
             if p := self.price_of(user_id, title):
                 return p, 1
         if item.kind not in ("keyword", "sku") or item.source or len(item.term.strip()) < 4:
             return None
-        fits = [p for p in prices if term_matches(item.kind, item.term, p.title, "", [])]
+        matching = [p for p in prices if term_matches(item.kind, item.term, p.title, "", [])]
+        fits = [one for p in matching for one in _each_size(by_key.get(p.key) or [p]) if not self._could_be(user_id, p.title)[0] or self._cheapest_size(user_id, p.title)]
         return (min(fits, key=lambda p: p.low), len(fits)) if fits else None

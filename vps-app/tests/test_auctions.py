@@ -1017,12 +1017,50 @@ def test_a_size_in_a_field_that_no_seller_repeats_keeps_the_price(hunt):
     price = _toy(hunt, field="24cm", deal_id="d2", market=61, when=NOW, comps=_comps((f"{name} BNWT", 61), (f"{name} 24cm New", 62), (f"{name} New with Tags", 60)))
     assert price(f"{name} BNWT New") == 61
     price = _toy(hunt, field="24cm", deal_id="d3", market=120, when=NOW + timedelta(minutes=1), comps=_comps((f"{name} BNWT", 61), (f"{name} 40cm New", 120), (f"{name} 40cm BNWT", 121)))
-    assert price(f"{name} BNWT New") == 61, "the 40cm ones made that price"
+    assert price(f"{name} 24cm BNWT New") == 61, "the 40cm ones made that price"
+    assert price(f"{name} BNWT New") is None, "and there is a 40cm one, as we know now"
     # and with a second size on file, one that names none may be either
     price = _toy(hunt, field="40cm", deal_id="d4", market=121, when=NOW + timedelta(minutes=2))
     assert price(f"{name} BNWT New") is None and price(f"{name} 40cm BNWT New") == 121 and price(f"{name} 24cm BNWT New") == 61
     found = hunt.it.book.price_of_entry(1, entry())
-    assert (found[0].market, found[1]) == (60, 2), "the cheapest of them, as for any entry that could be several"
+    assert (found[0].market, found[1]) == (61, 2), "the cheaper size, as for any entry that could be several"
+
+
+@pytest.mark.parametrize("name", ["Jellycat Amuseable Birthday Cake", "Jellycat Snow Dragon", "Jellycat Bashful Beige Bunny", "Jellycat Fuddlewuddle Lion"])
+@pytest.mark.parametrize("small", ["title", "word", "sales"])
+def test_with_a_big_and_a_small_one_on_file_no_size_means_no_price(hunt, name, small):
+    """The big one has its size in a field, the small one in its title or only in its sales. An auction that names none may be either."""
+    price = _toy(hunt, "small", {"title": f"{name} (18cm)", "word": f"{name} Small", "sales": name}[small], market=25, when=NOW - timedelta(days=1),
+                 comps=_comps((f"{name} 18cm BNWT", 25), (f"{name} 18cm New with Tags", 24), (f"{name} 18cm Soft Toy New", 26)) if small != "word" else [])
+    price = _toy(hunt, "big", name, field="40cm", market=121, when=NOW)
+    assert price(f"{name} BNWT") is None and price(f"{name} 40cm BNWT") == 121
+    for term in (name, " ".join(name.split()[-2:]), f"jellycat {name.split()[-1]}"):
+        for i, kind in enumerate(("keyword", "product")):
+            item = WatchItem(user_id=1, kind=kind, term=term, note=name if kind == "product" else "", product_key=product_key(name) if kind == "product" else "")
+            found = hunt.it.book.price_of_entry(1, item)
+            if small == "sales" and "Snow" not in name:  # sales that name a size the post did not are no price of it, but we have heard of the small one
+                assert found is None, (kind, term)
+            else:
+                assert (found[0].market, found[1]) == (25, 2), (kind, term)
+
+
+def test_a_set_priced_from_figures_is_no_price_of_a_plush_set(hunt):
+    name = "Pop Mart Skullpanda Winter Symphony"
+    _deal(hunt, title=f"{name} Whole Set", market=110, low=105, comps=_comps((f"{name} Whole Set 6 Figures New", 110), (f"{name} Whole Set of 6 Figures New Sealed", 111), (f"{name} 6 Figures Whole Set New", 109)))
+    price = lambda title: getattr(hunt.it.book.price_of(1, title), "market", None)  # noqa: E731
+    assert price(f"{name} Plush Whole Set New") is None and price(f"{name} Whole Set New") == 110
+
+
+def test_one_seller_of_pendants_who_counts_figures_changes_nothing(hunt):
+    name = "Pop Mart Labubu Big Into Energy Plush Whole Set"
+    _deal(hunt, title=name, market=150, low=149, comps=_comps((f"{name} New Sealed", 150), (f"{name} of 6 New", 149), (f"{name} New", 151), (f"{name} 6 Figures New", 150)))
+    assert hunt.it.book.price_of(1, f"{name} New Sealed").market == 150
+
+
+@pytest.mark.parametrize("army", ["Space Marines", "Orks", "Necrons"])
+def test_a_codex_is_a_hardback_whether_it_says_so_or_not(hunt, army):
+    _deal(hunt, title=f"Warhammer 40,000 Codex {army} (HB)", market=45, low=44)
+    assert hunt.it.book.price_of(1, f"Games Workshop Warhammer 40k Codex {army} New Sealed").market == 45
 
 
 def test_new_sales_of_a_deal_count_although_the_price_is_the_same(hunt):

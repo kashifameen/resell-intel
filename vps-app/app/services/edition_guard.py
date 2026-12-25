@@ -1352,7 +1352,7 @@ def other_edition(title: str, other: str) -> bool:
         return True
     # "Back To Black LP" and "Back to Black (Vinyl)": named as often in both, so it is part of the name
     odd = {f for f in odd if not (f.startswith("colour:") and a.words.count(f[7:]) == b.words.count(f[7:]) > 0)}
-    if a.of("counted") and "plush" in b.of("form") or b.of("counted") and "plush" in a.of("form"):
+    if any(one.of("counted") and not one.of("form") and "plush" in two.of("form") for one, two in ((a, b), (b, a))):
         return True
     if GAME in which and _and_an_edition(title) != _and_an_edition(other):
         return True
@@ -1712,12 +1712,27 @@ def _size(e: Edition) -> str:
     return named or next((name for name, _, low, high in _SIZES for n in e.of("height") if low <= int(n) <= high), "")
 
 
+def toy_name(title: str) -> frozenset[str]:
+    """The words of a Jellycat's name without its size: the same for every size of it. Nothing for anything else."""
+    which = lanes_of(title)
+    e = read(title, which)
+    return frozenset(e.words) - {"jellycat"} if JELLYCAT in which and not e.said & _NO_TOY else frozenset()
+
+
+def always_in_sizes(title: str) -> bool:
+    """A line that is sold in several sizes, whatever is on file: "Bashful Beige Bunny"."""
+    return bool(toy_name(title) and _ALWAYS_IN_SIZES_RE.search(_plain(title)))
+
+
 def marks(title: str) -> frozenset[str]:
-    """What tells two machines, or two sizes of one Jellycat, apart although their names agree: "hd440", "size:small". Else nothing."""
+    """What tells two machines, two sizes of one Jellycat, or figures from pendants apart although their names agree: "hd440", "size:small",
+    "form:figure". Else nothing."""
     which = lanes_of(title)
     e = read(title, which)
     if JELLYCAT in which and not e.said & _NO_TOY and (size := _size(e)):
         return frozenset({f"size:{size}"})
+    if POPMART in which:
+        return frozenset(f"form:{form}" for form in e.of("form") or (("figure",) if e.of("counted") else ()))
     return frozenset(e.of("code")) if BEAUTY_TECH in which else frozenset()
 
 
@@ -1771,10 +1786,13 @@ def undecided(title: str, sold_titles: Iterable[str]) -> str:
     return ""
 
 
+_RULES_BOOK_RE = _rx(r"codex(?:es)?|battletomes?|(?:core\s+)?rule\s?books?|core\s+book|army\s+book|index")  # printed as hardbacks only: nobody says so
+
+
 def binding_left_open(title: str, sale: str) -> bool:
     """A Black Library hardback, and somebody's copy that may be the paperback. In a deal the shop's price tells; an auction's bid does not."""
     which = lanes_of(title) | lanes_of(sale)
-    if not {BOOK, WARHAMMER} <= which:
+    if not {BOOK, WARHAMMER} <= which or _RULES_BOOK_RE.search(_plain(title)):
         return False
     a, b = read(title, which), read(sale, which)
     return bool(_kind(a, "binding")) and not _kind(b, "binding") and not _some(b.said, "house:", "tier:", "edges", "signed:", "leather", "slipcase")
