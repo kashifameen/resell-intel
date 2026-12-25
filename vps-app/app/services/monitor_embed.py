@@ -20,7 +20,7 @@ _NOT_A_SHOP = ("ebay.", "vinted.", "depop.", "discord", "bit.ly", "tinyurl.", "n
                "twitter.com", "x.com", "instagram.", "tiktok.", "youtube.", "keepa.", "camelcamelcamel", "pricespy")
 _URL_RE = re.compile(r"https?://[^\s)\]>|\"']+", re.IGNORECASE)
 _EMBED_URL_RE = re.compile(r"^\s*URL:\s*(https?://\S+)", re.IGNORECASE | re.MULTILINE)
-_TITLE_RE = re.compile(r"^\s*Title:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
+_TITLE_RE = re.compile(r"^[^\S\n]*Title:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
 _PRICE_RE = re.compile(r"^\s*(?:Current\s+Price|Price|Now|Sale\s+Price|Our\s+Price)\s*:\s*"
                        r"(?:(?:about|approx\.?|around|only|just)\s+)?(?=£|GBP|[\d,.]+\s*GBP\b)(?:£|GBP)?\s*(\d[\d,]*(?:\.\d{1,2})?)",
                        re.IGNORECASE | re.MULTILINE)

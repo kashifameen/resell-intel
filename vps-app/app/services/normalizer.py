@@ -628,7 +628,8 @@ _NOT_SHOES_RE = re.compile(r"\b(?:back\s?packs?|bags?|rucksacks?|holdalls?|caps?
 
 
 def _title_line(text: str) -> str:
-    m = re.search(r"^\s*Title:\s*(.+)$", text or "", re.IGNORECASE | re.MULTILINE)
+    # not "^\s*": from every blank line that would read all the blank lines behind it
+    m = re.search(r"^[^\S\n]*Title:\s*(.+)$", text or "", re.IGNORECASE | re.MULTILINE)
     return m.group(1) if m else (text or "")[:160]
 
 

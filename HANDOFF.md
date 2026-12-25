@@ -51,7 +51,7 @@ Asked for on 24 Dec: price guards for eight new kinds of goods, calendars of sch
 - Ninja air fryers stay out as bulky (the user's rule). £30 profit needs roughly £35 → £80 or £50 → £97: ordinary Jellycats, single blind boxes and book-box books cannot get there.
 - Perfume goes by Royal Mail inside the UK only: 150 ml a bottle, 4 a parcel, over the counter; not Evri or InPost. eBay forbids testers and decants.
 - Known and left: `research.py`'s AI way can pay for a search outside the guard, only with `deal_ai_enabled` (off). A Ninja CREAMi post without a model number is priced from whatever model the sales name. A post that leaves the binding open gets no price when every sale says hardback. A server with its own `DEAL_FEED_TAGS` in `.env` does not get the new tags.
-- Tests: 5,014 pass, 1 skipped (it needs the `discord` package, which only the bot has).
+- Tests: 5,015 pass, 1 skipped (it needs the `discord` package, which only the bot has).
 - The phone alert names the profit on eBay, the same as the card. Another place to sell is a line of its own, and Vinted only when it has sales of its own. HIGH PRIORITY and the push bar still look at the best exit as before, which for Vinted without sales is eBay's price without fees: worth a decision.
 - An order whose lines do not come to the printed total is marked on `/ledger` and `/holdings` until "Done" is pressed (`mail_queue.to_check`).
 - An invitation or raffle whose estimate failed is told at once and valued again twice (`raffles.TRIED_AGAIN`).

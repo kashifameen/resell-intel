@@ -101,7 +101,7 @@ DOWNLOAD = "Digital Download"  # nobody can sell it on, and lanes.never_worth sa
 _FACTS = r"(\d+(?:\.\d+)?(?:ml|cm|GB|TB)|" + "|".join(sorted(map(re.escape, [
     *(name for name, _ in (*_BINDINGS, *_FORMATS, *_FORMS, *_JELLY_SIZES)), *_CONSOLE_NAMES.values(), "Bookplate", "Tester", "Refill", "Gift Set", "Digital Edition",
     "Game-Key Card", "Code in Box", DOWNLOAD]), key=len, reverse=True)) + ")"
-_TOLD_RE, _A_FACT_RE = re.compile(rf"\s+(?:Nintendo (?=Switch 2$))?{_FACTS}$"), re.compile(rf"(?<!\w)(?:{_FACTS}|disc)(?!\w)", re.IGNORECASE)
+_TOLD_RE, _A_FACT_RE = re.compile(rf"(?<!\s)\s+(?:Nintendo (?=Switch 2$))?{_FACTS}$"), re.compile(rf"(?<!\w)(?:{_FACTS}|disc)(?!\w)", re.IGNORECASE)
 
 
 def split_told(title: str) -> tuple[str, frozenset[str]]:

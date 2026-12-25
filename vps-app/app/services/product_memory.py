@@ -45,7 +45,7 @@ ASK_HOURS = 24  # priced from other shops for want of sales: by tomorrow there m
 VERIFIED_DAYS = 14  # priced from real eBay sales: win or lose, reused for longer (instant, and no lookup)
 MOST_ALIKE = 8  # deals of one product looked at, newest first
 REPEAT_HOURS = 6  # the same shop at the same price inside this window is the same post again
-_TITLE_RE = re.compile(r"^\s*Title:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
+_TITLE_RE = re.compile(r"^[^\S\n]*Title:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
 
 
 def _numbers(tokens: frozenset[str]) -> frozenset[str]:
