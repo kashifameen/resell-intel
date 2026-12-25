@@ -202,7 +202,7 @@ def test_the_app_comes_back_when_the_connection_is_lost(server):
 
 
 # as the real one does it: a stop goes on in the background when the command is cut off, and "up" leaves an app that still runs alone
-STOPPING = """  stop) [ ! -e "$BIN/on" ] || { [ -e "$BIN/stopping" ] || { touch "$BIN/stopping"; setsid sh -c 'sleep 1.5; rm -f "$BIN/on" "$BIN/stopping"' & }
+STOPPING = """  stop) [ ! -e "$BIN/on" ] || { [ -e "$BIN/stopping" ] || { setsid sh -c 'touch "$BIN/stopping"; sleep 1.5; rm -f "$BIN/on" "$BIN/stopping"' & }
         while [ -e "$BIN/on" ]; do sleep 0.05; done; };;
   up) [ ! -e "$BIN/on" ] || exit 0; touch "$BIN/on"; KILL= python"""
 
