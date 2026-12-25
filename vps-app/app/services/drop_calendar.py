@@ -351,7 +351,7 @@ def _same_drop(row: Drop, found: dict[str, Any]) -> bool:
     if row.lane != lanes.WARHAMMER and row.url and found["url"]:  # Games Workshop's news is another page every day
         if page_key(row.url) != page_key(found["url"]):
             return False  # a page each
-        if one_time and _PRODUCT_PAGE_RE.search(found["url"]):
+        if _PRODUCT_PAGE_RE.search(found["url"]):  # whatever the hour: a drop that was put off is told as a new time, not as a second drop
             return True  # "Quicksilver (Special Edition)", and the next day "(Signed Special Edition)" on the same product's page
     names = [(row.title, row.edition), (found["title"], found["edition"])]
     if sum(bool(_BY_RE.search(title)) for title, _ in names) == 1:  # only one of the two names the author: "Stand by Me" is not "Stand by You"

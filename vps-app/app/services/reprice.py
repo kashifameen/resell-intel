@@ -11,6 +11,7 @@ import json
 import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from statistics import median
 
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session, sessionmaker
@@ -376,9 +377,37 @@ KEYS_FLAG = "product_keys_v4.done"  # raise it whenever product_key() names a pr
 KEYS_LOOKED_AT = 400  # of the newest stored prices, at each start: after a roll-back the flag is there, and the older version wrote names of its own
 
 
+def _names_told(db: Session, rows: list) -> dict[int, str]:
+    """The app's own watch entries whose post named the size, storage or console in a field: entry id -> the name its deal would get today.
+
+    An entry from before that is called "Google Pixel 10 Pro", and the next post of the 256GB one is looked up as "Google Pixel 10 Pro 256GB".
+    Its deal is still there with the whole post. Where deals of one name say different things, or some say nothing, the entry's own page counts.
+    Only when sales of just this one fetched what the entry promises: a tester whose post was priced as the full bottle stays silent."""
+    from app.schemas import SoldCompItem
+    from app.services.product_key import plain_title
+    from app.services.said_elsewhere import told_title
+    from app.services.same_item import is_same_item
+
+    told: dict[str, list[tuple[Deal, str]]] = {}
+    for deal in db.execute(select(Deal).where(Deal.title.in_({r.note for r in rows if r.note}), Deal.owner_user_id.is_(None))).scalars():
+        name = plain_title(told_title(deal.raw_text or ""))
+        told.setdefault(deal.title, []).append((deal, name if name.startswith(f"{deal.title} ") else deal.title))
+    out = {}
+    for row in rows:
+        named = told.get(row.note, [])
+        named = [(deal, name) for deal, name in named if name != row.note and deal.buy_url and deal.buy_url == row.last_hit_url] or named
+        if len({name for _, name in named}) != 1 or (name := named[0][1]) == row.note:
+            continue
+        paid = [c.price_gbp for deal, _ in named for c in deal.comps if is_same_item(name, SoldCompItem(title=c.title, price_gbp=c.price_gbp, condition=c.condition or ""))]
+        if len(paid) > 1 and median(paid) >= (row.value_gbp or 0) * 0.95:
+            out[row.id] = name[:200]
+    return out
+
+
 def rekey_products(session_factory: sessionmaker[Session], settings: Settings) -> dict:
     """What was stored under a product's old name gets the new one, or the watchlist, the other shops' prices and "not for 30 days" miss it."""
     from app.models import PricePoint, WatchItem
+    from app.services.auto_watch import _model_name
     from app.services.mutes import rename_keys
     from app.services.product_key import product_key
 
@@ -387,7 +416,10 @@ def rekey_products(session_factory: sessionmaker[Session], settings: Settings) -
     with session_factory() as db:
         rows = db.execute(select(WatchItem).where(or_(*(WatchItem.product_key.startswith(kind) for kind in ("name:", "model:"))))).scalars().all()
         held = {(r.user_id, r.product_key) for r in rows}
+        told = _names_told(db, rows)
         for row in rows:
+            if (name := told.get(row.id)) and (key := product_key(name)) and (row.user_id, key) not in held:
+                row.note, row.term = name, name if row.kind == "product" else _model_name(key.partition(":")[2])
             new = product_key(row.term if row.kind == "product" else row.note)
             if new and new != row.product_key and (row.user_id, new) not in held:  # never two entries for one product
                 row.product_key = new

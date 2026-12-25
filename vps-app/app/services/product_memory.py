@@ -98,12 +98,15 @@ def _says_the_same(a: str, b: str) -> bool:
 _POKEMON_CENTER_RE = re.compile(r"\bpok[eé]mon\s+cent(?:er|re)\b", re.IGNORECASE)
 
 
+_DEARER_KINDS = frozenset({"hardback", "plush"})  # what a value says that names no binding or form can only be too low for these
+
+
 def _another_on_the_radar(radar: str, title: str) -> bool:
     """All the radar's words are in "Combat Patrol: Chaos Space Marines" too, and the Pokémon Center's own box is worth twice the ordinary one.
     Nor is the ordinary one what the radar valued as a display, a chase, a "Collector's Edition", the Japanese or the hardback one."""
     if bool(_POKEMON_CENTER_RE.search(radar)) != bool(_POKEMON_CENTER_RE.search(title)):
         return True
-    if adds_something(title, radar) or says_more(title, radar):
+    if adds_something(title, radar) or says_more(title, radar, may=_DEARER_KINDS):
         return True
     if "funko" in radar.lower() and set(_FUNKO_SPECIAL_RE.findall(radar.lower())) != set(_FUNKO_SPECIAL_RE.findall(title.lower())):
         return True

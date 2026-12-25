@@ -767,7 +767,8 @@ def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None)
 
 MEMORY_GB = 24
 _STORAGE_RE = re.compile(r"(?<![\w.])(\d{1,4})\s?(gb|tb)\b", re.IGNORECASE)
-ONE_STORAGE_RE = re.compile(r"\b(?:ps|play\s?station)\s?[1-5]\b|\bswitch\b", re.IGNORECASE)  # sold with one storage, and hardly a seller names it
+# Sold with one storage, and hardly a seller names it. (An Xbox Series X nearly always has 1TB, and half the sellers leave it out)
+ONE_STORAGE_RE = re.compile(r"\b(?:ps|play\s?station)\s?[1-5]\b|\bswitch\b|\bxbox\s+series\s+x\b", re.IGNORECASE)
 
 
 def storages(text: str) -> set[int]:
@@ -778,12 +779,19 @@ def storages(text: str) -> set[int]:
 
 def of_one_storage(title: str, comps: list[SoldCompItem]) -> list[SoldCompItem]:
     """"Google Pixel 10 Pro" may be the one with 128GB, and most sales are of the 256GB one: the smallest that its own sales name has to
-    pay for it. All of the sales when the post says which one it is, or there is only one."""
+    pay for it, with those that name none at its price. All of the sales when the post says which one it is, or there is only one.
+
+    The size itself stays out of the comparison: "1TB" beside a title without it is refused (that is a console sold with the game), so an SSD of
+    1TB, 2TB or 4TB was the 2TB one. Where the smallest has 1TB, only the sales that name no size are left to price it."""
     named = {id(c): max(storages(c.title), default=0) for c in comps}
     if storages(title) or ONE_STORAGE_RE.search(title) or len({*named.values()} - {0}) < 2:
         return comps
-    sizes = {named[id(c)] for c in comps if named[id(c)] and is_same_item(title, c)}
-    return [c for c in comps if named[id(c)] == min(sizes)] if len(sizes) > 1 else comps
+    fit = [c for c in comps if named[id(c)] and is_same_item(title, c.model_copy(update={"title": _STORAGE_RE.sub(" ", c.title)}))]
+    sizes = {named[id(c)] for c in fit}
+    if len(sizes) < 2:
+        return comps
+    middle = median(c.price_gbp for c in fit if named[id(c)] == min(sizes))
+    return [c for c in comps if named[id(c)] == min(sizes) or not named[id(c)] and middle * 0.8 <= c.price_gbp <= middle * 1.25]
 
 
 ENOUGH = 3

@@ -46,14 +46,33 @@ _CM_RE = re.compile(r"^\W*(\d{1,3}(?:\.\d)?)\s?cm\W*$")
 _HEIGHTS_RE = re.compile(r"(?<![\w.])(\d{1,3}(?:\.\d)?)\s?(?:(cms?\b)|(?:\"|”|in(?:ch(?:es)?)?\b))")
 _COOKWARE_RE = _rx(r"casseroles?|cocottes?|(?:sauce|frying|fry|saute|grill)?\s?pans?|(?:stock|cooking)?\s?pots?|dutch\s+oven|woks?|skillets?|roasters?|tagines?|dish(?:es)?|griddles?|mirrors?|rugs?|clocks?")
 _ANOTHER_ONE_RE = re.compile(r"\b(?:also|other|available\s+(?:in|as)|both|or)\b")  # "Also available in paperback" is not this one
-_THIS_STORAGE_RE = re.compile(r"(?<![\w.])\d{1,4}\s?(?:gb|tb)(?=\s+(?:model|version|variant|storage|edition|capacity)\b)")
-_SERIES_X_RE = _rx(r"xbox\s+series\s+x")  # nearly always 1TB, and half the sellers leave it out
+# "This is the 128GB model". A size that a sentence only mentions is as a rule the other one: "The 256GB version is £289"
+_THIS_STORAGE_RE = re.compile(r"(?<!\w)(?:this|it)(?:\s+is|'s)\s+(?:only\s+)?(?:for\s+)?(?:the|an?)\s+(\d{1,4}\s?(?:gb|tb))(?=\s+(?:model|version|variant|one|edition)\b)")
 # What a "Platform" is only what it fits: beside _HARDWARE_RE, whose words are safe in the name of a game
 _GEAR_RE = _rx(r"wireless|wired|bluetooth|steel\s?series|razer|turtle\s+beach|logitech|thrustmaster|hyper\s?x|corsair|seagate|sandisk|western\s+digital|wd|crucial|kingston|nacon|scuf|"
                r"8bitdo|power\s?a|hori|astro\s+a\d0|sennheiser|jbl|pulse\s+(?:elite|explore|3d)|racing\s+(?:seat|cockpit|pedals?)|pedals?|remote\s+player|disc\s+drive|console\s+covers?|"
                r"(?:ps|play\s?station)\s?5\s+(?:slim|pro|disc|digital|\+)|series\s+[xs]\s+(?:1tb|2tb|512gb|digital|console)|[a-z]{1,3}\d{3,}\w*")
 _DENIED_RE = re.compile(r"\b(?:not?|never|isn'?t|aren'?t|nor|than|instead\s+of)\s+(?:(?:an?|the|any|just|as|from|with|of|sold|this|is|it's)\s+){0,3}$")
-_ALONG_RE = re.compile(r"(?:\b(?:incl\w*|with|plus|free|bonus)\b|[+&])(?:\s+[\w'.-]+){0,4}\s*$|\band\s+(?:an?\s+)?$|(?<![\w.])\d(?:\.\d)?\s?ml\s+$")  # "Includes a 1.7ml tester"
+# "Includes a free 1.7ml tester": the tester is the extra. Nothing else may stand between, as in "with code SAVE10 - tester" or "free delivery on this tester",
+# and nothing it belongs to behind it ("comes with tester packaging")
+_EXTRA_TESTER_RE = re.compile(r"(?:(?<!\w)(?:incl(?:ud\w+)?|with|plus|free|bonus)|(?:[+&]|(?<!\w)and)(?=(?:\s+an?)?\s+(?:free|sample|mini|\d)))(?:\s+(?:an?|its|free|bonus|small|mini|sample|\d(?:\.\d)?\s?ml))*\s+testers?"
+                              r"(?=\W*$|\s*[^\w\s]|\s+(?:so|to|for|and|as|too|worth)\b)|(?<![\w.])\d(?:\.\d)?\s?ml\s+testers?(?!\w)")
+_CONSOLE_NAMES = {"ps5": "PS5", "ps4": "PS4", "switch 2": "Switch 2", "switch": "Nintendo Switch", "xbox": "Xbox"}
+CONSOLES = frozenset(_CONSOLE_NAMES.values())
+# All that ``full_title`` puts behind a title, but for "Whole Set" and "Single Box": one page sells both of those
+_TOLD_RE = re.compile(r"\s+(?:Nintendo (?=Switch 2$))?(\d+(?:\.\d+)?(?:ml|cm|GB|TB)|" + "|".join(sorted(map(re.escape, [
+    *(name for name, _ in (*_BINDINGS, *_FORMATS, *_FORMS, *_JELLY_SIZES)), *_CONSOLE_NAMES.values(), "Bookplate", "Tester", "Refill", "Gift Set", "Digital Edition",
+    "Game-Key Card", "Code in Box"]), key=len, reverse=True)) + r")$")
+
+
+def split_told(title: str) -> tuple[str, frozenset[str]]:
+    """("Google Pixel 10 Pro", {"256GB"}): the title without what ``full_title`` may have put behind it. For whoever compares it with that of
+    a post that did not say so."""
+    told = set()
+    while found := _TOLD_RE.search(title):
+        title = title[:found.start()]
+        told.add(found[1])
+    return title, frozenset(told)
 
 
 def _in_link(title: str, url: str) -> str:
@@ -65,8 +84,8 @@ def _in_link(title: str, url: str) -> str:
 
 
 def _says(rx: re.Pattern, text: str) -> bool:
-    """Is it said, and not denied? "Full retail box, not a tester", "Includes a 1.7ml tester"."""
-    return any(not _DENIED_RE.search(text[:m.start()]) and not ("tester" in m[0] and _ALONG_RE.search(text[:m.start()])) for m in rx.finditer(text))
+    """Is it said, and not denied? "Full retail box, not a tester"."""
+    return any(not _DENIED_RE.search(text[:m.start()]) for m in rx.finditer(text))
 
 
 def _told(facts: Iterable[tuple[str, re.Pattern]], *sources: str) -> set[str]:
@@ -135,7 +154,7 @@ def full_title(title: str, text: str, url: str = "") -> str:
             return ""
         if len(told) == 1 and not sizes:
             more.append(f"{told.pop()}ml")
-        for name, rx, places in (("Tester", _TESTER_RE, f"{said} | {about} | {link}"), ("Tester", _WHITE_BOX_RE, f"{said} | {link}"), ("Refill", _REFILL_RE, f"{said} | {link}"),
+        for name, rx, places in (("Tester", _TESTER_RE, _EXTRA_TESTER_RE.sub(" ", f"{said} | {about} | {link}")), ("Tester", _WHITE_BOX_RE, f"{said} | {link}"), ("Refill", _REFILL_RE, f"{said} | {link}"),
                                  ("Gift Set", _GIFT_SET_RE, f"{said} | {link}")):
             if _says(rx, places) and not rx.search(own):
                 more.append(name)
@@ -155,11 +174,11 @@ def full_title(title: str, text: str, url: str = "") -> str:
         if re.search(r"(?:ps|play\s?station)\s?5\b", own) and not re.search(r"\b(?:digital|disc|portal|controller|headset|earbuds|dualsense|drive|covers?)\b", own) \
                 and any(re.fullmatch(r"\W*(?:all\s?-?\s?)?digital(?:\s+(?:edition|version|console))?\W*", value) for label, value in fields if label not in ("platform", "console")):
             more.append("Digital Edition")
-    elif GAME in which:
+    elif GAME in which or not gear and GAME in lanes_of(" ".join([title, *more])):  # (the console may stand in a field only)
         if _says(_KEY_CARD_RE, f"{said} | {about} | {link}") and not _KEY_CARD_RE.search(own):
             more.append("Game-Key Card")
-        elif (_says(_NO_DISC_RE, f"{said} | {about} | {link}") or _says(_CODE_RE, said) or "bundle" not in own and any(
-                re.fullmatch(r"\W*digital\W*", value) for label, value in fields if label in ("format", "type"))) and not re.search(r"\b(?:code|download|digital)\b", own):
+        elif (_says(_NO_DISC_RE, f"{said} | {about} | {link}") or _says(_CODE_RE, " | ".join([said, *(value for _, value in fields)])) or "bundle" not in own and any(
+                _only_digital(value) for _, value in fields)) and not re.search(r"\b(?:code|download|digital)\b", own):
             more.append("Code in Box")
     if POPMART in which:
         e = read(title, which)
@@ -171,7 +190,7 @@ def full_title(title: str, text: str, url: str = "") -> str:
             return ""
     if JELLYCAT in which and not agrees(_told(_JELLY_SIZES, said, link), {_size(read(title, which)).title()} - {""}):
         return ""
-    if (not which or which == {GAME} and gear) and ((mine := storages(own)) or not ONE_STORAGE_RE.search(own) and not _SERIES_X_RE.search(own)):
+    if (not which or which == {GAME} and gear) and ((mine := storages(own)) or not ONE_STORAGE_RE.search(own)):
         told = storages(" ".join(value for label, value in fields if label not in ("platform", "console"))) or storages(" ".join(_THIS_STORAGE_RE.findall(about)))
         if told and mine and (max(told) > MEMORY_GB) != (max(mine) > MEMORY_GB):  # one of the two is its memory
             told, mine = (told, set()) if max(told) > MEMORY_GB else (set(), mine)
@@ -207,11 +226,18 @@ def other_height(cm: float, title: str) -> bool:
     return bool(cm and named) and all(abs(n - cm) > 2.6 for n in named)
 
 
+def _only_digital(text: str) -> bool:
+    """"Digital", "Nintendo Switch (Digital)": a download, whatever the field is called. Not "Physical / Digital"."""
+    for _, rx in _PLATFORMS:
+        text = rx.sub(" ", text)
+    return bool(re.fullmatch(r"\W*digital\W*", text))
+
+
 def _platforms(text: str) -> set[str]:
     """The consoles a text names, as a title writes them."""
     found = set()
     for name, rx in _PLATFORMS:
-        if name in ("ps5", "ps4", "switch 2", "switch", "xbox") and rx.search(text):
+        if name in _CONSOLE_NAMES and rx.search(text):
             text = rx.sub(" ", text)
-            found.add({"ps5": "PS5", "ps4": "PS4", "switch 2": "Switch 2", "switch": "Nintendo Switch", "xbox": "Xbox"}[name])
+            found.add(_CONSOLE_NAMES[name])
     return found

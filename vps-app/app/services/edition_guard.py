@@ -312,12 +312,14 @@ _WOMENS_LINES_RE = _rx(r"scandal|alien|angel|fantasy|eternity|obsession|euphoria
     r"guilty|code|born\s+in\s+roma|hugo|in2u|black\s+xs|burberry\s+her|allure|"
                        r"libre|my\s+way|si|good\s+girl|crystal|bright\s+crystal|l'eau")
 # Other names that two scents share: "Jimmy Choo EDP" and "Jimmy Choo Mens EDP". Beside any other name the sex says nothing new, and many sellers
-# add it ("Xerjoff Naxos Mens"). Where the sales of a name say both, at two prices, ``one_kind`` finds out
+# add it ("Xerjoff Naxos Mens"). Where the sales of a name say both, at two prices, ``one_kind`` finds out. (A "Man" in the name is no such word:
+# "Bvlgari Man In Black" is his, whoever adds "Mens")
 _FOR_BOTH_RE = _rx(r"(?:jimmy\s+choo|coach|lacoste|burberry|versace|bvlgari|guess|michael\s+kors|moschino|mercedes\W?benz|bentley|ferragamo|police|dsquared2?|prada|gucci|trussardi|"
     r"paul\s+smith|ted\s+baker|hollister|narciso\s+rodriguez|bottega\s+veneta|elie\s+saab|escada|missoni|abercrombie|loewe|zadig\s*(?:&|and)\s*voltaire|karl\s+lagerfeld|vera\s+wang|calvin\s+klein|boss|"
-    r"tommy(?:\s+hilfiger)?|diesel|dunhill|kenzo|issey\s+miyake|cartier|givenchy|azzaro|montblanc)(?:\s+new\s+york)?(?=\s*(?:-\s*)?(?:(?:pour|for)\s+)?(?:(?:wo)?m[ea]n'?s?|him|her|ladies|gents|homme|femme|eau|ed[pt]|\d))|"
+    r"tommy(?:\s+hilfiger)?|diesel|dunhill|kenzo|issey\s+miyake|cartier|givenchy|azzaro|montblanc|roberto\s+cavalli)(?:\s+new\s+york)?(?=\s*(?:-\s*)?(?:(?:pour|for)\s+)?(?:(?:(?:wo)?men'?s?|him|her|ladies|gents|homme|femme|eau|ed[pt])(?!\w)|\d))|"
     r"212(?!\s+vip)|black\s+xs|fuel\s+for\s+life|desire|club\s+de\s+nuit(?!\s+intense)|l'eau\s+d'issey|romance|safari|first\s+instinct|authentic|contradiction|"
-    r"(?:brit\s+)?rhythm|burberry\s+london|instinct|zen|devotion|happy|pleasures|be\s+delicious|seductive|potion|diamonds|unforgivable|beckham|fakhar(?!\s+(?:black|rose|gold))")
+    r"(?:brit\s+)?rhythm|burberry\s+london|instinct|zen|devotion|happy|pleasures|be\s+delicious|seductive|potion|diamonds|unforgivable|beckham|fakhar(?!\s+(?:black|rose|gold))|"
+    r"ch|prada\s+amber|l'instant(?!\s+magi)|givenchy\s+play|(?:calvin\s+klein|ck)\s+reveal|eclat\s+d'arpege")
 _FOR_WHOM_RE = re.compile(r"\bpour\s+(homme|femme)\b|\b(uomo|donna|homme|femme)\b|\bfor\s+(her|women|him|"
     r"men)\b(?=.*?(?:\bparfum|\btoilette|\bed[pt]\b|\d\s?ml))")
 _HOUSE_NAMES = tuple((re.compile(rf"\b(?:{words})\b"), ours) for words, ours in (
@@ -1740,23 +1742,33 @@ def _alike_but_for(kind: str, mine: Edition, theirs: Edition, which: frozenset[s
     return name <= set(theirs.words) and not any(not f.startswith(_GOES_WITH[kind]) and not _says_nothing_new(f, both, mine, theirs, which) for f in mine.said ^ theirs.said)
 
 
+def _near(price: float, other: float) -> bool:
+    return 0.8 <= price / other <= 1.25
+
+
 def one_kind(title: str, kept: list, comps: Iterable) -> list:
     """The matching sales (``kept``, each with a title and a price) without those that only leave out what decides the price.
 
     "Throne of Glass Box Set": six sellers say that theirs is the hardback one, and one does not. That one does not tell what the post sells.
-    What the post leaves out is only settled by three sales that leave it out too and agree. And a sale that says nothing, at the price of
-    those that say another kind than the post, is one of them."""
+    What the post leaves out is only settled by three sales that leave it out too and agree; not by three at the price of the kind that most
+    sellers name. And a sale that says nothing, at the price of those that say another kind than the post, is one of them."""
     which = lanes_of(title)
     mine = read(title, which)
     if FRAGRANCE in which and not mine.of("for"):  # "Mens" is only talk, unless there is one for women too and it costs something else
         theirs = [(v, c.price_gbp) for c in comps if (v := _kind(e := read(c.title, which), "for")) and _alike_but_for("for", mine, e, which)]
         men, women = ([price for v, price in theirs if v == who] for who in ("men", "women"))
-        if men and women and not 0.8 <= median(men) / median(women) <= 1.25:
-            return []
-        named = {id(c) for c in kept if read(c.title, which).of("for")}
-        silent = [c.price_gbp for c in kept if id(c) not in named]
-        if named and len(silent) > 1 and not 0.8 <= median(c.price_gbp for c in kept if id(c) in named) / median(silent) <= 1.25:
-            kept = [c for c in kept if id(c) not in named]
+        named = [c for c in kept if read(c.title, which).of("for")]
+        silent = [c for c in kept if not any(c is n for n in named)]
+        asked = [c.price_gbp for c in silent]
+        if men and women and not _near(median(men), median(women)):
+            if len(men) > 1 and len(women) > 1 or len(silent) < max(3, len(theirs)):
+                return []
+            kept = silent  # one seller's "for Women" among a dozen that say nothing: a scent for both, and what he took for it is his affair
+        elif named and sum(not _near(price, median(c.price_gbp for c in named)) for price in asked) * 2 >= len(asked) > 0:
+            # most say "Men" and the rest cost something else: "Carolina Herrera CH Men" is not "CH"
+            if len(silent) <= len(named) and (len(silent) < 2 or max(asked) > min(asked) * 1.25):
+                return []
+            kept = silent
     kinds = ["form", "how many"] if POPMART in which else []
     if BOOK in which and WARHAMMER not in which and not _some(mine.said, "house:", "tier:", "edges", "signed:", "leather", "slipcase"):
         kinds.append("binding")
@@ -1771,9 +1783,11 @@ def one_kind(title: str, kept: list, comps: Iterable) -> list:
             continue
         ours = [c.price_gbp for c in kept if own and _kind(read(c.title, which), kind) == own]
         if own or kind == "how many":
-            theirs_too = [c for c in silent if any(0.8 <= c.price_gbp / median(prices) <= 1.25 for prices in others.values()) and not (ours and 0.8 <= c.price_gbp / median(ours) <= 1.25)]
+            theirs_too = [c for c in silent if any(_near(c.price_gbp, median(prices)) for prices in others.values()) and not (ours and _near(c.price_gbp, median(ours)))]
             kept = [c for c in kept if not any(c is x for x in theirs_too)]
         elif set(others) != {"figure"} and (len(kept) - len(silent) > 1 or (len(kept) - len(silent)) * 3 >= len(kept)):
+            if len(silent) <= len(kept) - len(silent):  # most sellers name it. Those who do not, and ask as much, have the same one
+                silent = [c for c in silent if not any(_near(c.price_gbp, median(prices)) for prices in others.values())]
             prices = [c.price_gbp for c in silent]
             if len(prices) < 3 or max(prices) > min(prices) * 1.6:
                 return []
@@ -1787,12 +1801,14 @@ def priced_from_another(title: str, sold_titles: Iterable[str]) -> bool:
     return any(other_edition(title, t) for t in sold) or bool(undecided(title, sold))
 
 
-def says_more(title: str, other: str) -> bool:
+def says_more(title: str, other: str, may: frozenset[str] = frozenset()) -> bool:
     """Does one of the two name a binding, a form or a number of boxes that the other leaves out? No proof that they differ, but the price
-    of the one is not simply the other's: "Throne of Glass Hardback Box Set", and "Throne of Glass Box Set"."""
+    of the one is not simply the other's: "Throne of Glass Hardback Box Set", and "Throne of Glass Box Set".
+
+    ``may``: what ``title`` may name although ``other`` does not."""
     which = lanes_of(title) | lanes_of(other)
     a, b = read(title, which), read(other, which)
-    return any(bool(a.of(kind)) != bool(b.of(kind)) for kind in ("binding", "form", "how many"))
+    return any(bool(a.of(kind)) != bool(b.of(kind)) and not (a.of(kind) and a.of(kind) <= may) for kind in ("binding", "form", "how many"))
 
 
 def key_words(title: str) -> str:

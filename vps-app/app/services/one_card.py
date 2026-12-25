@@ -32,6 +32,7 @@ from app.services.link_checker import DEAD_STATUSES, NOW_ASKS, unwrap_affiliate
 from app.services.price_history import page_key, shop_id
 from app.services.product_key import _PACKS_RE, comparable, plain_title, product_key
 from app.services.safe_web import split_url
+from app.services.said_elsewhere import split_told
 from app.services.same_item import _other_colour, kind_conflict
 from app.services.user_state import not_dismissed, visible_to
 
@@ -57,8 +58,6 @@ _OWN_NUMBER = (  # where the shop's own number for the product stands; the rest 
     ("currys.co.uk", re.compile(r"-(\d{7,})\.html$")), ("very.co.uk", re.compile(r"/(\d+)\.prd$")),
     ("", re.compile(r"/collections/[^/]+(/products/[^/]+)$")),  # any Shopify shop
 )
-# the size or console services/said_elsewhere.py puts behind a title
-_BEHIND_RE = re.compile(r"(?:\s+(?:\d+(?:\.\d)?(?:ml|cm)|PS[45]|(?:Nintendo )?Switch(?: 2)?|Xbox|Really Big|Huge|Large|Medium|Small|Tiny))+$")
 _NO_SHOP = {"", "hotukdeals"}  # HotUKDeals did not say which shop
 _WHICH_ONE = {"variant", "colcode", "id", "pid", "sku", "productid"}  # behind the "?" or "#": the colour, or the product itself
 
@@ -224,8 +223,9 @@ def _one_thing(title: str, other: str) -> bool:
 def same_page_product(title: str, other: str) -> bool:
     """Two titles read on one page: the same product? One may say less than the other. When each says something the other does not
     ("256GB" and "512GB", "Sylveon" and "Umbreon"), the page lists several."""
-    if bool(_BEHIND_RE.search(title)) != bool(_BEHIND_RE.search(other)):  # one monitor has a field "Size: 100ml", the other does not
-        title, other = _BEHIND_RE.sub("", title), _BEHIND_RE.sub("", other)
+    (name, told), (other_name, other_told) = split_told(title), split_told(other)
+    if told != other_told and (told <= other_told or other_told <= told):  # one monitor has a field "Size: 100ml" or "Storage: 256GB", the other does not
+        title, other = name, other_name
     if not _agree(title, other):
         return False
     if _plain(title) == _plain(other):
