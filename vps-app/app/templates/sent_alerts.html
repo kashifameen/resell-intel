@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Past alerts | Resell Intel UK{% endblock %}
+
+{% from "partials/money.html" import gbp %}
+{% from "partials/icons.html" import icon %}
+
+{% block content %}
+{% macro address(on=shelf, find=words, before=0) %}/alerts/sent?shelf={{ on }}{% if find %}&q={{ find|urlencode }}{% endif %}{% if before %}&before={{ before }}{% endif %}{% endmacro %}
+{% macro card(a, mine=False) %}
+{% set deal = checks.get(a.id) %}
+<article class="rounded-xl border bg-panel p-4 {% if mine %}border-emerald-500/60 ring-2 ring-emerald-400{% else %}border-line{% endif %}" data-alert="{{ a.id }}"{% if mine %} data-shown{% endif %}>
+  <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-400">
+    {% if mine %}<span class="font-semibold text-emerald-300">The alert you opened</span><span aria-hidden="true">·</span>{% endif %}
+    <span>{{ shelf_names.get(a.shelf, "Alert") }}</span><span aria-hidden="true">·</span><span title="{{ a.sent_at.strftime('%-d %b %Y %H:%M') }} UTC">{{ time_ago(a.sent_at) }}</span>
+  </div>
+  <h2 class="mt-1 break-words text-[15px] font-semibold leading-snug text-white">{{ a.title }}</h2>
+  <div class="mt-1.5 space-y-0.5 break-words text-[13px] text-slate-300">{% for line in a.body.split("\n") if line.strip() %}<p>{{ line }}</p>{% endfor %}</div>
+  {% if a.items %}
+  <details class="mt-2 text-[13px] text-slate-300"{% if mine %} open{% endif %}>
+    <summary class="cursor-pointer font-semibold text-slate-200">All {{ a.items|length }} of them</summary>
+    <ul class="mt-2 divide-y divide-line">
+      {% for words, url in a.items %}<li class="break-words py-2">{% if url %}<a href="{{ url }}" target="_blank" rel="noopener noreferrer" class="underline hover:text-emerald-300">{{ words }}</a>{% else %}{{ words }}{% endif %}</li>{% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+  {% if deal and (a.shelf != "deal" or not deal.qualified) %}
+  <div class="mt-3 rounded-lg border p-3 text-[13px] {% if deal.qualified %}border-emerald-500/40 bg-emerald-500/10 text-emerald-100{% else %}border-amber-500/40 bg-amber-500/10 text-amber-100{% endif %}" data-check>
+    {% if deal.avg_sold_price_gbp > 0 %}
+    {{ "Checked against eBay sales" if price_basis(deal).tone == "verified" else "Checked, but only an estimate" }}: sells for about {{ gbp(deal.avg_sold_price_gbp) }}{% if deal.comps_used and price_basis(deal).tone == "verified" %} ({{ deal.comps_used }} sale{{ '' if deal.comps_used == 1 else 's' }}){% endif %}.
+    At {{ gbp(deal.buy_price_gbp) }}{% if deal.retailer %} from {{ deal.retailer }}{% endif %} that is {% if deal.net_profit_gbp >= 0 %}a profit of {{ gbp(deal.net_profit_gbp) }}{% else %}a loss of {{ gbp(-deal.net_profit_gbp) }}{% endif %} after fees and postage{% if not deal.qualified %}, so the feed does not show it{% endif %}.
+    {% else %}The app looked it up and found no eBay price for it.{% endif %}
+    {% if deal.link_status in dead %}It has sold out or ended since.{% endif %}
+  </div>
+  {% endif %}
+  <div class="mt-3 flex flex-wrap gap-2">
+    {% if deal %}<a href="/reports/{{ deal.id }}" class="btn {% if a.shelf == 'deal' %}btn-go{% endif %}" data-report>Full report</a>{% endif %}
+    {% if a.id in holds %}<a href="/holds/{{ holds[a.id] }}" class="btn">Why hold it</a>{% endif %}
+    {% for label, url in a.links if url %}
+    <a href="{{ url }}" {% if not url.startswith(home) %}target="_blank" rel="noopener noreferrer"{% endif %} class="btn {% if label in ('Buy', 'Checkout') and a.shelf != 'deal' and (not deal or deal.qualified) %}btn-go{% endif %}">{{ label }}{% if not url.startswith(home) %} {{ icon("open", 14) }}{% endif %}</a>
+    {% endfor %}
+  </div>
+</article>
+{% endmacro %}
+
+<div class="mx-auto max-w-3xl space-y-4">
+  <div class="flex flex-wrap items-end justify-between gap-3">
+    <div class="min-w-0">
+      <h1 class="text-xl font-extrabold tracking-tight text-white sm:text-2xl">Past alerts</h1>
+      <p class="mt-1 text-sm text-slate-400">Everything your phone was told about in the last {{ keep_days }} days, newest first.</p>
+    </div>
+    <a href="/alerts" class="btn">{{ icon("settings", 16) }} Choose your alerts</a>
+  </div>
+
+  {% if shown %}{{ card(shown, True) }}{% if alerts %}<h2 class="pt-2 text-sm font-bold text-white">All alerts</h2>{% endif %}
+  {% elif show_gone %}<p class="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200" data-show-gone>That alert is no longer kept. These are the ones that are.</p>{% endif %}
+
+  {% if shelves or words %}
+  <form method="get" action="/alerts/sent" class="flex items-center gap-2">
+    {% if shelf %}<input type="hidden" name="shelf" value="{{ shelf }}" />{% endif %}
+    <label class="relative min-w-0 flex-1"><span class="sr-only">Search your alerts</span><span class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-slate-500">{{ icon("search", 16) }}</span><input type="search" name="q" value="{{ words }}" placeholder="Search your alerts" autocomplete="off" class="field pl-8" /></label>
+    <button type="submit" class="btn">Search</button>
+  </form>
+  {% endif %}
+  {% if shelves|length > 1 or shelf %}
+  <nav class="no-bar -mx-3 flex items-center gap-2 overflow-x-auto px-3 sm:mx-0 sm:px-0" aria-label="Kinds of alert">
+    <a href="{{ address(on='') }}" class="chip" aria-pressed="{{ 'false' if shelf else 'true' }}" role="button">Everything <small>{{ shelves.values()|sum }}</small></a>
+    {% for key, n in shelves.items() %}<a href="{{ address(on=key) }}" class="chip" aria-pressed="{{ 'true' if shelf == key else 'false' }}" role="button">{{ shelf_names[key] }} <small>{{ n }}</small></a>{% endfor %}
+  </nav>
+  {% endif %}
+
+  {% for a in alerts %}{{ card(a) }}{% endfor %}
+  {% if not alerts and not shown %}
+  <div class="rounded-xl border border-dashed border-line px-6 py-14 text-center" data-none>
+    <p class="text-base font-semibold text-white">{% if words or shelf %}No alert fits that{% elif later %}No older alerts{% else %}No alerts yet{% endif %}</p>
+    <p class="mx-auto mt-1.5 max-w-md text-sm text-slate-400">{% if words or shelf or later %}<a href="/alerts/sent" class="font-semibold text-emerald-300 underline">Show all of them</a>{% else %}From now on every alert that goes to your phone is kept here as well.{% endif %}</p>
+  </div>
+  {% endif %}
+  {% if older %}<a href="{{ address(before=older) }}" class="btn w-full" data-older>Older alerts</a>{% endif %}
+</div>
+{% endblock %}

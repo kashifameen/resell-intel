@@ -15,6 +15,10 @@ _MEASURE_RE = re.compile(
 # "1000-Piece", "180gm", "1000-Lumen", "3200MT/s": how many or how big, not which one
 _AMOUNT_RE = re.compile(r"\d+-?(?:pieces?|pcs?|gm|grams?|lumens?|mts?|watts?|volts?|inch|hours?|days?|years?|series|editions?|packs?|cards?|"
                         r"sheets?|puffs?|strong)", re.IGNORECASE)
+_RUN_ON_RE = re.compile(r"(?:with|upto)\d+\w*", re.IGNORECASE)  # "with120H Playtime": a space that the shop forgot
+_PLAYS_RE = re.compile(r"(?<![\w-])\d{3}h(?:rs?)?\s+(?=(?:of\s+)?(?:play|battery|listening|music))", re.IGNORECASE)  # "100H Playtime" (Canon's "054H" is a toner)
+_WATCH_RE = re.compile(r"[a-z]{2}\d{4}-\d{2}[a-z]", re.IGNORECASE)  # Citizen's "AT2610-53L" and "CA4500-32A": no litres and no amps ...
+_CITIZEN_RE = re.compile(r"\b(?:citizen|eco-?\s?drive)\b", re.IGNORECASE)  # ... but a "DW1234-18V" drill has its volts there
 _ASIN_RE = re.compile(r"b0[a-z0-9]{8}", re.IGNORECASE)
 _GAME_RE = re.compile(r"\b(?:ps\s?[345]|playstation|xbox|nintendo|switch|steam|dualsense|joy-?con)\b", re.IGNORECASE)
 # "Blink-182" and "UB40" make records, not models; what plays them does have a model number
@@ -29,7 +33,7 @@ def model_numbers(text: str) -> list[str]:
     found: list[tuple[bool, str]] = []
     if _RECORD_RE.search(text or "") and not _PLAYER_RE.search(text):
         return []
-    for m in _TOKEN_RE.finditer(text or ""):
+    for m in _TOKEN_RE.finditer(_PLAYS_RE.sub(" ", text or "")):
         word = m.group(1)
         digits = sum(c.isdigit() for c in word)
         if not (3 <= digits <= 7 and any(c.isalpha() for c in word) and 4 <= len(word) <= 20):
@@ -37,13 +41,17 @@ def model_numbers(text: str) -> list[str]:
         # "9610S" is a shaver, "100s" a count: a lone trailing unit only rules out short or round numbers
         if _MEASURE_RE.fullmatch(word) and not re.fullmatch(r"(?!19|20)\d{4}(?<!00)s", word, re.IGNORECASE) or _ASIN_RE.fullmatch(word):
             continue
-        if _AMOUNT_RE.fullmatch(word):
+        if _AMOUNT_RE.fullmatch(word) or _RUN_ON_RE.fullmatch(word):
             continue
-        if any(_MEASURE_RE.fullmatch(part) for part in word.split("-")[1:]) or re.search(r"-in-\d", word, re.IGNORECASE):
+        if not (_WATCH_RE.fullmatch(word) and _CITIZEN_RE.search(text)) and any(_MEASURE_RE.fullmatch(part) for part in word.split("-")[1:]) or re.search(r"-in-\d", word, re.IGNORECASE):
             continue
         if word.lower() not in [w for _, w in found]:
             found.append((bool(m.group(2)), word.lower()))
     return [w for _, w in sorted(found, key=lambda f: not f[0])]  # "I9000 shaver XP9200/30": the full code wins
+
+
+def is_watch(model: str) -> bool:
+    return bool(_WATCH_RE.fullmatch(model))
 
 
 def mentions(model: str, text: str) -> bool:

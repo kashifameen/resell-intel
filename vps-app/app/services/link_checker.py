@@ -23,8 +23,10 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
 from app.models import Deal
+from app.services import page_answer
 from app.services.checkout import its_version_is_gone, learnt_link
 from app.services.ebay_uk import BOT_CHECK_MARKERS, DEAD_PAGE_MARKERS
+from app.services.page_answer import NOT_CHECKED, NOT_CONFIRMED, NOW_ASKS
 from app.services.safe_web import host_of as _host, public_name, read_page, safe_client, split_url
 from app.services.shop_list import product_data_allowed
 
@@ -37,7 +39,6 @@ RECHECK_STRUCK = timedelta(minutes=20)
 RECHECK_DEAD = timedelta(hours=24)
 UNVERIFIED_MAX_AGE = timedelta(hours=48)  # the shop blocks the check: after this the deal is assumed gone
 WEAK_LIVE_MAX_AGE = timedelta(days=5)  # page loads but stock/price can't be confirmed
-NOW_ASKS = "price is now"  # how the detail of a link begins that is dead because its page asks more
 PRICE_RISE_TOLERANCE = 1.10
 _SHOPIFY_PRODUCT_RE = re.compile(r"^(/[a-z]{2}(?:-[a-z]{2})?)?/(?:collections/[^/]+/)?products/[^/]+/?$", re.IGNORECASE)
 RECHECK_WINNER = timedelta(minutes=30)  # deals that qualify are the ones people act on
@@ -236,6 +237,7 @@ def apply_check(deal: Deal, result: LinkCheck, now: datetime, fallback=None) -> 
 
     fallback(deal) -> bool is tried before a definite dead result hides a deal: it can move the deal to another shop
     that had the same product (see dead_links.switch_to_other_shop)."""
+    page_answer.keep(deal)
     deal.link_checked_at = now
     if result.status == "skip":
         deal.link_status = "live" if deal.link_status == "unchecked" else deal.link_status
@@ -249,13 +251,15 @@ def apply_check(deal: Deal, result: LinkCheck, now: datetime, fallback=None) -> 
             deal.link_status_detail = result.detail
             if deal.link_unknown_streak >= 2 and _age(deal, now) > UNVERIFIED_MAX_AGE:
                 deal.link_status = "expired"  # nobody can confirm it and monitor deals rarely last this long
-                deal.link_status_detail = "could not be checked for 2 days"
+                deal.link_status_detail = NOT_CHECKED
                 deal.link_dead_since = now
         return
     deal.link_unknown_streak = 0
+    if result.status == "live":
+        page_answer.note(deal, result.detail, now)
     if result.status == "live" and result.detail == "page reachable" and _age(deal, now) > WEAK_LIVE_MAX_AGE:
         deal.link_status = "expired"  # the page loads but nothing confirms the stock or the price any more
-        deal.link_status_detail = "older than 5 days, price not confirmed"
+        deal.link_status_detail = NOT_CONFIRMED
         deal.link_dead_since = deal.link_dead_since or now
         return
     if result.status == "live":
@@ -269,6 +273,8 @@ def apply_check(deal: Deal, result: LinkCheck, now: datetime, fallback=None) -> 
     # sold / expired
     deal.link_dead_strikes = (deal.link_dead_strikes or 0) + 1
     deal.link_status_detail = result.detail
+    if deal.link_status in DEAD_STATUSES or result.certain or deal.link_dead_strikes >= STRIKES_TO_HIDE:
+        page_answer.note(deal, result.detail, now, gone=True)
     if deal.link_status in DEAD_STATUSES:
         deal.link_status = result.status
     elif result.certain or deal.link_dead_strikes >= STRIKES_TO_HIDE:

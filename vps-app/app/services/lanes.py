@@ -139,6 +139,20 @@ _DIGITAL_RE = _rx(
     r"microsoft|windows|pc|mac|game|activation|licen[cs]e|product|cd|instant)\s+(?:(?:digital|download|activation|game|product|redeem)\s+)?"
     r"(?:keys?(?!\s*-?\s*cards?)|codes?|downloads?)|"
     r"digital\s+(?:downloads?|codes?|keys?|deluxe|copy|game)|download\s+(?:codes?|keys?)|e-?gift\s+(?:cards?|codes?)|windows\s+1\d\s+(?:\w+\s+){1,2}keys?")
+# A membership comes as a code as well: "Xbox Game Pass Essentials - 3 Months". Only where the title begins with it: "PlayStation Portal - 3 Months PlayStation Plus"
+_MEMBERSHIP = r"(?:game\s?pass|switch\s+online|(?:ps|playstation)\s?plus)"
+_MEMBERSHIP_RE = re.compile(rf"\W*(?:\d{{1,2}}[\s-]?(?:months?|days?|years?)\s+(?:of\s+)?)?(?:(?:microsoft|sony|xbox|nintendo)\s+){{0,2}}{_MEMBERSHIP}(?!\w)", re.IGNORECASE)
+_PLAYS_WITH_RE = _rx(r"portal|(?:ps\s?)?vr\s?2?|dualsense|dualshock|joy-?\s?cons?|(?:game)?pads?|wallet|holder|case")
+_FOR_HOW_LONG_RE = _rx(r"\d{1,3}[\s-]?(?:months?|days?|years?)|(?:membership|subscription)s?(?!\s+(?:needed|required))")
+
+
+def _only_a_membership(text: str) -> bool:
+    """Nothing to hold comes with it, not even in words this list lacks: "Xbox Game Pass Ultimate 3 Months + Backbone One"."""
+    m = _MEMBERSHIP_RE.match(text)
+    return bool(m and _FOR_HOW_LONG_RE.search(text) and not _JOINED_RE.search(re.sub(r"(?i)[+&]\s*expansion\s+pack\b", " ", text[m.end():]))
+                and not any(rx.search(text) for rx in (_PLAYS_WITH_RE, _BOXED_RE, _HARDWARE_RE, _CONSOLE_RE)))
+
+
 # A console sold with a game to download, a record with an MP3 code: the box is what is sold
 _BOXED_RE = _rx(r"consoles?|controllers?|headsets?|vinyl|(?:\d\s?x?\s?)?lps?|blu-?ray|hard\s?(?:back|cover)")
 # Mostly a box too, but not when the title ends in "Digital Download" (as said_elsewhere.py writes behind a download shop's): "PS5 Hazelight Bundle"
@@ -241,6 +255,8 @@ def never_worth(title: str, price: float | None = None, url: str = "") -> str:
     only_a_download = 0 < (price or 0) < NO_DOWNLOAD_FROM and _TOLD_A_DOWNLOAD_RE.search(text) and not _HARDWARE_RE.search(text)
     if (code := _DIGITAL_RE.search(text)) and lane != BEAUTY_TECH and not _BOXED_RE.search(text) and (only_a_download or not _BOXED_AS_A_RULE_RE.search(text)) \
             and (only_a_download or not _COMES_WITH_RE.search(text[:code.start()]) and not _in_a_box(text[:code.start()], price)):
+        return DIGITAL
+    if (price or 0) < NO_DOWNLOAD_FROM and _only_a_membership(text):
         return DIGITAL
     if _CD_RE.search(text) and not _RECORD_RE.search(text) and not _SIGNED_RE.search(text):
         return NEVER

@@ -470,7 +470,8 @@ class PriceBook:
         self._lock = Lock()
 
     def forget(self) -> None:
-        self._books.clear()
+        with self._lock:  # a reading that is still under way would put back what was true before
+            self._books.clear()
 
     def _key(self, title: str, url: str = "") -> tuple[str, frozenset[str]]:
         known = self._keys.get((title, url))

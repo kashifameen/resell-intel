@@ -3,6 +3,7 @@
 
 {% from "partials/badges.html" import roi_badge, speed_badge, sure_badge %}
 {% from "partials/icons.html" import icon %}
+{% from "partials/hold_badge.html" import hold_badge %}
 {% block content %}
 {% set stack = stack_of(deal, current_user.id) if current_user else none %}
 {% set net, roi = (stack.raw_net, stack.raw_roi) if stack else (deal.net_profit_gbp, deal.net_roi_pct) %}
@@ -54,6 +55,15 @@
   <div class="mt-3 rounded-xl border border-rose-500/45 bg-rose-500/15 px-4 py-3 text-sm text-rose-100">
     <strong class="text-rose-300">✕ Why Disqualified:</strong>
     {{ deal.disqualification_reason or ("Net profit £%.2f (%.1f%% ROI) did not meet your minimum ROI & profit gate." | format(deal.net_profit_gbp, deal.net_roi_pct)) }}
+  </div>
+  {% endif %}
+
+  {% if hold %}
+  <div class="mt-3 rounded-xl border border-line bg-panel px-4 py-3 text-sm text-slate-200" data-as-hold="{{ hold.number }}">
+    <div class="flex flex-wrap items-center gap-2"><strong class="text-white">As a long-term hold</strong>{{ hold_badge(hold) }}</div>
+    <p class="mt-2 leading-relaxed">{% if hold.was %}This deal was {{ "£%.2f"|format(hold.was.price) }} at {{ hold.was.shop }}. {{ hold.over }} {% if hold.offer %}At {{ "£%.2f"|format(hold.offer.price) }}, the cheapest the app knows now: {% endif %}{% endif %}{{ hold.verdict }}</p>
+    <ul class="mt-2 list-disc space-y-1 pl-5 text-[13px] text-slate-300">{% for r in hold.why()[:3] %}<li>{{ r.text }}</li>{% endfor %}</ul>
+    <a href="/holds/{{ hold.number }}?deal={{ deal.id|urlencode }}" class="btn mt-3">{% if hold.level in ("good", "fair") %}Why hold it: the whole report{% else %}The whole report on holding it{% endif %}</a>
   </div>
   {% endif %}
 

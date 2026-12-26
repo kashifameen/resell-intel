@@ -373,7 +373,8 @@ def recheck_brandless_once(session_factory: sessionmaker[Session], settings: Set
 
 
 # v2: card games have one spelling. v3: services/seller_words.py. v4: a signed copy or 50ml has a key of its own (services/edition_guard.py)
-KEYS_FLAG = "product_keys_v4.done"  # raise it whenever product_key() names a product differently
+# v5: a Pokémon set without its code, big disks and Citizen watches by their short names (26 Dec 2026)
+KEYS_FLAG = "product_keys_v5.done"  # raise it whenever product_key() names a product differently
 KEYS_LOOKED_AT = 400  # of the newest stored prices, at each start: after a roll-back the flag is there, and the older version wrote names of its own
 
 

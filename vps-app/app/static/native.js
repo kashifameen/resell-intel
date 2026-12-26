@@ -62,7 +62,7 @@
   Push.addListener('pushNotificationActionPerformed', (action) => {
     const data = (action && action.notification && action.notification.data) || {};
     if (reportOf(data)) window.location.href = reportOf(data);
-    else if (/^https:\/\//.test(data.report_url || '')) window.location.href = data.report_url;  // a watchlist hit opens the shop
+    else if (/^https:\/\//.test(data.report_url || '')) window.location.href = data.report_url;  // a watchlist hit opens its page under "Past alerts"
   });
 
   try {

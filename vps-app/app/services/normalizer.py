@@ -446,6 +446,7 @@ _LIKE_NEW_PRICE_RE = re.compile(r"(?<!\bas )\blike[\s-]new\s?£\s?\d", re.IGNORE
 _LOOKS_LIKE_RE = re.compile(r"^\W{0,8}looks\s+like\s+new\b", re.IGNORECASE)  # "Looks like new £99 price at Argos"
 # Said about something else: what it is not, and the old phone that is taken in part payment
 _NOT_ABOUT_IT_RE = re.compile(r"\b(?:not|non)[\s-]+(?:an?\s+)?(?:(?:refurb(?:ished)?|renewed|re-?manufactured|re-?conditioned)(?:\s*(?:,|/|\bor\b|\bnor\b|\band\b)\s*)?){1,4}|"
+                              r"\b(?:comparison|reference)[ ]prices?[ ](?:(?:that[ ])?(?:i|we)[ ](?:have[ ]|'?ve[ ])?)?used\b|"
                               r"\btrade[\s-]?in\s+(?:your|an?|any|old)\b[^.,;:|(\n–-]{0,60}", re.IGNORECASE)
 _RENEWED_FIRST_RE = re.compile(r"^\W{0,8}renewed\s+(?!for\b|energy|hope|interest)\w", re.IGNORECASE)
 # What a cleaner or a repair kit makes of your own things. Of anything else for sale, "like new condition" says that it is used

@@ -9,7 +9,7 @@
     <label>Paid each £<input type="number" inputmode="decimal" step="0.01" min="0" name="actual_buy_gbp" required value="{{ '%.2f'|format(deal.buy_price_gbp) }}" class="field mt-1 font-mono text-white" /></label>
     <label>Sell for £<input type="number" inputmode="decimal" step="0.01" min="0" name="target_sell_gbp" value="{{ '%.2f'|format(target) if target else '' }}" placeholder="No target" class="field mt-1 font-mono text-white" /></label>
   </div>
-  <p class="text-slate-400">{% if target %}The target is today's eBay UK {{ 'median' if deal.value_market_gbp else 'sold price' }}{% if not verified %} (an estimate, not real sales){% endif %}. {% endif %}You are told when a held item reaches its target.</p>
+  <p class="text-slate-400">{% if hold and target %}This is one to keep, so the target leaves your minimum profit: about what it has to sell for in some years, not today's price. {% elif target %}The target is today's eBay UK {{ 'median' if deal.value_market_gbp else 'sold price' }}{% if not verified %} (an estimate, not real sales){% endif %}. {% endif %}You are told when a held item reaches its target.</p>
   <details{% if stack and stack.saving %} open{% endif %}>
     <summary class="min-h-[32px] cursor-pointer select-none font-semibold text-slate-300 hover:text-white">Cashback, order number, where you will sell it</summary>
     <div class="mt-2 grid grid-cols-2 gap-3">

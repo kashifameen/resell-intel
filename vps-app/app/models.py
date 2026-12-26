@@ -230,6 +230,7 @@ class Deal(Base):
     live_market_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
     # its figures at the shop it was found at, kept when it moves to another shop: Analytics counts what was alerted (JSON)
     before_move_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    page_answer_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)  # services/page_answer.py: what its page said last (JSON)
     sold_30d_count: Mapped[int | None] = mapped_column(Integer, nullable=True)  # eBay UK sales in the last 30 days
 
     # services/valuation.py: the range one unit will sell for, and how sure we are. avg_sold_price_gbp stays the price the profit
@@ -597,7 +598,7 @@ class SearchMiss(Base):
     key: Mapped[str] = mapped_column(String(40), primary_key=True)
     title: Mapped[str] = mapped_column(String(200), default="", nullable=False)
     until: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
-    best_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # dearest sale, when even that made no profit
+    best_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # dearest sale, when even that made no profit; else the cheapest, when that made none
     few_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # its clean sales, when they were only too few (JSON list)
 
 
@@ -666,6 +667,46 @@ class WatchItem(Base):
     @validates("last_hit_url")
     def _only_links(self, key: str, value: str | None) -> str:
         return web_link(value)
+
+
+class SentAlert(Base):
+    """An alert one user was sent, kept so that it can be found again in the app (services/sent_alerts.py)."""
+
+    __tablename__ = "sent_alerts"
+    __table_args__ = {"sqlite_autoincrement": True}  # a number stands in an alert on somebody's phone: it is never given to another one
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    shelf: Mapped[str] = mapped_column(String(12), default="watchlist", nullable=False)  # deal / watchlist / retiring / release / auction / holding
+    title: Mapped[str] = mapped_column(String(300), default="", nullable=False)  # as it was on the phone
+    body: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    links_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)  # [[label, link], ...]: its buttons
+    items_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)  # [[words, link], ...] when one message was about several products
+    product_title: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    product_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    price_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    deal_id: Mapped[str] = mapped_column(String(32), default="", nullable=False)  # the deal with the app's own eBay check of it; "" = still to be looked for, "-" = there is none
+    reached: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)  # False: nobody seems to have got it, so it is not listed
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
+
+    @validates("product_url")
+    def _only_links(self, key: str, value: str | None) -> str:
+        return web_link(value)
+
+    @staticmethod
+    def _pairs(stored: str) -> list[tuple[str, str]]:
+        try:
+            return [(str(label), web_link(str(url or ""))) for label, url in json.loads(stored or "[]")]
+        except (ValueError, TypeError):
+            return []
+
+    @property
+    def links(self) -> list[tuple[str, str]]:
+        return self._pairs(self.links_json)
+
+    @property
+    def items(self) -> list[tuple[str, str]]:
+        return self._pairs(self.items_json)
 
 
 class Auction(Base):

@@ -448,6 +448,14 @@
   window.addEventListener('offline', line);
   line();
 
+  // a link to a part of the page that is folded up opens it
+  function unfold() {
+    const part = location.hash.length > 1 && document.getElementById(location.hash.slice(1));
+    if (part && part.tagName === 'DETAILS' && !part.open) { part.open = true; part.scrollIntoView(); }
+  }
+  window.addEventListener('hashchange', unfold);
+  unfold();
+
   // the guide opens by itself once
   try {
     const guide = document.querySelector('[data-first-visit]');

@@ -47,7 +47,7 @@ def world(app, tmp_path):
         told.append(hit)
         return True
 
-    async def tell(user_id, title, body):
+    async def tell(user_id, title, body, hits):
         told.append((title, body))
         return True
 
@@ -111,7 +111,7 @@ def test_a_clearance_price_anywhere_sets_off_the_alert(world, title, price, url,
     assert bool(hits) is hit
     if hit:
         head, body = hit_alert(hits[0])
-        assert head.startswith("RETIRING LEGO WATCHLIST HIT: LEGO 75367 - £389.99") and "30% under its £559.99 UK retail price" in body and "not a quick flip" in body
+        assert head.startswith("LONG-TERM HOLD: LEGO 75367 - £389.99") and "30% under its £559.99 UK retail price" in body and "not a quick flip" in body
         assert "profit" not in body  # none is promised
 
 
@@ -119,7 +119,7 @@ def test_legos_own_sale_is_one_message_and_not_one_a_week(world):
     sale = [((str(75400 + n), "Republic Gunship", "Star Wars"), 50.0 + n, 30.0) for n in range(6)]
     poll(world, lego_page(*sale))
     (title, body), = world.told
-    assert title == "6 retiring LEGO sets at your price at LEGO" and "and 1 more" in body and "LEGO Star Wars 75405" in body
+    assert title == "6 long-term holds at your price at LEGO" and "and 1 more" in body and "LEGO Star Wars 75405" in body
     world.clock += timedelta(days=8)
     world.watchlist._recent.clear()
     poll(world)
@@ -255,7 +255,7 @@ def test_a_shops_clearance_of_many_sets_is_one_message(app, world):
 
     asyncio.run(read())
     (title, body), = world.told
-    assert title == "8 retiring LEGO sets at your price at BargainMax" and "and 3 more" in body and "(RRP £100.00)" in body
+    assert title == "8 long-term holds at your price at BargainMax" and "and 3 more" in body and "(RRP £100.00)" in body
 
 
 @pytest.mark.parametrize("term", ["lego", "lego star wars"])
@@ -276,4 +276,4 @@ def test_a_muted_set_is_not_in_the_one_message_either(world):
     world.watchlist.muted = lambda hit: "75400" in hit.title
     poll(world, lego_page(*[((str(75400 + n), "Republic Gunship", "Star Wars"), 50.0 + n, 30.0) for n in range(6)]))
     (title, body), = world.told
-    assert title.startswith("5 retiring LEGO sets") and "75400" not in body
+    assert title.startswith("5 long-term holds") and "75400" not in body

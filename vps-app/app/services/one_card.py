@@ -58,7 +58,7 @@ _OWN_NUMBER = (  # where the shop's own number for the product stands; the rest 
     ("currys.co.uk", re.compile(r"-(\d{7,})\.html$")), ("very.co.uk", re.compile(r"/(\d+)\.prd$")),
     ("", re.compile(r"/collections/[^/]+(/products/[^/]+)$")),  # any Shopify shop
 )
-_NO_SHOP = {"", "hotukdeals"}  # HotUKDeals did not say which shop
+_NO_SHOP = {"", "hotukdeals", "unknownretailer"}  # HotUKDeals did not say which shop, or nobody could tell
 _WHICH_ONE = {"variant", "colcode", "id", "pid", "sku", "productid"}  # behind the "?" or "#": the colour, or the product itself
 
 

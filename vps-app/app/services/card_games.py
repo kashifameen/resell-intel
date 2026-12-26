@@ -59,6 +59,8 @@ def one_name(text: str) -> str:
     t = _MAGIC_RE.sub("mtg", _PUBLISHER_RE.sub(" ", text) if _CARDS_RE.search(text) else text)
     t = _YUGIOH_RE.sub("yugioh", t if _OTHER_GAME_RE.search(t) else _JUST_MAGIC_RE.sub("mtg", t))
     t = re.sub(r"\betbs?\b", "elite trainer box", re.sub(r"\bupcs?\b", "ultra premium collection", t))
+    t = re.sub(r"\bpc\s+(?=elite\s+trainer\b)|(?<=\belite trainer box)\s*[(-]?\s*\bpc\b\)?", " pokemon center ", t)  # the dearer box of its own shop: "PC ETB"
+    t = re.sub(r"\bkr\b", "korean", re.sub(r"\bch(?:n|ina)\b", "chinese", t))
     t = re.sub(r"\bultra-?premium\b", "ultra premium", _DISPLAY_RE.sub("booster box", t))
     return _CODE_RE.sub(r"\1\2", t)
 
@@ -76,8 +78,8 @@ def form(title: str) -> str:
 
 # Pokémon's eras. "Mega Evolution" is one; "Mega Charizard" is another card than Charizard
 _ERAS = tuple((name, re.compile(rx)) for name, rx in (
-    ("sv", r"\bscarlet\b|\bviolet\b|\bsv\d*\b"), ("swsh", r"\bswsh\w*|\bsword\b(?=\s*(?:&|and)?\s*shield)"), ("mega", r"\bmega\s+(?!tins?\b|box|pack|bundle)[a-z]|\bme0?\d\b"),
-    ("sun", r"\bsun\s*(?:&|and)\s*moon\b"), ("xy", r"\bxy\b")))
+    ("sv", r"\bscarlet\b|\bviolet\b|\bsv\d*\b"), ("swsh", r"\bswsh\w*|\bsword\b(?=\s*(?:&|and|[/+,])?\s*shield)"), ("mega", r"\bmega\s+(?!tins?\b|box|pack|bundle)[a-z]|\bme0?\d\b"),
+    ("sun", r"\bsun\s*(?:&|and|[/+,])?\s*moon\b"), ("xy", r"\bxy\b")))
 _MEGA_RE = re.compile(r"\bmega\s+(?!evolution|tins?\b|box|pack|bundle|forces|charizard\s+(?:tin|collection)s?\b)([a-z]+)")
 
 
@@ -114,7 +116,7 @@ def other_form(title: str, other: str) -> bool:
     return {a, b} not in ({"pack", "booster"}, {"gift", "collection"})
 
 
-_ERA_NAME_RE = re.compile(r"\b(?:me\d{0,2}|mega\s+evolution|swsh\d{0,2}|sword\s*(?:&|and)?\s*shield|sun\s*(?:&|and)\s*moon|scarlet\s*(?:&|and)?\s*violet)\b")
+_ERA_NAME_RE = re.compile(r"\b(?:me\d{0,2}|mega\s+evolution|swsh\d{0,2}|sword\s*(?:&|and|[/+,])?\s*shield|sun\s*(?:&|and|[/+,])?\s*moon|scarlet\s*(?:&|and|[/+,])?\s*violet)\b")
 
 
 def without_era(text: str, names_no_set: Callable[[str], bool]) -> str:
@@ -123,6 +125,52 @@ def without_era(text: str, names_no_set: Callable[[str], bool]) -> str:
     The era's first set has no other name, and then it stays: "Mega Evolution Booster Box English"."""
     rest = _ERA_NAME_RE.sub(" ", text)
     return text if all(map(names_no_set, re.findall(r"[a-zé]{3,}|\d+", rest))) else rest
+
+
+# A Pokémon set's code: "ME04", "SV8.5", "SWSH12", and with a letter behind it a Japanese one: "SV2a", "SV11B"
+_SET_CODE_RE = re.compile(r"[(\[]?(?<![\w-])(me|sv|swsh|sm|xy)(?:-?0*(\d{1,2})|\s(0\d|\d{1,2}(?=\.5)))(\.5|pt5)?([a-z]?)(?![\w-])[)\]]?", re.IGNORECASE)
+_SETS_OF_PLAIN_WORDS_RE = re.compile(r"\b(?:pitch\s+black|perfect\s+order|black\s+bolt|white\s+flare|battle\s+styles|prismatic\s+evolutions|ultra\s+prism|team\s+up)\b")  # with a word that alone names nothing
+
+
+def set_codes(title: str) -> set[tuple[str, int, bool, str]]:
+    """The codes of Pokémon sets in a title. "SV01" is "SV1", and "SV85" is "SV8.5"."""
+    if not is_card_game(title) or _OTHER_GAME_RE.search(re.sub(r"pok[eé]mon", " ", title.lower())):
+        return set()
+    found = set()
+    for era, joined, apart, half, letter in _SET_CODE_RE.findall(title.lower()):
+        number = int(joined or apart)
+        found.add((era, number // 10, True, letter) if number > 20 and number % 10 == 5 else (era, number, bool(half), letter))
+    return found
+
+
+def without_set_code(title: str, needed: Callable[[str], bool]) -> str:
+    """"Pokemon TCG: Chaos Rising ME04 - Booster Box": hardly a seller gives the code, and the set's name says the same.
+
+    It stays unless two more words name the set, both ``needed`` in a sale's title: not in "ME04 Booster Box Pre-Order" or "ME04 Elite Trainer
+    Box Greninja". It also stays when it ends in a letter, for often nothing else says that the box is Japanese. An era's first set has the
+    era's name, so "Mega Evolution ME01" does without. (26 Dec: a £160 booster box had no sale "of it".)"""
+    codes = set_codes(title)
+    if len(codes) != 1 or not form(title) or (code := next(iter(codes)))[3]:
+        return title
+    rest = _SET_CODE_RE.sub(" ", title)
+    name = _ERA_NAME_RE.sub(" ", rest.lower())
+    named = {w for w in re.findall(r"[a-zé]{3,}", name) if needed(w)}
+    first = not named and code[1:3] == (1, False) and _ERA_NAME_RE.search(rest.lower())
+    if len(named) >= 2 or _SETS_OF_PLAIN_WORDS_RE.search(name) or re.search(r"\b151\b", name) or first:
+        return " ".join(rest.split())
+    return title
+
+
+def another_set(title: str, other: str) -> bool:
+    """Both give a set's code, and not the same one."""
+    ours, theirs = set_codes(title), set_codes(other)
+    return bool(ours and theirs and not ours & theirs)
+
+
+def names_era(title: str, other: str) -> bool:
+    """``other`` names the era of ``title``, whose only name that is, and no later set of it by its code."""
+    eras = [{name for name, rx in _ERAS if rx.search(t)} for t in (title, other)]
+    return bool(eras[0] & eras[1]) and all(code[1:] == (1, False, "") for code in set_codes(other))
 
 
 def for_search(words: list[str], limit: int) -> list[str]:
