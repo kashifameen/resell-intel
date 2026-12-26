@@ -50,8 +50,13 @@ _RECORD_RE = re.compile(r"\b(?:vinyl|\d?x?lps?|picture\s+disc|pressed|pressing|s
 _NOT_A_RECORD_RE = re.compile(r"\b(?:t-?shirt|tee|hoodie|tote(?:\s+bag)?|slipmat|cassette|cd|poster|gift\s*card|tickets?|beanie|socks|mug|sticker|pin\s+badge|key\s?ring|art\s+print|record\s+frame|jumper|sweatshirt|mystery\s+(?:box|record|bundle|vinyl|lp))s?\b", re.IGNORECASE)
 _RECORD_FIRST_RE = re.compile(r"\b(?:(?P<record>vinyl|\d?x?lps?|picture\s+disc|splatter)|cds?|cassettes?|books?|hardback|paperback|t-?shirts?|hats?|cap|hoodies?|tickets?)\b", re.IGNORECASE)
 _WITH_IT_RE = re.compile(r"(?:\+|&|\bwith\b|\bincl\w*|\bplus\b).*$", re.IGNORECASE)
-_WORN_RE = re.compile(r"\b(?:b[\s-]?grade|ex[\s-]?display|pre[\s-]?owned|second[\s-]?hand|(?<!the )used\s+(?:vinyl|lps?|cop(?:y|ies)|records?|condition)|(?:dented|bumped|creased|damaged)\s+(?:sleeve|corner|copy|copies|box|stock))\b|\((?:damaged|dented|bumped|creased|used)\b|(?<!the )\bused\s*$|[-–]\s*used\b\s*(?:$|[-–])", re.IGNORECASE)  # "The Used" and "Used to This" are names
-_SIGNED_RE = re.compile(r"(?<!un)(?<!not )\b(?:signed(?!,?\s+(?:&\s+)?sealed)|autographed)\b", re.IGNORECASE)  # "Signed, Sealed & Delivered"
+# Second-hand or damaged. "The Used", "Used Songs" and "Used to This" are names, so "used" counts only where a seller puts the condition
+_GRADE = r"(?:vg|nm|ex|m-|mint|very\s+good|good\s+(?:condition|copy))"
+_WORN_RE = re.compile(
+    r"\b(?:b[\s-]?grade|ex[\s-]?display|pre[\s-]?owned|second[\s-]?hand|(?<!the )used,?\s+(?:vinyl|\d?x?lps?|cop(?:y|ies)|records?|condition|(?:7|10|12)\s?(?:[\"”″]|''|-?inch)|" + _GRADE + r"(?!\w))"
+    r"|(?:dented|bumped|creased|damaged)\s+(?:sleeve|corner|copy|copies|box|stock))\b|\bused,?\s+(?:vg|nm|ex)\+|\bused\s+(?:7|10|12)\s?[\"”″]|[(\[](?:damaged(?!\s+goods)|dented|bumped|creased)\b"
+    r"|[(\[](?:[^)\]]*[,/]\s*)?used\s*[,/)\]]|(?<!the )\bused\s*$|[-–]\s*used\b\s*(?:$|[-–])|^\W*used\s*[:–-]|^\W*(?-i:USED)\b(?=.*(?-i:[a-z]))", re.IGNORECASE)
+_SIGNED_RE = re.compile(r"(?<!un)(?<!not )\b(?:signed(?!,?\s+(?:&\s+)?sealed[\s,&]*(?:and\s+)?delivered)|autographed)\b", re.IGNORECASE)  # "Signed, Sealed & Delivered"
 _LIMITED_RE = re.compile(r"\blimited[\s-]+(?:\w+[\s-]+){0,2}(?:edition|press(?:ing)?|run|vinyl|lp|copies|quantit)", re.IGNORECASE)
 # "exclusive 'Atlantic Red' liquid-filled LP" and "pressed to flower filled LP with pull-out booklet via Bad World", but not "vinyl LP with an
 # exclusive interview", "recorded exclusively at Abbey Road" or "black vinyl LP. Shipped by Bad World"

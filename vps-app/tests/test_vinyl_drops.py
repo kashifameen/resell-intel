@@ -440,3 +440,22 @@ def test_signed_as_a_fact_and_not_as_a_song(title, yes):
     ('Used vinyl: Artist - Album', False), ('We Used To Wait 12"', True), ('Artist - Album - Used copy', False), ('Artist - Album (damaged)', False)])
 def test_used_as_a_condition_and_not_as_a_name(title, yes):
     assert is_record(title, "", "pressed to vinyl", label=True) is yes
+
+
+@pytest.mark.parametrize("title,new", [
+    ('USED Radiohead - OK Computer LP', False), ('Used: Radiohead - OK Computer LP', False), ('[USED] Radiohead - OK Computer LP', False),
+    ('Radiohead - OK Computer LP [USED]', False), ('Radiohead - OK Computer LP, Used VG+', False), ('Radiohead - Kid A 2LP (VG+, Used)', False),
+    ('Radiohead - Kid A LP - Used Very Good', False), ('Used 12" - New Order - Blue Monday', False), ('Used - Radiohead - Kid A LP', False),
+    ('(Used) Radiohead - Kid A LP', False), ('Radiohead - Kid A Used LP', False), ('The Used - In Love and Death LP', True), ('The Used LP', True),
+    ('Olivia Rodrigo - Used To Be Mine 7"', True), ('Sam Fender - People Watching LP', True), ('Used to This (Vinyl)', True), ('Kelis - Used to Love Me LP', True),
+    ('THE USED - LIES FOR THE LIARS VINYL', True), ('Used Songs 1973-1980 - Tom Waits LP', True)])
+def test_second_hand_however_it_is_written(title, new):
+    assert is_record(title) is new
+
+
+@pytest.mark.parametrize("title,yes", [
+    ('Bicep - Chroma LP (Signed & Sealed)', True), ('Bicep - Chroma Signed, Sealed LP', True), ('Stevie Wonder - Signed, Sealed & Delivered', False),
+    ('Stevie Wonder - Signed, Sealed And Delivered LP', False), ('Stevie Wonder - Signed, Sealed, Delivered LP', False),
+    ("Stevie Wonder - Signed Sealed & Delivered I'm Yours", False), ('Bicep - Signed LP', True)])
+def test_signed_and_sealed_is_signed(title, yes):
+    assert is_signed({"title": title}) is yes

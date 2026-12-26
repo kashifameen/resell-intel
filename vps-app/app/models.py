@@ -906,6 +906,7 @@ class Drop(Base):
     soon_for: Mapped[str] = mapped_column(String(16), default="", nullable=False)
     told_to: Mapped[str] = mapped_column(Text, default="", nullable=False)  # ",1,4,": the users whose phones were told
     numbered: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    uncapped: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # made to order or sold for a set time, and no number stated
     taken_off: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # the shop took its page down after somebody was told: the alert still opens it
 
     @validates("url", "image")

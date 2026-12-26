@@ -32,7 +32,7 @@ from app.services.drop_calendar import LANE_NAMES as CALENDAR_NAMES, full_name, 
 from app.services.drop_items import MOST_SHOWN, aware, was_told
 from app.services.normalizer import _CARDS_RE, _LEGO_WORD_RE
 from app.services.raffles import is_invite_text, preorder_label
-from app.services.scarcity import CAPPED, LONDON, UNSTATED, VAULT, artist_in, is_long_wait, last_day, on_list, wait_days
+from app.services.scarcity import CAPPED, LONDON, UNSTATED, VAULT, artist_in, is_long_wait, is_numbered, last_day, on_list, wait_days
 from app.services.vinyl_drops import is_signed, wait_words, when_out
 
 GONE_DAYS = 14  # how long something sold out, closed or opened stays at the end of the page
@@ -48,7 +48,9 @@ LANE_NAMES = {**CALENDAR_NAMES, "cards": "Trading cards", "film": "Films"}
 NO_ALERT, RELEASE = "Listed only, no alert", "Upcoming release"
 
 
-_CARD_WORDS_RE = re.compile(r"\b(?:tcg|trading\s+cards?|booster|elite\s+trainer|hobby\s+box|blaster\s+box)\b", re.IGNORECASE)
+_CARD_MAKER_RE = re.compile(r"\b(?:topps|panini|upper\s+deck)\b|\bpok[eé]mon\b(?=.*\b(?:binder|portfolio)\b)", re.IGNORECASE)
+_ON_VINYL_RE = re.compile(r"\bvinyl\b", re.IGNORECASE)
+_CARD_WORDS_RE = re.compile(r"\b(?:tcg|trading\s+cards?|secret\s+lair|fusion\s+world|union\s+arena|(?:op|eb|prb)-?\d\d|booster(?!\s+gold)|elite\s+trainer|hobby\s+box|blaster\s+box)\b", re.IGNORECASE)
 
 
 @dataclass
@@ -89,12 +91,13 @@ def page_of(ids: Iterable[str]) -> str:
 
 
 def is_told(drop: Drop, artists: list[str]) -> bool:
-    """Whether a coming drop is worth a message: a record only when its run is stated, it is signed or its artist is on the user's A-List."""
-    return drop.lane != lanes.VINYL or _is_capped(drop) or is_signed({"title": full_name(drop)}) or bool(on_list(artists, artist_in(drop.title), drop.title))
+    """Whether a coming drop is worth a message: a record only when its run is stated, it is signed (and not made to order) or its artist is on
+    the user's A-List."""
+    return drop.lane != lanes.VINYL or _is_capped(drop) or not drop.uncapped and is_signed({"title": full_name(drop)}) or bool(on_list(artists, artist_in(drop.title), drop.title))
 
 
 def _is_capped(drop: Drop) -> bool:
-    return bool(drop.run_size or drop.numbered)
+    return bool(drop.run_size or drop.numbered or not drop.uncapped and is_numbered(full_name(drop)))  # (the name, for what the version before stored)
 
 
 def is_lego_or_cards(title: str, url: str = "") -> bool:
@@ -103,11 +106,13 @@ def is_lego_or_cards(title: str, url: str = "") -> bool:
     title = title or ""
     if _CARD_WORDS_RE.search(title) or lanes._CARD_GAME_RE.search(title) and not lanes._NO_CARDS_RE.search(title):
         return True
-    if lanes._CONSOLE_RE.search(title):
+    if _CARD_MAKER_RE.search(title):  # "Topps Chrome Switch Hitters", "Panini Sticker Album Hardcover"
+        return True
+    if lanes._PLAYED_ON_RE.search(title):
         return False
     if _LEGO_WORD_RE.search(title) or "lego.com" in (url or "").lower():
         return True
-    if lanes._NO_CARDS_RE.search(title) or lanes.lane_of(title, url) in (lanes.VINYL, lanes.BOOK, lanes.GAME):
+    if lanes._NO_CARDS_RE.search(title) or _ON_VINYL_RE.search(title) or lanes.lane_of(title, url) in (lanes.VINYL, lanes.BOOK, lanes.GAME):
         return False
     return bool(_CARDS_RE.search(title) or is_card_product(title))
 

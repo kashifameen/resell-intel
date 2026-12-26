@@ -82,6 +82,8 @@ TOO_CLOSE = timedelta(hours=2)  # nearer than this, the message just before it o
 FRESH = timedelta(hours=24)  # so long "when it is first known" lasts, when no phone could be reached
 RETELL = timedelta(hours=12)  # a research list that says one day in the morning and another in the evening is no two messages a day
 TRY_AGAIN = timedelta(minutes=5)  # after a message that reached no phone
+MOST_TRIES = 6  # for one user whose phone did not answer while another's did
+LEAST_RUN, MOST_RUN = 50, 10_000  # copies the words of a research entry must name for a message, where nothing else says that it is limited
 EVENING, MORNING, NOON = 18, 8, 12  # the evening before; a day without an hour is told at 08:00, and no more from 12:00
 LISTED = 8  # drops named in one message
 
@@ -438,7 +440,8 @@ def read_entry(item: Any, now: datetime) -> dict[str, Any]:
     opens, stated = _opens(item, now), _yes(item, "time_stated", True)
     shop, is_known = known_shop(url) or host_of(url).removeprefix("www."), not url or bool(known_shop(url))
     members, said = _yes(item, "members_only", False), f"{whole}. {scarce}"  # "limited to 750 copies" may stand in the words alone
-    copies = _number(item, "run_size", 1_000_000, whole=True) or int(stated_copies(said).replace(",", "") or 0) or None
+    given = _number(item, "run_size", 1_000_000, whole=True)
+    copies = given or int(stated_copies(said).replace(",", "") or 0) or None
     uncapped = not copies and is_timed(said)  # "hand-numbered, made to order": as many as are ordered
     if lane == lanes.WARHAMMER or (lane != lanes.GAME and lanes.lane_of(whole, url) == lanes.WARHAMMER):
         lane = lanes.WARHAMMER
@@ -450,7 +453,9 @@ def read_entry(item: Any, now: datetime) -> dict[str, Any]:
         if not url or host_of(url).endswith("warhammer-community.com"):  # their news page: no shop, but theirs
             url, shop, is_known = url or GAMES_WORKSHOP, "Warhammer", True
     else:
-        wanted = ALERT if copies or lane == lanes.VINYL or _LIMITED_RE.search(f"{whole} {scarce}") else SHOW  # (who hears of a record: drop_board.is_told)
+        # A number in the title alone is often a series ("Porsche 911 #123/250"), and 30,000 copies of a hardback are no limit
+        few = LEAST_RUN <= (given or int(stated_copies(scarce).replace(",", "") or 0)) <= MOST_RUN
+        wanted = ALERT if few or lane == lanes.VINYL or _LIMITED_RE.search(f"{whole} {scarce}") else SHOW  # (who hears of a record: drop_board.is_told)
     return {"key": drop_key(lane, title, f"{edition} members only" if members else edition), "lane": lane, "title": title,
             "edition": edition if edition.lower() not in title.lower() else "", "url": url,
             "shop": shop or named or "UK shops", "opens_at_uk": opens, "time_stated": stated and "T" in opens, "price_gbp": _number(item, "price_gbp", 5000),
@@ -573,6 +578,8 @@ class _Late:
     opens: dict[int, str]  # drop -> when it was to open as the message was written
     soon: bool
     after: datetime  # not before this
+    was: dict[int, str]  # drop -> the time its last message had named, before the one that failed
+    tries: int = 1
 
 
 class DropCalendar:
@@ -833,8 +840,8 @@ class DropCalendar:
             if row is None:
                 row, outcome = Drop(key=found["key"], first_seen=now, dated_at=now), "new"
                 db.add(row)
-            elif found["source"] == RESEARCH and row.source != RESEARCH and not row.taken_off:
-                return "same"  # the shop's own page knows better, as long as there is one
+            elif found["source"] == RESEARCH and row.source != RESEARCH and (not row.taken_off or self.is_on(row.source) and page_key(found["url"]) in ("", page_key(row.url))):
+                return "same"  # the shop's own page knows better. One it took down is asked for again every day (_listed_again): another shop's may take its place
             if row.key != found["key"] and row.source == found["source"] == RESEARCH:  # under another name: the shorter one stays
                 if len(found["title"]) < len(row.title):
                     row.key = found["key"]
@@ -858,6 +865,7 @@ class DropCalendar:
                     setattr(row, name, found[name])
             numbered = found["numbered"] if "numbered" in found else is_numbered(full_name(row))
             row.numbered, row.taken_off = bool(numbered or row.numbered and not found.get("uncapped")), False
+            row.uncapped = bool(found.get("uncapped") or row.uncapped and not (row.run_size or row.numbered))
             db.commit()
         self.stats[outcome] += 1
         return outcome
@@ -942,7 +950,7 @@ class DropCalendar:
         told = await self._send(soon, who, now, soon=True) + await self._send(first, who, now, soon=False)
         for late in again:
             if late.user_id in who and (drops := self._still_due(late, now)):
-                await self._send(drops, [late.user_id], now, soon=late.soon, again=True)
+                await self._send(drops, [late.user_id], now, soon=late.soon, again=late)
         return told
 
     def _still_due(self, late: _Late, now: datetime) -> list[Drop]:
@@ -954,10 +962,10 @@ class DropCalendar:
             return [r for r in rows if moment(r.opens_at_uk) - now > TOO_CLOSE]
         return [r for r in rows if now <= moment(r.opens_at_uk) + (TOO_LATE if "T" in r.opens_at_uk else timedelta(hours=NOON - MORNING))]
 
-    async def _send(self, drops: list[Drop], who: list[int], now: datetime, *, soon: bool, again: bool = False) -> int:
+    async def _send(self, drops: list[Drop], who: list[int], now: datetime, *, soon: bool, again: _Late | None = None) -> int:
         """Written down before it is sent, and taken back when it reached nobody: a restart in between must not send it twice.
         What nobody wants is not written down: whoever puts the artist on their A-List tomorrow is still told in time. Where it reached some
-        and not others, theirs alone is sent ``again`` a few minutes later."""
+        and not others, theirs alone is sent ``again`` a few minutes later, a few times: a phone that is not set up never answers."""
         lists: dict[int, list[Drop]] = {}
         for user_id in who:
             try:
@@ -968,8 +976,9 @@ class DropCalendar:
         if not wanted:
             return 0
         before = {d.id: (d.told_for, d.told_at, d.soon_for) for d in drops}
-        was = {d.id: d.told_for for d in drops}
-        self._note(sorted(wanted), lambda row: (row.told_for, row.told_at, row.opens_at_uk) if soon else (row.opens_at_uk, now, row.soon_for))
+        was = again.was if again else {d.id: d.told_for for d in drops}
+        if not again:  # else it is written down already, and another "told now" would hold up the news of a new time for everybody
+            self._note(sorted(wanted), lambda row: (row.told_for, row.told_at, row.opens_at_uk) if soon else (row.opens_at_uk, now, row.soon_for))
         told: set[int] = set()
         failed: dict[int, list[Drop]] = {}
         for user_id, mine in lists.items():
@@ -986,8 +995,9 @@ class DropCalendar:
             else:
                 failed[user_id] = mine
         for user_id, mine in failed.items():
-            if theirs := {d.id: d.opens_at_uk for d in mine if again or d.id in told}:
-                self._late.append(_Late(user_id, theirs, soon, now + TRY_AGAIN))
+            tries = again.tries + 1 if again else 1
+            if tries <= MOST_TRIES and (theirs := {d.id: d.opens_at_uk for d in mine if again or d.id in told}):
+                self._late.append(_Late(user_id, theirs, soon, now + TRY_AGAIN, was, tries))
         if not again and (missed := sorted(wanted - told)):
             self._note(missed, lambda row: before[row.id])
             self._quiet_until = now + TRY_AGAIN

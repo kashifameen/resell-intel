@@ -888,11 +888,27 @@ def test_a_page_that_stays_away_is_asked_for_once_a_day(world):
     assert world.paths().count("/products/paper-harbour") - before <= 2 and world.rows()[0].taken_off
 
 
-def test_a_drop_the_shop_took_down_comes_back_with_the_research_list(world):
+@pytest.mark.parametrize("url", [f"{SRG}/products/paper-harbour", ""])
+def test_the_research_list_does_not_bring_back_what_its_shop_took_down(world, url):
+    """The shop's own page says whether it is back, and when it opens."""
+    shop, page, products = _taken_down_after_the_first_message(world)
+    world.app.state.settings.drop_research_enabled = True
+    entry = {"lane": "game", "title": "SRG#170: Paper Harbour (Switch)", "opens": "2026-11-12T18:00", "url": url}
+    row, = _take(world, entry)
+    assert row.taken_off and row.source == "superrare"
+    world.run(60 * 12, tell=True)
+    assert len(world.told) == 1
+    shop["/products/paper-harbour"], shop["/products.json"] = page, products
+    world.run(60 * 36, tell=True)
+    row, = _take(world, entry)
+    assert not row.taken_off and row.source == "superrare" and [t.split(": ")[0] for t, _, _ in world.told][1:] == ["OPENS AT 18:00"]
+
+
+def test_another_shop_can_take_the_place_of_the_one_that_took_it_down(world):
     _taken_down_after_the_first_message(world)
     world.app.state.settings.drop_research_enabled = True
-    row, = _take(world, {"lane": "game", "title": "Paper Harbour (Switch)", "opens": "2026-11-12T18:00", "url": f"{SRG}/products/paper-harbour", "limited_words": "limited to 4,000"})
-    assert not row.taken_off and row.source == "research"
+    row, = _take(world, {"lane": "game", "title": "SRG#170: Paper Harbour (Switch)", "opens": "2026-11-12T18:00", "url": "https://www.game.co.uk/paper-harbour", "limited_words": "limited to 4,000"})
+    assert not row.taken_off and row.source == "research" and row.url.startswith("https://www.game.co.uk")
     world.run(60 * 48, tell=True)
     assert len(world.told) == 2 and world.told[1][0].startswith("OPENS AT 18:00")
 
@@ -919,6 +935,63 @@ def test_the_one_phone_that_failed_is_tried_again_and_the_other_is_left_alone(wo
     for minute in range(52, 60):
         world.tell(f"2026-11-12T17:{minute}")
     assert got == [(one, "OPENS AT 18"), (two, "OPENS AT 18")] and world.rows()[0].told_to == f",{one},{two},"
-    world.calendar._late = [dc._Late(two, {world.rows()[0].id: "2026-11-12T18:00"}, True, world.now)]
+    world.calendar._late = [dc._Late(two, {world.rows()[0].id: "2026-11-12T18:00"}, True, world.now, {})]
     world.tell("2026-11-12T19:00")  # too late to be of use
     assert len(got) == 2
+
+
+# ---- the check of those fixes, 26 Dec 2026 ----
+@pytest.fixture()
+def two_phones(world):
+    """Two users, the second of whom has no phone set up. What each got, and how often the second was tried."""
+    with world.app.state.session_factory() as db:
+        db.add(User(email="two@example.com", password_hash="x", is_admin=False))
+        db.commit()
+        one, two = db.execute(select(User.id).order_by(User.id)).scalars()
+    world.got, world.tries, world.down = {one: [], two: []}, [], {two}
+
+    async def notify(user_id, title, body, drops):
+        world.tries.append(user_id)
+        if user_id not in world.down:
+            world.got[user_id].append((title, body))
+        return user_id not in world.down
+
+    world.calendar.notify = notify
+    return one, two
+
+
+def test_a_user_without_a_phone_holds_up_nobodys_new_time(world, two_phones):
+    one, two = two_phones
+    world.add()
+    for _ in range(60 * 30):
+        world.tell()
+        world.now += timedelta(minutes=1)
+    assert len(world.got[one]) == 1 and world.tries.count(two) == dc.MOST_TRIES + 1
+    told_at = world.rows()[0].told_at
+    assert dc._aware(told_at) <= dc._aware(world.rows()[0].first_seen) + timedelta(hours=1)
+    world.add(opens="2026-11-13T18:00")
+    world.tell()
+    assert world.got[one][1][0].startswith("NEW TIME FRI 13 NOV 18:00")
+
+
+def test_a_first_message_that_comes_late_is_no_new_time(world, two_phones):
+    one, two = two_phones
+    world.add()
+    world.tell()
+    world.down.clear()
+    for _ in range(12):
+        world.now += timedelta(minutes=1)
+        world.tell()
+    assert world.got[two] == world.got[one] and len(world.got[two]) == 1 and "it was" not in world.got[two][0][1] and not world.got[two][0][0].startswith("NEW TIME")
+
+
+@pytest.mark.parametrize("entry,alerts", [
+    ({"lane": "diecast", "title": "Hot Wheels 2026 Mainline Porsche 911 #123/250", "url": "https://www.smythstoys.com/uk/en-gb/p/1"}, False),
+    ({"lane": "collectible", "title": "Batman Edition 1/12 Scale Figure", "url": "https://www.smythstoys.com/uk/en-gb/p/2"}, False),
+    ({"lane": "jellycat", "title": "Jellycat Bartholomew Bear No. 25/26", "url": "https://www.jellycat.com/p"}, False),
+    ({"lane": "book", "title": "The Glass Harbour", "limited_words": "hardback, first print run of 30,000 copies"}, False),
+    ({"lane": "book", "title": "The Glass Harbour", "limited_words": "only 10 copies per store"}, False),
+    ({"lane": "book", "title": "The Glass Harbour", "limited_words": "750 copies, sprayed edges"}, True), ({"lane": "book", "title": "The Glass Harbour", "limited_words": "edition of 500"}, True),
+    ({"lane": "book", "title": "The Glass Harbour", "run_size": 500}, True), ({"lane": "book", "title": "The Glass Harbour", "limited_words": "signed and numbered"}, True)])
+def test_a_series_number_or_a_big_print_run_wakes_nobody(entry, alerts):
+    assert read_entry({"opens": "2026-11-12T10:00", "url": "https://www.waterstones.com/book/the-glass-harbour/1", **entry}, NOW)["alerts"] is alerts

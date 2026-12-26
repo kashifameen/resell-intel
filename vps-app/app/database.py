@@ -176,6 +176,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
         "drops": [
             ("told_to", "TEXT NOT NULL DEFAULT ''"),
             ("numbered", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("uncapped", "BOOLEAN NOT NULL DEFAULT 0"),
             ("taken_off", "BOOLEAN NOT NULL DEFAULT 0"),
         ],
         "radar_runs": [

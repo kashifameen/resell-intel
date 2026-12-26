@@ -59,6 +59,7 @@ def key_of(url: str, lane: str = "") -> str:
 _LIST_PAGE_RE = re.compile(
     r"^/?(?:[a-z]{2}(?:[-_][a-z]{2})?/?)?$|/(?:new|new-in|new-and-exclusive|new-arrivals|new-releases?|coming-soon|latest|exclusives?|limited-editions?|whats-new|sale|search|shop|store|plp)/?$"
     r"|/pre-?orders?(?:\.\w{2,5})?/?$|/(?:pre-?orders?|campaigns?)/[\w-]+/?$|/(?:collections?|categor(?:y|ies)|c|plp)/(?!.*/products?/)[^?#]*$", re.IGNORECASE)
+_PRODUCT_PAGE_RE = re.compile(r"/(?:products?|books?|p|dp|pd|prod|item|itm)/|\d{5,}", re.IGNORECASE)
 _ANY_NAME = frozenset(  # words that say nothing of which product it is
     "a an the and of with for on in by new limited edition editions exclusive exclusively vinyl lp 2lp 3lp lps record records album pre order preorder hardback hardcover book collector collectors s "
     "version pressing variant release special deluxe uk official".split())
@@ -73,16 +74,40 @@ def _which(url: str) -> str:
     return next((value for name, value in parse_qsl(urlsplit(url or "").query) if name.lower() == "variant"), "")
 
 
+def _is_its_own(url: str, *titles: str) -> bool:
+    """Whether the address is one product's page: it says so, or it has a word of a title in it. "/a-page-nobody-thought-of" may hold several."""
+    path = urlsplit(url or "").path
+    return _PRODUCT_PAGE_RE.search(path) is not None or bool(_words(path) & set().union(*(_words(t) for t in titles)))
+
+
 def _another(row: DropItem, title: str, url: str, copies: int | None = None) -> bool:
-    """Whether a post from the page of ``row`` is about something else there. The words of one product's posts vary: those of two share little."""
+    """Whether a post from the page of ``row`` is about something else there: another number of copies, or another pressing in the address.
+    Not for its words alone, where the page is one product's own: "KCD2" and "Kingdom Come: Deliverance II" share none."""
     mine, theirs, ours, named = _which(url), _which(row.url), _words(title), _words(row.title)
     if mine and mine == theirs:
         return False
-    if copies and row.run_size and copies != row.run_size:
-        return True
+    if copies and row.run_size and copies != row.run_size and (row.source not in (LABEL, SHOP) or ours != named):
+        return True  # (the shop's own number is right when only that differs)
     if mine and theirs:
         return ours != named
-    return bool(ours and named) and 2 * len(ours & named) < min(len(ours), len(named))
+    return bool(ours and named) and 2 * len(ours & named) < min(len(ours), len(named)) and not _is_its_own(url, title, row.title)
+
+
+def _the_one(rows: Iterable[DropItem], title: str, url: str, copies: int | None = None) -> DropItem | None:
+    """Of the entries of one product page the one a post is about, or None: the same pressing in the address, else the same words, else the
+    shop's own entry, else the most alike."""
+    ours = _words(title)
+
+    def alike(row: DropItem) -> tuple:
+        named = _words(row.title)
+        return bool(_which(url)) and _which(url) == _which(row.url), ours == named, row.source in (LABEL, SHOP), len(ours & named) / (len(ours | named) or 1), -row.id
+
+    return max((r for r in rows if r.page and not _another(r, title, url, copies)), key=alike, default=None)
+
+
+def _same_name(row: DropItem, title: str) -> bool:
+    """For what stands on a list page: nothing but the whole name tells one from the other."""
+    return not row.page and bool(ours := _words(title)) and ours == _words(row.title)
 
 
 def _named_key(page: str, title: str) -> str:
@@ -97,7 +122,7 @@ def _keys_for(db: Session, f: dict[str, Any]) -> tuple[str, str]:
     if _LIST_PAGE_RE.search(urlsplit(f["url"]).path):
         return _named_key(page, f["title"]), ""
     there = db.execute(select(DropItem).where(DropItem.page == page).order_by(DropItem.id)).scalars().all()
-    own = next((r for r in there if r.source in (LABEL, SHOP)), None) or next((r for r in there if not _another(r, f["title"], f["url"], f.get("run_size"))), None)
+    own = _the_one(there, f["title"], f["url"], f.get("run_size"))
     return own.key if own is not None else page if not there else _named_key(page, f"{f['title']} {f.get('run_size') or ''} {_which(f['url'])}"), page
 
 
@@ -120,6 +145,13 @@ def _put(session_factory: sessionmaker[Session], found: list[dict[str, Any]], no
         placed = [(*_keys_for(db, f), f) for f in found if f.get("title")]
         keys, pages = {key: f for key, _, f in placed if key}, {key: page for key, page, _ in placed}
         rows = {r.key: r for r in db.execute(select(DropItem).where(DropItem.key.in_(keys))).scalars()} if keys else {}
+        for key, f in keys.items():  # a channel had one pressing of this page first, and what the shop itself lists there is another
+            row = rows.get(key)
+            if row is not None and f.get("source") in (LABEL, SHOP) and row.source not in (LABEL, SHOP) and f.get("run_size") and row.run_size \
+                    and f["run_size"] != row.run_size and _words(f["title"]) != _words(row.title):
+                row.key = _named_key(pages[key], f"{row.title} {row.run_size or ''} {_which(row.url)}")
+                del rows[key]
+        db.flush()
         for key, f in keys.items():
             row = rows.get(key)
             if row is None:
@@ -145,6 +177,8 @@ def _fill(row: DropItem, f: dict[str, Any]) -> None:
             continue  # its own shop knows these best
         if name == "numbered" and not value or name == "edition" and value == UNSTATED and row.edition == VAULT and not sure:
             continue  # a post that leaves it out takes nothing back
+        if name == "edition" and value == VAULT and row.edition == CAPPED and row.numbered and not sure and not f.get("numbered"):
+            continue  # nor does one that only gives a late date make a vault of a numbered record
         setattr(row, name, str(value)[:_TEXTS[name]] if name in _TEXTS else value)
     if row.run_size or row.numbered and row.edition != VAULT:  # numbered, and as many as are ordered: still a vault
         row.edition = CAPPED
@@ -178,7 +212,7 @@ def told(session_factory: sessionmaker[Session], ids: Iterable[int], user_id: in
         with session_factory() as db:
             now = now or datetime.now(timezone.utc)
             for row in db.execute(select(DropItem).where(DropItem.id.in_([n for n in ids if n]))).scalars():
-                _news_again(row, now)
+                _news_again(row)
                 row.told_at = now
                 note_told(row, user_id)
             db.commit()
@@ -228,10 +262,10 @@ def told_draw(session_factory: sessionmaker[Session], number: str, user_id: int)
         logger.warning("Could not note who was told: %s", exc.__class__.__name__)
 
 
-def _news_again(row: DropItem, now: datetime) -> None:
-    """A record of a shop's that is back after weeks is told anew: who heard of it then has not heard of it now, and is tried again if their
-    phone does not answer."""
-    if row.source in (LABEL, SHOP) and row.told_at is not None and aware(row.told_at) <= now - timedelta(days=AGAIN_DAYS):
+def _news_again(row: DropItem) -> None:
+    """A record of a shop's that came back weeks after it was told is told anew: who heard of it then has not heard of it now, and is tried
+    again if their phone does not answer. Not one that was there all the time, when a second user is told of it later."""
+    if row.source in (LABEL, SHOP) and row.told_at is not None and aware(row.changed_at) >= aware(row.told_at) + timedelta(days=AGAIN_DAYS):
         row.told_to = ""
 
 
@@ -244,9 +278,10 @@ def told_page(session_factory: sessionmaker[Session], about: Iterable[tuple[str,
             for url, title in about:
                 keys = {key_of(url), key_of(url, VINYL)} - {""}
                 there = db.execute(select(DropItem).where(or_(DropItem.page.in_(keys), DropItem.url == web_link(url)))).scalars().all() if keys else []
+                one = _the_one(there, title, url)
                 for row in there:
-                    if len(there) == 1 and row.page or not _another(row, title, url):
-                        _news_again(row, now)
+                    if row is one or _same_name(row, title):
+                        _news_again(row)
                         note_told(row, user_id)
                         row.told_at = now
             db.commit()
@@ -255,16 +290,18 @@ def told_page(session_factory: sessionmaker[Session], about: Iterable[tuple[str,
 
 
 def note_alerted(session_factory: sessionmaker[Session], number: int, url: str, title: str) -> None:
-    """Whoever had an alert about this page within the last day, before it was listed here, was told of it."""
+    """Whoever had an alert about this very product within the last day, before it was listed here, was told of it. Not those about what is
+    listed here (shelf "release"): they are noted as they go out."""
     try:
         now = datetime.now(timezone.utc)
         with session_factory() as db:
             if (row := db.get(DropItem, number) if number else None) is None or not web_link(url):
                 return
             sent = db.execute(select(SentAlert.user_id, SentAlert.product_title).where(SentAlert.product_url == web_link(url), SentAlert.reached.is_(True),
-                                                                                       SentAlert.sent_at >= now - timedelta(days=1))).all()
+                                                                                       SentAlert.shelf != "release", SentAlert.sent_at >= now - timedelta(days=1))).all()
+            there = db.execute(select(DropItem).where(DropItem.page == row.page)).scalars().all() if sent and row.page else []
             for user_id, about in sent:
-                if not was_told(row, user_id) and not _another(row, about, url):
+                if not was_told(row, user_id) and (_same_name(row, about) or _the_one(there, about, url) is row):
                     note_told(row, user_id)
                     row.told_at = now
             db.commit()

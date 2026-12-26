@@ -74,9 +74,21 @@ _AHEAD_RE = re.compile(  # not out yet, or out today
     r"\bpre-?\s?(?:orders?|sale)\b|\bcoming\s+soon\b|\bnew\s+(?:series|release|launch|drop)\b|\brelease(?:s|d)?\s*(?:date|day|on|today|:)|\blaunch(?:es|ed|ing)?\b"
     r"|\bdrop(?:s|ped|ping)?\s+(?:today|now|at|on|live)\b|\bjust\s+(?:dropped|released|landed|announced)\b|\b(?:out|now)\s+(?:now|live|available)\b|\bgoes?\s+live\b", re.IGNORECASE)
 _PRE_ORDER_RE = re.compile(r"\bpre-?\s?(?:orders?|sale)\b", re.IGNORECASE)
-# A stock checker's own field, "Stock: 120 available" or "120 in total": no edition of 120. Not "Limited to 500 copies. In stock now"
-_STOCK_LINE_RE = re.compile(
-    r"^\W*(?:description:\W*)?(?:(?:(?:in|total|current|available)\s+)?(?:stock|qty|quantity|sizes?)\b[\w\s]{0,20}[:=]|(?:in\s+)?total\s*[:=]|\d[\d,]*\s+(?:in\s+total|in\s+stock|left)\W*$)", re.IGNORECASE)
+# What a post says of the shop's stock is no edition: "Stock: 120 available", "Stock (UK) - 120 copies", "Only 20 copies in stock", "Qty: 45". Each
+# statement is looked at for itself, so that "Limited to 500 copies. In stock now" keeps its first half
+_STATEMENT_RE = re.compile(r"\n|(?<!\bltd)(?<!\bapprox)(?<!\bno)[.!?;](?=\s)|(?<!stock)(?<!qty)(?<!quantity)\s[|•·]\s", re.IGNORECASE)
+_STOCK_RE = re.compile(r"\b(?:stock|qty|quantity|inventory|availability|sizes?|units\s+left|left|remaining)\b|\bavailable\s*[:=–-]|\btotal\s*[:=]|^\W*(?:description:\W*)?\d[\d,]*\s+(?:units\s+)?in\s+total\W*$|(?<![\d,])\d{1,2}\s+copies\s+available\b", re.IGNORECASE)
+_RUN_SAID_RE = re.compile(  # ... unless it states the run itself
+    r"\b(?:limited|ltd|restricted|capped)\s+(?:to|at)\s+(?:[a-z]+\s+){0,3}\d{2}|\b(?:edition|press(?:ing)?|run)\s+(?:size\s*)?(?:of|:)\s*(?:[a-z]+\s+){0,3}\d{2}|\d\s?(?:copies|units|made)?\s*(?:were\s+|have\s+been\s+)?(?:pressed|made|produced|worldwide)\b"
+    r"|\bnumbered\b|/\s?\d{2}|\bcopies\s+in\s+total\b(?!\s+stock)", re.IGNORECASE)
+_A_DATE_RE = re.compile(r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\b20\d\d\b", re.IGNORECASE)  # "Expected in stock 30 June"
+
+
+def without_stock(text: str) -> str:
+    """The post without its statements about the shop's stock."""
+    return ". ".join(part for part in _STATEMENT_RE.split(text) if part and part.strip() and (not _STOCK_RE.search(part) or _RUN_SAID_RE.search(part) or _A_DATE_RE.search(part)))
+
+
 _PLAIN_EDITION_RE = re.compile(r"\bpaper\s?back\b|\bmmpb\b|\bcassettes?\b", re.IGNORECASE)
 _FILM_RE = re.compile(r"\b(?:ultra\s+hd|uhd|blu-?\s?ray|steel\s?book)\b", re.IGNORECASE)  # ("4K" alone is a drone, a camera or a television)
 _COLLECTORS_RE = re.compile(r"\bcollector'?s?\s+(?:[\w-]+\s+){0,2}?ed(?:itio)?ns?\b", re.IGNORECASE)
@@ -243,8 +255,7 @@ class NewReleaseAlert:
         title, today = plain_title(post.title), datetime.now(LONDON).date().isoformat()
         key = key_of(title, post.product_url)
         lane = lane_of(title, post.product_url) or ("film" if _FILM_RE.search(title) and not _GAME_RE.search(title) else GAME)
-        said_there = ". ".join(line for line in lead.unified_text.splitlines() if not _STOCK_LINE_RE.search(line))
-        facts = facts_of(title, said_there, sort="pre-order" if _PRE_ORDER_RE.search(lead.unified_text) else "")
+        facts = facts_of(title, without_stock(lead.unified_text), sort="pre-order" if _PRE_ORDER_RE.search(lead.unified_text) else "")
         number = self._list(lead, post, drop_items.LIMITED, lane, title, said, facts)
         capped_record = lane == VINYL and edition_of(facts) == CAPPED  # "alert immediately": outside the day's six, and it takes no place among them
         who = self._who_wants(title, post.product_url, number, any_record=lane != VINYL or capped_record or bool(_SIGNED_RE.search(title)) and edition_of(facts) != VAULT)

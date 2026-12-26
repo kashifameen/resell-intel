@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select
 
-from app.models import AppSettings, Drop, DropItem, Raffle, User
+from app.models import AppSettings, Drop, DropItem, Raffle, SeenLead, SentAlert, User
 from app.services import drop_board, drop_calendar, drop_items, notifier
 from app.services.vinyl_drops import VinylDrops
 from app.services.watchlist import WatchHit
@@ -114,6 +114,9 @@ def test_one_list_holds_everything_but_lego_and_cards(client, filled, address, h
     ("Magic: The Gathering | Marvel's Spider-Man Commander Deck", "", False), ("Magic: The Gathering Final Fantasy Gift Bundle", "", False), ("Disney Lorcana Illumineer's Trove Fabled", "", False),
     ("One Piece Card Game OP-13 Double Pack Set", "", False), ("MTG Final Fantasy Bundle", "", False), ("Riftbound: Origins Champion Deck", "", False), ("Elite Trainer Box Prismatic", "", False),
     ("LEGO Harry Potter Hardback", "", False), ("LEGO Game Boy 72046", "", False), ("One Piece Vol 1 Collector's Edition Hardback", "", True), ("Dragon Ball Z Steelbook", "", True),
+    ("LEGO Party! Nintendo Switch", "", True), ("LEGO Star Wars: The Skywalker Saga PS4", "", True), ("LEGO Voyagers video game", "", True), ("LEGO Nintendo Entertainment System 71374", "", False),
+    ("Panini World Cup 2026 Sticker Album Hardcover Edition", "", False), ("Topps Chrome Switch Hitters Mega Box", "", False), ("Topps Star Wars Manga Hobby", "", False), ("Topps Now PS5 FC 26 Card", "", False),
+    ("Pokemon Mega Evolution Hardcover Binder Collection", "", False), ("Harry Potter Hardcover Collection", "", True), ("Pokemon Red & Blue Vinyl Soundtrack", "", True), ("Union Arena", "", False),
     ("Nintendo Switch 2 Pokemon Legends Z-A Console Bundle", "", True), ("LEGO Party! Nintendo Switch 2 Collector's Edition", "", True), ("Charli XCX - Brat Signed Holo Vinyl", "", True)])
 def test_lego_and_card_draws_have_their_own_page(title, url, ours):
     assert drop_board.is_lego_or_cards(title, url) is not ours
@@ -640,3 +643,132 @@ def test_words_left_out_of_todays_list_take_no_alert_back(app, phone):
     app.state.drop_calendar._now = lambda: drop_calendar.moment(f"{SOON}T18:00") - timedelta(minutes=10)
     asyncio.run(app.state.drop_calendar.tell())
     assert len(phone) == 2
+
+
+# ---- the check of those fixes, 26 Dec 2026 ----
+WARHAMMER_LIST = "https://www.warhammer.com/en-GB/pre-orders"
+
+
+def a_day_later(app):
+    """One address is one offer for 24 hours, whatever is posted with it: that is the app's own rule for every post."""
+    with app.state.session_factory() as db:
+        db.query(SeenLead).delete()
+        db.commit()
+
+
+def test_an_alert_about_one_book_says_nothing_of_another_on_the_list(app, phone, launch):  # noqa: F811
+    for name in ("Ashes of the Imperium", "Era of Ruin"):
+        launch([], post(f"The Horus Heresy: {name} Limited Edition", WARHAMMER_LIST, "£55.00", "Pre-order"))
+        a_day_later(app)
+    one, two = limited(app)
+    assert [m["url"] for m in phone] == [f"/drops?show=i{r.id}#drop-i{r.id}" for r in (one, two)]
+
+
+@pytest.mark.parametrize("told,row,same", [
+    ("The Horus Heresy: Ashes of the Imperium Limited Edition", "The Horus Heresy: Era of Ruin Limited Edition", False),
+    ("The Horus Heresy: Era of Ruin (Limited Edition)", "The Horus Heresy: Era of Ruin Limited Edition", True)])
+def test_a_watchlist_hit_marks_only_the_book_it_was_about(app, told, row, same):
+    sessions = app.state.session_factory
+    n = drop_items.put(sessions, [item("x", row, url=WARHAMMER_LIST, source="limited", lane="warhammer", shop="Warhammer")])[WARHAMMER_LIST]
+    with sessions() as db:
+        db.add(SentAlert(user_id=1, shelf="watchlist", title="x", product_title=told, product_url=WARHAMMER_LIST, reached=True))
+        db.commit()
+    drop_items.note_alerted(sessions, n, WARHAMMER_LIST, row)
+    assert drop_items.told_users(sessions, n) == ({1} if same else set())
+    drop_items.told_page(sessions, [(WARHAMMER_LIST, told)], 2)
+    assert drop_items.told_users(sessions, n) == ({1, 2} if same else set())
+
+
+def test_two_pressings_posted_with_one_address_are_both_told(app, phone, launch):  # noqa: F811
+    launch([], post("Sleep Token - Even in Arcadia (Limited Edition Red Vinyl)", ARCADIA, "£39.99", "Limited to 500 copies. Pre-order"))
+    a_day_later(app)
+    launch([], post("Sleep Token - Even in Arcadia (Signed Limited Edition Vinyl)", ARCADIA, "£59.99", "Limited to 100 copies. Pre-order"))
+    assert [r.run_size for r in limited(app)] == [500, 100] and len(phone) == 2
+
+
+@pytest.mark.parametrize("url,first,second", [
+    ("https://www.game.co.uk/kingdom-come-deliverance-ii-collectors", "KCD2 Collector's Edition Xbox", "Kingdom Come: Deliverance II Collector's Edition"),
+    ("https://www.waterstones.com/book/a-court-of-thorns-and-roses/9781526605399", "ACOTAR Signed Numbered Limited Edition", "A Court of Thorns and Roses Numbered Limited Edition"),
+    ("https://www.roughtrade.com/en-gb/product/queens", "QOTSA Limited Edition Numbered LP", "Queens of the Stone Age - Songs for the Deaf Limited Edition LP")])
+def test_a_short_name_and_the_full_one_are_one_product(app, url, first, second):
+    one, two = (drop_items.put(app.state.session_factory, [item("x", title, url=url, source="limited", lane="game", shop="A Shop")])[url] for title in (first, second))
+    assert one == two
+
+
+def test_a_second_pressing_on_a_page_our_own_watcher_lists(app, phone, launch):  # noqa: F811
+    sessions = app.state.session_factory
+    n = drop_items.put(sessions, [item("x", "Sleep Token - Even in Arcadia", url=ARCADIA, source="shop", lane="vinyl", shop="Assai Records", run_size=500, edition="capped")])[ARCADIA]
+    drop_items.told(sessions, [n], me(app))
+    launch([], post("Sleep Token - Even in Arcadia (Signed Limited Edition 2LP Vinyl)", f"{ARCADIA}?variant=2", "£59.99", "Limited to 100 copies. Pre-order"))
+    own, signed = limited(app)
+    assert own.run_size == 500 and "variant" not in own.url and signed.run_size == 100 and [m["url"] for m in phone] == [f"/drops?show=i{signed.id}#drop-i{signed.id}"]
+    assert drop_items.put(sessions, [item("x", "Sleep Token - Even in Arcadia", url=ARCADIA, source="shop", lane="vinyl", shop="Assai Records", run_size=500, edition="capped")])[ARCADIA] == own.id
+
+
+def test_what_the_shop_lists_after_a_channel_had_another_pressing_of_the_page(app):
+    sessions = app.state.session_factory
+    signed = drop_items.put(sessions, [item("x", "Sleep Token - Even in Arcadia (Signed)", url=f"{ARCADIA}?variant=2", source="limited", lane="vinyl", shop="Assai Records", run_size=100, edition="capped")])
+    drop_items.told(sessions, signed.values(), 1)
+    n = drop_items.put(sessions, [item("x", "Sleep Token - Even in Arcadia", url=ARCADIA, source="shop", lane="vinyl", shop="Assai Records", run_size=500, edition="capped")])[ARCADIA]
+    one, two = limited(app)
+    assert n == two.id != one.id and (one.run_size, one.told_to, two.run_size, two.told_to) == (100, ",1,", 500, "")
+    drop_items.gone(sessions, [ARCADIA])
+    assert not any(r.in_stock for r in limited(app))
+
+
+def test_a_pressing_posted_again_stays_itself(app):
+    sessions, base = app.state.session_factory, dict(source="limited", lane="vinyl", shop="Assai Records")
+    for title, variant, run in (("Bicep - Slug (Red Limited Edition Vinyl)", "?variant=1", 500), ("Bicep - Slug (Blue Limited Edition Vinyl)", "?variant=2", 300), ("Bicep - Slug (Blue Limited Edition Vinyl)", "", None)):
+        drop_items.put(sessions, [item("x", title, url=ARCADIA + variant, run_size=run, **base)])
+    assert [(r.title[14:18].strip(), r.run_size) for r in limited(app)] == [("Red", 500), ("Blue", 300)]
+
+
+def test_a_numbered_record_stays_numbered_when_a_later_post_leaves_it_out(app, phone, launch):  # noqa: F811
+    url = "https://www.roughtrade.com/en-gb/product/arcadia"
+    out = (NOW + timedelta(days=150)).strftime("%-d %B %Y")
+    for title in ("Sleep Token - Even in Arcadia (Numbered Limited Edition 2LP Vinyl)", "Sleep Token - Even in Arcadia Limited Edition 2LP Vinyl"):
+        launch([], post(title, url, "£39.99", f"Pre-order. Released {out}"))
+        a_day_later(app)
+    row, = limited(app)
+    assert row.numbered and row.edition == "capped"
+
+
+def test_telling_a_second_user_weeks_later_does_not_tell_the_first_again(app):
+    sessions, at = app.state.session_factory, NOW - timedelta(days=20)
+    n, = drop_items.put(sessions, [item("flo", "FLO - Therapy")], at).values()
+    drop_items.told(sessions, [n], 1, at)
+    drop_items.told(sessions, [n], 2)
+    assert drop_items.told_users(sessions, n) == {1, 2}
+    url = limited(app)[0].url
+    drop_items.gone(sessions, [url])
+    drop_items.put(sessions, [item("flo", "FLO - Therapy")], NOW + timedelta(days=30))  # back after weeks: that is news to both
+    drop_items.told(sessions, [n], 2, NOW + timedelta(days=30))
+    assert drop_items.told_users(sessions, n) == {2}
+
+
+@pytest.mark.parametrize("line", ["Stock - 120 copies", "Stock (UK): 120 copies", "Availability: In stock (120 copies)", "Hurry, only 100 copies in stock", "Only 20 copies in stock", "Limited edition LP | Qty: 45", "Stock | 120 copies",
+                                  "Limited per customer. Max Qty: 10", "HMV Leeds: 15 copies in", "Remaining quantity: 45", "Low stock: only 20 copies left", "Limited stock of 200 copies", "120/500 left",
+                                  "Only 20 copies available"])
+def test_what_is_in_stock_is_no_run_however_it_is_written(app, phone, launch, line):  # noqa: F811
+    launch([], post("Sleep Token - Even in Arcadia (Limited Edition 2LP Vinyl)", "https://www.roughtrade.com/en-gb/product/x", "£39.99", f"Pre-order\n{line}"))
+    row, = limited(app)
+    assert row.run_size is None and row.edition == "vault" and phone == []
+
+
+@pytest.mark.parametrize("more", [{"edition": "Signed Vinyl", "limited_words": "made to order, vault closes Sunday 15 November"}, {"edition": "Signed LP", "limited_words": "pre-orders close on Sunday"}])
+def test_a_coming_signed_vault_is_only_listed(app, client, phone, more):
+    row = researched(app, **more)
+    assert row.uncapped and phone == [] and f"d{row.id}" in cards(client.get("/drops").text)
+
+
+def test_a_coming_signed_record_that_is_no_vault_is_told(app, client, phone):
+    row = researched(app, edition="Signed Vinyl", limited_words="signed by the band")
+    assert not row.uncapped and len(phone) == 1
+
+
+def test_what_the_version_before_stored_as_numbered_is_still_told(app, client, phone):
+    row = researched(app, edition="Hand-Numbered Vinyl")
+    with app.state.session_factory() as db:
+        db.get(Drop, row.id).numbered = False  # as the new column starts out
+        db.commit()
+    assert "Numbered / Capped" in cards(client.get("/drops").text)[f"d{row.id}"]
