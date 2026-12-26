@@ -129,6 +129,7 @@ def create_app(
         return sent
 
     from app.services.links import ebay_on_sale_url, ebay_sold_query_url as _sold_query_url
+    from app.services import sent_alerts
     from app.services.mutes import is_muted
     from app.services.watchlist import Watchlist, hit_alert
     from app.models import User
@@ -142,9 +143,23 @@ def create_app(
             rt = get_or_create_runtime_settings(db, app_settings, user.id)
             is_admin = user.id == get_admin_user_id(db)  # the first admin owns the shared alert channels
             topic = (rt.ntfy_topic or "").strip() or (app_settings.ntfy_topic if is_admin else "")
+            priced_for = snapshot_settings(rt)
+        if hit.source == "retiring":  # one to hold may well lose money today: said at once, for a phone shows only the first lines
+            try:
+                now = await asyncio.wait_for(asyncio.to_thread(sent_alerts.worth_today, auction_hunter.book, priced_for, hit.user_id, hit.title, hit.price_gbp), 3.0)
+            except Exception as exc:  # not known in time, or not at all: the alert does not wait for it
+                logging.getLogger("resell-intel.main").info("No price for today in an alert: %s", exc.__class__.__name__)
+                now = ""
+            if now:
+                name, _, rest = body.partition("\n")
+                body = f"{name}\n{now}\n{rest}"
+        shelf = "retiring" if hit.source == "retiring" else "release" if hit.source in ("limited", "unsold", "drop") else "watchlist"
+        several = hit.source == "drop" and hit.price_gbp is None  # a whole list of records (services/vinyl_drops.py)
+        name = hit.term if hit.source in ("unsold", "drop") else hit.title
         return await send_user_alert(
             app_settings, session_factory, user_id=hit.user_id, topic=topic, title=title, body=body,
             click_url=hit.url or app_settings.normalized_base_url + "/watchlist",
+            about=sent_alerts.About(title="" if several else name, url=hit.url, price=hit.price_gbp, shelf=shelf, open_here=True),
             kind="limited" if hit.source == "limited" else "watchlist",  # nobody knows what it is worth: not as loud as a hit
             codes=list(hit.codes),
             links=[("Checkout", hit.cart_url), ("Buy", hit.url), ("eBay now", ebay_on_sale_url(hit.term)) if hit.source in ("limited", "unsold", "drop")  # nothing sold yet
@@ -157,14 +172,17 @@ def create_app(
         """A holding reached the price its owner wants."""
         return await _own_alert(user_id, title, body, "/holdings", "My holdings", "holding")
 
-    async def _many_hits_alert(user_id: int, title: str, body: str) -> bool:
-        return await _own_alert(user_id, title, body, "/watchlist#retiring" if "retiring LEGO" in title else "/watchlist", "My watchlist", "watchlist")
+    async def _many_hits_alert(user_id: int, title: str, body: str, hits: list) -> bool:
+        retiring = all(hit.source == "retiring" for hit in hits)
+        about = sent_alerts.About(shelf="retiring" if retiring else "watchlist", open_here=True,
+                                  items=[(hit.title + (f": £{hit.price_gbp:.2f}" if hit.price_gbp is not None else ""), hit.url) for hit in hits])
+        return await _own_alert(user_id, title, body, "/watchlist#retiring" if retiring else "/watchlist", "My watchlist", "watchlist", about=about)
 
     async def _drop_alert(user_id: int, title: str, body: str, url: str) -> bool:
         """Something goes on sale at a set time (services/drop_calendar.py). ``url``: its page, or "" for several at once."""
         return await _own_alert(user_id, title, body, "/raffles#drops", "Coming drops", "drop", url)
 
-    async def _own_alert(user_id: int, title: str, body: str, path: str, label: str, kind: str, url: str = "") -> bool:
+    async def _own_alert(user_id: int, title: str, body: str, path: str, label: str, kind: str, url: str = "", about: sent_alerts.About | None = None) -> bool:
         """To one user's own phone, and the shared alert channels when it is the main admin. A tap opens ``url``, else our own page."""
         with session_factory() as db:
             rt = get_or_create_runtime_settings(db, app_settings, user_id)
@@ -172,10 +190,11 @@ def create_app(
             topic = (rt.ntfy_topic or "").strip() or (app_settings.ntfy_topic if is_admin else "")
         page = app_settings.normalized_base_url + path
         return await send_user_alert(app_settings, session_factory, user_id=user_id, topic=topic, title=title, body=body, click_url=url or page,
-                                     kind=kind, links=[("Shop page", url), (label, page)], also_admin_channels=is_admin)
+                                     kind=kind, links=[("Shop page", url), (label, page)], also_admin_channels=is_admin, about=about)
 
     watchlist = Watchlist(session_factory, notify=_watch_alert, path=Path(app_settings.version_file_path).with_name("watchlist_alerts.json"))
     watchlist.tell = _many_hits_alert
+    sent_alerts.first_fill(session_factory)
 
     def _muted_hit(hit) -> bool:
         with session_factory() as db:
@@ -669,9 +688,11 @@ def create_app(
 
     application.include_router(analytics_router.router)
     from app.routers import auctions as auctions_router
+    from app.routers import sent_alerts as sent_alerts_router
     from app.routers import watchlist as watchlist_router
 
     application.include_router(watchlist_router.router)
+    application.include_router(sent_alerts_router.router)
     application.include_router(auctions_router.router)
     application.include_router(oauth_mail.router)
     application.include_router(scan.router)

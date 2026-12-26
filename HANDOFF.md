@@ -1,6 +1,6 @@
 # Handover: Resell Intel
 
-_Last updated: 26 Dec 2026 (daily triage of the blocked posts, on the branch and not merged; pull request 10 is live). Update this file at the end of any session that changes things._
+_Last updated: 26 Dec 2026 (daily triage of the blocked posts and the "Past alerts" page, both in pull request 13, not merged; pull request 10 is live). Update this file at the end of any session that changes things._
 
 ## New resell lanes: live since 25 Dec, 23:03 UTC (pull request 10)
 
@@ -179,7 +179,18 @@ Finds brand-new UK eBay auctions that are under what the user can bid and still 
 - Tried and dropped after review: matching Oral-B/Sonicare toothbrushes without what every seller adds (it let handles and travel cases through, and one pattern could freeze), and disks under 8TB. `RULES` was not raised, so other remembered dead ends run out by themselves within a week.
 - **How it was checked:** three rounds of independent review (five reviewers), each comparing old and new on thousands of crossed titles. Every round found false matches that the benchmarks and all tests had missed (a watch strap priced as the watch, a disk full of games, Black Bolt as the pair with White Flare); all are tests now. For any change to matching, cross every product with its near neighbours (sizes, sets, parts, bundles, languages) before trusting it. The suite: 6,011 pass; title benchmark 0 wrong, 1,233 of 1,395 kept.
 
-**Waiting for the user:** merge the 26 Dec triage pull request; set up the eBay saved searches for the auctions tab (guide on that page); set `OPEN_REGISTRATION=false` with a `REGISTRATION_INVITE_CODE`, `BACKUP_PASSPHRASE` and a new `NTFY_TOPIC` in the VPS `.env`; protect `main` on GitHub; put the new text into the daily triage task (`trig_013SCZd5PhmuGTkkSWNHsxEN`), so that it opens a pull request instead of pushing to `main`; optionally an Awin feed address.
+**26 Dec, on the branch, waiting for the user's merge: "Past alerts"** (tests in `tests/test_past_alerts.py`). The user: "I've got a notification for Aloy & Varl vs. Shell-Walker & Sawtooth on the app but I can't access where those deals are stored on the app fix it".
+- What happened: set 77037 is on LEGO's own "retiring soon" list, which the app watches at 30% off. `#hotukdeals-lego-deals` had it at £23.99 (RRP £39.99). The tap opened the shop, no list of sent alerts existed, and the feed hides the deal (`/reports/6Mjy8GWz3c8`: sells for £25.77, 13 sales, a loss of £6.07).
+- Every alert that reached somebody is now kept for 60 days (`services/sent_alerts.py`, table `sent_alerts`) and listed at `/alerts/sent`: the bell at the top and "More" > "Past alerts", with search and kinds. Each user sees their own only. The first start puts the last hit of every watchlist entry on it, so this alert is found there too.
+- A tap on a watchlist, retiring LEGO, new-release or limited-edition alert opens it there (`?show=<id>`), with "Buy" as a button; ntfy still has its Checkout and Buy buttons. Deal alerts open their report and raffle alerts `/raffles`, as before.
+- Each kept alert is paired with the deal of the same product seen from 2 hours before to 24 hours after it, and says what that eBay check found. What "the same product" is, is asked of `one_card.same_product`, as on the feed. The pairing is stored only once those 24 hours are over: the alert goes out before its own check is made.
+- A retiring-LEGO alert says in its second line what the set makes or loses today, when the auction hunter's `PriceBook` knows its sold price from the last 14 days (`worth_today`; no search is made, no cashback counted). It stands high up because the Android app shows only the first 240 letters.
+- An alert that seems to have reached nobody is marked `reached=False`: off the list, but its link still opens, for ntfy sometimes delivers and then answers too late. Numbers are never used twice (`sqlite_autoincrement`), so an alert on a phone cannot open another one.
+- A search on the feed says that unprofitable deals are hidden and links to them; it finds words in any order. `Watchlist.tell` now also gets the hits.
+- **How it was checked:** two independent reviewers found 14 problems the first version's tests had missed, all fixed with tests. The worst: a deal for two sets has the product key of the first one, so the alert promised the profit of both. **A `product_key` alone never says that two titles are one product**; ask `one_card.same_product` or `PriceBook.price_of`. The page also held the whole server up for 2.5 s (now 0.05 s: the route is not `async`, and the feed's caches are used). The suite: 6,047 pass.
+- Not decided, asked: whether "retiring LEGO" alerts should be held back when the set sells at a loss today. They are meant for holding, but the user said earlier "Don't notify me for deals that are disqualified".
+
+**Waiting for the user:** merge pull request 13 (the 26 Dec triage and "Past alerts"); set up the eBay saved searches for the auctions tab (guide on that page); set `OPEN_REGISTRATION=false` with a `REGISTRATION_INVITE_CODE`, `BACKUP_PASSPHRASE` and a new `NTFY_TOPIC` in the VPS `.env`; protect `main` on GitHub; put the new text into the daily triage task (`trig_013SCZd5PhmuGTkkSWNHsxEN`), so that it opens a pull request instead of pushing to `main`; optionally an Awin feed address.
 
 ## v2 upgrade: merged into `main` on 24 Dec 2026
 

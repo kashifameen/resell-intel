@@ -94,8 +94,9 @@ def _narrowed(query, user: User, *, active_filter: str, active_category: str, so
 
 
 def _mentions(search_q: str):
-    like = f"%{search_q.strip()}%"
-    return or_(Deal.title.ilike(like), Deal.brand.ilike(like), Deal.sku.ilike(like), Deal.retailer.ilike(like), Deal.channel_name.ilike(like))
+    """Every word somewhere in the deal, in any order, as the box on the page itself looks for them (static/feed.js)."""
+    return and_(*(or_(*(column.icontains(word, autoescape=True) for column in (Deal.title, Deal.brand, Deal.sku, Deal.retailer, Deal.channel_name)))
+                  for word in search_q.split()[:12]))
 
 
 def _heads(db, user: User, cards: list[one_card.Card], *, active_category: str = "all", search_q: str = "", **asked) -> list[tuple]:

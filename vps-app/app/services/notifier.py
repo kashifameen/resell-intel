@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
 from app.models import AppSettings, Deal, DeviceToken, User
+from app.services import sent_alerts
 from app.services.stacking import stack_line, stack_of
 from app.services.alert_tier import HIGH, HOT_URGENCY, IGNORE, alert_tier, rrp_of
 from app.services.checkout import CODES_LABEL, cart_link, codes_line, codes_of
@@ -120,6 +121,13 @@ async def send_deal_notifications(
         if owns_client:
             await client.aclose()
 
+    if user_id is not None and session_factory is not None and any(results.values()):
+        try:
+            alert = build_deal_alert(deal, report_url, alert_reason=alert_reason, user_id=user_id)
+            sent_alerts.keep(session_factory, user_id, "deal", alert.headline, "\n".join(alert.lines), alert.links,
+                             sent_alerts.About(title=deal.title or "", url=deal.buy_url or "", price=deal.buy_price_gbp, deal_id=deal.id))
+        except Exception:  # it is out: a list that cannot be written must not have it sent again
+            logger.exception("Could not keep the alert for deal %s", deal.id)
     return results
 
 
@@ -636,14 +644,29 @@ async def send_user_alert(
     kind: str = "raffle",
     also_admin_channels: bool = False,
     codes: list[str] | None = None,
+    about: sent_alerts.About | None = None,
 ) -> bool:
     """A non-deal alert (a raffle, a watchlist hit) to ONE user: their Android devices (FCM) and their ntfy topic.
 
     ``links`` become buttons on the ntfy alert (at most three), with one that copies the first of ``codes``. ``also_admin_channels`` adds the admin's Telegram
-    chat and Discord webhook when those are set up.
+    chat and Discord webhook when those are set up. It is kept in the app under "Past alerts" (services/sent_alerts.py); with ``about.open_here`` a tap opens it
+    there, else ``click_url``.
     """
-    sent = False
     links = [(label, url) for label, url in (links or []) if url]
+    ours = [("See it in the app", click_url)] if click_url.startswith(settings.normalized_base_url + "/") and click_url not in [url for _, url in links] else []
+    number = sent_alerts.keep(session_factory, user_id, kind, title, body, links + ours, about)
+    if number and about is not None and about.open_here:
+        click_url = f"{settings.normalized_base_url}/alerts/sent?show={number}"
+    sent = await _send_user_alert(settings, session_factory, user_id=user_id, topic=topic, title=title, body=body, click_url=click_url, http_client=http_client,
+                                  links=links, kind=kind, also_admin_channels=also_admin_channels, codes=codes)
+    if number and not sent:  # not when it was stopped half way: the phone may have it by then
+        sent_alerts.unsent(session_factory, number)
+    return sent
+
+
+async def _send_user_alert(settings: Settings, session_factory: sessionmaker[Session], *, user_id: int, topic: str, title: str, body: str, click_url: str,
+                           http_client: httpx.AsyncClient | None, links: list[tuple[str, str]], kind: str, also_admin_channels: bool, codes: list[str] | None) -> bool:
+    sent = False
     with session_factory() as db:
         tokens = list(db.execute(select(DeviceToken.token).where(DeviceToken.user_id == user_id)).scalars().all())
     app = _ensure_firebase_app(settings.firebase_service_account_path) if tokens else None
@@ -658,6 +681,7 @@ async def send_user_alert(
                         token=token,
                         notification=messaging.Notification(title=title[:120], body=body[:240]),
                         data={"type": kind, "report_url": click_url, "cart_url": next((u for label, u in links if label == "Checkout"), ""),
+                              "buy_url": next((u for label, u in links if label == "Buy"), ""),
                               "voucher_code": codes[0] if codes else ""},
                         android=_android_alert(),
                     ), app=app)

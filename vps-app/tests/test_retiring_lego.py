@@ -47,7 +47,7 @@ def world(app, tmp_path):
         told.append(hit)
         return True
 
-    async def tell(user_id, title, body):
+    async def tell(user_id, title, body, hits):
         told.append((title, body))
         return True
 

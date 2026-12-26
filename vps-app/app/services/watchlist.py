@@ -136,7 +136,7 @@ class Watchlist:
                  notify: Callable[[WatchHit], Awaitable[Any]] | None = None, path: Path | None = None) -> None:
         self.session_factory = session_factory
         self.notify = notify
-        self.tell: Callable[[int, str, str], Awaitable[Any]] | None = None  # (user, title, body): one message about several hits (set in main.py)
+        self.tell: Callable[[int, str, str, list[WatchHit]], Awaitable[Any]] | None = None  # (user, title, body, hits): one message about several (set in main.py)
         self.muted: Callable[[WatchHit], bool] | None = None  # whether the user muted this product (set in main.py)
         self._items: list[_Item] | None = None
         self._loaded_at = 0.0
@@ -188,7 +188,7 @@ class Watchlist:
                 lines.append("To hold until they have sold out, not quick flips.")
             title = f"{len(mine)} retiring LEGO sets at your price at {where}" if retiring else f"{len(mine)} products on your watchlist at {where}"
             try:
-                sent = await self.tell(user_id, title, "\n".join(lines)) is not False
+                sent = await self.tell(user_id, title, "\n".join(lines), mine) is not False
             except Exception as exc:
                 logger.warning("A watchlist message could not be sent: %s", exc)
                 sent = False

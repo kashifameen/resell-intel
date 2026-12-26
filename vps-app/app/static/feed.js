@@ -6,6 +6,7 @@
   const search = document.getElementById('feedSearch'), order = document.getElementById('feedSort');
   const narrows = Array.from(tools.querySelectorAll('[data-narrow]')), kinds = Array.from(tools.querySelectorAll('[data-kind]'));
   const clear = document.getElementById('feedClear'), count = document.getElementById('feedCount'), empty = document.getElementById('feedEmpty');
+  const hiddenOnes = document.getElementById('feedHidden');
   const more = document.getElementById('feedMore'), filters = document.getElementById('feedFilters');
   const loaded = { kind: tools.dataset.category, sort: tools.dataset.sort, view: tools.dataset.view, q: search.defaultValue.trim().toLowerCase(), all: feed.dataset.more !== '1' };
   const KEEP = 'feed:' + loaded.view;
@@ -59,6 +60,14 @@
     more.classList.toggle('btn-on', used > 0);
     count.textContent = (n === all.length ? n + (n === 1 ? ' deal' : ' deals') : n + ' of ' + all.length) + (loaded.q && !search.value ? ' for "' + loaded.q + '"' : '');
     empty.hidden = n > 0;
+    if (hiddenOnes) {  // a search says where the rest is: the deals the feed leaves out
+      hiddenOnes.hidden = !words.length;
+      hiddenOnes.querySelectorAll('a').forEach(function (link) {
+        const to = new URL(link.href);
+        to.searchParams.set('q', search.value.trim());
+        link.href = to.href;
+      });
+    }
     try {
       sessionStorage.setItem(KEEP, JSON.stringify({ kind: kind, sort: order.value, narrow: narrows.map(function (s) { return s.value; }) }));
     } catch (e) { /* private browsing: not remembered */ }

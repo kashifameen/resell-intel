@@ -668,6 +668,46 @@ class WatchItem(Base):
         return web_link(value)
 
 
+class SentAlert(Base):
+    """An alert one user was sent, kept so that it can be found again in the app (services/sent_alerts.py)."""
+
+    __tablename__ = "sent_alerts"
+    __table_args__ = {"sqlite_autoincrement": True}  # a number stands in an alert on somebody's phone: it is never given to another one
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    shelf: Mapped[str] = mapped_column(String(12), default="watchlist", nullable=False)  # deal / watchlist / retiring / release / auction / holding
+    title: Mapped[str] = mapped_column(String(300), default="", nullable=False)  # as it was on the phone
+    body: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    links_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)  # [[label, link], ...]: its buttons
+    items_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)  # [[words, link], ...] when one message was about several products
+    product_title: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    product_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    price_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    deal_id: Mapped[str] = mapped_column(String(32), default="", nullable=False)  # the deal with the app's own eBay check of it; "" = still to be looked for, "-" = there is none
+    reached: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)  # False: nobody seems to have got it, so it is not listed
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
+
+    @validates("product_url")
+    def _only_links(self, key: str, value: str | None) -> str:
+        return web_link(value)
+
+    @staticmethod
+    def _pairs(stored: str) -> list[tuple[str, str]]:
+        try:
+            return [(str(label), web_link(str(url or ""))) for label, url in json.loads(stored or "[]")]
+        except (ValueError, TypeError):
+            return []
+
+    @property
+    def links(self) -> list[tuple[str, str]]:
+        return self._pairs(self.links_json)
+
+    @property
+    def items(self) -> list[tuple[str, str]]:
+        return self._pairs(self.items_json)
+
+
 class Auction(Base):
     """An eBay UK auction one user was told about, by a saved-search e-mail or by Apify, and what we know of it. The app never opens
     eBay itself, so the bid is as old as ``seen_at``. What may be bid is worked out when it is shown, from the prices kept here."""

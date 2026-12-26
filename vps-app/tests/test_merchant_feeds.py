@@ -164,7 +164,7 @@ def feeds(app, guard, tmp_path):  # noqa: F811
         told.append(hit)
         return True
 
-    async def tell(user_id, title, body):
+    async def tell(user_id, title, body, hits):
         told.append((title, body))
         return True
 

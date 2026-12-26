@@ -41,7 +41,7 @@
 
       <div class="ml-auto flex shrink-0 items-center gap-1">
         <span class="mr-2 hidden items-center gap-2 font-mono text-xs text-slate-400 xl:flex" title="Posts waiting to be checked"><span class="h-2 w-2 rounded-full bg-emerald-400"></span>Live · queue {{ request.app.state.worker_pool.queue.qsize() }}</span>
-        <a href="/alerts" title="Alerts" aria-label="Alerts" class="btn btn-quiet btn-icon hidden lg:inline-flex {% if active_nav == 'alerts' %}bg-raised text-white{% endif %}">{{ icon("alerts") }}</a>
+        <a href="/alerts/sent" title="Past alerts" aria-label="Past alerts" class="btn btn-quiet btn-icon {% if not member %}hidden lg:inline-flex{% endif %} {% if active_nav in ('inbox', 'alerts') %}bg-raised text-white{% endif %}">{{ icon("alerts") }}</a>
         <a href="/settings" title="Settings" aria-label="Settings" class="btn btn-quiet btn-icon hidden lg:inline-flex {% if active_nav == 'settings' %}bg-raised text-white{% endif %}">{{ icon("settings") }}</a>
         <button type="button" data-open-box="welcomeGuideModal" title="How it works" aria-label="How it works" class="btn btn-quiet btn-icon">{{ icon("help") }}</button>
         {% if not member %}
@@ -68,7 +68,7 @@
       {% for key, href, label in [("feed", "/", "Feed"), ("scan", "/scan", "Scan"), ("holdings", "/holdings", "Holdings"), ("ledger", "/ledger", "Ledger")] %}
       <a href="{{ href }}" class="flex h-14 flex-col items-center justify-center gap-1 {% if active_nav == key %}text-emerald-300{% else %}text-slate-400 active:text-white{% endif %}" {% if active_nav == key %}aria-current="page"{% endif %}>{{ icon(key, 22) }}<span>{{ label }}</span></a>
       {% endfor %}
-      <button type="button" data-open-box="moreSheet" class="flex h-14 flex-col items-center justify-center gap-1 {% if active_nav in ('watchlist', 'auctions', 'raffles', 'analytics', 'alerts', 'settings') %}text-emerald-300{% else %}text-slate-400 active:text-white{% endif %}" aria-haspopup="dialog">{{ icon("more", 22) }}<span>More</span></button>
+      <button type="button" data-open-box="moreSheet" class="flex h-14 flex-col items-center justify-center gap-1 {% if active_nav in ('inbox', 'watchlist', 'auctions', 'raffles', 'analytics', 'alerts', 'settings') %}text-emerald-300{% else %}text-slate-400 active:text-white{% endif %}" aria-haspopup="dialog">{{ icon("more", 22) }}<span>More</span></button>
     </div>
   </nav>
 
@@ -79,7 +79,7 @@
         <button type="button" data-close-box aria-label="Close" class="btn btn-quiet btn-icon">{{ icon("close") }}</button>
       </div>
       <div class="overflow-y-auto p-2">
-        {% for key, href, label, says in [("watchlist", "/watchlist", "Watchlist", "Products to be told about"), ("auctions", "/auctions", "Auctions", "eBay auctions under your max bid"), ("raffles", "/raffles", "Raffles and drops", "Upcoming releases and draws")] + ([("analytics", "/analytics", "Analytics", "Channels, drop times and what-if")] if admin else []) + [("alerts", "/alerts", "Alerts", "What your phone is told about"), ("settings", "/settings", "Settings", "Profit bar, fees and discounts")] %}
+        {% for key, href, label, says in [("inbox", "/alerts/sent", "Past alerts", "Everything your phone was told about"), ("watchlist", "/watchlist", "Watchlist", "Products to be told about"), ("auctions", "/auctions", "Auctions", "eBay auctions under your max bid"), ("raffles", "/raffles", "Raffles and drops", "Upcoming releases and draws")] + ([("analytics", "/analytics", "Analytics", "Channels, drop times and what-if")] if admin else []) + [("alerts", "/alerts", "Alert settings", "Choose what your phone is told about"), ("settings", "/settings", "Settings", "Profit bar, fees and discounts")] %}
         <a href="{{ href }}" class="flex min-h-[56px] items-center gap-3 rounded-lg px-3 py-2 {% if active_nav == key %}bg-raised text-emerald-300{% else %}text-slate-200 active:bg-raised{% endif %}">{{ icon(key, 22) }}<span><span class="block text-[15px] font-semibold">{{ label }}</span><span class="block text-xs text-slate-400">{{ says }}</span></span></a>
         {% endfor %}
         <button type="button" data-install hidden class="flex min-h-[56px] w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-slate-200 active:bg-raised">{{ icon("install", 22) }}<span><span class="block text-[15px] font-semibold">Install the app</span><span data-install-how class="block text-xs text-slate-400">Opens full screen from your home screen</span></span></button>
@@ -102,7 +102,7 @@
         <p><strong class="block text-white">The feed</strong> Every deal is priced against real eBay UK sales within seconds of being posted. Each card shows what you would make, how fast the product sells and how sure the price is.</p>
         <p><strong class="block text-white">Buying one</strong> <span class="font-semibold text-slate-100">Buy</span> opens the shop. <span class="font-semibold text-slate-100">Log</span> opens a purchase form that is already filled in; one more tap saves it to your Holdings and Ledger.</p>
         <p class="lg:hidden"><strong class="block text-white">Swipe a card</strong> Right to log a purchase, left to dismiss it. You can undo a dismissal, or mute the product for a month.</p>
-        <p><strong class="block text-white">Alerts</strong> Choose what your phone is told about under <a href="/alerts" class="font-semibold text-emerald-300 underline">Alerts</a>. Your profit bar, fees and discounts are under <a href="/settings" class="font-semibold text-emerald-300 underline">Settings</a>.</p>
+        <p><strong class="block text-white">Alerts</strong> Every alert you were sent is kept under <a href="/alerts/sent" class="font-semibold text-emerald-300 underline">Past alerts</a>, the bell at the top. Choose what your phone is told about under <a href="/alerts" class="font-semibold text-emerald-300 underline">Alert settings</a>. Your profit bar, fees and discounts are under <a href="/settings" class="font-semibold text-emerald-300 underline">Settings</a>.</p>
         <div class="hidden lg:block">
           <strong class="block text-white">Keys on the feed</strong>
           <dl class="mt-2 grid grid-cols-2 gap-x-6 gap-y-1.5 text-[13px]">
