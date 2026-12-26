@@ -55,7 +55,7 @@
       <h1 class="text-xl font-extrabold tracking-tight text-white sm:text-2xl">Limited Drops</h1>
       {% if not is_guest %}<a href="/settings#artists" class="btn whitespace-nowrap" data-edit-artists>{{ icon("settings", 16) }} A-List{% if artists %} ({{ artists|length }}){% endif %}</a>{% endif %}
     </div>
-    <p class="mt-1 max-w-3xl text-sm text-slate-400">Everything limited outside LEGO and cards: records, books, games and collectibles, for sale now or coming. Open vaults are only listed here, unless the artist is on your <span class="whitespace-nowrap">A-List</span>. LEGO and card releases are under <a href="/raffles" class="font-semibold text-emerald-300 underline">Raffles</a>.</p>
+    <p class="mt-1 max-w-3xl text-sm text-slate-400">Limited records, books, games and collectibles, on sale or coming. LEGO and card releases are under <a href="/raffles" class="font-semibold text-emerald-300 underline">Raffles</a>.</p>
   </div>
 
   {% if just_listed %}<p class="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm text-emerald-100" role="status" data-just-listed>{{ just_listed }} is on your A-List. Your phone is told about their records from now on, open vaults included.</p>{% endif %}
@@ -67,12 +67,13 @@
   </section>
   {% elif show_gone %}<p class="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200" data-show-gone>The one in your alert is no longer kept. These are the ones that are.</p>{% endif %}
 
-  <nav class="no-bar -mx-3 flex items-center gap-2 overflow-x-auto px-3 sm:mx-0 sm:flex-wrap sm:px-0" aria-label="Which ones">
+  <nav class="flex flex-wrap items-center gap-2" aria-label="Which ones">
     <a href="{{ address(which='') }}" class="chip" aria-pressed="{{ 'false' if kind else 'true' }}" role="button">All <small>{{ all_here }}</small></a>
     {% for key, name, count in kinds %}<a href="{{ address(which=key) }}" class="chip" aria-pressed="{{ 'true' if kind == key else 'false' }}" role="button" data-kind-link="{{ key }}">{{ name }} <small>{{ count }}</small></a>{% endfor %}
   </nav>
 
   {% if kind == "coming" %}<p class="text-sm text-slate-400">What goes on sale or comes out in the next months, soonest first. The profits are estimates: nothing has sold yet.</p>
+  {% elif kind == "vault" %}<p class="text-sm text-slate-400">As many are pressed as are ordered, so there may be no shortage later. Your phone is only told when the artist is on your <span class="whitespace-nowrap">A-List</span> or eBay sales already show your profit.</p>
   {% elif kind == "gone" %}<h2 class="text-sm font-bold text-slate-200">Sold out or closed in the last {{ gone_days }} days ({{ all_gone }})</h2>{% endif %}
 
   {% if cards %}
