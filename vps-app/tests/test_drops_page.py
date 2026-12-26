@@ -832,3 +832,16 @@ def test_a_shop_takes_over_the_pressing_a_channel_had_told_already(app):
 def test_where_the_number_of_a_research_entry_may_stand(more, alerts):
     entry = dict(lane="book", title="The Glass Harbour", url="https://www.waterstones.com/book/the-glass-harbour/1", opens=f"{SOON}T15:00")
     assert drop_calendar.read_entry({**entry, **more}, NOW)["alerts"] is alerts
+
+
+def test_a_release_has_a_day_and_no_closing_time(app, client):
+    """The radar keeps the end of the release day in ``closes_at``; seen on the live page as "Out 18 Mar 2027, Closes Thu 18 Mar 23:59"."""
+    with app.state.session_factory() as db:
+        for n, days in (("new", 40), ("gone", -1)):
+            day = NOW + timedelta(days=days)
+            db.add(Raffle(id=n, title=f"Metro 2039 Collector's Edition {n}", source="radar", release_date=day.date().isoformat(), closes_at=day.replace(hour=23, minute=59), preorder_state="open", valuation_state="valued",
+                          recommendation="enter", retail_price_gbp=259.95, est_profit_gbp=47.0, entry_url="https://www.game.co.uk/metro", told_to=",1,"))
+        db.commit()
+    found = cards(client.get("/drops?show=rnew,rgone").text)
+    assert "Out " in found["rnew"] and "Closes" not in found["rnew"]
+    assert "Released" in found["rgone"] and "Closed" not in found["rgone"]

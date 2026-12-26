@@ -200,7 +200,8 @@ def _of_raffle(row: Raffle, user_id: int, now: datetime) -> Card:
         shop=row.retailer or ("UK shops" if radar else "Shop not named"), price=row.retail_price_gbp, url=row.entry_url, image=row.image_url,
         badge=RELEASE if radar else "By invitation" if is_invite_text(row.raw_text) else "Launch draw", tone="radar", facts=facts, when=when,
         long_wait=row.preorder_state == "open" and day is not None and is_long_wait(day.isoformat(), today),
-        closes=f"{'Closed' if closed else 'Closes'} {_clock(closes)}" if closes else "", told=was_told(row, user_id), gone="Closed" if closed else "",
+        closes=f"{'Closed' if closed else 'Closes'} {_clock(closes)}" if closes and not radar else "",  # (of a release it is the end of its day, for the radar's own use)
+        told=was_told(row, user_id), gone=("Released" if radar else "Closed") if closed else "",
         buy="Where to buy" if radar else "Enter", more_url=f"/raffles?show={row.id}#raffle-{row.id}", more="The estimate", added=aware(row.created_at), at=_release_day(row))
 
 
