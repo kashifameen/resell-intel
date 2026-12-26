@@ -56,7 +56,7 @@ def _plain(title: str) -> str:
 _TALK_RE = re.compile("|".join((
     r"£\s?\d[\d.]*", r"\brrp\b", r"\b(?:half|full|great|low|best|sale|retail)\s+price\b", r"\b\d{1,2}\s?%\s+off\b",
     r"\b(?:back\s+)?(?:in\s+)(?:stock|hand)\b", r"\bsold\s+out\b", r"\bout\s+of\s+(?:print|stock)\b", r"\bready\s+to\s+(?:ship|post|go)\b",
-    r"\b(?:very\s+)?limited\s+(?:stock|availability|time|offers?|quantit\w+|numbers?)\b(?:\s+available\b)?",
+    r"\b(?:very\s+)?limited\s+(?:stock|availability|time|offers?|quantit\w+|numbers?|locations?)\b(?:\s+available\b)?",
     r"\bexclusive\s+(?:offers?|deals?|price|to\s+(?:us|members|you))\b", r"\bset\s+of\s+(?:1|one)\b", r"\bbrand\s+(?=new\b)",
     r"\bnew\s+in\s+(?:(?:the|its|a)\s+)?(?:sealed\s+)?(?:box|packet|packaging)\b", r"\b(?:new\s+)?in\s+(?:its\s+)?(?:shrink|cellophane)(?:\s?-?\s?wrap(?:ped|ping|per)?)?\b",
     r"\b(?:factory|shrink)\s?-?\s?(?:sealed|wrapped|wrap)\b", r"\bp\s?(?:&|\+|and|n)\s?p\b",

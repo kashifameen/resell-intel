@@ -2,8 +2,8 @@
 
 One burst of designer clothes used 200 searches in minutes, and #70-90-discount had none of its 230 checks win.
 
-* Dead ends: a product whose sales could not be used is not searched again for a week. Proven channels and hyped
-  products (new releases gain sales quickly) are tried again after a day. Posts that never get a second search (the lanes, the
+* Dead ends: a product whose sales could not be used is not searched again for a week, from a proven channel
+  for three days. Hyped products (new releases gain sales quickly) are tried again after a day. Posts that never get a second search (the lanes, the
   shops, a fixed cap) also keep what their one search found, for a week and for one another only (services/fast_price.py).
 * Hourly caps per channel, over the last 60 minutes. A channel named in ``channel_search_caps`` is held strictly to its
   number, whatever it posts, and never gets a second search for one post.
@@ -51,7 +51,7 @@ from app.services.shop_list import SHOP_KINDS, SHOPS, shop_bucket
 logger = logging.getLogger("resell-intel.search-guard")
 
 RULES = 2  # raise this when title matching improves: every remembered dead end is then tried again
-CARD_RULES = 3  # the same for trading cards alone (3: services/seller_words.py, 24 Dec 2026)
+CARD_RULES = 4  # the same for trading cards alone (4: a set's code no longer has to be in the sale's title, 26 Dec 2026)
 _CARDS_RE = re.compile(r"\b(?:tcg|ccg|boosters?|trainer|yu|pokemon|lorcana|mtg|magic|yugioh|riftbound|digimon|gundam|topps|panini|s\d{4})\b")
 WEEKLY_CHECK = "weekly-release-check"  # the channel name the weekly sweep searches under
 DISCORD, HOTUKDEALS, REDDIT = "discord-*", "hotukdeals-*", "reddit-*"  # whole sources, for the counts on the Settings page
@@ -367,7 +367,10 @@ class SearchGuard:
                           best: float | None = None, few: list[SoldCompItem] | None = None) -> None:
         """``thorough``: every search was tried. If one was held back, the product gets another go tomorrow. So does a hyped
         one, whoever looked: a shop that saw it on release day must not close it to every other channel for a week."""
-        days = 7 if thorough and not is_hype(title) and not self._favoured(channel, title) else 1
+        # An ordinary product from a proven channel: three days. (On 26 Dec nine of #frasers-discount's first twelve searches were repeats
+        # of earlier days'; but a launch that no list knows yet gains sales within days, and those channels are where it is posted.)
+        soon = not thorough or is_hype(title) or opens_reserve(title) or is_release_box(title)
+        days = 1 if soon else 3 if self._proven(channel) else 7
         now = datetime.now(timezone.utc)
         with self.session_factory() as db:
             db.execute(delete(SearchMiss).where(SearchMiss.until < now))

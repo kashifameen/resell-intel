@@ -260,7 +260,7 @@ class FastPrice:
             for end in () if guard is None else ends[:1] if thorough else ends:
                 if thorough or lead.no_profit or end != product:  # a second look that had to wait is no answer yet
                     guard.remember_dead_end(end, lead.channel_name, post.title, thorough=thorough or end != product,
-                                            best=max(same) if lead.no_profit else None,
+                                            best=max(same) if lead.no_profit else min(same) if same and not self._could_profit(post, min(same), runtime) else None,
                                             few=lead.few_sales if lead.too_few_sales and not lead.no_profit else None)
 
         two_agree = len(matches) == 2 and max(c.price_gbp for c in matches) <= min(c.price_gbp for c in matches) * 1.25

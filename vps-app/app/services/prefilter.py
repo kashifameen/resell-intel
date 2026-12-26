@@ -186,7 +186,7 @@ _BULKY_RE = re.compile(
     r"shed|greenhouse|summerhouse|fence\s+panels?|decking|workbench|tool\s+chest|generator|"
     r"treadmill|rowing\s+machine|cross\s+trainer|elliptical|weight\s+bench|dumbbells?|kettlebells?|barbell|weight\s+plates|"
     r"multi-?gym|punch\s*bag|(?:mountain|road|electric|exercise|kids'?|balance|hybrid|folding|bmx)\s+bike|e-?bike|"
-    r"bicycle(?!\s*(?:helmet|lights?|lock|pump))|(?:electric|mobility|e-?)\s*scooter|kayak|paddle\s*board|roof\s+box|tyres?|"
+    r"bicycle(?!\s*(?:helmet|lights?|lock|pump|line\s+(?:wo)?men|(?:\w+\s+){0,4}playing\s+cards?))|(?:electric|mobility|e-?)\s*scooter|kayak|paddle\s*board|roof\s+box|tyres?|"
     r"pram|pushchair|stroller|buggy|travel\s+system|car\s+seat|cot(?:\s*bed)?|playpen|stair\s+gate|"
     r"suitcases?|luggage\s+set)\b",
     re.IGNORECASE,
