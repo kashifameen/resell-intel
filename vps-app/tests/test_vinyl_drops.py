@@ -568,3 +568,34 @@ def test_a_channels_post_in_the_exam(post, known):
     title, today = post.split("\n")[0], date(2026, 12, 26)
     facts = facts_of(title, new_release.without_stock(post), sort="pre-order" if new_release._PRE_ORDER_RE.search(post) else "", today=today)
     assert f"{facts['copies'] or ''}{'#' if facts['numbered'] else ''}/{edition_of(facts, today)}/{facts['out_on']}" == known
+
+
+@pytest.mark.parametrize("title,new", [
+    ('The Used - In Love and Death (Red Vinyl LP)', True), ('Secondhand Serenade - A Twist In My Story LP', True),
+    ('The Beatles - Second Hand Songs? Live at the BBC 3LP', True), ('Used To Be Young - The Remixes 12" Vinyl', True), ("I'm Not Used To This - Marika Hackman LP", True),
+    ('The Beatles - Abbey Road LP (Used - Very Good)', False), ('The Clash - London Calling 2LP (1979 Original, EX/VG+)', False),
+    ('Led Zeppelin - IV LP (Pre-Loved)', False), ('Kraftwerk - Autobahn (Vinyl, VG+/VG+, 1974 UK Pressing)', False), ('Steely Dan - Aja (2nd Hand LP)', False),
+    ('The Who - Tommy 2LP, cover VG, vinyl EX', False), ('Led Zeppelin III LP - 1970 plum label original, VG', False)])
+def test_new_or_used_in_everyday_words(title, new):
+    assert is_record(title) is new
+
+
+@pytest.mark.parametrize("title,yes", [
+    ('Stevie Wonder - Signed, Sealed & Delivered LP', False), ('Craig David - Signed Sealed Delivered 12" Vinyl', False)])
+def test_signed_in_everyday_words(title, yes):
+    assert is_signed({"title": title}) is yes
+
+
+@pytest.mark.parametrize("post,known", [
+    ('**Turnstile - Never Enough**\n**Price:** £27.99\n**Stock:** 34\n**Limited to:** 500', '500/capped/'),
+    ('RSD 2027 | Doves - B-Sides\nQuantity pressed: 1,500\n£34.99', '1500/capped/'),
+    ('Four Tet - Three (Transparent)\nTotal pressing 1000 copies.\nOur stock: 25\nPrice £28.99', '1000/capped/'),
+    ('Phoebe Bridgers - Punisher\nJust landed: 15 copies\nPrice: £24.99', '/unstated/'),
+    ('Stereolab - Dots and Loops 3LP\nOur allocation: 50 copies\n£34.99', '/unstated/'),
+    ('Brandon Sanderson - Isles of the Emberdark (Waterstones exclusive)\nPublished 4 February 2027\n£22', '/unstated/2027-02-04'),
+    ('Gorillaz - The Mountain (24 Hour Edition)\nOn sale for 24 hours only\n£30\nNo limit on copies', '/vault/'),
+    ('The Strokes - Is This It (Red)\nLimited to 500 per store\nStock: 90\n£25', '/unstated/'), ('Low Roar - Maybe Tomorrow\n500 x clear blue\n£29', '500/capped/'),
+    ('Pre-order: Haken - Affinity\n300x orange 2LP\n£33.99\nRelease date 29.01.2027', '300/capped/2027-01-29'),
+    ('Paramore - Riot! (Silver)\n£28.99\nOnly 20 available', '/unstated/')])
+def test_a_channels_post_in_everyday_words(post, known):
+    test_a_channels_post_in_the_exam(post, known)

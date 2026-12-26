@@ -77,10 +77,10 @@ _PRE_ORDER_RE = re.compile(r"\bpre-?\s?(?:orders?|sale)\b", re.IGNORECASE)
 # What a post says of the shop's stock is no edition: "Stock: 120 available", "Stock (UK) - 120 copies", "Only 20 copies in stock", "Qty: 45". Each
 # statement is looked at for itself, so that "Limited to 500 copies. In stock now" keeps its first half
 _STATEMENT_RE = re.compile(r"\n|(?<!\bltd)(?<!\bapprox)(?<!\bno)[.!?;](?=\s)|(?<!stock)(?<!qty)(?<!quantity)\s[|•·]\s", re.IGNORECASE)
-_STOCK_RE = re.compile(r"\b(?:stock|qty|quantity|inventory|sizes?|units\s+left|left)\b|(?<![\d,])\d[\d,]*\s+(?:copies\s+)?remaining\b|\bremaining\b\W*\d|\b(?:available|availability)\s*[:=–-]\s*\d[\d,]*(?![\d,]|\s*(?:[/.-]\s*\d|hours?|days?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)))(?:(?!\s*(?:copies|units))|(?<=\D\d)|(?<=\D\d\d))|\btotal\s*[:=]|^\W*(?:description:\W*)?\d[\d,]*\s+(?:units\s+)?in\s+total\W*$|(?<![\d,])\d{1,2}\s+copies\s+available\b", re.IGNORECASE)
+_STOCK_RE = re.compile(r"\b(?:stock|qty|quantity|inventory|sizes?|units\s+left|left)\b|(?<![\d,])\d[\d,]*\s+(?:copies\s+)?remaining\b|\bremaining\b\W*\d|\b(?:available|availability)\s*[:=–-]\s*\d[\d,]*(?![\d,]|\s*(?:[/.-]\s*\d|hours?|days?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)))(?:(?!\s*(?:copies|units))|(?<=\D\d)|(?<=\D\d\d))|\btotal\s*[:=]|^\W*(?:description:\W*)?\d[\d,]*\s+(?:units\s+)?in\s+total\W*$|(?<![\d,])\d{1,2}\s+(?:copies\s+)?available\b(?!\s+worldwide)|\ballocation\b", re.IGNORECASE)
 _RUN_SAID_RE = re.compile(  # ... unless it states the run itself
-    r"\b(?:limited|ltd|restricted|capped)\s+(?:to|at)\s+(?:[a-z]+\s+){0,3}\d{2}|\b(?:edition|press(?:ing)?|run)\s+(?:size\s*)?(?:of|:)\s*(?:[a-z]+\s+){0,3}\d{2}|\d\s?(?:copies|units|made)?\s*(?:were\s+|have\s+been\s+)?(?:pressed|made|produced|worldwide)\b"
-    r"|\bnumbered\b|/\s?\d{2}|\bcopies\s+in\s+total\b(?!\s+stock)", re.IGNORECASE)
+    r"\b(?:limited|ltd|restricted|capped)\s+(?:to|at)\b[\s:*]*(?:[a-z]+\s+){0,3}\d{2}|\b(?:edition|press(?:ing)?|run)\s+(?:size\s*)?(?:of|:)\s*(?:[a-z]+\s+){0,3}\d{2}|\d\s?(?:copies|units|made)?\s*(?:were\s+|have\s+been\s+)?(?:pressed|made|produced|worldwide)\b"
+    r"|\b(?:quantity|number|copies|units)\s+(?:pressed|made|produced)\b|\btotal\s+press(?:ing|ed)\b|\bnumbered\b|/\s?\d{2}|\bcopies\s+in\s+total\b(?!\s+stock)", re.IGNORECASE)
 _A_DATE_RE = re.compile(r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b|\b20\d\d\b|\b\d{1,2}([/.-])\d{1,2}\1\d\d\b", re.IGNORECASE)
 _HOW_MANY_RE = re.compile(r"(?<![\d,])\d[\d,]*\s*(?:copies|copy|units?|pcs|pieces)\b", re.IGNORECASE)
 _HALF_RE = re.compile(r",\s|\s[-–—]\s")

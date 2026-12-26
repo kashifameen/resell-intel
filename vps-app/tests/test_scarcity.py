@@ -833,3 +833,172 @@ def test_a_date_in_the_exam(text, listed, day):
     (['Mr. Bungle'], '', 'x', 'The new album from Mr. Bungle', 'Mr. Bungle')])
 def test_an_artist_in_the_exam(names, artist, title, about, found):
     assert on_list(names, artist, title, about) == found
+
+
+# ---- ordinary shop wording, written by two readers who had not seen the code (26 Dec 2026) ----
+
+@pytest.mark.parametrize("text,copies", [
+    ('Banquet Records exclusive colour vinyl of 500 copies. Buy the album to get entry to the 6pm show at Pryzm, Kingston on 14th February.', '500'),
+    ('HMV Exclusive Vinyl Week release. 1,500 copies on gold vinyl. One per customer, in store from 10am.', '1,500'),
+    ('Super Rare Games #118. 4,000 copies for Nintendo Switch. Comes with full-colour manual, interior artwork, exclusive sticker and trading cards.', '4,000'),
+    ('Pressing info: 300 x oxblood, first time on vinyl since 1994.', '300'),
+    ('Pressing Information:\n500 - Clear w/ Red Splatter (Banquet exclusive)\nTracklist:\n1. Intro\n2. 1985\n3. Good Grief', '500'),
+    ("We've pressed just 500 of these on 'Midnight Sun' swirl vinyl. When they're gone, they're gone.", '500'),
+    ('There are 1,000 copies of this record in existence, each with a unique hand-written number on the back sleeve.', '1,000'),
+    ('There will only ever be 750 copies of this edition. Each one comes with a signed print.', '750'),
+    ('Indies only green vinyl, 1000 copies for the UK. RRP £27.99.', '1000'),
+    ('Bad World exclusive. 1 of 500 on half black / half gold vinyl with foil numbering.', '500'),
+    ('Edition Size - 1,000 | Vinyl - Red/White split | Hand-numbered | Gatefold', '1,000'),
+    ('Extremely limited! 100 copies on hand-poured splatter vinyl, one per household.', '100'), ('1000 copies on marbled vinyl with an exclusive cover.', '1000'),
+    ("Ezra Collective: Where I'm Meant To Be. Blue marble 2LP, limited x500, with OBI.", '500'),
+    ('Out February 5th. 500 copies on translucent blue. 10 tracks. Side A: 21 minutes. Side B: 19 minutes.', '500'),
+    ('Initial pressing of 1,000 on cloudy clear vinyl. Repress will be on black.', '1,000'),
+    ('Limited edition coloured vinyl, exclusive to independent record shops. 12 tracks across 2 x 140g LPs. Includes 24-page booklet.', ''),
+    ('Rough Trade Exclusive. Limited copies available on tangerine vinyl with a signed print. First 100 orders receive a free tote bag.', ''),
+    ('Signed copies are available on a first come, first served basis while stocks last. One copy per customer.', ''),
+    ('The debut album from Olivia Dean sold over 100,000 copies in its first year and won 3 awards. Now on 180g vinyl.', ''),
+    ('Having sold more than 500,000 copies worldwide, The Thursday Murder Club author returns with a brand new mystery. Exclusive edition with sprayed edges.', ''),
+    ('Originally released in 1977 and limited stock ever since, this reissue is cut from the original master tapes at Abbey Road.', ''),
+    ('Only 5 copies left in stock! Order in the next 3 hours for dispatch today.', ''),
+    ('We have 20 copies in our Leeds shop and more on the way. Limited edition indies-only blue vinyl.', ''),
+    ('Limit: 2 copies per customer. HMV exclusive picture disc of the 1984 soundtrack.', ''),
+    ('Limited to 1 per customer. Exclusive white vinyl pressing with alternate sleeve.', ''),
+    ('Limited to one copy per person. Orders over this quantity will be cancelled.', ''), ('Limited edition gold vinyl, 180g, 2LP, £34.99. Released 13th March 2027.', ''),
+    ('First edition, first printing. Signed by the author to the title page. Hardback, 512 pages, 234 x 156mm.', ''),
+    ('Exclusive first edition with 3 extra chapters, a map, and sprayed edges. Published by Tor on 9 February 2027, 640 pages.', ''),
+    ('Limited edition 25th anniversary vinyl. The album went to number 1 in 14 countries and has sold 8 million copies to date.', ''),
+    ('Box set includes 5 LPs, a 60-page book, 10 art prints and a numbered certificate. Limited edition.', ''),
+    ('Fans of 500 Days of Summer will love this soundtrack, back on vinyl in a limited edition exclusive colour.', ''),
+    ('Limited edition Dinked pressing with bonus 7", postcard set and numbered sleeve. Dinked Edition 301.', ''),
+    ('Dinked Edition No. 250! Exclusive colour vinyl, hand-numbered sleeve, bonus flexi. Quantities are limited so be quick.', ''),
+    ('The 1975 – Being Funny In A Foreign Language. Limited edition clear vinyl, exclusive to HMV.', ''),
+    ("Blink-182's ninth album on limited edition sea-blue vinyl. Indies exclusive. 17 songs.", ''),
+    ('Maximum of 2 copies per household. This exclusive Assai edition includes an obi strip and a print.', ''),
+    ("Super Rare Games #101 is an open pre-order: we'll make as many copies as are ordered. Includes a 32-page manual, sticker and 3 trading cards.", ''),
+    ('Hardback. 400 pages. Signed exclusive edition with a new short story. £22.', ''),
+    ('Limited edition 180g vinyl. Limited time only: 20% off all vinyl over £50 until 31 December.', ''),
+    ('Wet Leg play an intimate in-store show for 300 people. Buy the exclusive green vinyl album bundle to get entry on 12th February.', ''),
+    ('Album + ticket bundle. Venue capacity is 500. Doors 7pm. Collect your copy on the night.', ''),
+    ('The first 200 people through the door on Record Store Day get a free goodie bag. Limited edition releases go on sale from 8am.', ''),
+    ('The first 50 orders will come with a signed insert, chosen at random. Exclusive coloured vinyl LP.', ''),
+    ('50 copies chosen at random will contain a golden ticket to see the band at Wembley Arena. Exclusive red vinyl.', ''),
+    ('Limited edition vinyl reissue of the 1000-selling cult private press LP from 1971. Remastered with new liner notes.', ''),
+    ('The original 1969 pressing ran to just 99 copies and now changes hands for £3,000. This new reissue is on 180g black vinyl with a facsimile sleeve.', ''),
+    ('Original copies were limited to 500 in 1982 and are impossible to find. Back in print at last on black vinyl, with an unlimited run.', ''),
+    ('Limited edition splatter vinyl. Mastered at 45rpm, pressed at 180g, housed in a 350gsm sleeve.', ''),
+    ("Exclusive edition limited to stock on hand. We don't expect any more.", ''),
+    ('Limited edition clear vinyl, 3 LPs, 33 tracks, recorded at Royal Albert Hall over 2 nights in October 2025. 5,000 fans attended each night.', ''),
+    ('Folio Society edition. 16 colour illustrations, 480 pages, set in Garamond, bound in printed cloth, blocked in 2 foils. 10" x 6¾".', ''),
+    ('New copies of the Waterstones exclusive edition with a red ribbon marker and 2 bonus letters. First come first served.', ''),
+    ('Waterstones Exclusive Edition with an additional chapter. Winner of the 2025 Booker Prize. Over 1 million copies sold.', ''),
+    ("Pre-order now. Limited edition white vinyl. Last year's Christmas single sold 10,000 copies in a week.", ''),
+    ('Limited edition coloured vinyl. All 2,000 reviews on Trustpilot give us five stars. Free delivery over £75.', ''),
+    ("Limited edition of the band's third album on orange vinyl, featuring '500 Miles' and 'Sunshine on Leith'.", ''),
+    ('The Proclaimers. I\'m Gonna Be (500 Miles) 7" single, limited edition tartan vinyl.', ''),
+    ('Released in a limited edition on 12 February 2027. Heavyweight 180 gram. Side D etching. Numbered.', ''),
+    ('Limited to pre-orders only. Order before Sunday 10th January at midnight to guarantee a copy.', ''),
+    ('Pre-order window closes 17 January. Every copy ordered will be pressed and hand-numbered. No limit on copies.', ''),
+    ('Our copy of this is a limited edition from 2017, pressed on blue vinyl. Sleeve EX, vinyl NM.', ''),
+    ("Limited stock! This 2xLP exclusive won't be around for long. 1000s of records in store and online.", ''),
+    ('Enjoy this limited edition 7" of \'Common People\', backed with \'59 Lyndhurst Grove\'. Recorded in 1994.', ''),
+    ('Limited edition vinyl. Stream count: 500 million. Tour: 40 dates. Hype: off the scale.', ''),
+    ('Limited editions sell fast – 300 other people are looking at this right now.', ''),
+    ("A limited number of signed copies are available. We'll allocate these at random to 100 customers.", ''),
+    ("Limited edition print: 300mm x 300mm, 300gsm. Included with the exclusive 'moss green' vinyl.", ''),
+    ("Exclusive white vinyl of the 2016 album, including the number 1 singles '7 Years' and 'Mama Said'. Limited.", ''),
+    ('Limited deluxe CD in a 48-page hardback book. 2CD, 36 tracks, 14 previously unreleased. Catalogue number 500123.', ''),
+    ('A limited edition run on recycled vinyl. For each copy sold, £1 goes to War Child. Last time we raised over £15,000.', ''),
+    ('The Beatles 1962-1966. 3LP limited red vinyl. 38 tracks.', ''), ('Black Friday exclusive. Limited copies on red vinyl. Only 1 day to go!', ''),
+    ('Exclusive colour vinyl from Fred again.. USB. Limited 4LP edition. 100 minutes of music.', ''),
+    ('Catalogue number: LTD500. Limited edition cassette, clear shell. 11 tracks.', ''),
+    ("In stock: 14 copies. Limited edition of the soundtrack on 'Heisenberg blue' vinyl.", ''),
+    ('Tiny number of copies in stock of this limited 12". 5 remixes on 180g vinyl.', ''),
+    ('These are the last 30 copies in the warehouse of the limited yellow vinyl edition. Now £15, was £28.', ''),
+    ("Rough Trade's Album of the Year 2026. Exclusive edition with bonus CD of 6 demos. Copies are limited.", ''),
+    ('Hand-numbered. Limited edition. Exclusive colour. Pre-order now, released 26.02.27.', ''),
+    ("A new pressing of Bill Callahan's classic after 1,000s of requests. 180g black vinyl, limited quantities.", ''),
+    ('Limited edition 40th anniversary cassette. £12. Buy 2 get 1 free across 1,000 titles.', ''),
+    ('Exclusive edition featuring stencilled edges, 8 full page illustrations and a letter from the author. Limited to Waterstones shops only.', ''),
+    ('Limited edition. Exclusively at HMV. 1000 Purehmv points with every purchase this weekend.', ''),
+    ('Super Rare Games is a UK company that has published over 100 limited physical games since 2018. This title comes with a 40-page manual.', ''),
+    ('Coming to Switch on cartridge this spring. More than 300,000 players on Steam. Limited physical edition, 3 cards in every pack.', ''),
+    ('This 2LP set is limited edition and features 21 tracks with a total running time of 90 minutes. Edition includes 2 posters.', ''),
+    ('Standard black vinyl version. The limited edition coloured version is sold out.', ''),
+    ('Limited edition vinyl of the song that spent 12 weeks in the Top 40 and shifted 600,000 copies.', ''),
+    ('Exclusive vinyl colour. Final copies! This was one of our best sellers in 2026 with over 800 sold.', '')])
+def test_the_run_in_everyday_words(text, copies):
+    assert stated_copies(text) == copies
+
+
+@pytest.mark.parametrize("text,yes", [
+    ('Signed, lined, dated and numbered first edition hardback by Robert Galbraith.', True), ('Every sleeve is stamped with its own unique number, from 1 to 400.', True)])
+def test_numbered_in_everyday_words(text, yes):
+    assert is_numbered(text) is yes
+
+
+@pytest.mark.parametrize("text,yes", [
+    ("Open vault! Order any time before 11.59pm on Sunday 17th January and we'll press exactly as many as you order.", True),
+    ('Limited time pressing. Available until Friday 15th January at 5pm, then gone for good.', True),
+    ("Pressed on demand: we'll only make as many records as are ordered during the pre-order period.", True),
+    ('Available for 48 hours only. The number of copies pressed will be determined by how many are ordered.', True),
+    ('Limited to the number of copies ordered by 9am Monday 11 January. Marble vinyl with print.', True),
+    ('Limited to orders placed before midnight on 24th January. Hand-numbered, foil sleeve.', True),
+    ('Final edition size will be set by demand. Ordering closes 12th January.', True),
+    ("Pre-order by 14 January to guarantee your copy – we're pressing only what's been ordered.", True),
+    ('Unlimited copies for a limited time. Order closes Tuesday 9am.', True),
+    ('You have 7 days to order this one. When the window shuts we count up the orders and send that number to the plant.', True),
+    ('Orders are open until 10 January, and the edition will be numbered to however many we sell.', True),
+    ('Physical edition for Switch and PS5. Pre-orders are open for five weeks, until 5th February, with no cap on quantity.', True),
+    ("500 copies only. Pre-order closes on Sunday or when they're all gone, whichever comes first.", False)])
+def test_a_window_in_everyday_words(text, yes):
+    assert is_timed(text) is yes
+
+
+@pytest.mark.parametrize("text,day", [
+    ('Shipping in March. 500 copies on splatter vinyl.', '2027-03'), ('Dispatching early February. Limited to 300.', '2027-02'),
+    ('Hardback | Published 18 February 2027 | 384 pages | Signed exclusive edition', '2027-02-18'),
+    ('Publication date: 04/03/2027. ISBN 9781529912345. Waterstones exclusive.', '2027-03-04'),
+    ('Publishes 11th May 2027. Goldsboro exclusive, signed and numbered.', '2027-05-11'),
+    ('The release date has moved from 22 January to 19 February 2027. All orders remain valid.', '2027-02-19'),
+    ('Pressing plant delays mean this will now ship in late April. Thanks for your patience.', '2027-04')])
+def test_a_date_in_everyday_words(text, day):
+    assert out_date(text, date(2026, 12, 26)) == day
+
+
+@pytest.mark.parametrize("names,artist,title,about,found", [
+    (['Radiohead', 'The Cure', 'Taylor Swift', 'Oasis'], '', 'The Cure - Disintegration (Picture Disc)', '', 'The Cure'),
+    (['Radiohead', 'The Cure', 'Taylor Swift', 'Oasis'], '', 'Pre-order: Radiohead - Hail to the Thief Live', '', 'Radiohead'),
+    (['The Beatles', 'Queen'], '', 'Queen - A Night at the Opera (Clear)', '', 'Queen'), (['Queen'], 'Universal Music', 'Queen - Queen II (2026 Mix)', '', 'Queen'),
+    (['Blink-182'], '', 'blink-182 - Enema of the State LP', '', 'Blink-182'), (['Charli XCX'], '', 'Charli xcx - Brat (Lime Vinyl)', '', 'Charli XCX'),
+    (['Yes'], '', 'Yes - Close To The Edge (180g LP)', '', 'Yes'), (['Air'], '', 'Air - Moon Safari (25th Anniversary)', '', 'Air'),
+    (['Love'], '', 'Love - Forever Changes LP', '', 'Love'), (['Pulp'], '', 'Pulp - More (Green Vinyl)', '', 'Pulp'),
+    (['Garbage'], '', 'Garbage - Version 2.0 (2LP)', '', 'Garbage'), (['Low'], '', 'Low - HEY WHAT (LP)', '', 'Low'),
+    (['The The'], '', 'The The - Soul Mining LP', '', 'The The'), (['Television'], '', 'Television - Marquee Moon', '', 'Television'),
+    (['Heart'], '', 'Heart - Dreamboat Annie LP', '', 'Heart'), (['Doves'], '', 'Doves - Constellations For The Lonely', '', 'Doves'),
+    (['Eagles'], '', 'Eagles of Death Metal - Death By Sexy', '', ''), (['James'], '', 'James Blake - Overgrown (2LP)', '', ''),
+    (['Dave'], '', 'Dave Brubeck Quartet - Time Out', '', ''),
+    (['Little Simz'], '', 'Gorillaz - Humanz (2LP)', 'Features guest spots from Little Simz, Vince Staples and Grace Jones.', ''),
+    (['Kendrick Lamar'], '', 'SZA - SOS Deluxe: LANA', 'With guest appearances from Kendrick Lamar and Travis Scott.', ''),
+    (['Damon Albarn'], '', 'Africa Express - Bahidorá', 'Guests include Damon Albarn and Fatoumata Diawara.', ''),
+    (['Robert Smith', 'The Cure'], 'Chvrches', 'Screen Violence LP', "Features The Cure's Robert Smith on How Not To Drown.", ''),
+    (['Steve Albini'], '', 'PJ Harvey - Rid of Me', 'Recorded by Steve Albini at Pachyderm Studio.', ''),
+    (['Pink Floyd'], '', 'Easy Star All-Stars - Dub Side of the Moon', "Reggae reworking of Pink Floyd's classic.", ''),
+    (['David Bowie'], 'Philip Glass', '"Heroes" Symphony', 'From the music of David Bowie and Brian Eno.', ''),
+    (['Joy Division', 'The Cure'], '', 'Molchat Doma - Etazhi', 'RIYL: Joy Division, The Cure, New Order.', ''),
+    (['Radiohead'], 'Thom Yorke', 'Anima', 'Third solo album from the Radiohead frontman.', ''),
+    (['Radiohead'], '', 'The Smile - Cutouts LP', "The trio of Radiohead's Thom Yorke and Jonny Greenwood with Tom Skinner.", ''),
+    (['Arctic Monkeys'], '', 'The Last Shadow Puppets - The Age of the Understatement', 'Alex Turner of Arctic Monkeys and Miles Kane.', ''),
+    (['Aphex Twin'], '', 'Bogdan Raczynski - Boku Mo Wakaran', "Released on Aphex Twin's Rephlex label.", ''),
+    (['The Beatles'], '', 'Badfinger - No Dice LP', 'Signed to Apple by The Beatles, produced by Geoff Emerick.', ''),
+    (['Madlib'], '', 'Freddie Gibbs & Madlib - Piñata (10 Year Edition)', '', 'Madlib'),
+    (['Alison Krauss'], '', 'Robert Plant & Alison Krauss - Raise The Roof', '', 'Alison Krauss'),
+    (['Metallica'], '', 'Metallica & San Francisco Symphony - S&M2 4LP', '', 'Metallica'),
+    (['Pharoah Sanders'], '', 'Floating Points, Pharoah Sanders & The London Symphony Orchestra - Promises', '', 'Pharoah Sanders'),
+    (['Brian Eno'], '', 'Fred again.. & Brian Eno - Secret Life LP', '', 'Brian Eno'),
+    (['The Band'], '', 'Bob Dylan & The Band - The Basement Tapes (2LP)', '', 'The Band'),
+    (['Danny Brown'], '', 'JPEGMAFIA x Danny Brown - Scaring The Hoes (LP)', '', 'Danny Brown'), (['Queen'], '', 'Queen & David Bowie - Under Pressure 7"', '', 'Queen'),
+    (['Kurt Vile'], '', 'Courtney Barnett / Kurt Vile - Lotta Sea Lice', '', 'Kurt Vile'), (['Wolf Alice', 'IDLES', 'Squid'], '', 'Idles - Ultra Mono LP', '', 'IDLES'),
+    (['Blur', 'Pulp'], 'Various Artists', 'Trainspotting (Original Soundtrack) 2LP', 'Includes tracks by Blur, Pulp, Underworld and Iggy Pop.', ''),
+    (['Eminem'], '', '8 Mile (Music From The Motion Picture) - Various', 'Includes Lose Yourself by Eminem.', '')])
+def test_an_artist_in_everyday_words(names, artist, title, about, found):
+    assert on_list(names, artist, title, about) == found

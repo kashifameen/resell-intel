@@ -52,8 +52,8 @@ _RECORD_FIRST_RE = re.compile(r"\b(?:(?P<record>vinyl|\d?x?lps?|picture\s+disc|s
 _WITH_IT_RE = re.compile(r"(?:\+|&|\bwith\b|\bincl\w*|\bplus\b).*$", re.IGNORECASE)
 # Second-hand or damaged. "The Used", "Used Songs" and "Used to This" are names, so "used" counts only where a seller puts the condition
 _WORN_RE = re.compile(  # "Used" wherever it stands, but for the band The Used and songs like "Used To Love Her"
-    r"\b(?:b[\s-]?grade|ex[\s-]?display|pre[\s-]?owned|(?:second|2nd)[\s-]?hand|(?<!the )used(?!\s+(?:to|by|for|songs?|cars?)\b)|(?:dented|bumped|creased|damaged)\s+(?:sleeve|corner|copy|copies|box|stock))\b"
-    r"|[(\[](?:damaged(?!\s+goods)|dented|bumped|creased)\b", re.IGNORECASE)
+    r"\b(?:b[\s-]?grade|ex[\s-]?display|pre[\s-]?(?:owned|loved)|(?:second|2nd)[\s-]?hand(?!\s+(?:serenade|songs?|news|daylight|heart|rose)\b)|(?<!the )used(?!\s+(?:to|by|for|songs?|cars?)\b)|(?:dented|bumped|creased|damaged)\s+(?:sleeve|corner|copy|copies|box|stock))\b"
+    r"|[(\[](?:damaged(?!\s+goods)|dented|bumped|creased)\b|(?-i:(?<=[\s(\[/,|-])VG\b|\b(?:EX|NM)[+-]?\s?/\s?(?:EX|NM|VG|M|G)\b)", re.IGNORECASE)  # a collector's grades: "VG+/VG+"
 _SIGNED_RE = re.compile(r"(?<!un)(?<!not )\b(?:signed(?!\W+(?:and\s+)?sealed\W*(?:and\W+)?delivered)|autographed)\b", re.IGNORECASE)  # "Signed, Sealed & Delivered"
 _LIMITED_RE = re.compile(r"\blimited[\s-]+(?:\w+[\s-]+){0,2}(?:edition|press(?:ing)?|run|vinyl|lp|copies|quantit)", re.IGNORECASE)
 # "exclusive 'Atlantic Red' liquid-filled LP" and "pressed to flower filled LP with pull-out booklet via Bad World", but not "vinyl LP with an
