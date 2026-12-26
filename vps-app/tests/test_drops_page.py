@@ -772,3 +772,63 @@ def test_what_the_version_before_stored_as_numbered_is_still_told(app, client, p
         db.get(Drop, row.id).numbered = False  # as the new column starts out
         db.commit()
     assert "Numbered / Capped" in cards(client.get("/drops").text)[f"d{row.id}"]
+
+
+# ---- the last check, 26 Dec 2026 ----
+PS5_LIST, BLACK_LIBRARY = "https://www.game.co.uk/en/ps5/collectors-editions", "https://www.warhammer.com/en-GB/shop/black-library"
+
+
+@pytest.mark.parametrize("page,first,second", [
+    (PS5_LIST, "Ghost of Yotei Collector's Edition PS5", "Death Stranding 2 Collector's Edition PS5"),
+    ("https://www.waterstones.com/books/special-editions", "The Secret History Signed Limited Edition Hardback", "Fourth Wing Signed Limited Edition Hardback"),
+    (BLACK_LIBRARY, "The Horus Heresy: Ashes of the Imperium Limited Edition", "The Horus Heresy: Era of Ruin Limited Edition")])
+def test_two_products_of_a_shelf_are_two_and_both_are_told(app, phone, launch, page, first, second):  # noqa: F811
+    for title in (first, second):
+        launch([], post(title, page, "£89.99", "Pre-order"))
+        a_day_later(app)
+    one, two = limited(app)
+    assert [m["url"] for m in phone] == [f"/drops?show=i{r.id}#drop-i{r.id}" for r in (one, two)]
+
+
+@pytest.mark.parametrize("first,second,same", [
+    ("Fourth Wing Limited Edition Hardback", "Rebecca Yarros - Fourth Wing Limited Edition", True),
+    ("Rebecca Yarros - Fourth Wing Limited Edition", "Fourth Wing Limited Edition Hardback", True),
+    ("The Horus Heresy: Era of Ruin Limited Edition", "Horus Heresy Era of Ruin (Limited Edition)", True),
+    ("Fourth Wing Limited Edition Hardback", "Fourth Wing Signed Limited Edition Hardback", False),
+    ("Siege of Terra Limited Edition", "Siege of Terra Volume 2 Limited Edition", False),
+    ("Siege of Terra Limited Edition", "Siege of Terra II Limited Edition", False),
+    ("Dune Limited Edition", "Dune Messiah Limited Edition", False),
+    ("Era of Ruin Limited Edition", "Ashes of the Imperium Limited Edition", False)])
+def test_other_words_for_what_a_list_page_holds(app, phone, launch, first, second, same):  # noqa: F811
+    for title in (first, second):
+        launch([], post(title, "https://www.warhammer.com/en-GB/shop/new-and-exclusive", "£55.00", "Pre-order"))
+        a_day_later(app)
+    assert len(limited(app)) == len(phone) == (1 if same else 2)
+
+
+def test_two_runs_of_one_name_on_a_list_page_are_two(app):
+    page, base = "https://www.hmv.com/pre-orders/vinyl", dict(source="limited", lane="vinyl", shop="HMV")
+    for run in (500, 300, 500, None):
+        drop_items.put(app.state.session_factory, [item("x", "Bicep - Slug (Limited Edition Vinyl)", url=page, run_size=run, **base)])
+    assert [r.run_size for r in limited(app)] == [500, 300]
+
+
+def test_a_shop_takes_over_the_pressing_a_channel_had_told_already(app):
+    """The signed /100 posted first, then the /500, then the shop's own page with its /500: that one is no third message."""
+    sessions = app.state.session_factory
+    posted = dict(source="limited", lane="vinyl", shop="Assai Records", edition="capped")
+    signed = drop_items.put(sessions, [item("x", "Sleep Token - Even in Arcadia (Signed)", url=f"{ARCADIA}?variant=2", run_size=100, **posted)])
+    plain = drop_items.put(sessions, [item("x", "Sleep Token - Even in Arcadia (Limited Edition Vinyl)", url=f"{ARCADIA}?variant=1", run_size=500, **posted)])
+    drop_items.told(sessions, [*signed.values(), *plain.values()], 1)
+    for _ in range(2):
+        n = drop_items.put(sessions, [item("x", "Sleep Token - Even in Arcadia Vinyl LP", url=ARCADIA, source="shop", lane="vinyl", shop="Assai Records", run_size=500, edition="capped")])[ARCADIA]
+        assert drop_items.told_users(sessions, n) == {1}
+    assert [(r.run_size, r.told_to) for r in limited(app)] == [(100, ",1,"), (500, ",1,")]
+
+
+@pytest.mark.parametrize("more,alerts", [
+    (dict(edition="Edition of 500"), True), (dict(edition="Sprayed edges, 750 copies"), True), (dict(edition="Lettered", run_size=26), True), (dict(run_size=10_000), True),
+    (dict(edition="Sprayed Edges"), False), (dict(edition="Sprayed Edges", run_size=12_000), False), (dict(edition="Sprayed Edges", limited_words="only 10 copies per store"), False)])
+def test_where_the_number_of_a_research_entry_may_stand(more, alerts):
+    entry = dict(lane="book", title="The Glass Harbour", url="https://www.waterstones.com/book/the-glass-harbour/1", opens=f"{SOON}T15:00")
+    assert drop_calendar.read_entry({**entry, **more}, NOW)["alerts"] is alerts

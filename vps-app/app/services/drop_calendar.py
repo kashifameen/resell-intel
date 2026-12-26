@@ -83,7 +83,7 @@ FRESH = timedelta(hours=24)  # so long "when it is first known" lasts, when no p
 RETELL = timedelta(hours=12)  # a research list that says one day in the morning and another in the evening is no two messages a day
 TRY_AGAIN = timedelta(minutes=5)  # after a message that reached no phone
 MOST_TRIES = 6  # for one user whose phone did not answer while another's did
-LEAST_RUN, MOST_RUN = 50, 10_000  # copies the words of a research entry must name for a message, where nothing else says that it is limited
+LEAST_RUN, MOST_RUN = 50, 10_000  # copies the words of a research entry must name for a message, where nothing else says that it is limited ("only 10 copies per store")
 EVENING, MORNING, NOON = 18, 8, 12  # the evening before; a day without an hour is told at 08:00, and no more from 12:00
 LISTED = 8  # drops named in one message
 
@@ -454,7 +454,7 @@ def read_entry(item: Any, now: datetime) -> dict[str, Any]:
             url, shop, is_known = url or GAMES_WORKSHOP, "Warhammer", True
     else:
         # A number in the title alone is often a series ("Porsche 911 #123/250"), and 30,000 copies of a hardback are no limit
-        few = LEAST_RUN <= (given or int(stated_copies(scarce).replace(",", "") or 0)) <= MOST_RUN
+        few = given <= MOST_RUN if given else LEAST_RUN <= int(stated_copies(f"{edition}. {scarce}").replace(",", "") or 0) <= MOST_RUN
         wanted = ALERT if few or lane == lanes.VINYL or _LIMITED_RE.search(f"{whole} {scarce}") else SHOW  # (who hears of a record: drop_board.is_told)
     return {"key": drop_key(lane, title, f"{edition} members only" if members else edition), "lane": lane, "title": title,
             "edition": edition if edition.lower() not in title.lower() else "", "url": url,

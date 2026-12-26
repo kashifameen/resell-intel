@@ -39,19 +39,21 @@ _ABOUT = (r"(?:(?:just|only|approx(?:imately)?|around|about|roughly|exactly|some
           r"|an?\s+(?:[\w-]+\s+){0,3}(?:edition|press(?:ing)?|run)\s+of)\s+)*")
 _END = r"\s*(?:$|[*†.,;:!?)\]|•·●]|\s[-–—+&/]\s)"
 _LEFT = r"\s*(?:left|remain\w*|(?:in\s+total\s+)?sold|to\s+go)\b"
-_EACH = r"\s*(?:\([^)]*\)\s*)?(?:(?:per|each|an?)\s+(?:person|customer|buyer|fan|household|order|account|address|transaction|user)\b|each\b(?!\s+colou?r))"
+_EACH = r"\s*(?:\([^)]*\)\s*)?(?:(?:per|each|an?)\s+(?:person|customer|store|shop|branch|buyer|fan|household|order|account|address|transaction|user)\b|each\b(?!\s+colou?r))"
 _MADE = r"(?:made|pressed|produced|created|manufactured|in\s+existence|in\s+total|worldwide|globally|world\s?wide|in\s+the\s+(?:world|uk)|exist(?:s|ing)?|total|only)\b"
 # what stands behind the number
 _A_MEASURE_RE = re.compile(  # 12" vinyl, 24-page booklet, 180 gram, 16 bonus tracks, 72 hours
     r"\s*[-–]?\s*(?:[\"”″“%]|''|’’|(?:(?:new|brand|bonus|live|unreleased|extra|classic|original|more|other|full|colou?r)\s+){0,3}"
     r"(?:inch(?:es)?|ins?\.|in\s+(?:vinyl|single|lp|records?)|pages?|pp|tracks?|songs?|cuts|titles|grams?|gsm|g|kg|rpm|k?hz|bit|kbps|mm|cm|min(?:ute)?s?|h(?:ou)?rs?|days?|weeks?|months?|years?|yrs?"
-    r"|panel|sided?|discs?|cds?|million|billion|thousand|percent|st|nd|rd|th)\b|\s?x\s?\d|(?<=[-–])piece\b|\s?pieces?\s+of\b)", re.IGNORECASE)
+    r"|panel|sided?|discs?|cds?|million|billion|thousand|percent|st|nd|rd|th)\b|\s?x\s?\d|(?<=[-–])piece\b|\s?pieces?\s+of\s+(?:\w+\s+)?(?:music|work|art(?!\s+vinyl)|writing)\b)", re.IGNORECASE)
 _NOBODY_YET = rf"(?!(?:{_THEM}|for|on|in|with|and|at|to|from|by|of|worldwide|featuring|feat|includ(?:es|ing)|through|via|across|exclusively|only|plus|vinyl|signed|[\w-]*numbered)\b)[\w'’][\w'’-]*\s+"
 _SOMEBODY = (r"(?:people|persons?|fans|guests|tickets?|attendees|places|spots|seats|countries|cities|territories|towns|dates|shows|nights"
-             r"|gigs|winners|orders|customers|stores|shops|venues|albums|singles|artists|bands)\b")
+             r"|gigs|winners|orders|customers|stores|shops|venues|artists|bands)\b")
+_BY_THE_BAND = r"(?:albums|singles)\b"  # "a run of 12 singles", but "limited to 500 hand-painted albums"
 _SOMETHING = r"(?:awards?|nominations?|hits?|number\s+ones|recordings?|demos?|remix(?:es)?|performances?|musicians|members|outtakes|streams|sales|plays)\b"
 _SOMEBODY_RE = re.compile(rf"\s*(?:(?:{_NOBODY_YET}){{0,2}}{_SOMEBODY}|(?:{_NOBODY_YET})?{_SOMETHING})", re.IGNORECASE)  # "limited to 250 people", "500 sold-out dates"
-_COUNTED_WHAT_RE = re.compile(rf"\s*(?:{_NOBODY_YET}){{0,4}}(?:{_SOMEBODY}|{_SOMETHING})", re.IGNORECASE)  # "a total of 14 Grammy nominations", "a run of 12 sold-out UK arena shows"
+_COUNTED_WHAT_RE = re.compile(rf"\s*(?:{_NOBODY_YET}){{0,4}}(?:{_SOMEBODY}|{_SOMETHING})", re.IGNORECASE)
+_ALBUMS_RE = re.compile(rf"\s*(?:{_NOBODY_YET}){{0,4}}{_BY_THE_BAND}", re.IGNORECASE)  # "a total of 14 Grammy nominations", "a run of 12 sold-out UK arena shows"
 _THEM_NEXT_RE = re.compile(rf"\s*(?P<how>{_HOW}){_THEM}\b(?P<rest>.*)", re.IGNORECASE)
 _ENDS_RE = re.compile(rf"{_END}|\s*{_HOW}{_THEM}\b|\s+{_MADE}", re.IGNORECASE)
 # what leads to it
@@ -68,29 +70,37 @@ _N_PRESSING_RE = re.compile(rf"\s*(?:{_HOW}{_THEM}|press(?:ing)?|run|edition)\b"
 _LABEL_RE = re.compile(rf"\b(?:(?:run|edition|press(?:ing)?)(?:\s+(?:size|run|quantity|qty))?|copies|(?:quantity|number|copies|units)\s+(?:pressed|made|produced|manufactured))\s*:\s*{_ABOUT}$", re.IGNORECASE)
 _QUANTITY_RE = re.compile(r"(?P<whose>\b(?:max(?:imum)?|min(?:imum)?|order|remaining|available|online|basket|stock|current|per\s+\w+)\s+)?\b(?:quantity|qty|units)\s*:\s*$", re.IGNORECASE)  # a run beside "limited" or "RSD", else what a shop has in stock
 _SCARCE_RE = re.compile(r"\b(?:limited|ltd|rsd|record\s+store\s+day|exclusive|numbered)\b", re.IGNORECASE)
+_RSD_RE = re.compile(r"\b(?:rsd|record\s+store\s+day)\b", re.IGNORECASE)
 _STOCK_RE = re.compile(r"\b(?:stock(?:\s+(?:level|count))?|inventory|in\s+stock|available)\s*[:=]\s*$", re.IGNORECASE)
+_AVAILABLE_RE = re.compile(r"\bavailable\s*:\s*$", re.IGNORECASE)  # "Now available: 500 copies on splatter vinyl"
 _IN_THE_WORLD_RE = re.compile(rf"\s*(?:{_HOW}{_THEM}\s+)?(?:worldwide|world\s?wide|globally|in\s+(?:total|existence|the\s+world))\b", re.IGNORECASE)
 _RANGE_RE = re.compile(r"\bnumbered\s*[-:(]?\s*(?:from\s+)?(?:0*1\s*(?:[-–/]|to|of|out\s+of)\s*|(?:out\s+)?of\s+|(?:up\s+)?to\s+)$", re.IGNORECASE)
 _SLASH_RE = re.compile(  # "/500", "LP/500", "xx/500", "No. 12/500", "numbered 001 / 1,000", but not "24/192", "12/2026", "Brooke / 1712 North Crescent" or "9 / 10"
     r"(?:(?:^|[\s(\[,*–-])(?:x{1,4}|0{2,4}|#|(?:\d?x?)?lp|vinyl|copies|edition|ltd|limited|numbered)?/|\b(?:numbered|no|nos|number|copy|copies|edition)\s*[#:]?\s*#?\d{1,5}\s?/\s?|#\d{1,5}\s?/\s?)$", re.IGNORECASE)
 _OF_THIS_ONE = (  # "Red vinyl: 300 copies in a hand-stamped sleeve", but not "35,000 copies in week one", "40 copies with corner dings", "15 copies in"
-    r"\s+(?:pressed|via|for\s+the|on(?!\s+(?:the\s+(?:shelf|shelves|way)|shelves|hold|order|sale|hand|display)\b)|across(?!\s+(?:(?:all\s+)?(?:our|the)\s+)?(?:our|stores?|shops?|branches|europe)\b)"
+    r"\s+(?:pressed|via|for\s+(?:the|indies?|independent)|on(?!\s+(?:the\s+(?:shelf|shelves|way)|shelves|hold|order|sale(?!\s+(?:(?:this|on|from)\s+)?\w+day\b)|hand|display)\b)|across(?!\s+(?:(?:all\s+)?(?:our|the)\s+)?(?:our|stores?|shops?|branches)\b)"
     r"|with(?!\s+(?:[\w-]+\s+){0,2}(?:corner|damag\w*|dings?|dents?|creas\w*|bump\w*|wear|marks?|splits?)\b)"
-    r"|in\s+(?!the\b)(?:[\w'’-]+\s+){0,4}(?:sleeves?|vinyl|wax|box(?:es)?|jackets?|slipcases?|colou?rs?|packaging|gatefolds?|cases?|covers?|bags?|tins?))\b")
-_JUST_IN_RE = re.compile(r"\b(?:just\s+in|re-?stock\w*|back\s+in|warehouse\s+find|found)\b", re.IGNORECASE)  # what follows is what the shop has
+    r"|of\s+(?:[\w-]+\s+){0,3}(?:vinyl|wax|splatter)|in\s+(?!the\b)(?:[\w'’-]+\s+){0,4}(?:wallets?|press(?:ing)?|run|edition|sleeves?|vinyl|wax|box(?:es)?|jackets?|slipcases?|colou?rs?|packaging|gatefolds?|cases?|covers?|bags?|tins?))\b")
+_JUST_IN_RE = re.compile(r"\b(?:just\s+(?:in|landed|arrived)|now\s+in|re-?stock(?:ed|s)?|back\s+in(?:\s+stock)?|warehouse\s+find|found)\W*$|\bback\s+in\s+stock\b", re.IGNORECASE)  # what follows is what the shop has
 _NOT_ALL_RE = re.compile(r"\b(?:(?:sales|sold|streams|shipments|shipped)\s+(?:a\s+)?(?:total\s+)?of|first|last|final|remaining|next|another|additional|extra|other|further|sold|shifted|sell(?:s|ing)?|over|(?<!no more )than|nearly|almost|these|those|top)\s+$", re.IGNORECASE)
+_WE_HAVE_RE = re.compile(r"\b(?:(?:we|i)(?:['’]ve|\s+have)(?:\s+got)?|got)\s+(?:only|just)\s+$", re.IGNORECASE)  # "We have just 15 copies"
+_WE_MADE_RE = re.compile(r"\b(?:only|just)\s+(?:pressed|made|produced|manufactured)(?:\s+up)?\s+$", re.IGNORECASE)  # "We've only pressed 400 of these"
 _ONLY_RE = re.compile(rf"\b(?:just|only|strictly|a\s+mere|no\s+more\s+than)\s+{_ABOUT}$", re.IGNORECASE)
 # what makes it another record's: an earlier pressing of it, or one that is gone
 _NOT_LIMITED_RE = re.compile(r"\b(?:not|isn['’]?t|aren['’]?t|never|no\s+longer|without)\b(?!\s+more\s+than\b)(?![^,]*\b(?:and|but)\b)", re.IGNORECASE)
 _PRESSING = r"(?:press(?:ing)?|edition|run|release|issue|version|variant|batch|print|ep|single|album|debut|record|lp)s?"
 _THIS_WAS_RE = re.compile(  # "This pressing was limited to", "The Dinked edition was limited to": the one that is for sale
-    rf"\b(?:this|our|each|the\s+(?:dinked|indies?|exclusive|assai|crash|blood\s+records?|bad\s+world|rough\s+trade|banquet))\s+(?:(?!first|original|previous|earlier|tour)[\w'’-]+\s+){{0,3}}(?:exclusive|{_PRESSING})\s+(?:was|were|had|has\s+been)\b", re.IGNORECASE)
+    rf"\b(?:this|our|each|the)\s+(?:(?!(?:first|second|third|fourth|last|initial|original|previous|earlier|former|tour|debut|rsd|record|(?:19|20)\d\d|sold|out|self)\b|[\w'’]+['’]s\b)[\w'’-]+\s+){{0,4}}(?:exclusive|colou?r(?:way)?|vinyl|title|reissue|repress|{_PRESSING})\s+(?:was|were|had|has\s+been)\b"
+    r"|^\s*(?:[\w-]+\s+)?vinyl\s+(?:edition|pressing|variant|version)\s+was\b"
+    r"|(?:^|[.,:]\s*)(?:this|these)\s+(?:was|were)\b|\bthere\s+(?:were|are|have\s+been)\s+(?=(?:only|just)\b)|\b(?:the|this)\s+(?:rsd|record\s+store\s+day)\s+(?:19|20)\d\d\s+(?:exclusive|release|title)\s+was\b|^\s*rsd\s*(?:20)?\d\d\s+(?:exclusive|release|title)\s+was\b"
+    r"|\b(?:was|were|been)\s+(?:\w+ly\s+)?(?:recorded|written|produced|mixed|mastered|cut|tracked|captured|filmed|composed|inspired|named|nominated|refined|crafted|conceived|designed)\b"  # says nothing of how many there are
+    r"|\b(?:reissue|repress(?:ing)?|recreat\w+|replica|version)\s+(?:of\s+)?(?:the\s+)?original\b|\boriginal\s+(?=(?:motion|game|video|film|television|tv|cast|score|music|series|sound\s?track)\b)", re.IGNORECASE)
 _EARLIER_RE = re.compile(  # "the original pressing was limited to", "originally limited to", but not "from the original tapes and limited to"
-    rf"\boriginally\b|\b(?:previous|earlier|former)\s+(?!in\b)(?:[\w'’-]+\s+){{0,2}}{_PRESSING}\b|\boriginal\s+(?:[\w'’-]+\s+){{0,3}}(?:press(?:ing)?|edition|run|release|issue|variant|batch|print)s?\b(?!\s+(?:artwork|sleeve|tapes?|masters?|art|cover))|\bdebut\b.*\b(?:was|were)\b"
+    rf"\boriginally\b|\b(?:previous|earlier|former)\s+(?!in\b|(?:[\w'’-]+\s+){{0,2}}(?:eps|albums|singles|records|releases|lps)\b)(?:[\w'’-]+\s+){{0,2}}{_PRESSING}\b|\boriginal\s+(?:(?!(?:in|on|and|with|for|as|now)\b)[\w'’-]+\s+){{0,3}}(?:press(?:ing)?|edition|run|release|issue|variant|batch|print)s?\b(?!\s+(?:artwork|sleeve|tapes?|masters?|art|cover))|\bdebut\b.*\b(?:was|were)\b"
     r"|\b(?:previously|formerly|initially|once|only\s+ever)\s+(?:only\s+)?(?:limited|released|issued|pressed|sold|available|made)\b(?!\s+(?:digital\w*|on\s+(?:cd|cassette|tape|streaming)|as\s+a\s+download|online|to\s+stream)\b)|\bfirst\s+(?:released|issued|came\s+out)\b"
     rf"|\b(?:was|were|had)\b|\bafter\s+(?:selling\s+out|(?:the|a|an|its|their|his|her|that|two|three)\s+(?:[\w'’-]+\s+){{0,3}}{_PRESSING})\b|\bsince\s+(?:the|a|an|its|their)\s+(?:[\w'’-]+\s+){{0,3}}(?:press(?:ing)?|edition|run|batch)\b|\bsold[\s-]?out\b", re.IGNORECASE)
 _NOW_RE = re.compile(r"\b(?:now|is|are|comes?|this|reissued?|repress(?:ed)?|newly|new|here)\b", re.IGNORECASE)
-_GONE_SINCE_RE = re.compile(r"[^.!?;]{0,80}?(?:\b(?:has|have|had|is|are|now|long|since|already|quickly|all)\s+(?:now\s+|already\s+|long\s+|since\s+)?sold[\s-]?out\b(?!\s+(?:at\s+(?:the\s+)?(?:source|label|supplier|distributor)))|\bsold[\s-]?out\s+(?:in|within|immediately|instantly)\b|\b(?:is|are|now|long|all|already)\s+gone\b"
+_GONE_SINCE_RE = re.compile(r"(?:(?!\b(?:once|when|before|until|till|if|most|half|nearly|almost|many|fast)\b|['‘“\"])[^.!?;]){0,80}?\b(?:is|are|now|long|all|already)\s+gone\b(?!\s+(?:at|from)\s+(?:the\s+)?(?:source|label|supplier|distributor))|[^.!?;]{0,80}?(?:\b(?:is|are|now)\s+(?:no\s+longer\s+available|out\s+of\s+print|deleted)\b|\b(?:has|have|had|is|are|now|long|since|already|quickly|all)\s+(?:now\s+|already\s+|long\s+|since\s+)?sold[\s-]?out\b(?!\s+(?:at\s+(?:the\s+)?(?:source|label|supplier|distributor)))|\bsold[\s-]?out\s+(?:in|within|immediately|instantly)\b"
                             r"|[-–—(]\s*sold[\s-]?out\b(?!\s+(?:at\s+(?:the\s+)?(?:source|label|supplier|distributor)))|\bin\s+(?:19|20)\d\d\b[^.!?;]{0,20}\b(?:now|repress\w*|reissue\w*)\b)", re.IGNORECASE)
 _SENTENCE_RE = re.compile(r"[.!?;|•·●]|\s[-–—]\s")
 _SHORT_RE = re.compile(r"\b(approx|ltd|no|nos|ed|vol|feat|ft|st|inc|dr|mr|mrs)\.(?=\s)", re.IGNORECASE)
@@ -106,7 +116,9 @@ _NUMBERED_WHAT_RE = re.compile(
     r"|bands?|cop(?:y|ies)|jackets?|exclusive)\b|\s+(?:box\s?sets?|booklets?|lithographs?|slipcase|collector'?s|double|indie|and|&|or|limited|deluxe|exclusive|signed|colou?red|edition|cop(?:y|ies)|press(?:ing)?|run|version|variant|sleeves?|obi|inserts?|stickers?|certificates?|cards?|prints?"
     r"|vinyl|\d?x?lps?|picture|jackets?|series|sets?|box|outer|inner|belly|slip|gatefold|out\s+of|of|from|on|by|to|with|in|at|for|via)\b", re.IGNORECASE)
 _NOT_COPIES_RE = re.compile(r"\b(?:(?:days?|sides?|tracks?|songs?|chapters?|pages?)(?:\s+(?:are|were|is|was|may|might|could|seem(?:ed)?|looked?|said|thought|to|be|been|have|had|now|surely)){0,5}|not|isn['’]?t|aren['’]?t|un|non|no|without|previous(?:ly)?|first\s+[\d,]+(?:\s+[\w'’-]+){0,4})[\s-]*$", re.IGNORECASE)
-_A_CROWD_RE = re.compile(r"\b(?:crowds?|they|audiences?|people|fans)[\s-]*$", re.IGNORECASE)  # "they numbered 200", but not "they hand-numbered every copy"
+_EACH_COPY_RE = re.compile(r"(?:^|\b(?:cop(?:y|ies)|each|all|sleeves?|records?|prints?)\s+(?:(?:is|are|comes?|were)\s+)?)$", re.IGNORECASE)
+_AND_SO_ON_RE = re.compile(r"\s+(?:but|until|till|while|so|the|as|when)\b", re.IGNORECASE)  # "Numbered while stocks last", "copies are numbered but not signed"
+_A_CROWD_RE = re.compile(r"\b(?:crowds?|they|audiences?|people|fans|group|band|members)[\s-]*$", re.IGNORECASE)  # "they numbered 200", but not "they hand-numbered every copy"
 _OF_ALL_SOLD_RE = re.compile(r"[^.!?;]{0,30}\b(?:the\s+)?(?:total|final)\s+(?:number|amount|quantity)\b", re.IGNORECASE)
 
 _NOT_SO_RE = re.compile(r"\b(?:not|no|non|isn'?t|aren'?t|without|un|after|since|once|previous(?:ly)?|sold[\s-]out)\b(?:[\s-]+\w+){0,3}[\s-]*$", re.IGNORECASE)
@@ -115,8 +127,8 @@ _TIMED_RE = re.compile(
     r"|\b(?:pre-?\s?)?order(?:ing)?\s+window\b|\bavailable\s+to\s+(?:pre-?\s?)?order\s+(?:until|for)\b|\bopen\s+(?:edition|pre-?\s?orders?)\b"
     r"|\b\d+[\s-]*(?:hour|day)\s+(?:pre-?\s?order|order\s+window|window|vault)\b|\b(?:total|final)\s+(?:number|amount|quantity)\s+(?:sold|ordered|of\s+(?:pre-?\s?)?orders)\b"
     r"|\bonly\s+(?:be\s+)?available\s+for\s+(?:\d+|one|two|three|a\s+(?:few|limited))\s+(?:hours?|days?|weeks?|time)\b"
-    r"|\bavailable\s+for\s+(?:just\s+|only\s+)?(?:\d+|one|two|three)\s+(?:hours?|days?|weeks?)\s+only\b|\bonly\s+(?:be\s+)?available\s+(?:until|till)\b(?!\s+(?:(?!(?:\w+day|or|midnight|noon|\d\S*)\b)[\w'’-]+\s+){0,5}?(?:stocks?|suppl(?:y|ies)|sold|sells?|gone|out|exhausted)\b)|\bpre-?\s?orders?\s+(?:will\s+)?(?:close|end)s?\b(?!\s+(?:when|once|if|as)\b)"
-    r"|\b(?:as\s+many\s+as|(?:exactly\s+)?the\s+(?:exact\s+)?(?:number|amount|quantity))\s+(?:that\s+)?(?:(?:is|are|was|were)\s+)?(?:pre-?\s?)?ordered\b(?!\s+(?:exceeds?|is|was)\b)|\blimited\s+to\s+the\s+(?:number|amount|quantity)\s+of\s+(?:pre-?\s?)?orders\b"
+    r"|\bavailable\s+for\s+(?:just\s+|only\s+)?(?:\d+|one|two|three)\s+(?:hours?|days?|weeks?)\s+only\b|\bonly\s+(?:be\s+)?available\s+(?:until|till)\b(?!\s+(?:(?!(?:\w*day|or|midnight|noon|clock|time|timer|countdown|vault|window|\d{1,2}(?:st|nd|rd|th|\s?[ap]m|[:.]\d\d)|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\b)[\w'’,-]+\s+){0,7}?(?:stocks?|suppl(?:y|ies)|sold|sells?|gone|exhausted|(?:run|runs)\s+out)\b)|\bpre-?\s?orders?\s+(?:will\s+)?(?:close|end)s?\b(?!\s+(?:when|once|if|as\s+(?:we|soon|stocks?|they))\b)"
+    r"|\b(?:as\s+many\s+as|(?:exactly\s+)?the\s+(?:exact\s+)?(?:number|amount|quantity))\s+(?:that\s+)?(?:(?:is|are|was|were)\s+)?(?:pre-?\s?)?ordered\b(?!\s+(?:exceeds?|was|is(?!\s+(?:the|what|how)\b))\b)|\blimited\s+to\s+the\s+(?:number|amount|quantity)\s+of\s+(?:pre-?\s?)?orders\b"
     r"|\b(?:limited-?\s?time|time-limited)\s+(?:press(?:ing)?|edition|vinyl|variant|release|drop)\b", re.IGNORECASE)
 _PRE_ORDER_RE = re.compile(r"\bpre-?\s?orders?\b", re.IGNORECASE)
 
@@ -129,14 +141,14 @@ _WHEN_RE = re.compile(  # the ways a shop writes a day: day first in numbers, as
     rf"|\b(?P<m3>{_MONTH}),?\s+(?P<y3>20\d\d)\b|\bq(?P<q>[1-4])\s+(?P<y4>20\d\d)\b", re.IGNORECASE)
 _IN_WEEKS_RE = re.compile(r"\b(?:\d{1,2}\s*(?:-|–|to)\s*)?(\d{1,2})\s*(weeks?|months?)\b", re.IGNORECASE)
 _SENT_RE = re.compile(r"\b(?:ship(?:s|ped|ping)?|dispatch(?:ed|es|ing)?|despatch(?:ed|es|ing)?|deliver(?:y|ed|ies)|sent\s+out|send(?:ing)?\s+out|arriv(?:e|es|ing|al)|(?:back\s+)?in\s+stock)\b", re.IGNORECASE)
-_RELEASED_RE = re.compile(r"\b(?:release(?:d|s)?|releasing|out|due|expected|available|coming|street\s+date|lands?|landing)\b", re.IGNORECASE)
+_RELEASED_RE = re.compile(r"\b(?:release(?:d|s)?|releasing|out|due|expected|available|coming|street\s+date|lands?|landing|availability)\b", re.IGNORECASE)
 _NOT_THIS_DATE_RE = re.compile(  # between the word and the day: another day's business
     r"\b(?:until|till|before|by\s+midnight|clos(?:e|es|ed|ing)|ends?|ending|now|today|tour\w*|shows?|gigs?|festival|digital\w*|stream\w*|download\w*|dsps?|singles?|pre-?\s?orders?|orders?|recorded|signing)\b",
     re.IGNORECASE)
 _NOT_THIS_RELEASE_RE = re.compile(r"\b(?:original(?:ly)?|previous(?:ly)?|was|were|initial(?:ly)?|digital(?:ly)?|since|singles?|tour|sold)\b(?:\W+\w+){0,3}\W*$|\bfirst\W*$", re.IGNORECASE)
 _THE_DAY_ITSELF_RE = re.compile(  # said of the very day: "by the end of", "on or before", "week ending", "is now", "Dispatch of pre-orders:"
     r"\b(?:by|before|at)?\s*(?:the\s+)?end\s+of(?:\s+the)?\s*$|\bon\s+or\s+before\s*$|\b(?:week|w/?)\s+ending:?\s*$|\bis\s+now:?\s*$|\bof\s+(?:all\s+)?pre-?\s?orders?\s*[:–-]?\s*$", re.IGNORECASE)
-_UP_TO_RE = re.compile(r"\bto\s+(?:the\s+)?end\s+of(?:\s+the)?\s*$", re.IGNORECASE)  # "free delivery to the end of March"
+_UP_TO_RE = re.compile(r"(?<!moved )(?<!pushed )(?<!delayed )(?<!back )\bto\s+(?:the\s+)?end\s+of(?:\s+the)?\s*$", re.IGNORECASE)  # "free delivery to the end of March"
 _A_RECORD_RE = re.compile(r"(?<!\bfirst )(?<!\blead )(?<!\bnext )\b(?:7|10|12)\s?(?:[\"”″]|''|’’|-?\s?inch)\s+singles?\b", re.IGNORECASE)
 _VINYL_WORD_RE = re.compile(r"\b(?:vinyl|physical(?:ly)?|lps?|records?)\b", re.IGNORECASE)
 NEXT_DAYS, NEXT_DAYS_UNDATED = 270, 120  # how far ahead a day without a year may be: from the listing's own date, or from today when that is not known
@@ -183,29 +195,37 @@ def stated_copies(text: str) -> str:
 def _is_a_run(number: str, before: str, after: str) -> bool:
     not_all = re.compile(rf"\s*(?:{_HOW}{_THEM}\b)?(?:{_EACH}|{_LEFT})", re.IGNORECASE).match(after) is not None  # "10 copies per customer", "12 left"
     if (quantity := _QUANTITY_RE.search(before)) and not _LABEL_RE.search(before):  # ("Pressing quantity: 500" is a run whatever stands beside it)
-        return not quantity["whose"] and not not_all and (_IN_THE_WORLD_RE.match(after) is not None or _SCARCE_RE.search(before) is not None and _ENDS_RE.match(after) is not None
+        return not quantity["whose"] and not not_all and (_IN_THE_WORLD_RE.match(after) is not None or len(number) > 2 and _RSD_RE.search(before) is not None or _SCARCE_RE.search(before) is not None and _ENDS_RE.match(after) is not None
                                                           and (len(number) > 2 or _THEM_NEXT_RE.match(after) is not None))  # ("Qty: 45" is what is in stock)
-    before = _SENTENCE_RE.split(before)[-1]
-    if not_all or _STOCK_RE.search(before) and not _IN_THE_WORLD_RE.match(after) or _A_MEASURE_RE.match(after) or (_COUNTED_WHAT_RE if _COUNTED_RE.search(before) else _SOMEBODY_RE).match(after):
+    whole, before = before, _SENTENCE_RE.split(before)[-1]
+    if len(number) < 3 and (_JUST_IN_RE.search(whole) or _WE_HAVE_RE.search(before)):
+        return False  # "Restocked - 20 copies"
+    if len(number) < 3 and _ALBUMS_RE.match(after):
+        return False
+    if not_all or _STOCK_RE.search(before) and not _IN_THE_WORLD_RE.match(after) and not (len(number) > 2 and _AVAILABLE_RE.search(before) and re.match(r"\s+copies\s+(?:only|on)\b", after, re.IGNORECASE)) or _A_MEASURE_RE.match(after) or (_COUNTED_WHAT_RE if _COUNTED_RE.search(before) else _SOMEBODY_RE).match(after):
         return False
     them, ends = _THEM_NEXT_RE.match(after), _ENDS_RE.match(after) is not None
-    if not _leads_to_a_run(before, after, them, ends, bool(_YEAR_RE.fullmatch(number)) and them is None):
+    if not _leads_to_a_run(before, after, them, ends, bool(_YEAR_RE.fullmatch(number)) and them is None, int(number.replace(",", ""))):
         return False
     phrase = re.split(r"[,:](?=\s)", re.sub(r"[,:\s]+$", " ", before))[-1]  # "Originally released in 1983 in a run of", not what a comma has ended
     phrase = _NOW_RE.split(_THIS_WAS_RE.sub(" ", phrase))[-1]
     return not (_NOT_LIMITED_RE.search(phrase) or _EARLIER_RE.search(phrase) or _GONE_SINCE_RE.match(after))
 
 
-def _leads_to_a_run(before: str, after: str, them: re.Match | None, ends: bool, year: bool) -> bool:
+def _leads_to_a_run(before: str, after: str, them: re.Match | None, ends: bool, year: bool, number: int) -> bool:
     if _RANGE_RE.search(before) or _SLASH_RE.search(before) and not year:
+        return True
+    if _WE_MADE_RE.search(before) and (ends or re.match(r"\s+of\s+(?:these|this|them|it)\b", after, re.IGNORECASE)):
         return True
     if _LIMIT_RE.search(before):
         return not (year and re.search(r"\bcapped\b|[:(]\s*$", before, re.IGNORECASE))
     if _RUN_OF_RE.search(before) and not year or _TOTAL_OF_RE.search(before) and (them or _WERE_MADE_RE.match(after) or re.search(r"\b(?:limited|run|press(?:ing|ed)?)\b", before, re.IGNORECASE)) and not _NOT_ALL_RE.search(before):
         return True
+    if number >= 100 and ends and not year and re.search(r"(?:^|[,:(–-])\s*(?:an?\s+)?total\s+of\s+$", before, re.IGNORECASE):
+        return True  # "Red vinyl, total of 500"
     if _BOX_OF_RE.search(before) and re.match(rf"\s*{_HOW}(?:copies|units)\b", after, re.IGNORECASE):
         return True
-    if _ONE_OF_RE.search(before) and them is not None and re.match(r"\s+(?:to|you|that|which|we|i)\b", them["rest"], re.IGNORECASE):
+    if _ONE_OF_RE.search(before) and re.match(rf"\s*{_HOW}(?:records|lps?)\s+(?:to|you|that|which|we|i)\b", after, re.IGNORECASE):
         return False  # "one of 50 records to hear before you die"
     if _ONE_OF_RE.search(before) and re.match(r"\s+(?:on|in)\s+(?!the\b)(?:[\w'’-]+\s+){0,4}(?:vinyl|lps?|wax)\b", after, re.IGNORECASE):
         return True
@@ -215,11 +235,11 @@ def _leads_to_a_run(before: str, after: str, them: re.Match | None, ends: bool, 
         return True
     if _NOT_ALL_RE.search(before):
         return False
-    only, alone = _ONLY_RE.search(before) is not None, re.search(r"(?:^|[,:(\[*–-]|\bexclusive|\bin\s+total)\s*$", before, re.IGNORECASE) is not None and not _JUST_IN_RE.search(before)
+    only, alone = _ONLY_RE.search(before) is not None, re.search(r"(?:^|[,:(\[*–-]|\bexclusive|\bin\s+total)\s*$", before, re.IGNORECASE) is not None and not _JUST_IN_RE.search(before) and number <= 10_000  # ("A cult hit: 20,000 copies across Europe")
     there = r"\s*available\b(?!\s+(?:in|now|at|on|for|to|from|online|via|as)\b)"
     if them is not None:
         rest = them["rest"]
-        if re.match(r"\s+(?:(?:are|is|now|still)\s+){0,2}(?:in\s+(?:stock|stores?|shops?|hand|at)|on\s+(?:the\s+)?(?:shelf|shelves|hold|order))\b", rest, re.IGNORECASE):
+        if re.match(r"\s+(?:(?:are|is|now|still)\s+){0,2}(?:in\s+(?:stock|hand(?!-)|at)|on\s+(?:the\s+)?(?:shelf|shelves|hold|order))\b", rest, re.IGNORECASE):
             return False  # "Only 20 copies in stock"
         return bool(only or re.match(rf"\s+(?:(?:were|are|have\s+been|being|will\s+be)\s+)?{_MADE}|{there}", rest, re.IGNORECASE)
                     or "numbered" in them["how"].lower()
@@ -235,9 +255,10 @@ def is_numbered(text: str) -> bool:
     """Each copy has its number. "My Days Are Numbered" is a song, and a numbered edition that has sold out is not this one."""
     for m in _NUMBERED_RE.finditer(text or ""):
         before, after = _SENTENCE_RE.split(text[max(0, m.start() - 80):m.start()])[-1], text[m.end():m.end() + 110]
-        if _NOT_COPIES_RE.search(before) or not m["by"] and _A_CROWD_RE.search(before) and not re.match(r"\s+(?:edition|cop(?:y|ies)|vinyl|\d?x?lps?)\b", after, re.IGNORECASE) or _GONE_SINCE_RE.match(after) or _OF_ALL_SOLD_RE.match(after):
+        own = re.match(r"\s+(?:(?:and\s+signed\s+)?(?:each|every|all\s+(?:the|of))|edition|cop(?:y|ies)|vinyl|\d?x?lps?)\b", after, re.IGNORECASE) is not None
+        if _NOT_COPIES_RE.search(before) and not (own and re.search(r"\d[\s\w]*(?:tracks?|songs?|pages?|sides?)\s+$", before, re.IGNORECASE)) or not m["by"] and _A_CROWD_RE.search(before) and not own or _GONE_SINCE_RE.match(after) or _OF_ALL_SOLD_RE.match(after):
             continue
-        if m["by"] or m[0].lower().startswith("stamped") or _NUMBERED_WHAT_RE.match(after):
+        if m["by"] or m[0].lower().startswith("stamped") or _NUMBERED_WHAT_RE.match(after) or _EACH_COPY_RE.search(before) and _AND_SO_ON_RE.match(after):
             return True
     return False
 
@@ -452,13 +473,15 @@ _NOT_BY_RE = re.compile(r"\b(?:(?:fans|members?|friends|songs|covers?|versions?|
                         r"collaborat\w+\s+with|featuring|feat\.?|ft\.?|with)\s+(?:(?:[\w'’-]+,?\s+){0,2}|(?:(?!(?:by|from)\b)[\w'’-]+,?\s+){1,6}(?:and|&)\s+)$", re.IGNORECASE)
 _WEAKLY_RE = re.compile(r"\s+(?:is|are|has|have|makes?|comes?|brings?|marks?|follows?|shares?|drops?)\b")  # what "self esteem" and "pale waves" do as well
 _OPENS_RE = re.compile(  # what follows the artist a text opens with: "Sparks, brothers Ron and Russell", "Gorillaz (Damon Albarn's", not "Slipknot frontman" or "Radiohead, Portishead and"
-    r"\s*,\s+(?:(?:the|a|an|aka|one|who|whose|led|fronted|formed|brothers?|sisters?|with)\b|(?![^.]{0,80}\band\b)[A-Z\d])|\s+\((?=[A-Z])|\s+(?:return(?:ed|ing)|back|live|unplugged|on|at|in)\b")
+    r"\s*,\s+(?:(?:the|a|an|aka|one|who|whose|led|fronted|formed|brothers?|sisters?|with|featuring|singer\s+and|singer-songwriter)\b|\d{1,2},|(?![^.]{0,80}\band\b)[A-Z\d])|\s+\((?=[A-Z])|\s+(?:return(?:ed|ing)|back|live|unplugged|on|at|in)\b")
 _ONE_OF_THEM_RE = re.compile(  # "Slipknot frontman Corey Taylor", "from Adele and Dua Lipa songwriter Tobias", "from Adele to Dua Lipa"
-    r"\s+(?:(?:and|&)\s+(?:[A-Z]\S*\s+){1,3})?(?:front\s?(?:man|woman|person)|singer|vocalist|guitarist|bassist|drummer|keyboardist|producer|songwriter|collaborator|founder|co-founder|member|fans?|tribute|covers|influenced|approved|inspired)\b"
-    r"|\s+to\s+[A-Z]")
-_SENTENCE_END_RE = re.compile(r"(?<![A-Z.][A-Z])(?<!\b[A-Z])[.!?]\s+")
-_DOES_RE = re.compile(r"['\u2019]s?(?=\s)|\s+(?:returns?|releases?|are|is|have|has|announces?|shares?|presents?|delivers?|drops?|unveils?|comes?|makes?|celebrates?|follows?|marks?|unites?|brings?|reissues?|reunites?|continues?|teams?)\b"
-                      r"|\s+(?:[Tt]he\s+)?(?:\d{1,2}(?:st|nd|rd|th)|debut|new|latest|breakthrough|first|second|third|fourth|fifth|sixth|classic|landmark|seminal|self-titled|sophomore|[Tt]enth|final)\s+(?:[\w-]+\s+){0,2}(?:album|EP|LP|record|single|mixtape)\b")
+    r"\s+(?:(?:and|&)\s+(?:[A-Z]\S*\s+){1,3})?(?:front\s?(?:man|woman|person)|singer|vocalist|guitarist|bassist|drummer|keyboardist|producer|songwriter|collaborator|founder|co-founder|member|fans?|tribute|covers(?!\s+[A-Z])|influenced|approved|inspired)\b")
+_FROM_TO_RE = re.compile(r"\s+to\s+[A-Z]")
+_OF_A_BAND_RE = re.compile(r"\b(?!(?:The|Best|Very|Music|Songs|Story|Sound|Album|LP|EP)\b)[A-Z][\w'’-]+\s+(?!(?:The|Best|Very|Music|Songs|Story|Sound|Album|Hits|LP|EP|Of|Year)\b)[A-Z][\w'’-]+\s+of\s+(?:the\s+)?$")  # "Adrianne Lenker of Big Thief"
+_SENTENCE_END_RE = re.compile(r"(?<![A-Z.][A-Z])(?<!\b[A-Z])(?<!\b[Ff]eat)(?<!\b[Ff]t)(?<!\b[Vv]s)(?<!\bMr)(?<!\bMrs)(?<!\bDr)(?<!\bSt)[.!?]\s+")
+_DOES_RE = re.compile(r"['\u2019]s?(?=\s)|\s+(?:returns?|releases?|are|is|have|has|announces?|shares?|presents?|delivers?|drops?|unveils?|comes?|makes?|celebrates?|follows?|marks?|unites?|brings?|reissues?|reunites?|continues?|teams?|launch(?:es)?|re-?records?)\b"
+                      r"|\s+(?:[Tt]he\s+)?(?:\d{1,2}(?:st|nd|rd|th)|debut|new|latest|breakthrough|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|twelfth|classic|landmark|seminal|self-titled|sophomore|[Tt]enth|final)\s+(?:[\w-]+\s+){0,2}(?:album|EP|LP|record|single|mixtape)\b")
+_WITH_ANOTHER_RE = re.compile(r"\s+(?:and|&|x)\s+[A-Z]\S*\s+(?:\S+\s+){0,2}?(?:team|link|drop|release|return|unite|join|deliver|share|announce|present|reissue|go|come)\b")  # "Drake and PARTYNEXTDOOR team up"
 _COLOUR_NEXT_RE = re.compile(r"\s*(?:[&/-]|(?:vinyl|lps?|splatter\w*|marbled?|colou?red|swirl|smoke|ink|liquid|edition|disc|variant|ripple|galaxy)\b)", re.IGNORECASE)
 
 
@@ -481,19 +504,19 @@ def _is_named(raw: str, typed: str) -> bool:
     words = [w for w in re.findall(r"[^\s/-]+", raw) if w.lower() not in small and re.search(r"\w", w)]
     if len(re.sub(r"\W", "", typed)) <= 3:
         return re.sub(r"\W", "", raw) == re.sub(r"\W", "", typed)
-    return bool(words) and all(re.match(r"\W*[^\Wa-z_]", w) and not re.match(r"\W*[à-öø-ÿ]", w) for w in words) or raw == typed
+    return bool(words) and all(re.match(r"\W*[^\Wa-z_]", w) and not re.match(r"\W*[à-öø-ÿ]", w) for w in words) or raw in (typed, typed.rstrip("."))  # "Fred again.."
 
 
 def _credited(text: str, start: int, end: int, *, one_word: bool, plain_word: bool, small: bool) -> bool:
     """Whether running text says here whose record it is."""
     before, after = _SENTENCE_END_RE.split(text[:start])[-1], text[end:]
-    if _ONE_OF_THEM_RE.match(after) or _NOT_BY_RE.search(before) and not (before.rstrip().endswith(",") and _DOES_RE.match(after)) or _COLOUR_NEXT_RE.match(after):
+    if _ONE_OF_THEM_RE.match(after) or _FROM_TO_RE.match(after) and re.search(r"\bfrom\s+$", before) or _OF_A_BAND_RE.search(before) or _NOT_BY_RE.search(before) and not (before.rstrip().endswith(",") and _DOES_RE.match(after)) or _COLOUR_NEXT_RE.match(after):
         return False
     lead = re.search(r"([^\s.!?]+)\s+$", before)
     longer = lead is not None and re.match(rf"[{_CAP}]", lead[1]) and not re.search(r"['\u2019]s$|[,;:)\"”]$", lead[1]) and not _TITLE_OF_HONOUR_RE.search(lead[1]) and _name(lead[1]) not in {"", "from", "by", "new", "a", "on", "for", "and"}
     if longer or one_word and re.match(rf"\s+(?!\d{{1,2}}(?:st|nd|rd|th)\b)[{_CAP}]", after):
         return False  # "Flo Rida", "Pink Floyd": somebody else's name
-    opens = one_word and not plain_word and not re.search(r"\w", re.sub(r"(?i)\bthe\b", "", text[:start])) and _OPENS_RE.match(after) is not None  # "Gorillaz 9th studio album", "Sparks, brothers Ron and"
+    opens = one_word and not plain_word and not re.search(r"\w", re.sub(r"(?i)\bthe\b", "", text[:start])) and (_OPENS_RE.match(after) or _WITH_ANOTHER_RE.match(after)) is not None  # "Gorillaz 9th studio album", "Sparks, brothers Ron and"
     does, by = _DOES_RE.match(after) is not None or opens, _BY_RE.search(before) is not None
     return does or by if plain_word or one_word or small else True
 

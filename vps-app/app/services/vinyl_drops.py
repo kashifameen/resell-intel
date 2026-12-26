@@ -51,12 +51,10 @@ _NOT_A_RECORD_RE = re.compile(r"\b(?:t-?shirt|tee|hoodie|tote(?:\s+bag)?|slipmat
 _RECORD_FIRST_RE = re.compile(r"\b(?:(?P<record>vinyl|\d?x?lps?|picture\s+disc|splatter)|cds?|cassettes?|books?|hardback|paperback|t-?shirts?|hats?|cap|hoodies?|tickets?)\b", re.IGNORECASE)
 _WITH_IT_RE = re.compile(r"(?:\+|&|\bwith\b|\bincl\w*|\bplus\b).*$", re.IGNORECASE)
 # Second-hand or damaged. "The Used", "Used Songs" and "Used to This" are names, so "used" counts only where a seller puts the condition
-_GRADE = r"(?:vg|nm|ex|m-|mint|very\s+good|good\s+(?:condition|copy))"
-_WORN_RE = re.compile(
-    r"\b(?:b[\s-]?grade|ex[\s-]?display|pre[\s-]?owned|second[\s-]?hand|(?<!the )used,?\s+(?:vinyl|\d?x?lps?|cop(?:y|ies)|records?|condition|(?:7|10|12)\s?(?:[\"”″]|''|-?inch)|" + _GRADE + r"(?!\w))"
-    r"|(?:dented|bumped|creased|damaged)\s+(?:sleeve|corner|copy|copies|box|stock))\b|\bused,?\s+(?:vg|nm|ex)\+|\bused\s+(?:7|10|12)\s?[\"”″]|[(\[](?:damaged(?!\s+goods)|dented|bumped|creased)\b"
-    r"|[(\[](?:[^)\]]*[,/]\s*)?used\s*[,/)\]]|(?<!the )\bused\s*$|[-–]\s*used\b\s*(?:$|[-–])|^\W*used\s*[:–-]|^\W*(?-i:USED)\b(?=.*(?-i:[a-z]))", re.IGNORECASE)
-_SIGNED_RE = re.compile(r"(?<!un)(?<!not )\b(?:signed(?!,?\s+(?:&\s+)?sealed[\s,&]*(?:and\s+)?delivered)|autographed)\b", re.IGNORECASE)  # "Signed, Sealed & Delivered"
+_WORN_RE = re.compile(  # "Used" wherever it stands, but for the band The Used and songs like "Used To Love Her"
+    r"\b(?:b[\s-]?grade|ex[\s-]?display|pre[\s-]?owned|(?:second|2nd)[\s-]?hand|(?<!the )used(?!\s+(?:to|by|for|songs?|cars?)\b)|(?:dented|bumped|creased|damaged)\s+(?:sleeve|corner|copy|copies|box|stock))\b"
+    r"|[(\[](?:damaged(?!\s+goods)|dented|bumped|creased)\b", re.IGNORECASE)
+_SIGNED_RE = re.compile(r"(?<!un)(?<!not )\b(?:signed(?!\W+(?:and\s+)?sealed\W*(?:and\W+)?delivered)|autographed)\b", re.IGNORECASE)  # "Signed, Sealed & Delivered"
 _LIMITED_RE = re.compile(r"\blimited[\s-]+(?:\w+[\s-]+){0,2}(?:edition|press(?:ing)?|run|vinyl|lp|copies|quantit)", re.IGNORECASE)
 # "exclusive 'Atlantic Red' liquid-filled LP" and "pressed to flower filled LP with pull-out booklet via Bad World", but not "vinyl LP with an
 # exclusive interview", "recorded exclusively at Abbey Road" or "black vinyl LP. Shipped by Bad World"
