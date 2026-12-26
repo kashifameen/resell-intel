@@ -121,6 +121,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("auction_digest_day", "VARCHAR(10) NOT NULL DEFAULT ''"),
             ("auction_results_per_day", "INTEGER NOT NULL DEFAULT 20"),
             ("auction_checks_per_day", "INTEGER NOT NULL DEFAULT 2"),
+            ("vinyl_artists", "TEXT NOT NULL DEFAULT ''"),
             ("notify_high_roi", "BOOLEAN NOT NULL DEFAULT 1"),
             ("notify_categories", "TEXT NOT NULL DEFAULT ''"),
             ("user_id", "INTEGER REFERENCES users(id) ON DELETE CASCADE"),

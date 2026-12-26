@@ -465,8 +465,7 @@ async def _send_ntfy(
         "Title": _header_title(alert.headline, 200) or "Qualifying UK Flip",
         "Priority": "3" if alert.stale else "5" if alert.urgent or alert.tier == HIGH else "4",
         "Tags": "rotating_light,moneybag" if alert.tier == HIGH else "eyes",
-        # one tap to the checkout, or to the shop, when speed matters
-        "Click": _header_url((alert.cart_url or deal.buy_url or report_url) if alert.urgent else report_url),
+        "Click": _header_url(report_url),  # a tap opens it in the app; the checkout and the shop are the buttons below it
         "Actions": _ntfy_actions(alert.links, alert.codes),
     }
     if settings.ntfy_token:
@@ -711,6 +710,7 @@ async def _send_user_alert(settings: Settings, session_factory: sessionmaker[Ses
     if also_admin_channels:
         owns = http_client is None
         client = http_client or httpx.AsyncClient(timeout=10.0)
+        links = links if click_url in [u for _, u in links] else [*links, ("See it in the app", click_url)]
         try:
             if settings.telegram_alerts_enabled:
                 link_html = " · ".join(f'<a href="{html.escape(u, quote=True)}">{html.escape(l)}</a>' for l, u in links)

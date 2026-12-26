@@ -60,10 +60,12 @@
   <p class="mt-1 text-sm text-slate-400">Open UK raffles picked up from your channels and from the daily web research run. These are new releases, so most have <strong class="text-slate-300">no sales yet</strong>. Where eBay does, the profit comes from those; otherwise each estimate comes from hype, pre-order and asking prices, and how the brand's past releases resold.</p>
 </div>
 
-{% if show_gone %}<p class="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200" data-show-gone>The one in your alert has closed or is no longer listed. These are the ones open now.</p>{% endif %}
+{% if show_gone %}<p class="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200" data-show-gone>The one in your alert has closed or is no longer listed. {% if over %}This is what it was; the ones open now are below.{% else %}These are the ones open now.{% endif %}</p>{% endif %}
+{% if over %}<section class="mt-3 opacity-80" data-over>{% for item in over %}{{ card(item, item.r.source == "radar") }}{% endfor %}</section>{% endif %}
 {% if drops %}
 <section class="mt-5 scroll-mt-20" id="drops">
   <h2 class="text-lg font-bold text-white">⏰ Coming drops</h2>
+  <a href="/drops?lane=radar" class="mt-1 inline-block text-sm font-semibold text-emerald-300 underline">See them with everything else on Vinyl &amp; Drops</a>
   <p class="mt-1 text-sm text-slate-400">What goes on sale at a set time in the next three weeks, in UK time, soonest first. With alerts on you are told ahead and again 15 minutes before. Nobody has checked what these resell for.</p>
   <div class="mt-3 glass-card rounded-2xl border border-cyan-500/30 px-3">
     <ul class="divide-y divide-slate-800/70 text-sm">

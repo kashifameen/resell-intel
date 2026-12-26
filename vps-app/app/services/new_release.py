@@ -10,6 +10,9 @@ a signed book) is sold in one shop only, so there is nothing to compare it with,
 those the user gets one plain notice: the price, the link and "No sales yet, value unknown". It names no profit and is never HIGH
 PRIORITY. Six products a day at most, two of them kept for collector's editions, each once, and only from shops the app knows: a
 stranger's "whole set, 50% off" is no release.
+
+Every one of them is put on /drops first (services/drop_items.py), and its alert opens it there. A record is told only when it is numbered,
+capped or signed, or by an artist on the user's A-List; the others are only listed (services/scarcity.py).
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
 from app.models import User
+from app.services import drop_items
 from app.schemas import NormalizedLead, SoldCompItem
 from app.services.alert_tier import HIGH
 from app.services.card_box import is_release_box
@@ -42,8 +46,10 @@ from app.services.postage import with_postage
 from app.services.product_key import plain_title, product_key
 from app.services.said_elsewhere import full_title
 from app.services.same_item import is_same_item
+from app.services.scarcity import CAPPED, artist_in, artist_list, on_list
 from app.services.search_guard import DEAD_END, OVER_CAP, RESERVED
 from app.services.shop_list import is_known_name
+from app.services.vinyl_drops import edition_line, edition_of, facts_of, today_uk, wait_line
 from app.services.watchlist import WatchHit
 
 logger = logging.getLogger("resell-intel.new-release")
@@ -67,10 +73,13 @@ _WHOLE_SET_RE = re.compile(r"\b(?:whole|full|complete)\s+(?:set|case|box)\b|\bse
 _AHEAD_RE = re.compile(  # not out yet, or out today
     r"\bpre-?\s?(?:orders?|sale)\b|\bcoming\s+soon\b|\bnew\s+(?:series|release|launch|drop)\b|\brelease(?:s|d)?\s*(?:date|day|on|today|:)|\blaunch(?:es|ed|ing)?\b"
     r"|\bdrop(?:s|ped|ping)?\s+(?:today|now|at|on|live)\b|\bjust\s+(?:dropped|released|landed|announced)\b|\b(?:out|now)\s+(?:now|live|available)\b|\bgoes?\s+live\b", re.IGNORECASE)
+_PRE_ORDER_RE = re.compile(r"\bpre-?\s?(?:orders?|sale)\b", re.IGNORECASE)
+_STOCK_LINE_RE = re.compile(r"\b(?:stock|qty|quantity|sizes?|in\s+total|left)\b", re.IGNORECASE)
 _PLAIN_EDITION_RE = re.compile(r"\bpaper\s?back\b|\bmmpb\b|\bcassettes?\b", re.IGNORECASE)
 _FILM_RE = re.compile(r"\b(?:ultra\s+hd|uhd|blu-?\s?ray|steel\s?book)\b", re.IGNORECASE)  # ("4K" alone is a drone, a camera or a television)
 _COLLECTORS_RE = re.compile(r"\bcollector'?s?\s+(?:[\w-]+\s+){0,2}?ed(?:itio)?ns?\b", re.IGNORECASE)
 _OWN_PAD_RE = re.compile(r"\b(?:dualsense|joy\s?-?\s?cons?|consoles?)\b", re.IGNORECASE)  # the console maker's own: there are few of a limited one
+_SIGNED_RE = re.compile(r"(?<!un)(?<!not )\b(?:hand[\s-]?)?(?:signed|autographed)\b", re.IGNORECASE)
 _GAME_RE = re.compile(r"\b(?:ps\s?[45]|play\s?station|xbox|nintendo|switch(?:\s?2)?)\b", re.IGNORECASE)  # lanes.py leaves Pokémon's own games out
 _ANYTHING_SHOPS = {"HMV", "GAME"}  # bags, bottles and lamps with a film on them: there the title or the link has to say that it is a game
 _GAMES_SHOPS = {"Nintendo", "GAME", "HMV", "ShopTo", "The Game Collection", "PlayStation Direct", "Xbox", "Super Rare Games"}  # their titles often leave the console out
@@ -182,14 +191,30 @@ class NewReleaseAlert:
             return ""
         found = f"{len(asks)} other UK shops ask £{asks[0]:.0f} to £{asks[-1]:.0f}"
         sent = False
-        for user_id, profit in self._who(title, post.price, asks[0]):
-            sent = await self._tell(WatchHit(
+        if not (who := self._who(title, post.price, asks[0])):
+            return ""
+        number = self._list(lead, post, drop_items.UNSOLD, "cards", title, f"No sales yet. {found}")
+        for user_id, profit in who:
+            told = await self._tell(WatchHit(
                 item_id=0, user_id=user_id, term=title, target_price_gbp=None, title=f"{found}. At £{asks[0]:.0f} it makes about £{profit:.0f}",
                 price_gbp=post.price, was_price_gbp=None, url=post.product_url, shop=post.retailer or "", channel_name=lead.channel_name,
-                source="unsold", **_checkout(lead, post))) or sent
+                source="unsold", page=drop_items.page_of([number]), **_checkout(lead, post)))
+            if told:
+                drop_items.told(self.session_factory, [number], user_id)
+            sent = told or sent
         if sent:
             self._told[product] = (time.time(), post.price)
         return found if sent else ""
+
+    def _list(self, lead: NormalizedLead, post: MonitorPost, source: str, lane: str, title: str, note: str, facts: dict[str, Any] | None = None) -> int:
+        """Put it on /drops and return its number there, 0 when it could not be stored."""
+        facts = facts or {}
+        found = drop_items.put(self.session_factory, [{
+            "source": source, "lane": lane, "title": title, "artist": artist_in(title), "shop": post.retailer or "", "url": post.product_url,
+            "cart_url": _checkout(lead, post)["cart_url"], "image": next(iter(lead.image_urls or []), ""), "price_gbp": post.price, "note": note,
+            "edition": edition_of(facts), "run_size": facts.get("copies"), "numbered": facts.get("numbered", False), "said": edition_line(facts) if facts.get("copies") or facts.get("numbered") else "",
+            "pre_order": facts.get("pre_order", False), "out_on": facts.get("out_on", "")}])
+        return found.get(post.product_url, 0)
 
     def _who(self, title: str, price: float, value: float) -> list[tuple[int, float]]:
         from app.services.research import calculate_uk_roi
@@ -213,6 +238,13 @@ class NewReleaseAlert:
             return ""
         title, today = plain_title(post.title), datetime.now(LONDON).date().isoformat()
         key = key_of(title, post.product_url)
+        lane = lane_of(title, post.product_url) or ("film" if _FILM_RE.search(title) and not _GAME_RE.search(title) else GAME)
+        said_there = ". ".join(line for line in lead.unified_text.splitlines() if not _STOCK_LINE_RE.search(line))  # "Stock: 120 available" is no edition of 120
+        facts = facts_of(title, said_there, sort="pre-order" if _PRE_ORDER_RE.search(lead.unified_text) else "")
+        number = self._list(lead, post, drop_items.LIMITED, lane, title, said, facts)
+        who = self._who_wants(title, post.product_url, number, any_record=lane != VINYL or edition_of(facts) == CAPPED or bool(_SIGNED_RE.search(title)))
+        if not who:
+            return ""
         self._limited = {k: v for k, v in self._limited.items() if time.time() - v["at"] < REMEMBERED_DAYS * 86400}
         told = [v["title"] for v in self._limited.values() if v["day"] == today]
         others = sum(not _COLLECTORS_RE.search(t.replace("’", "'")) for t in told)
@@ -223,24 +255,31 @@ class NewReleaseAlert:
         self._limited[key] = {"title": title, "at": time.time(), "day": today}  # before the first await: the next worker may have the same post
         sent = False
         try:
-            for user_id in self._who_wants(title, post.product_url):
-                sent = await self._tell(WatchHit(
+            known = [line for line in (edition_line(facts) if edition_of(facts) == CAPPED else "", wait_line(facts["out_on"], today_uk())) if line]
+            for user_id in who:
+                told = await self._tell(WatchHit(
                     item_id=0, user_id=user_id, term=title, target_price_gbp=None, title=title, price_gbp=post.price, was_price_gbp=None, url=post.product_url,
-                    shop=post.retailer, channel_name=lead.channel_name, source="limited", note=said, **_checkout(lead, post))) or sent
+                    shop=post.retailer, channel_name=lead.channel_name, source="limited", note="\n".join([said, *known]), page=drop_items.page_of([number]), **_checkout(lead, post)))
+                if told:
+                    drop_items.told(self.session_factory, [number], user_id)
+                sent = told or sent
         finally:
             if not sent:
                 self._limited.pop(key, None)  # nobody heard of it, so it does not count
             self._save()
         return said if sent else ""
 
-    def _who_wants(self, title: str, url: str) -> list[int]:
-        """Everybody who takes more than the HIGH PRIORITY alerts and has not muted this product."""
+    def _who_wants(self, title: str, url: str, number: int, *, any_record: bool) -> list[int]:
+        """Everybody who takes more than the HIGH PRIORITY alerts, has not muted this product and was not told about it yet. Without
+        ``any_record`` (a record whose run nobody gives) only those who have its artist on their A-List."""
         from app.services.worker import get_or_create_runtime_settings
 
-        out = []
+        out, told = [], drop_items.told_users(self.session_factory, number)
         with self.session_factory() as db:
             for user in db.execute(select(User).order_by(User.id.asc())).scalars().all():
                 rt = get_or_create_runtime_settings(db, self.settings, user.id)
+                if user.id in told or not any_record and not on_list(artist_list(rt.vinyl_artists), artist_in(title), title):
+                    continue
                 if rt.notify_high_roi and (rt.notify_min_tier or "") != HIGH and not is_muted(db, user.id, title, url):
                     out.append(user.id)
         return out

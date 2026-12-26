@@ -96,6 +96,9 @@ class AppSettings(Base):
     auction_results_per_day: Mapped[int] = mapped_column(Integer, default=20, nullable=False)
     auction_checks_per_day: Mapped[int] = mapped_column(Integer, default=2, nullable=False)
 
+    # the A-List: artists whose records are told also when anybody can order one (services/scarcity.py, services/vinyl_drops.py)
+    vinyl_artists: Mapped[str] = mapped_column(Text, default="", nullable=False)
+
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
     @property
@@ -901,6 +904,45 @@ class Drop(Base):
     soon_for: Mapped[str] = mapped_column(String(16), default="", nullable=False)
 
     @validates("url", "image")
+    def _only_links(self, key: str, value: str | None) -> str:
+        return web_link(value)
+
+
+class DropItem(Base):
+    """A limited product a watcher found in a shop: a record, a collector's edition, a hobby box (services/drop_items.py). Every one is on
+    /drops, whether or not anybody was told about it."""
+
+    __tablename__ = "drop_items"
+    __table_args__ = {"sqlite_autoincrement": True}  # a number stands in an alert on somebody's phone: it is never given to another one
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    key: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)  # its page (services/drop_items.py key_of)
+    source: Mapped[str] = mapped_column(String(16), default="", nullable=False)  # label / shop / limited / unsold
+    lane: Mapped[str] = mapped_column(String(16), default="", nullable=False)
+    title: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    artist: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    about: Mapped[str] = mapped_column(String(300), default="", nullable=False)  # how its description begins: some titles leave the artist out
+    shop: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    url: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    cart_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    image: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    price_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    edition: Mapped[str] = mapped_column(String(12), default="unstated", nullable=False)  # capped / vault / unstated (services/scarcity.py)
+    run_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    numbered: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    said: Mapped[str] = mapped_column(String(200), default="", nullable=False)  # the shop's own words, "numbered, limited to 500 copies"
+    note: Mapped[str] = mapped_column(String(300), default="", nullable=False)  # what is known of its value
+    pre_order: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    out_on: Mapped[str] = mapped_column(String(10), default="", nullable=False)  # released or sent out: "2027-03-12", "2027-03", or "" when not said
+    closes_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # when its vault closes
+    in_stock: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)  # listed, back in stock or sold out
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    told_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    told_to: Mapped[str] = mapped_column(Text, default="", nullable=False)  # ",1,4,": the users whose phones were told
+
+    @validates("url", "cart_url", "image")
     def _only_links(self, key: str, value: str | None) -> str:
         return web_link(value)
 

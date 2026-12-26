@@ -64,7 +64,7 @@ def test_radar_product_above_retail_or_skipped_is_not_a_deal(app):
 # ---------------------------------------------------------------- urgent alerts
 
 @pytest.mark.asyncio
-async def test_urgent_alert_opens_the_shop_at_top_priority(test_settings):
+async def test_urgent_alert_has_top_priority_and_the_shop_on_a_button(test_settings):
     from app.services.notifier import _send_ntfy
 
     sent = {}
@@ -79,7 +79,7 @@ async def test_urgent_alert_opens_the_shop_at_top_priority(test_settings):
                 stock_urgency="Restock")
     settings = test_settings.model_copy(update={"ntfy_base_url": "https://ntfy.example", "ntfy_topic": "t"})
     assert await _send_ntfy(Client(), deal, "https://x/reports/u1", settings, alert_reason=HOT_REASONS["Restock"], topic="t")
-    assert sent["Priority"] == "5" and sent["Click"] == "https://www.argos.co.uk/p/1"
+    assert sent["Priority"] == "5" and sent["Click"] == "https://x/reports/u1" and "view, Buy, https://www.argos.co.uk/p/1" in sent["Actions"]
     assert "back in stock" in sent["Title"] and "49.99" in sent["Title"]
     deal.stock_urgency = "Price Drop"
     await _send_ntfy(Client(), deal, "https://x/reports/u1", settings, topic="t")

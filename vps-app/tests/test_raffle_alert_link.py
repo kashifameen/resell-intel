@@ -48,8 +48,10 @@ def test_a_tap_opens_that_release_and_not_the_top_of_the_list(app, monkeypatch):
     assert "data-shown" in page[page.index('id="raffle-dusk"'):][:200]
 
 
-def test_a_pre_order_that_is_open_still_goes_to_the_shop(app, monkeypatch):
-    assert _alert(app, monkeypatch, "preorder")["Click"] == SHOP
+def test_a_pre_order_that_is_open_opens_it_here_with_the_shop_on_a_button(app, monkeypatch):
+    """Until 26 Dec it opened the shop: "make every push notification deep-link straight to that item in the web app"."""
+    headers = _alert(app, monkeypatch, "preorder")
+    assert headers["Click"].endswith("/raffles?show=dusk#raffle-dusk") and headers["Actions"] == f"view, Open shop page, {SHOP}"
 
 
 def test_one_that_closed_since_says_so(app):
@@ -57,6 +59,8 @@ def test_one_that_closed_since_says_so(app):
         db.get(Raffle, "dusk").closes_at = datetime.now(timezone.utc) - timedelta(hours=1)
         db.commit()
     client = TestClient(app)
-    assert "has closed or is no longer listed" in client.get("/raffles?show=dusk").text
+    page = client.get("/raffles?show=dusk").text
+    assert "has closed or is no longer listed" in page and page.count('id="raffle-dusk"') == 1 and "data-over" in page  # and what it was is still there
+    assert 'id="raffle-dusk"' not in client.get("/raffles").text
     assert "data-show-gone" in client.get('/raffles?show="><script>x').text and "<script>x" not in client.get('/raffles?show="><script>x').text
     assert "data-show-gone" not in client.get("/raffles").text

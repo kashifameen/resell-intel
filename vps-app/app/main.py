@@ -120,8 +120,7 @@ def create_app(
             try:
                 sent = await send_user_alert(
                     app_settings, session_factory, user_id=user.id, topic=topic, title=title, body=body,
-                    click_url=(raffle.entry_url if kind == "preorder" and raffle.entry_url
-                               else f"{app_settings.normalized_base_url}/raffles?show={raffle.id}#raffle-{raffle.id}"),
+                    click_url=f"{app_settings.normalized_base_url}/raffles?show={raffle.id}#raffle-{raffle.id}",
                     links=[("Open shop page", raffle.entry_url or "")],
                 ) or sent
             except Exception:  # one person's settings must not cost the others the alert
@@ -132,13 +131,18 @@ def create_app(
     from app.services import sent_alerts
     from app.services.mutes import is_muted
     from app.services.watchlist import Watchlist, hit_alert
-    from app.models import User
+    from sqlalchemy import select
+
+    from app.models import Drop, User
+    from app.services import drop_board
+    from app.services.scarcity import artist_list
 
     async def _watch_alert(hit) -> bool:
         title, body = hit_alert(hit)
+        name = hit.term if hit.source in ("unsold", "drop") else hit.title
         with session_factory() as db:
             user = db.get(User, hit.user_id)
-            if user is None or (hit.source and is_muted(db, user.id, hit.title, hit.url)):  # what they typed in themselves still alerts
+            if user is None or (hit.source and is_muted(db, user.id, name, hit.url)):  # what they typed in themselves still alerts
                 return False
             rt = get_or_create_runtime_settings(db, app_settings, user.id)
             is_admin = user.id == get_admin_user_id(db)  # the first admin owns the shared alert channels
@@ -155,12 +159,11 @@ def create_app(
                 body = f"{name}\n{now}\n{rest}"
         shelf = "retiring" if hit.source == "retiring" else "release" if hit.source in ("limited", "unsold", "drop") else "watchlist"
         several = hit.source == "drop" and hit.price_gbp is None  # a whole list of records (services/vinyl_drops.py)
-        name = hit.term if hit.source in ("unsold", "drop") else hit.title
         return await send_user_alert(
             app_settings, session_factory, user_id=hit.user_id, topic=topic, title=title, body=body,
-            click_url=hit.url or app_settings.normalized_base_url + "/watchlist",
-            about=sent_alerts.About(title="" if several else name, url=hit.url, price=hit.price_gbp, shelf=shelf, open_here=True),
-            kind="limited" if hit.source == "limited" else "watchlist",  # nobody knows what it is worth: not as loud as a hit
+            click_url=app_settings.normalized_base_url + (hit.page or "/watchlist") if hit.page or not hit.url else hit.url,  # (kept, a tap opens it under Past alerts)
+            about=sent_alerts.About(title="" if several else name, url=hit.url, price=hit.price_gbp, shelf=shelf, open_here=not hit.page, items=list(hit.items)),
+            kind="limited" if hit.source == "limited" or hit.quiet else "watchlist",  # nobody knows what it is worth: not as loud as a hit
             codes=list(hit.codes),
             links=[("Checkout", hit.cart_url), ("Buy", hit.url), ("eBay now", ebay_on_sale_url(hit.term)) if hit.source in ("limited", "unsold", "drop")  # nothing sold yet
                    else ("eBay sold", _sold_query_url(hit.term if not hit.term.lower().startswith("http") else hit.title)),
@@ -178,18 +181,20 @@ def create_app(
                                   items=[(hit.title + (f": £{hit.price_gbp:.2f}" if hit.price_gbp is not None else ""), hit.url) for hit in hits])
         return await _own_alert(user_id, title, body, "/watchlist#retiring" if retiring else "/watchlist", "My watchlist", "watchlist", about=about)
 
-    async def _drop_alert(user_id: int, title: str, body: str, url: str) -> bool:
-        """Something goes on sale at a set time (services/drop_calendar.py). ``url``: its page, or "" for several at once."""
-        return await _own_alert(user_id, title, body, "/raffles#drops", "Coming drops", "drop", url)
+    async def _drop_alert(user_id: int, title: str, body: str, drops: list[int]) -> bool:
+        """Something goes on sale at a set time (services/drop_calendar.py), one or several at once."""
+        with session_factory() as db:
+            url = (db.execute(select(Drop.url).where(Drop.id == drops[0])).scalar() or "") if len(drops) == 1 else ""
+        return await _own_alert(user_id, title, body, drop_board.page_of(f"d{n}" for n in drops), "Coming drops", "drop", url)
 
     async def _own_alert(user_id: int, title: str, body: str, path: str, label: str, kind: str, url: str = "", about: sent_alerts.About | None = None) -> bool:
-        """To one user's own phone, and the shared alert channels when it is the main admin. A tap opens ``url``, else our own page."""
+        """To one user's own phone, and the shared alert channels when it is the main admin. A tap opens our own page; ``url``, the shop's, is a button."""
         with session_factory() as db:
             rt = get_or_create_runtime_settings(db, app_settings, user_id)
             is_admin = user_id == get_admin_user_id(db)
             topic = (rt.ntfy_topic or "").strip() or (app_settings.ntfy_topic if is_admin else "")
         page = app_settings.normalized_base_url + path
-        return await send_user_alert(app_settings, session_factory, user_id=user_id, topic=topic, title=title, body=body, click_url=url or page,
+        return await send_user_alert(app_settings, session_factory, user_id=user_id, topic=topic, title=title, body=body, click_url=page,
                                      kind=kind, links=[("Shop page", url), (label, page)], also_admin_channels=is_admin, about=about)
 
     watchlist = Watchlist(session_factory, notify=_watch_alert, path=Path(app_settings.version_file_path).with_name("watchlist_alerts.json"))
@@ -307,6 +312,14 @@ def create_app(
             return is_muted(db, user_id, title, url)
 
     drop_calendar.muted = _muted_drop
+
+    def _wanted_drop(user_id: int, drop) -> bool:
+        """A record whose run nobody gives is told only to those who wait for its artist (services/vinyl_drops.py)."""
+        with session_factory() as db:
+            artists = artist_list(get_or_create_runtime_settings(db, app_settings, user_id).vinyl_artists)
+        return drop_board.is_told(drop, artists) or bool(watchlist.own_entry(user_id, drop.title, drop.url, drop.price_gbp))
+
+    drop_calendar.wants = _wanted_drop
     link_checker.resting = lambda: shop_watch.resting_hosts() | drop_calendar.resting_hosts()
     worker_pool.shop_watch = shop_watch  # gets back a listing whose search was refused or failed
     from app.services.auto_watch import AutoWatch, WeeklySweep
@@ -324,6 +337,7 @@ def create_app(
     from app.services.vinyl_drops import VinylDrops
 
     shop_watch.drops = VinylDrops(app_settings, session_factory, _watch_alert)
+    shop_watch.drops.watched = watchlist.own_entry
     from app.services.retiring_lego import RetiringLego
 
     retiring_lego = release_radar.retiring = RetiringLego(app_settings, auto_watch, watchlist)
@@ -358,6 +372,7 @@ def create_app(
 
     auction_hunter = AuctionHunter(app_settings, session_factory, PriceBook(session_factory), ApifyAuctions(app_settings, apify_sold, _auction_limits),
                                    runtime_for=lambda db, user_id: get_or_create_runtime_settings(db, app_settings, user_id), admins=_admins, alert=_auction_alert)
+    shop_watch.drops.book = auction_hunter.book
 
     async def _weekly_check() -> None:
         auto_watch.expire()
@@ -688,11 +703,13 @@ def create_app(
 
     application.include_router(analytics_router.router)
     from app.routers import auctions as auctions_router
+    from app.routers import drops as drops_router
     from app.routers import sent_alerts as sent_alerts_router
     from app.routers import watchlist as watchlist_router
 
     application.include_router(watchlist_router.router)
     application.include_router(sent_alerts_router.router)
+    application.include_router(drops_router.router)
     application.include_router(auctions_router.router)
     application.include_router(oauth_mail.router)
     application.include_router(scan.router)

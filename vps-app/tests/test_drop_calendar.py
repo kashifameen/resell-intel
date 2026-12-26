@@ -152,8 +152,8 @@ class World:
 
     def fresh(self) -> DropCalendar:
         """As after a restart: the same database and file, another object."""
-        async def notify(user_id, title, body, url):
-            self.told.append((title, body, url))
+        async def notify(user_id, title, body, drops):
+            self.told.append((title, body, drops))
             return self.reached
 
         client = httpx.AsyncClient(transport=httpx.MockTransport(self.answer))
@@ -431,8 +431,8 @@ def test_the_messages_are_on_time_when_the_clocks_change(world, day):
 # ---- telling --------------------------------------------------------------------------------------------------
 def test_a_drop_is_told_twice_and_no_more(world):
     world.add()
-    (title, body, url), = world.tell()
-    assert title == "OPENS THU 12 NOV 18:00: Paper Harbour - £37.20" and url == f"{SRG}/products/paper-harbour"
+    (title, body, drops), = world.tell()
+    assert title == "OPENS THU 12 NOV 18:00: Paper Harbour - £37.20" and len(drops) == 1
     assert "Goes on sale Thu 12 Nov 18:00 UK time at Super Rare Games" in body and "£37.20 · 4,000 copies · 2 per customer" in body
     assert "Resale value not checked" in body and "HIGH PRIORITY" not in title + body and "profit" not in (title + body).lower()
     for at in ("2026-11-05T12:01", "2026-11-11T18:00", "2026-11-12T12:00", "2026-11-12T17:44"):
@@ -488,8 +488,8 @@ def test_far_off_ones_wait_for_the_evening_before(world):
 def test_several_at_once_are_one_message(world):
     for n in range(10):
         world.add(f"Harbour {n}", opens=f"2026-11-{12 + n}T18:00", time_stated=n > 0)
-    (title, body, url), = world.tell()
-    assert title == "10 DROPS COMING, THE FIRST THU 12 NOV 18:00" and url == ""
+    (title, body, drops), = world.tell()
+    assert title == "10 DROPS COMING, THE FIRST THU 12 NOV 18:00" and len(set(drops)) == 10
     assert "Thu 12 Nov 18:00 (usual hour): Harbour 0, £37.20, 4,000 copies" in body and "and 2 more" in body and body.count("\n") == 9
     world.add("Harbour 0b")
     (title, _, _), = world.tell("2026-11-12T17:45")
@@ -830,7 +830,7 @@ def test_the_admin_can_switch_each_source(app, client):
     for key in dc.SETTINGS.values():
         assert key in page and getattr(Settings(), key) is True
     save_switches(app.state.session_factory, app.state.settings, {"drop_superrare_enabled": False})
-    assert not app.state.drop_calendar._on("superrare") and app.state.drop_calendar._on("mattel")
+    assert not app.state.drop_calendar.is_on("superrare") and app.state.drop_calendar.is_on("mattel")
     app.state.drop_calendar.state["mattel"]["paused_until"] = time.time() + 3600
     assert "uk.creations.mattel.com" in app.state.link_checker.resting()
     group, = [g for g in source_status(app.state.settings, None, shops_paused(app.state)) if g["name"].startswith("Drop calendar")]
@@ -850,9 +850,12 @@ def test_a_drop_message_goes_out_like_the_others_but_never_as_high_priority(app,
     monkeypatch.setattr(main, "send_user_alert", send)
     with app.state.session_factory() as db:
         user = db.execute(select(User.id)).scalars().first()
+        db.add(row := Drop(key="k", lane="game", title="Paper Harbour", shop="Super Rare Games", url=f"{SRG}/products/paper-harbour", opens_at_uk="2026-11-12T18:00", source="superrare"))
+        db.commit()
+        number = row.id
     calendar = app.state.drop_calendar
-    assert asyncio.run(calendar.notify(user, "OPENS AT 18:00: Paper Harbour", "body", f"{SRG}/products/paper-harbour"))
-    assert asyncio.run(calendar.notify(user, "2 DROPS OPEN AT 18:00", "body", ""))
+    assert asyncio.run(calendar.notify(user, "OPENS AT 18:00: Paper Harbour", "body", [number]))
+    assert asyncio.run(calendar.notify(user, "2 DROPS OPEN AT 18:00", "body", [number, number + 1]))
     one, two = sent
-    assert one["kind"] == "drop" and one["click_url"] == f"{SRG}/products/paper-harbour" and one["links"][0] == ("Shop page", f"{SRG}/products/paper-harbour")
-    assert two["click_url"].endswith("/raffles#drops")
+    assert one["kind"] == "drop" and one["click_url"].endswith(f"/drops?show=d{number}#drop-d{number}") and one["links"][0] == ("Shop page", f"{SRG}/products/paper-harbour")
+    assert two["click_url"].endswith(f"/drops?show=d{number},d{number + 1}#drop-d{number}") and two["links"][0] == ("Shop page", "")

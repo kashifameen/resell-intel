@@ -21,6 +21,7 @@ from app.routers.auth_routes import start_microsoft_flow
 from app.security import TooBusy, check_password, hash_password_async, weak_password
 from app.services import mail_queue, microsoft, mutes
 from app.services.notifier import send_test_fcm, send_test_ntfy, topic_ok
+from app.services.scarcity import artist_list
 from app.services.sources import shops_paused, source_status
 from app.services.stacking import examples_for
 from app.services.worker import get_or_create_runtime_settings
@@ -91,6 +92,7 @@ def _render_settings(
             "discount_examples": examples_for([d.shop for d in shop_discounts]),
             "alert_category_choices": ALERT_CATEGORY_CHOICES,
             "auction_panel": auction_panel,
+            "artists_saved": request.query_params.get("artists") == "saved",
             "auctions_saved": request.query_params.get("auctions", ""),
             "selected_alert_categories": runtime_settings.notify_category_set,
             "version_info": settings.read_version_info(),
@@ -255,6 +257,18 @@ async def settings_update(
         error=error_msg,
         status_code=200 if error_msg is None else 400,
     )
+
+
+@router.post("/settings/artists")
+def save_artists(request: Request, vinyl_artists: str = Form(default="", max_length=6000)):
+    """The A-List: whose records are told about also when anybody can order one (services/vinyl_drops.py)."""
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    with request.app.state.session_factory() as db:
+        get_or_create_runtime_settings(db, request.app.state.settings, user.id).vinyl_artists = "\n".join(artist_list(vinyl_artists))
+        db.commit()
+    return RedirectResponse("/settings?artists=saved#artists", status_code=303)
 
 
 @router.post("/settings/order-emails/done")

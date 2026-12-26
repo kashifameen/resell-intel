@@ -534,8 +534,8 @@ def _hour_note(drop: Drop) -> str:
 NO_PROMISE = "Resale value not checked. New, so there may be no eBay sales yet"
 
 
-def message(drops: list[Drop], now: datetime, *, soon: bool, before: dict[int, str] | None = None) -> tuple[str, str, str]:
-    """(title, body, page to open) for one drop, or for all that are due at once. ``before``: the time a user was told earlier, by drop."""
+def message(drops: list[Drop], now: datetime, *, soon: bool, before: dict[int, str] | None = None) -> tuple[str, str]:
+    """(title, body) for one drop, or for all that are due at once. ``before``: the time a user was told earlier, by drop."""
     first = drops[0]
     if len(drops) == 1:
         opens, name = first.opens_at_uk, full_name(first)
@@ -549,7 +549,7 @@ def message(drops: list[Drop], now: datetime, *, soon: bool, before: dict[int, s
         lines = [name, f"{'On sale' if soon and now >= moment(opens) and 'T' in opens else 'Goes on sale'} {when_label(opens)} UK time at {first.shop}"
                  + (f" (it was {when_label(was)})" if was and not soon else ""),
                  _hour_note(first), " · ".join([_price(first) or "Price not given", *terms(first)]), NO_PROMISE]
-        return f"{head}: {short_name(first, 70)}" + (f" - {_price(first)}" if first.price_gbp else ""), "\n".join(line for line in lines if line), first.url
+        return f"{head}: {short_name(first, 70)}" + (f" - {_price(first)}" if first.price_gbp else ""), "\n".join(line for line in lines if line)
     times = {d.opens_at_uk for d in drops}
     if soon:
         title = f"{len(drops)} DROPS " + (f"OPEN AT {first.opens_at_uk[11:]}" if len(times) == 1 and "T" in first.opens_at_uk else "OPEN NOW OR SOON")
@@ -559,15 +559,16 @@ def message(drops: list[Drop], now: datetime, *, soon: bool, before: dict[int, s
              + ("" if d.time_stated or "T" not in d.opens_at_uk else " (usual hour)") + ": "
              + ", ".join([short_name(d, 110), *([_price(d)] if d.price_gbp else []), *terms(d)]) for d in drops[:LISTED]]
     more = [f"and {len(drops) - LISTED} more"] if len(drops) > LISTED else []
-    return title, "\n".join([*lines, *more, NO_PROMISE]), ""
+    return title, "\n".join([*lines, *more, NO_PROMISE])
 
 
 # ---- the calendar ---------------------------------------------------------------------------------------------
 class DropCalendar:
-    def __init__(self, settings: Settings, session_factory: sessionmaker[Session], notify: Callable[[int, str, str, str], Awaitable[Any]],
+    def __init__(self, settings: Settings, session_factory: sessionmaker[Session], notify: Callable[[int, str, str, list[int]], Awaitable[Any]],
                  http_client: httpx.AsyncClient | None = None, now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> None:
         self.settings, self.session_factory, self.http_client, self._now = settings, session_factory, http_client, now
-        self.notify = notify  # (user, title, body, page) -> False when it reached no phone
+        self.notify = notify  # (user, title, body, the drops it is about) -> False when it reached no phone
+        self.wants: Callable[[int, Drop], bool] = lambda user_id, drop: True  # a record without a stated run is only listed (set in main.py)
         self.muted: Callable[[int, str, str], bool] = lambda user_id, title, url: False
         self.stats: Counter = Counter()
         self.research: dict[str, Any] = {"read_at": "", "listed": 0, "left_out": {}}
@@ -605,7 +606,7 @@ class DropCalendar:
         except OSError as exc:
             logger.warning("Could not save what the drop calendar knows: %s", exc)
 
-    def _on(self, source: str) -> bool:
+    def is_on(self, source: str) -> bool:
         return bool(getattr(self.settings, SETTINGS.get(source, ""), False))
 
     # ---- reading the shops ------------------------------------------------------------------------------------
@@ -614,7 +615,7 @@ class DropCalendar:
         now = self._now()
         for shop in DROP_SHOPS:
             state = self.state[shop.key]
-            if not self._on(shop.key) or now.timestamp() < max(state["paused_until"], state["asked_at"] + GAP_SECONDS, self._next.get(shop.key, 0.0)):
+            if not self.is_on(shop.key) or now.timestamp() < max(state["paused_until"], state["asked_at"] + GAP_SECONDS, self._next.get(shop.key, 0.0)):
                 continue
             if (turn := self._turn(shop, now)) is None:
                 continue
@@ -888,7 +889,7 @@ class DropCalendar:
         with self.session_factory() as db:
             rows = [r for r in db.execute(select(Drop).where(Drop.alerts.is_(True), Drop.opens_at_uk >= since,
                                                              or_(Drop.told_for != Drop.opens_at_uk, Drop.soon_for != Drop.opens_at_uk))
-                                          .order_by(Drop.opens_at_uk, Drop.title)).scalars() if self._on(r.source)]
+                                          .order_by(Drop.opens_at_uk, Drop.title)).scalars() if self.is_on(r.source)]
         return [r for r in rows if first_due(r, now) and not self._more_to_come(r, now)], [r for r in rows if soon_due(r, now)]
 
     def _more_to_come(self, drop: Drop, now: datetime) -> bool:
@@ -918,12 +919,12 @@ class DropCalendar:
         told: set[int] = set()
         wanted: set[int] = set()
         for user_id in who:
-            mine = [d for d in drops if not self.muted(user_id, full_name(d), d.url)]
+            mine = [d for d in drops if not self.muted(user_id, full_name(d), d.url) and self.wants(user_id, d)]
             if not mine:
                 continue
             wanted |= {d.id for d in mine}
             try:
-                if await self.notify(user_id, *message(mine, now, soon=soon, before=was)) is not False:
+                if await self.notify(user_id, *message(mine, now, soon=soon, before=was), [d.id for d in mine]) is not False:
                     told |= {d.id for d in mine}
             except Exception as exc:  # one person's settings must not cost the others the message
                 logger.warning("A drop message failed for user %s: %s", user_id, exc)
@@ -955,7 +956,7 @@ class DropCalendar:
         with self.session_factory() as db:
             rows = [r for r in db.execute(select(Drop).where(Drop.opens_at_uk >= today.isoformat(),
                                                              Drop.opens_at_uk < (today + timedelta(days=days + 1)).isoformat())
-                                          .order_by(Drop.opens_at_uk, Drop.title)).scalars() if self._on(r.source)]
+                                          .order_by(Drop.opens_at_uk, Drop.title)).scalars() if self.is_on(r.source)]
         return [{"d": r, "name": full_name(r), "lane": LANE_NAMES.get(r.lane, r.lane), "when": when_label(r.opens_at_uk), "terms": terms(r),
                  "usual": "T" in r.opens_at_uk and not r.time_stated, "no_hour": "T" not in r.opens_at_uk,
                  "open": "T" in r.opens_at_uk and moment(r.opens_at_uk) <= now} for r in rows]
@@ -996,12 +997,12 @@ class DropCalendar:
 
         with self.session_factory() as db:
             times = [t for t, source in db.execute(select(Drop.opens_at_uk, Drop.source).where(Drop.opens_at_uk >= now.astimezone(LONDON).date().isoformat())
-                                                   .order_by(Drop.opens_at_uk)) if self._on(source) and ("T" not in t or moment(t) > now)]
+                                                   .order_by(Drop.opens_at_uk)) if self.is_on(source) and ("T" not in t or moment(t) > now)]
         shops = {}
         for shop in DROP_SHOPS:
             state = self.state[shop.key]
-            shops[shop.name] = {"enabled": self._on(shop.key), "last_read": state["read_at"] or None,
+            shops[shop.name] = {"enabled": self.is_on(shop.key), "last_read": state["read_at"] or None,
                                 "next": at(max(state["list_at"] + LIST_SECONDS if state["list_at"] else 0.0, state["paused_until"], self._next.get(shop.key, 0.0))),
                                 "last_error": state["error"] or None, "pages_waiting": len(state["waiting"])}
         return {"upcoming": len(times), "next_opening": times[0] if times else None, "shops": shops,
-                "research": {"enabled": self._on(RESEARCH), **self.research}, **dict(self.stats)}
+                "research": {"enabled": self.is_on(RESEARCH), **self.research}, **dict(self.stats)}

@@ -148,9 +148,9 @@ def labels(app, web, tmp_path):
     return watch
 
 
-def world(handle, title="Poppy - Negative Spaces", price="45.00", available=True, about="black liquid vinyl via Bad World", days=0):
+def world(handle, title="Poppy - Negative Spaces", price="45.00", available=True, about="black liquid vinyl via Bad World, limited to 500 copies", days=0, tags=()):
     when = datetime.now(timezone.utc) - timedelta(days=days)
-    return {"id": handle, "handle": handle, "title": title, "body_html": f"<p>{about}</p>", "published_at": when.isoformat(),
+    return {"id": handle, "handle": handle, "title": title, "body_html": f"<p>{about}</p>", "published_at": when.isoformat(), "tags": list(tags),
             "variants": [{"id": 51449454788706, "price": price, "available": available}]}
 
 
@@ -162,8 +162,8 @@ def test_bad_worlds_new_record_is_told_at_once_and_uses_no_search(web, labels):
     asyncio.run(labels.poll())
     hit, = labels.told
     title, body = hit_alert(hit)
-    assert title == "LIMITED VINYL: Poppy - Negative Spaces - Bad World Vinyl - £45.00" and hit.cart_url == f"{WORLD}/cart/51449454788706:1"
-    assert "Pressed only for Bad World" in body and "no profit is promised" in body
+    assert title == "LIMITED VINYL /500: Poppy - Negative Spaces - Bad World Vinyl - £45.00" and hit.cart_url == f"{WORLD}/cart/51449454788706:1"
+    assert "500 copies, and no more" in body and "no profit is promised" in body
     assert not labels.waiting and not labels.sent_on and labels.shop_reads["Bad World"]["left_out"]["open edition"] == 1
     web.world[1] = world("poppy", available=False)
     asyncio.run(labels.poll())
@@ -288,7 +288,7 @@ def test_a_page_that_failed_at_the_first_look_is_no_news_later(web, labels):
 def test_a_message_that_did_not_go_out_is_tried_again(web, labels):
     web.world = [world("idols", days=30)]
     asyncio.run(labels.poll())
-    web.world += [world("poppy"), world("angel", "Lizzy McAlpine - Angel", about="limited edition LP")]
+    web.world += [world("poppy"), world("angel", "Lizzy McAlpine - Angel", about="limited edition of 500 LP")]
     notify, refused = labels.drops.notify, []
 
     async def down(hit):
@@ -310,7 +310,7 @@ def test_a_message_that_did_not_go_out_is_tried_again(web, labels):
 def test_an_albums_name_or_price_does_not_hide_it(web, labels, title, price):
     web.world = [world("idols", days=30)]
     asyncio.run(labels.poll())
-    web.world.append(world("new", title, price=price, about="limited edition LP"))
+    web.world.append(world("new", title, price=price, about="limited edition of 500 LP"))
     asyncio.run(labels.poll())
     assert [h.term for h in labels.told] == [f"{title} - Bad World Vinyl"] and labels.waiting == {}
 
@@ -318,7 +318,7 @@ def test_an_albums_name_or_price_does_not_hide_it(web, labels, title, price):
 def test_only_the_record_whose_message_failed_is_told_again(web, labels):
     web.world = [world("idols", days=30)]
     asyncio.run(labels.poll())
-    web.world += [world("poppy"), world("angel", "Lizzy McAlpine - Angel", about="limited edition LP")]
+    web.world += [world("poppy"), world("angel", "Lizzy McAlpine - Angel", about="limited edition of 500 LP")]
     notify = labels.drops.notify
 
     async def flaky(hit):
