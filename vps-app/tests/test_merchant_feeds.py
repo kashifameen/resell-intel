@@ -366,6 +366,98 @@ def test_a_new_entry_does_not_set_off_an_alert_for_everything_that_was_there(app
     assert [h.title for h in feeds.told] == ["Steelcraft Desk Fan Model 99"]
 
 
+def test_one_that_was_too_dear_to_hold_is_asked_about_again_the_next_time(app, feeds):
+    watch(app, feeds, {"kind": "sku", "term": "LEGO 60300", "product_key": "lego:60300", "source": "retiring", "note": "LEGO City Fire Station 60300", "target_price_gbp": 45.0, "rrp_gbp": 60.0})
+    dear = [True]
+    feeds.watchlist.not_wanted = lambda hit: dear[0]
+    run(feeds, *SETS)
+    run(feeds, *SETS)
+    assert feeds.told == []
+    dear.clear()
+    dear.append(False)
+    for _ in range(3):
+        run(feeds, *SETS)
+    assert [h.title for h in feeds.told] == ["LEGO City Fire Station 60300"], "eBay pays more now, and the shop's list has not changed"
+
+
+def test_what_is_too_dear_for_one_user_is_told_once_to_the_other(app, feeds, monkeypatch):
+    with app.state.session_factory() as db:
+        first = db.query(User).first()
+        two = User(email="two@example.com", password_hash=first.password_hash, is_admin=True)
+        db.add(two)
+        db.commit()
+        one, other = first.id, two.id
+        db.add(WatchItem(user_id=other, kind="sku", term="LEGO 60300", product_key="lego:60300", source="retiring", note="LEGO City Fire Station 60300", target_price_gbp=45.0, rrp_gbp=60.0))
+        db.commit()
+    watch(app, feeds, {"term": "fire station 60300", "target_price_gbp": 45.0})
+    dear, clock = {other}, [time.time()]
+    monkeypatch.setattr("app.services.watchlist.time.time", lambda: clock[0])
+    feeds.watchlist.not_wanted = lambda hit: hit.user_id in dear
+    for n in range(6):
+        run(feeds, *SETS[:20])
+        clock[0] += 13 * 3600
+        if n == 2:
+            feeds._save()
+            feeds = feeds.make()  # a restart in between
+            feeds.watchlist.not_wanted = lambda hit: hit.user_id in dear
+    assert [h.user_id for h in feeds.told] == [one], "their own entry repeats after 12 hours only when there is something new"
+    dear.clear()
+    run(feeds, *SETS[:20])
+    run(feeds, *SETS[:20])
+    assert [h.user_id for h in feeds.told] == [one, other]
+
+
+def test_one_that_was_too_dear_is_asked_about_while_the_shops_file_stays_the_same(app, feeds):
+    watch(app, feeds, {"kind": "sku", "term": "LEGO 60300", "product_key": "lego:60300", "source": "retiring", "note": "LEGO City Fire Station 60300", "target_price_gbp": 45.0, "rrp_gbp": 60.0})
+    asked, dear = [], {"yes"}
+    feeds.watchlist.not_wanted = lambda hit: asked.append(hit.title) or ("dear" if dear else "")
+    run(feeds, *SETS)
+    feeds.answer = lambda r: httpx.Response(304) if r.headers.get("if-none-match") == '"1"' else httpx.Response(500)
+    feeds._save()
+    feeds = feeds.make()  # what was kept back outlives a restart
+    feeds.watchlist.not_wanted = lambda hit: asked.append(hit.title) or ("dear" if dear else "")
+    run(feeds)
+    assert feeds.told == [] and asked == ["LEGO City Fire Station 60300"] * 2
+    dear.clear()
+    for _ in range(3):
+        run(feeds)
+    assert [h.title for h in feeds.told] == ["LEGO City Fire Station 60300"] and len(asked) == 3, "told once, and then no longer asked about"
+
+
+def test_what_the_page_of_an_alert_asks_now_is_noted(app, feeds):
+    from app.models import PagePrice
+    from app.services.page_price import PagePrices
+
+    feeds.page_prices = PagePrices(app.state.session_factory)
+    watch(app, feeds, {"kind": "sku", "term": "LEGO 60300", "product_key": "lego:60300", "source": "retiring", "note": "LEGO City Fire Station 60300", "target_price_gbp": 45.0, "rrp_gbp": 60.0})
+    run(feeds, *SETS)
+    for price in ("52.99", "47.99", "39.99"):
+        feeds.page_prices._looked = float("-inf")
+        run(feeds, row("LEGO City Fire Station 60300", price, number=0), row(SETS[1]["product_name"], price, number=1), *SETS[2:])
+        with app.state.session_factory() as db:
+            item, noted = db.query(WatchItem).one(), db.query(PagePrice).one()
+            assert noted.price_gbp == float(price) and noted.title == "LEGO City Fire Station 60300", "of the page of the alert only"
+            assert (item.hits, item.last_hit_price_gbp, len(feeds.told)) == (1, 39.99, 1)
+
+
+def test_only_prices_that_changed_are_noted(app, feeds):
+    asked = []
+    feeds.page_prices = SimpleNamespace(note=lambda url, title, price: asked.append((title, price)))
+    run(feeds, *SETS)
+    run(feeds, *SETS)
+    assert asked == []
+    run(feeds, row(SETS[0]["product_name"], "12.34", number=0), *SETS[1:])
+    assert asked == [(SETS[0]["product_name"], 12.34)]
+
+
+def test_what_was_kept_back_by_an_older_version_is_no_trouble(app, feeds):
+    run(feeds, *SETS)
+    feeds.refused = {name: {"x": [1]} for name in feeds.prices}
+    feeds._save()
+    feeds = feeds.make()
+    assert list(feeds.refused.values()) == [{}] and feeds.prices
+
+
 def test_an_entry_with_a_target_is_told_of_what_was_there_all_along(app, feeds):
     run(feeds, *SETS)
     watch(app, feeds, {"term": "fire station 60300", "target_price_gbp": 45.0})

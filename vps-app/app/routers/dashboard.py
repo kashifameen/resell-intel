@@ -319,18 +319,25 @@ async def unmute_product(mute_id: int, request: Request):
 
 
 @router.get("/log/{deal_id}", response_class=HTMLResponse)
-async def log_purchase(deal_id: str, request: Request):
-    """The purchase form, filled in from the deal: in a window over the page, or on its own from an alert's link."""
+def log_purchase(deal_id: str, request: Request):
+    """The purchase form, filled in from the deal: in a window over the page, or on its own from an alert's link. Not "async": it asks
+    the sold prices, and nothing else may wait for that."""
     user = get_current_user(request)
     if user is None:
         return login_redirect(request)
-    in_window = bool(request.headers.get("hx-request"))
-    with request.app.state.session_factory() as db:
+    in_window, state = bool(request.headers.get("hx-request")), request.app.state
+    with state.session_factory() as db:
+        deal, runtime = get_visible_deal(db, user, deal_id), get_or_create_runtime_settings(db, state.settings, user.id)
+    # at the deal's own price, for that is what they have paid. Asked between two sessions: it can wait for the sold prices to be read
+    hold = None if deal.qualified else state.long_holds.at_price(user.id, runtime, deal.title or "", deal.buy_url or "", deal.buy_price_gbp)
+    if hold is not None and (hold.enough_today or hold.looks_wrong):
+        hold = None  # today's price is target enough
+    with state.session_factory() as db:
         deal = get_visible_deal(db, user, deal_id)
-        target = deal.value_market_gbp or deal.avg_sold_price_gbp or None
-        return request.app.state.templates.TemplateResponse(
+        target = hold.target if hold is not None else deal.value_market_gbp or deal.avg_sold_price_gbp or None
+        return state.templates.TemplateResponse(
             request=request, name="partials/log_purchase.html" if in_window else "log.html",
-            context={"deal": deal, "target": target, "verified": price_basis(deal)["tone"] == "verified", "stack": stack_of(deal, user.id),
+            context={"deal": deal, "target": target, "hold": hold, "verified": price_basis(deal)["tone"] == "verified", "stack": stack_of(deal, user.id),
                      "exit_platforms": PLATFORMS, "current_user": user, "active_nav": "holdings"},
             headers={"Cache-Control": "no-store"})
 
@@ -536,13 +543,14 @@ def _payout_context(deal: Deal, runtime_settings, cashback_pct: float) -> dict:
 
 
 @router.get("/reports/{report_id}", response_class=HTMLResponse)
-async def deal_report_page(report_id: str, request: Request):
+def deal_report_page(report_id: str, request: Request):
     user, is_guest = _viewer(request)
 
     with request.app.state.session_factory() as db:
         deal = get_visible_deal(db, user, report_id)
         attach_user_state(db, user, [deal])
         runtime_settings = _runtime_settings_for(db, request, user, is_guest)
+    hold = None if is_guest else request.app.state.long_holds.for_deal(request.app.state.session_factory, user.id, runtime_settings, deal)
 
     try:
         sources = [s for s in json.loads(deal.sources_json or "[]") if isinstance(s, dict) and web_link(str(s.get("url") or ""))]
@@ -566,6 +574,7 @@ async def deal_report_page(report_id: str, request: Request):
             "deal": deal,
             "sources": sources,
             "margin_bar": bar,
+            "hold": hold,
             "category_labels": CATEGORY_LABELS,
             "exit_platforms": PLATFORMS,
             "deep_links": uk_deep_links(deal),

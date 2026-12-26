@@ -17,7 +17,7 @@
             · {{ w.hits }} hit{{ "" if w.hits == 1 else "s" }}{% if not w.active %} · paused{% endif %}
           </div>
           {% if w.source == "release" and w.last_win_at %}<div class="mt-0.5 text-xs text-slate-400">Out {{ w.last_win_at.day }} {{ w.last_win_at.strftime("%b %Y") }} · you are told when a shop has it at its UK retail price{% if w.expires_at %} · leaves {{ w.expires_at.day }} {{ w.expires_at.strftime("%b") }}{% endif %}</div>
-          {% elif w.source == "retiring" and w.rrp_gbp %}<div class="mt-0.5 text-xs text-slate-400">UK retail price £{{ "%.2f"|format(w.rrp_gbp) }} · to hold until it has sold out</div>
+          {% elif w.source == "retiring" and w.rrp_gbp %}<div class="mt-0.5 text-xs text-slate-400">UK retail price £{{ "%.2f"|format(w.rrp_gbp) }} · <a href="/holds/{{ w.product_key[5:] }}" class="font-semibold text-emerald-300 underline">why hold it</a></div>
           {% elif w.source and w.value_gbp %}<div class="mt-0.5 text-xs text-slate-400">Sells for about £{{ "%.2f"|format(w.value_gbp) }}{% if w.sold_30d is not none %} · {{ sold_text(w.sold_30d) }}{% endif %}{% if w.expires_at %} · leaves {{ w.expires_at.day }} {{ w.expires_at.strftime("%b") }} without a fresh win{% endif %}</div>{% endif %}
         </div>
         <div class="flex flex-wrap items-center gap-1.5 text-xs">
@@ -29,7 +29,7 @@
       </div>
       {% if w.last_hit_at and w.last_hit_title %}
       <div class="mt-3 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3 text-sm" data-last-hit>
-        <div class="text-[11px] text-emerald-400">{% if w.source and not w.hits %}Added from{% else %}Latest hit{% endif %} · {{ time_ago(w.last_hit_at) }}</div>
+        <div class="text-[11px] text-emerald-400">{% if w.source == "retiring" and not w.hits %}Seen, but not worth holding at that price{% elif w.source and not w.hits %}Added from{% else %}Latest hit{% endif %} · {{ time_ago(w.last_hit_at) }}</div>
         <div class="mt-1 text-slate-100 break-words">{{ w.last_hit_title }}</div>
         <div class="mt-0.5 text-xs text-slate-400">{% if w.last_hit_price_gbp is not none %}£{{ "%.2f"|format(w.last_hit_price_gbp) }}{% else %}price not shown{% endif %}{% if w.last_hit_shop %} at {{ w.last_hit_shop }}{% endif %}</div>
         <div class="mt-2 flex flex-wrap items-center gap-2">
@@ -89,7 +89,7 @@
   {% if retiring_items %}
   <details class="group space-y-3" id="retiring">
     <summary class="cursor-pointer text-sm font-bold text-white">🧱 Retiring LEGO sets <span class="font-normal text-slate-400">({{ retiring_items|length }})</span></summary>
-    <p class="mt-1 text-xs text-slate-400">LEGO's own list of sets it is about to stop making, read once a week. You are told when any shop or post has one at 30% off its UK retail price or better (<a href="/alerts/sent?shelf=retiring" class="font-semibold text-emerald-300 underline">alerts you were sent</a>). These are for holding until they have sold out, so no profit is promised.</p>
+    <p class="mt-1 text-xs text-slate-400">LEGO's own list of sets it is about to stop making, read once a week. You are told when any shop or post has one at 30% off its UK retail price or better, unless its report says “Not at this price” (<a href="/alerts/sent?shelf=retiring" class="font-semibold text-emerald-300 underline">alerts you were sent</a>). What each is worth keeping for is under <a href="/holds" class="font-semibold text-emerald-300 underline">Long-term holds</a>.</p>
     <div class="mt-3 space-y-3">{% for w in retiring_items %}{{ card(w) }}{% endfor %}</div>
   </details>
   {% endif %}

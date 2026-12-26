@@ -34,6 +34,7 @@
   {% endif %}
   <div class="mt-3 flex flex-wrap gap-2">
     {% if deal %}<a href="/reports/{{ deal.id }}" class="btn {% if a.shelf == 'deal' %}btn-go{% endif %}" data-report>Full report</a>{% endif %}
+    {% if a.id in holds %}<a href="/holds/{{ holds[a.id] }}" class="btn">Why hold it</a>{% endif %}
     {% for label, url in a.links if url %}
     <a href="{{ url }}" {% if not url.startswith(home) %}target="_blank" rel="noopener noreferrer"{% endif %} class="btn {% if label in ('Buy', 'Checkout') and a.shelf != 'deal' and (not deal or deal.qualified) %}btn-go{% endif %}">{{ label }}{% if not url.startswith(home) %} {{ icon("open", 14) }}{% endif %}</a>
     {% endfor %}

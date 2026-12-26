@@ -80,7 +80,7 @@ def test_a_tap_on_the_alert_opens_it_in_the_app_with_the_shop_and_the_check(app,
     watch(app)
     posted(app)
     alert, = phone.got
-    assert alert["Title"].startswith("RETIRING LEGO WATCHLIST HIT: LEGO 77037") and ALOY in alert["body"]
+    assert alert["Title"].startswith("LONG-TERM HOLD: LEGO 77037") and ALOY in alert["body"]
     assert alert["Click"] == f"{HOME}/alerts/sent?show={kept(app)[0].id}" and f"view, Buy, {SHOP}" in alert["Actions"]  # the shop stays one tap away
 
     page = page_of(client, alert["Click"])
@@ -200,7 +200,7 @@ def test_one_message_about_many_names_them_all(app, client, phone):
     hits = [WatchHit(n, me(app), f"LEGO {75400 + n}", 70.0, f"LEGO Star Wars {75400 + n} Café <b>", 69.0 + n, None, f"https://www.lego.com/p/{n}", "LEGO", "x", "retiring", rrp_gbp=100.0) for n in range(8)]
     asyncio.run(app.state.worker_pool.watchlist.send_all(hits, "LEGO"))
     alert, = phone.got
-    assert alert["Title"].startswith("8 retiring LEGO sets") and "and 3 more" in alert["body"]
+    assert alert["Title"].startswith("8 long-term holds") and "and 3 more" in alert["body"]
     assert client.get("/alerts/sent?q=café+75407").text.count("<article") == 1  # it is named in the list only
     page = page_of(client, alert["Click"])
     assert all(f'href="https://www.lego.com/p/{n}"' in page for n in range(8)) and "All 8 of them" in page and "<b>" not in page and "&lt;b&gt;: £69.00" in page
@@ -333,7 +333,7 @@ def test_the_last_hits_from_before_the_update_are_on_it(app, client):
     assert sent_alerts.first_fill(app.state.session_factory) == 1 and sent_alerts.first_fill(app.state.session_factory) == 0
     checked(app)
     page = client.get("/alerts/sent?q=sawtooth").text
-    assert page.count("<article") == 1 and "RETIRING LEGO WATCHLIST HIT" in page and f'href="{SHOP}"' in page and "a loss of £6.07" in page and "1h ago" in page
+    assert page.count("<article") == 1 and "LONG-TERM HOLD" in page and f'href="{SHOP}"' in page and "a loss of £6.07" in page and "1h ago" in page
 
 
 def test_the_way_to_it_is_on_every_page(app, client, anon_client):

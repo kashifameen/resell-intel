@@ -144,27 +144,33 @@ def create_app(
             is_admin = user.id == get_admin_user_id(db)  # the first admin owns the shared alert channels
             topic = (rt.ntfy_topic or "").strip() or (app_settings.ntfy_topic if is_admin else "")
             priced_for = snapshot_settings(rt)
+        home, why = app_settings.normalized_base_url, ""
         if hit.source == "retiring":  # one to hold may well lose money today: said at once, for a phone shows only the first lines
+            def _as_a_hold():
+                return (long_holds.at_price(hit.user_id, priced_for, hit.title, hit.url, hit.price_gbp, hit.shop),
+                        sent_alerts.worth_today(auction_hunter.book, priced_for, hit.user_id, hit.title, hit.price_gbp))
+
             try:
-                now = await asyncio.wait_for(asyncio.to_thread(sent_alerts.worth_today, auction_hunter.book, priced_for, hit.user_id, hit.title, hit.price_gbp), 3.0)
+                hold, now = await asyncio.wait_for(asyncio.to_thread(_as_a_hold), 30.0)  # to keep for years: half a minute costs nothing
             except Exception as exc:  # not known in time, or not at all: the alert does not wait for it
                 logging.getLogger("resell-intel.main").info("No price for today in an alert: %s", exc.__class__.__name__)
-                now = ""
-            if now:
-                name, _, rest = body.partition("\n")
-                body = f"{name}\n{now}\n{rest}"
+                hold, now = None, ""
+            if hold is not None:
+                why = f"{home}/holds/{hold.number}"
+            name, _, rest = body.partition("\n")
+            body = "\n".join(part for part in (name, hold.in_short() if hold else "", now, rest) if part)
         shelf = "retiring" if hit.source == "retiring" else "release" if hit.source in ("limited", "unsold", "drop") else "watchlist"
         several = hit.source == "drop" and hit.price_gbp is None  # a whole list of records (services/vinyl_drops.py)
         name = hit.term if hit.source in ("unsold", "drop") else hit.title
         return await send_user_alert(
             app_settings, session_factory, user_id=hit.user_id, topic=topic, title=title, body=body,
-            click_url=hit.url or app_settings.normalized_base_url + "/watchlist",
+            click_url=hit.url or home + "/watchlist",
             about=sent_alerts.About(title="" if several else name, url=hit.url, price=hit.price_gbp, shelf=shelf, open_here=True),
             kind="limited" if hit.source == "limited" else "watchlist",  # nobody knows what it is worth: not as loud as a hit
             codes=list(hit.codes),
-            links=[("Checkout", hit.cart_url), ("Buy", hit.url), ("eBay now", ebay_on_sale_url(hit.term)) if hit.source in ("limited", "unsold", "drop")  # nothing sold yet
+            links=[("Checkout", hit.cart_url), ("Buy", hit.url), *([("Why hold it", why)] if why else []), ("eBay now", ebay_on_sale_url(hit.term)) if hit.source in ("limited", "unsold", "drop")  # nothing sold yet
                    else ("eBay sold", _sold_query_url(hit.term if not hit.term.lower().startswith("http") else hit.title)),
-                   ("My watchlist", app_settings.normalized_base_url + "/watchlist")],
+                   ("Long-term holds", home + "/holds") if hit.source == "retiring" else ("My watchlist", home + "/watchlist")],
             also_admin_channels=is_admin,
         )
 
@@ -176,7 +182,7 @@ def create_app(
         retiring = all(hit.source == "retiring" for hit in hits)
         about = sent_alerts.About(shelf="retiring" if retiring else "watchlist", open_here=True,
                                   items=[(hit.title + (f": £{hit.price_gbp:.2f}" if hit.price_gbp is not None else ""), hit.url) for hit in hits])
-        return await _own_alert(user_id, title, body, "/watchlist#retiring" if retiring else "/watchlist", "My watchlist", "watchlist", about=about)
+        return await _own_alert(user_id, title, body, "/holds" if retiring else "/watchlist", "Long-term holds" if retiring else "My watchlist", "watchlist", about=about)
 
     async def _drop_alert(user_id: int, title: str, body: str, url: str) -> bool:
         """Something goes on sale at a set time (services/drop_calendar.py). ``url``: its page, or "" for several at once."""
@@ -200,7 +206,13 @@ def create_app(
         with session_factory() as db:
             return is_muted(db, hit.user_id, hit.title, hit.url)
 
-    watchlist.muted = _muted_hit
+    def _not_wanted_hit(hit) -> str:
+        """Why a LEGO set to hold is not worth an alert. One that costs too much for that stays on the page of long-term holds."""
+        with session_factory() as db:
+            priced_for = snapshot_settings(get_or_create_runtime_settings(db, app_settings, hit.user_id))
+        return long_holds.not_wanted(hit.user_id, priced_for, hit.title, hit.url, hit.price_gbp)
+
+    watchlist.muted, watchlist.not_wanted = _muted_hit, _not_wanted_hit
 
     raffle_scanner = RaffleScanner(app_settings, session_factory, research_engine, notify=_raffle_alert)
     worker_pool.raffle_scanner = raffle_scanner
@@ -328,6 +340,10 @@ def create_app(
 
     retiring_lego = release_radar.retiring = RetiringLego(app_settings, auto_watch, watchlist)
     watchlist.retiring_on = lambda: app_settings.retiring_lego_enabled
+    retiring_lego.remember_watched(session_factory)
+    from app.services.lego_facts import LegoFacts
+
+    lego_facts = LegoFacts(app_settings)
     weekly_sweep = WeeklySweep(app_settings, session_factory, auto_watch, search_guard, worker_pool, lambda: shop_watch.weekly_targets(),
                                known_which=worker_pool.product_memory.knows_which)
 
@@ -358,6 +374,9 @@ def create_app(
 
     auction_hunter = AuctionHunter(app_settings, session_factory, PriceBook(session_factory), ApifyAuctions(app_settings, apify_sold, _auction_limits),
                                    runtime_for=lambda db, user_id: get_or_create_runtime_settings(db, app_settings, user_id), admins=_admins, alert=_auction_alert)
+    from app.services.long_holds import LongHolds
+
+    long_holds = LongHolds(app_settings, retiring_lego, lego_facts, auction_hunter.book)
 
     async def _weekly_check() -> None:
         auto_watch.expire()
@@ -371,12 +390,16 @@ def create_app(
     sold_compare = SoldCompare(apify_sold)
 
     async def _warm_feed() -> None:
-        """The first page after a start works every title out, a second or more: do that here, beside the server and not in its way."""
+        """The first page after a start works every title out, a second or more: do that here, beside the server and not in its way. The same
+        for the sold prices, which the auctions, the long-term holds and their alerts ask for."""
         from app.services.one_card import feed_cards
 
         def draw() -> None:
             with session_factory() as db:
                 feed_cards(db, None)
+                admins = _admins(db)
+            for user_id in admins:
+                auction_hunter.book.prices(user_id)
 
         try:
             await asyncio.to_thread(draw)
@@ -454,6 +477,7 @@ def create_app(
         await deal_feeds.start()
         await topps_launches.start()
         await retiring_lego.start()
+        await lego_facts.start()
         await drop_calendar.start()
         await merchant_feeds.start()
         await shop_watch.start()
@@ -477,6 +501,7 @@ def create_app(
             await deal_feeds.stop()
             await topps_launches.stop()
             await retiring_lego.stop()
+            await lego_facts.stop()
             await drop_calendar.stop()
             await merchant_feeds.stop()
             await shop_watch.stop()
@@ -532,7 +557,7 @@ def create_app(
     application.state.price_history = price_history
     from app.services.page_price import PagePrices
 
-    application.state.page_prices = PagePrices(session_factory)
+    application.state.page_prices = merchant_feeds.page_prices = PagePrices(session_factory)
     application.state.shop_watch = shop_watch
     application.state.auto_watch = auto_watch
     application.state.weekly_sweep = weekly_sweep
@@ -551,6 +576,8 @@ def create_app(
     application.state.deal_feeds = deal_feeds
     application.state.topps_launches = topps_launches
     application.state.retiring_lego = retiring_lego
+    application.state.lego_facts = lego_facts
+    application.state.long_holds = long_holds
     application.state.drop_calendar = drop_calendar
     application.state.merchant_feeds = merchant_feeds
     application.state.free_screener = free_screener
@@ -633,6 +660,7 @@ def create_app(
             "deal_feeds": deal_feeds.status(),
             "topps_launches": topps_launches.status(),
             "retiring_lego": retiring_lego.status(),
+            "lego_facts": lego_facts.status(),
             "drop_calendar": drop_calendar.status(),
             "merchant_feeds": merchant_feeds.status(),
             "watchlist": watchlist.status(),
@@ -688,10 +716,12 @@ def create_app(
 
     application.include_router(analytics_router.router)
     from app.routers import auctions as auctions_router
+    from app.routers import holds as holds_router
     from app.routers import sent_alerts as sent_alerts_router
     from app.routers import watchlist as watchlist_router
 
     application.include_router(watchlist_router.router)
+    application.include_router(holds_router.router)
     application.include_router(sent_alerts_router.router)
     application.include_router(auctions_router.router)
     application.include_router(oauth_mail.router)

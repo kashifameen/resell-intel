@@ -70,7 +70,7 @@ SOURCES: tuple[Source, ...] = (
     Source("weekly_sweep_enabled", "Weekly release check", "Prices up to 18 current LEGO, sealed card and collectible releases a week and watches "
            "the ones selling well above retail. Needs the auto-watchlist on.", group=WATCH, channel=WEEKLY_CHECK),
     Source("retiring_lego_enabled", "Retiring LEGO sets", "LEGO's own list of sets it is about to stop making, read once a week. Each is watched at 30% off its UK "
-           "retail price, to hold until it has sold out. Uses no searches. Needs the auto-watchlist on.", group=WATCH),
+           "retail price, and the page Long-term holds says which are worth keeping and why. Uses no searches. Needs the auto-watchlist on.", group=WATCH),
     Source("auctions_enabled", "eBay auctions from your saved searches", "Reads the saved-search e-mails eBay sends you and tells you which auctions are well under what the "
            "item sells for. Free: no searches, no AI.", group=WATCH),
     Source("apify_auctions_enabled", "eBay auction check (Apify)", "Looks for auctions ending in the next 24 hours for the best products on your watchlist, inside a daily cap you set "
