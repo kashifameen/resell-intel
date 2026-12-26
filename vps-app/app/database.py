@@ -122,6 +122,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("auction_digest_day", "VARCHAR(10) NOT NULL DEFAULT ''"),
             ("auction_results_per_day", "INTEGER NOT NULL DEFAULT 20"),
             ("auction_checks_per_day", "INTEGER NOT NULL DEFAULT 2"),
+            ("vinyl_artists", "TEXT NOT NULL DEFAULT ''"),
             ("notify_high_roi", "BOOLEAN NOT NULL DEFAULT 1"),
             ("notify_categories", "TEXT NOT NULL DEFAULT ''"),
             ("user_id", "INTEGER REFERENCES users(id) ON DELETE CASCADE"),
@@ -170,6 +171,13 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("closing_alert_at", "DATETIME"),
             ("preorder_state", "VARCHAR(16) NOT NULL DEFAULT ''"),
             ("preorder_alert_at", "DATETIME"),
+            ("told_to", "TEXT NOT NULL DEFAULT ''"),
+        ],
+        "drops": [
+            ("told_to", "TEXT NOT NULL DEFAULT ''"),
+            ("numbered", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("uncapped", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("taken_off", "BOOLEAN NOT NULL DEFAULT 0"),
         ],
         "radar_runs": [
             ("cost_usd", "FLOAT NOT NULL DEFAULT 0"),

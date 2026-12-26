@@ -248,7 +248,7 @@ def test_the_push_opens_the_checkout_and_copies_the_code(test_settings):
     assert send(test_settings, phone, found)
     headers, body = phone.sent[0][1]["headers"], phone.sent[0][1]["content"].decode()
     assert headers["Actions"] == f"view, Checkout, {cart}; copy, Copy SAVE10, SAVE10; view, Buy, {SHOP}"
-    assert headers["Click"] == cart  # a restock: every second counts
+    assert headers["Click"].endswith(f"/reports/{found.id}")  # its report; the checkout is the first button
     assert body.splitlines()[1] == "🎟️ Voucher code: SAVE10"
     calm = Phone()
     send(test_settings, calm, deal())

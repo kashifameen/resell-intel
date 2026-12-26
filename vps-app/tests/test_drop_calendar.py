@@ -152,8 +152,8 @@ class World:
 
     def fresh(self) -> DropCalendar:
         """As after a restart: the same database and file, another object."""
-        async def notify(user_id, title, body, url):
-            self.told.append((title, body, url))
+        async def notify(user_id, title, body, drops):
+            self.told.append((title, body, drops))
             return self.reached
 
         client = httpx.AsyncClient(transport=httpx.MockTransport(self.answer))
@@ -431,8 +431,8 @@ def test_the_messages_are_on_time_when_the_clocks_change(world, day):
 # ---- telling --------------------------------------------------------------------------------------------------
 def test_a_drop_is_told_twice_and_no_more(world):
     world.add()
-    (title, body, url), = world.tell()
-    assert title == "OPENS THU 12 NOV 18:00: Paper Harbour - £37.20" and url == f"{SRG}/products/paper-harbour"
+    (title, body, drops), = world.tell()
+    assert title == "OPENS THU 12 NOV 18:00: Paper Harbour - £37.20" and len(drops) == 1
     assert "Goes on sale Thu 12 Nov 18:00 UK time at Super Rare Games" in body and "£37.20 · 4,000 copies · 2 per customer" in body
     assert "Resale value not checked" in body and "HIGH PRIORITY" not in title + body and "profit" not in (title + body).lower()
     for at in ("2026-11-05T12:01", "2026-11-11T18:00", "2026-11-12T12:00", "2026-11-12T17:44"):
@@ -488,8 +488,8 @@ def test_far_off_ones_wait_for_the_evening_before(world):
 def test_several_at_once_are_one_message(world):
     for n in range(10):
         world.add(f"Harbour {n}", opens=f"2026-11-{12 + n}T18:00", time_stated=n > 0)
-    (title, body, url), = world.tell()
-    assert title == "10 DROPS COMING, THE FIRST THU 12 NOV 18:00" and url == ""
+    (title, body, drops), = world.tell()
+    assert title == "10 DROPS COMING, THE FIRST THU 12 NOV 18:00" and len(set(drops)) == 10
     assert "Thu 12 Nov 18:00 (usual hour): Harbour 0, £37.20, 4,000 copies" in body and "and 2 more" in body and body.count("\n") == 9
     world.add("Harbour 0b")
     (title, _, _), = world.tell("2026-11-12T17:45")
@@ -830,7 +830,7 @@ def test_the_admin_can_switch_each_source(app, client):
     for key in dc.SETTINGS.values():
         assert key in page and getattr(Settings(), key) is True
     save_switches(app.state.session_factory, app.state.settings, {"drop_superrare_enabled": False})
-    assert not app.state.drop_calendar._on("superrare") and app.state.drop_calendar._on("mattel")
+    assert not app.state.drop_calendar.is_on("superrare") and app.state.drop_calendar.is_on("mattel")
     app.state.drop_calendar.state["mattel"]["paused_until"] = time.time() + 3600
     assert "uk.creations.mattel.com" in app.state.link_checker.resting()
     group, = [g for g in source_status(app.state.settings, None, shops_paused(app.state)) if g["name"].startswith("Drop calendar")]
@@ -850,9 +850,148 @@ def test_a_drop_message_goes_out_like_the_others_but_never_as_high_priority(app,
     monkeypatch.setattr(main, "send_user_alert", send)
     with app.state.session_factory() as db:
         user = db.execute(select(User.id)).scalars().first()
+        db.add(row := Drop(key="k", lane="game", title="Paper Harbour", shop="Super Rare Games", url=f"{SRG}/products/paper-harbour", opens_at_uk="2026-11-12T18:00", source="superrare"))
+        db.commit()
+        number = row.id
     calendar = app.state.drop_calendar
-    assert asyncio.run(calendar.notify(user, "OPENS AT 18:00: Paper Harbour", "body", f"{SRG}/products/paper-harbour"))
-    assert asyncio.run(calendar.notify(user, "2 DROPS OPEN AT 18:00", "body", ""))
+    assert asyncio.run(calendar.notify(user, "OPENS AT 18:00: Paper Harbour", "body", [number]))
+    assert asyncio.run(calendar.notify(user, "2 DROPS OPEN AT 18:00", "body", [number, number + 1]))
     one, two = sent
-    assert one["kind"] == "drop" and one["click_url"] == f"{SRG}/products/paper-harbour" and one["links"][0] == ("Shop page", f"{SRG}/products/paper-harbour")
-    assert two["click_url"].endswith("/raffles#drops")
+    assert one["kind"] == "drop" and one["click_url"].endswith(f"/drops?show=d{number}#drop-d{number}") and one["links"][0] == ("Shop page", f"{SRG}/products/paper-harbour")
+    assert two["click_url"].endswith(f"/drops?show=d{number},d{number + 1}#drop-d{number}") and two["links"][0] == ("Shop page", "")
+
+
+# ---- the second review, 26 Dec 2026 ----
+def _taken_down_after_the_first_message(world):
+    shop = world.shops["superraregames.com"]
+    shop |= {"/products.json": [listed("SRG#170: Paper Harbour (Switch)", "paper-harbour", 1)], "/products/paper-harbour": srg_page()}
+    world.run(60 * 24 * 5, tell=True)
+    page, products = shop.pop("/products/paper-harbour"), shop["/products.json"]
+    shop["/products.json"] = []
+    world.run(60 * 24, tell=True)
+    assert world.rows()[0].taken_off and len(world.told) == 1
+    return shop, page, products
+
+
+def test_a_drop_the_shop_puts_back_is_told_as_it_opens(world):
+    shop, page, products = _taken_down_after_the_first_message(world)
+    shop["/products/paper-harbour"], shop["/products.json"] = page, products
+    world.run(60 * 48, tell=True)
+    assert not world.rows()[0].taken_off and [t for t, _, _ in world.told][1:] == ["OPENS AT 18:00: SRG#170: Paper Harbour (Switch) - £37.20"]
+
+
+def test_a_page_that_stays_away_is_asked_for_once_a_day(world):
+    shop, _, products = _taken_down_after_the_first_message(world)
+    shop["/products.json"] = products  # the list has it, its page is not found
+    before = world.paths().count("/products/paper-harbour")
+    world.run(60 * 24, tell=True)
+    assert world.paths().count("/products/paper-harbour") - before <= 2 and world.rows()[0].taken_off
+
+
+@pytest.mark.parametrize("url", [f"{SRG}/products/paper-harbour", ""])
+def test_the_research_list_does_not_bring_back_what_its_shop_took_down(world, url):
+    """The shop's own page says whether it is back, and when it opens."""
+    shop, page, products = _taken_down_after_the_first_message(world)
+    world.app.state.settings.drop_research_enabled = True
+    entry = {"lane": "game", "title": "SRG#170: Paper Harbour (Switch)", "opens": "2026-11-12T18:00", "url": url}
+    row, = _take(world, entry)
+    assert row.taken_off and row.source == "superrare"
+    world.run(60 * 12, tell=True)
+    assert len(world.told) == 1
+    shop["/products/paper-harbour"], shop["/products.json"] = page, products
+    world.run(60 * 36, tell=True)
+    row, = _take(world, entry)
+    assert not row.taken_off and row.source == "superrare" and [t.split(": ")[0] for t, _, _ in world.told][1:] == ["OPENS AT 18:00"]
+
+
+def test_another_shop_can_take_the_place_of_the_one_that_took_it_down(world):
+    _taken_down_after_the_first_message(world)
+    world.app.state.settings.drop_research_enabled = True
+    row, = _take(world, {"lane": "game", "title": "SRG#170: Paper Harbour (Switch)", "opens": "2026-11-12T18:00", "url": "https://www.game.co.uk/paper-harbour", "limited_words": "limited to 4,000"})
+    assert not row.taken_off and row.source == "research" and row.url.startswith("https://www.game.co.uk")
+    world.run(60 * 48, tell=True)
+    assert len(world.told) == 2 and world.told[1][0].startswith("OPENS AT 18:00")
+
+
+def test_the_one_phone_that_failed_is_tried_again_and_the_other_is_left_alone(world):
+    with world.app.state.session_factory() as db:
+        db.add(User(email="two@example.com", password_hash="x", is_admin=False))
+        db.commit()
+        one, two = db.execute(select(User.id).order_by(User.id)).scalars()
+    got, down = [], {two}
+
+    async def notify(user_id, title, body, drops):
+        if user_id not in down:
+            got.append((user_id, title.split(":")[0]))
+        return user_id not in down
+
+    world.calendar.notify = notify
+    world.add()
+    world.tell("2026-11-12T17:45")
+    world.tell("2026-11-12T17:46")
+    assert got == [(one, "OPENS AT 18")]
+    world.tell("2026-11-12T17:51")  # still down
+    down.clear()
+    for minute in range(52, 60):
+        world.tell(f"2026-11-12T17:{minute}")
+    assert got == [(one, "OPENS AT 18"), (two, "OPENS AT 18")] and world.rows()[0].told_to == f",{one},{two},"
+    world.calendar._late = [dc._Late(two, {world.rows()[0].id: "2026-11-12T18:00"}, True, world.now, {})]
+    world.tell("2026-11-12T19:00")  # too late to be of use
+    assert len(got) == 2
+
+
+# ---- the check of those fixes, 26 Dec 2026 ----
+@pytest.fixture()
+def two_phones(world):
+    """Two users, the second of whom has no phone set up. What each got, and how often the second was tried."""
+    with world.app.state.session_factory() as db:
+        db.add(User(email="two@example.com", password_hash="x", is_admin=False))
+        db.commit()
+        one, two = db.execute(select(User.id).order_by(User.id)).scalars()
+    world.got, world.tries, world.down = {one: [], two: []}, [], {two}
+
+    async def notify(user_id, title, body, drops):
+        world.tries.append(user_id)
+        if user_id not in world.down:
+            world.got[user_id].append((title, body))
+        return user_id not in world.down
+
+    world.calendar.notify = notify
+    return one, two
+
+
+def test_a_user_without_a_phone_holds_up_nobodys_new_time(world, two_phones):
+    one, two = two_phones
+    world.add()
+    for _ in range(60 * 30):
+        world.tell()
+        world.now += timedelta(minutes=1)
+    assert len(world.got[one]) == 1 and world.tries.count(two) == dc.MOST_TRIES + 1
+    told_at = world.rows()[0].told_at
+    assert dc._aware(told_at) <= dc._aware(world.rows()[0].first_seen) + timedelta(hours=1)
+    world.add(opens="2026-11-13T18:00")
+    world.tell()
+    assert world.got[one][1][0].startswith("NEW TIME FRI 13 NOV 18:00")
+
+
+def test_a_first_message_that_comes_late_is_no_new_time(world, two_phones):
+    one, two = two_phones
+    world.add()
+    world.tell()
+    world.down.clear()
+    for _ in range(12):
+        world.now += timedelta(minutes=1)
+        world.tell()
+    assert world.got[two] == world.got[one] and len(world.got[two]) == 1 and "it was" not in world.got[two][0][1] and not world.got[two][0][0].startswith("NEW TIME")
+
+
+@pytest.mark.parametrize("entry,alerts", [
+    ({"lane": "diecast", "title": "Hot Wheels 2026 Mainline Porsche 911 #123/250", "url": "https://www.smythstoys.com/uk/en-gb/p/1"}, False),
+    ({"lane": "collectible", "title": "Batman Edition 1/12 Scale Figure", "url": "https://www.smythstoys.com/uk/en-gb/p/2"}, False),
+    ({"lane": "jellycat", "title": "Jellycat Bartholomew Bear No. 25/26", "url": "https://www.jellycat.com/p"}, False),
+    ({"lane": "book", "title": "The Glass Harbour", "limited_words": "hardback, first print run of 30,000 copies"}, False),
+    ({"lane": "book", "title": "The Glass Harbour", "limited_words": "only 10 copies per store"}, False),
+    ({"lane": "book", "title": "The Glass Harbour", "limited_words": "750 copies, sprayed edges"}, True), ({"lane": "book", "title": "The Glass Harbour", "limited_words": "edition of 500"}, True),
+    ({"lane": "book", "title": "The Glass Harbour", "run_size": 500}, True), ({"lane": "book", "title": "The Glass Harbour", "limited_words": "signed and numbered"}, True)])
+def test_a_series_number_or_a_big_print_run_wakes_nobody(entry, alerts):
+    assert read_entry({"opens": "2026-11-12T10:00", "url": "https://www.waterstones.com/book/the-glass-harbour/1", **entry}, NOW)["alerts"] is alerts

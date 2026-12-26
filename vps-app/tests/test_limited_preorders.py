@@ -80,8 +80,8 @@ def test_a_collectors_edition_reaches_the_price_check(app, launch, monkeypatch, 
     launch([], payload)
     assert launch.answer["status"] == "queued"
     hit, = told
-    assert launch.queries and hit.note == "No sales yet, value unknown"  # eBay was asked and has nothing
-    assert hit.note in hit_alert(hit)[1] and hit.url == payload.embeds[0].url
+    assert launch.queries and hit.note.split("\n")[0] == "No sales yet, value unknown"  # eBay was asked and has nothing
+    assert all(line in hit_alert(hit)[1] for line in hit.note.split("\n")) and hit.url == payload.embeds[0].url
 
 
 # ---- the notice --------------------------------------------------------------------------------------------------------------------
@@ -135,7 +135,7 @@ def test_what_is_told(app, launch, monkeypatch, title, url, price, about):  # no
     told = heard(app, monkeypatch)
     launch([], post(title, url, price, about))
     assert [h.price_gbp for h in told] == [float(price[1:])] and told[0].source == "limited"
-    assert launch.queries and told[0].note == "No sales yet, value unknown"
+    assert launch.queries and told[0].note.split("\n")[0] == "No sales yet, value unknown"
 
 
 @pytest.mark.parametrize("title,url,price,about", [
@@ -328,7 +328,7 @@ def test_it_is_sent_as_an_ordinary_alert_not_as_an_urgent_one(app, launch, monke
     monkeypatch.setattr(main, "send_user_alert", send)
     launch([], FOR_SALE[0])
     alert, = sent
-    assert alert["kind"] == "limited" and dict(alert["links"])["Buy"] == alert["click_url"] == FOR_SALE[0].embeds[0].url and "No sales yet, value unknown" in alert["body"]
+    assert alert["kind"] == "limited" and dict(alert["links"])["Buy"] == FOR_SALE[0].embeds[0].url and alert["click_url"].endswith("/drops?show=i1#drop-i1") and "No sales yet, value unknown" in alert["body"]
 
 
 def test_no_other_service_is_asked():

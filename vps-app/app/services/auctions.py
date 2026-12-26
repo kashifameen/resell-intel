@@ -481,7 +481,7 @@ class AuctionHunter:
             more += " It was not found just now, so it may be over already." if gone else ""
             body = (f"“{row.title[:90]}”{more}\n£{row.price_gbp:,.2f} + {_postage(look)}, {bids}, seen {look.seen}. Ends {look.ends} (in {left}).\n"  # a phone shows the first 240 letters
                     f"Bid up to £{look.safe_bid:,.2f} to be safe, £{look.market_bid:,.2f} at most. £{look.profit:,.2f} profit at this price.")
-            if not await self.alert(user_id, f"Auction ending: {row.product or row.title}"[:110], body, True):
+            if not await self.alert(user_id, f"Auction ending: {row.product or row.title}"[:110], body, True, row.id):
                 self.stats["alerts_not_sent"] += 1
                 self._undelivered[(user_id, number)] = self._now()
                 continue
