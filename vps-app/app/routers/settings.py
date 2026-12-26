@@ -264,7 +264,7 @@ def save_artists(request: Request, vinyl_artists: str = Form(default="", max_len
     """The A-List: whose records are told about also when anybody can order one (services/vinyl_drops.py)."""
     user = get_current_user(request)
     if user is None:
-        return login_redirect(request)
+        return login_redirect(request, back="/settings")
     with request.app.state.session_factory() as db:
         get_or_create_runtime_settings(db, request.app.state.settings, user.id).vinyl_artists = "\n".join(artist_list(vinyl_artists))
         db.commit()

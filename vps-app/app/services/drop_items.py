@@ -1,4 +1,4 @@
-"""Every limited product a watcher found, kept so that it can be looked at in the app (/drops, "Vinyl & Drops").
+"""Every limited product a watcher found, kept so that it can be looked at in the app (/drops, "Limited Drops").
 
 The user, 26 Dec 2026: "I'm receiving push notifications for vinyl and other new-lane drops, but I can't actually see or browse them in the
 web app." So whoever finds one stores it here first and only then tells anybody, and the alert opens it here. What is not told, because as
@@ -9,15 +9,19 @@ A product is its page: the same record found by the shop watcher and posted in a
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
+from urllib.parse import urlsplit
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.models import DropItem
+from app.models import Drop, DropItem, Raffle
+from app.services.lanes import VINYL
 from app.services.one_card import page_of as shop_page
 from app.services.scarcity import CAPPED, UNSTATED, VAULT
 
@@ -40,10 +44,25 @@ def page_of(ids: Iterable[int]) -> str:
     return f"/drops?show={','.join(ids)}#drop-{ids[0]}" if ids else ""
 
 
-def key_of(url: str) -> str:
-    """The page, and the product or colour its address names behind the "?"."""
+def key_of(url: str, lane: str = "") -> str:
+    """The page, and the product or colour its address names behind the "?". A record's page is one record: the shop's own list leaves out
+    the "?variant=" that a channel's post has."""
+    if lane == VINYL and "/products/" in (url or ""):
+        url = re.sub(r"[?#].*", "", url)
     page = shop_page(url or "")
     return page.id if page is not None else ""
+
+
+# "warhammer.com/en-GB/pre-orders": a channel posts it for each of the books on it
+_LIST_PAGE_RE = re.compile(r"^/?(?:[a-z]{2}(?:[-_][a-z]{2})?/?)?$|/(?:pre-?orders?|new|new-in|new-releases?|coming-soon|latest|exclusives?|limited-editions?|whats-new|sale|search|shop|store)/?$|/(?:collections?|categor(?:y|ies)|c|plp)/(?!.*/products?/)[^?#]*$", re.IGNORECASE)
+
+
+def _key_for(f: dict[str, Any]) -> str:
+    """Its page. Of a page that lists many products, the page and the name."""
+    key = key_of(f.get("url") or "", f.get("lane") or "")
+    if key and f.get("source") in (LIMITED, UNSOLD) and _LIST_PAGE_RE.search(urlsplit(f["url"]).path):
+        return hashlib.sha256(f"{key}:{' '.join(re.findall(r'[^\W_]+', f['title'].lower()))}".encode()).hexdigest()
+    return key
 
 
 def put(session_factory: sessionmaker[Session], found: list[dict[str, Any]], now: datetime | None = None) -> dict[str, int]:
@@ -62,7 +81,7 @@ def put(session_factory: sessionmaker[Session], found: list[dict[str, Any]], now
 
 def _put(session_factory: sessionmaker[Session], found: list[dict[str, Any]], now: datetime) -> dict[str, int]:
     with session_factory() as db:
-        keys = {key: f for f in found if f.get("title") and (key := key_of(f.get("url") or ""))}
+        keys = {key: f for f in found if f.get("title") and (key := _key_for(f))}
         rows = {r.key: r for r in db.execute(select(DropItem).where(DropItem.key.in_(keys))).scalars()} if keys else {}
         for key, f in keys.items():
             row = rows.get(key)
@@ -115,16 +134,13 @@ def gone(session_factory: sessionmaker[Session], urls: Iterable[str], now: datet
         return 0
 
 
-def told(session_factory: sessionmaker[Session], ids: Iterable[int], user_id: int, note: str = "", now: datetime | None = None) -> None:
-    """This user's phone was told about them. ``note``: what the alert said about their value."""
+def told(session_factory: sessionmaker[Session], ids: Iterable[int], user_id: int, now: datetime | None = None) -> None:
+    """This user's phone was told about them. What the alert said of their profit is not kept here: the page is open to everybody."""
     try:
         with session_factory() as db:
             for row in db.execute(select(DropItem).where(DropItem.id.in_([n for n in ids if n]))).scalars():
                 row.told_at = now or datetime.now(timezone.utc)
-                if not was_told(row, user_id):
-                    row.told_to = f"{row.told_to or ','}{user_id},"
-                if note:
-                    row.note = note[:300]
+                note_told(row, user_id)
             db.commit()
     except Exception as exc:
         logger.warning("Could not note who was told: %s", exc.__class__.__name__)
@@ -152,8 +168,37 @@ def told_users(session_factory: sessionmaker[Session], number: int) -> set[int]:
         return set()
 
 
-def was_told(row: DropItem, user_id: int) -> bool:
+def was_told(row: DropItem | Drop | Raffle, user_id: int) -> bool:
     return f",{user_id}," in (row.told_to or "")
+
+
+def note_told(row: DropItem | Drop | Raffle, user_id: int) -> None:
+    if not was_told(row, user_id):
+        row.told_to = f"{row.told_to or ','}{user_id},"
+
+
+def told_draw(session_factory: sessionmaker[Session], number: str, user_id: int) -> None:
+    """This user's phone was told about a draw or a release (Raffle)."""
+    try:
+        with session_factory() as db:
+            if (row := db.get(Raffle, number)) is not None:
+                note_told(row, user_id)
+                db.commit()
+    except Exception as exc:
+        logger.warning("Could not note who was told: %s", exc.__class__.__name__)
+
+
+def told_page(session_factory: sessionmaker[Session], urls: Iterable[str], user_id: int) -> None:
+    """An alert about these shop pages reached the user, whoever sent it: a watchlist hit, say. Their entries here, if there are any, say so too."""
+    try:
+        with session_factory() as db:
+            keys = {key for url in urls for key in (key_of(url), key_of(url, VINYL))} - {""}
+            for row in db.execute(select(DropItem).where(DropItem.key.in_(keys))).scalars() if keys else ():
+                note_told(row, user_id)
+                row.told_at = datetime.now(timezone.utc)
+            db.commit()
+    except Exception as exc:
+        logger.warning("Could not note who was told: %s", exc.__class__.__name__)
 
 
 def tidy(session_factory: sessionmaker[Session], now: datetime | None = None) -> int:

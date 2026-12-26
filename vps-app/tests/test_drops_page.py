@@ -1,5 +1,6 @@
 """26 Dec 2026: "I'm receiving push notifications for vinyl and other new-lane drops, but I can't actually see or browse them in the web app."
-The Vinyl & Drops page, and that whatever sends a message about a drop has put it there first and opens it there."""
+"Make it so it's not unique to vinyl but everything outside of the normal Lego cards etc is in a seperate category no need to granularly seperate it."
+The Limited Drops page, and that whatever sends a message about a drop has put it there first and opens it there."""
 
 import asyncio
 import re
@@ -9,7 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from app.models import AppSettings, Drop, DropItem, Raffle, User
-from app.services import drop_board, drop_items, notifier
+from app.services import drop_board, drop_calendar, drop_items, notifier
 from app.services.vinyl_drops import VinylDrops
 from app.services.watchlist import WatchHit
 from conftest import login
@@ -55,6 +56,9 @@ def filled(app):
                    est_profit_gbp=60.0, recommendation="enter"),
             Raffle(id="radar", title="Pokemon 30th Anniversary Box", source="radar", release_date=SOON, preorder_state="open", valuation_state="valued", recommendation="enter", retail_price_gbp=120.0, est_profit_gbp=40.0,
                    entry_url="https://www.pokemoncenter.com/x"),
+            Raffle(id="mario", title="Nintendo Mario Kart World Console Bundle", source="radar", release_date=FAR, preorder_state="open", valuation_state="valued", recommendation="enter", retail_price_gbp=429.0,
+                   est_profit_gbp=40.0, entry_url="https://store.nintendo.co.uk/en/mario"),
+            Raffle(id="draw2", title="Taylor Swift Signed Vinyl", retailer="A Shop", entry_url="https://shop.example.co.uk/draw", closes_at=NOW + timedelta(days=1), valuation_state="valued", recommendation="enter"),
             Raffle(id="skip", title="A Dull Box", source="radar", release_date=SOON, recommendation="skip", valuation_state="valued")])
         db.commit()
     app.state.settings.drop_superrare_enabled = app.state.settings.drop_mattel_enabled = True
@@ -72,7 +76,7 @@ def words(card):
 
 
 def test_a_capped_record_shows_everything_that_was_asked_for(client, filled):
-    card = cards(client.get("/drops?lane=vinyl").text)[f"i{filled['slug']}"]
+    card = cards(client.get("/drops").text)[f"i{filled['slug']}"]
     text = words(card)
     assert "Blood Records" in text and "£29.99" in text and "Bicep - Slug" in text and "Numbered / Capped" in text and "/500" in text and "Dispatch around" in text
     assert 'href="https://blood-records.co.uk/cart/1:1"' in card and 'href="https://blood-records.co.uk/products/slug"' in card
@@ -80,46 +84,52 @@ def test_a_capped_record_shows_everything_that_was_asked_for(client, filled):
 
 
 def test_an_open_vault_is_marked_silent_with_its_close_and_its_long_wait(client, filled):
-    card = cards(client.get("/drops?lane=vinyl").text)[f"i{filled['flo']}"]
+    card = cards(client.get("/drops").text)[f"i{filled['flo']}"]
     text = words(card)
     assert "Open Timed Vault" in text and "Open Vault — Silent" in text and "2+ month wait" in text and "Vault closes" in text and "Dispatch around" in text and "data-run" not in card
     assert 'href="https://bad-world.co.uk/products/flo"' in card
 
 
 def test_a_capped_one_with_a_long_wait_is_flagged_too(client, filled):
-    found = cards(client.get("/drops?lane=vinyl").text)
+    found = cards(client.get("/drops").text)
     assert "data-long-wait" in found[f"i{filled['suede']}"] and "/1,000" in found[f"i{filled['suede']}"]
     assert "Run not stated" in found[f"i{filled['inxs']}"] and "Silent: no copy limit stated" in found[f"i{filled['inxs']}"]
 
 
 @pytest.mark.parametrize("address,has,has_not", [
-    ("", {"slug", "flo", "suede", "inxs", "metroid", "ashes", "topps", "d1", "d2", "rdraw", "rradar"}, {"rskip"}),
-    ("?lane=vinyl", {"slug", "flo", "suede", "inxs"}, {"metroid", "ashes", "topps", "d1", "rdraw", "rradar"}),
-    ("?lane=books", {"ashes"}, {"slug", "metroid", "d1", "rradar"}),
-    ("?lane=games", {"metroid", "topps", "d1", "d2", "rdraw"}, {"slug", "ashes", "rradar"}),
-    ("?lane=radar", {"d1", "d2", "rradar"}, {"slug", "metroid", "rdraw", "rskip"}),
-    ("?lane=vinyl&kind=capped", {"slug", "suede"}, {"flo", "inxs"}), ("?lane=vinyl&kind=vault", {"flo"}, {"slug", "suede", "inxs"}),
-    ("?lane=nonsense&kind=x&page=-3", {"slug", "ashes"}, {"rskip"})])
-def test_each_pill_holds_its_own(client, filled, address, has, has_not):
+    ("", {"slug", "flo", "suede", "inxs", "metroid", "ashes", "topps", "d1", "d2", "rmario", "rdraw2"}, {"rskip", "rdraw", "rradar"}),
+    ("?kind=capped", {"slug", "suede", "d1"}, {"flo", "inxs", "metroid", "d2", "rmario"}), ("?kind=vault", {"flo"}, {"slug", "suede", "inxs", "metroid"}),
+    ("?kind=coming", {"d1", "d2", "rmario"}, {"slug", "metroid", "rdraw2", "rradar", "rskip"}),
+    ("?lane=vinyl", {"slug", "ashes", "metroid", "d1"}, {"rskip"}), ("?lane=nonsense&kind=x&page=-3", {"slug", "ashes"}, {"rskip"}), ("?page=0", {"slug"}, set())])
+def test_one_list_holds_everything_but_lego_and_cards(client, filled, address, has, has_not):
     reply = client.get(f"/drops{address}")
     found = set(cards(reply.text))
     name = lambda k: f"i{filled[k]}" if k in filled else k  # noqa: E731
     assert reply.status_code == 200 and {name(k) for k in has} <= found and not {name(k) for k in has_not} & found
 
 
-def test_the_pills_are_in_the_page_and_the_page_in_the_menus(client, filled):
+@pytest.mark.parametrize("title,url,ours", [
+    ("LEGO Icons Rivendell 10316", "", False), ("UCS Falcon", "https://www.lego.com/en-gb/product/x", False), ("Pokemon 30th Anniversary Box", "", False), ("2026 Topps Chrome Hobby Box", "", False),
+    ("Panini Prizm Mega Box", "", False), ("Nintendo Mario Kart World Console Bundle", "", True), ("Taylor Swift Signed Vinyl", "", True), ("Fire Caste Special Edition", "", True), ("RLC Exclusive Skyline", "", True)])
+def test_lego_and_card_draws_have_their_own_page(title, url, ours):
+    assert drop_board.is_lego_or_cards(title, url) is not ours
+
+
+def test_the_list_is_not_split_by_what_a_thing_is(client, filled):
     page = client.get("/drops").text
-    assert re.findall(r'data-pill-link="(\w+)"', page) == ["vinyl", "books", "games", "radar"]
-    assert all(name in page for name in ("Warhammer &amp; Books", "Games &amp; Collectibles", "Upcoming Radar"))
-    for path in ("/", "/raffles"):
+    assert re.findall(r'data-kind-link="(\w+)"', page) == ["capped", "coming", "vault"] and "Limited Drops</h1>" in page
+    assert not any(name in page for name in ("Vinyl &amp; Drops", "Warhammer &amp; Books", "Games &amp; Collectibles", "Upcoming Radar", "lane="))
+    assert 'href="/raffles"' in page[page.index("<h1"):page.index('aria-label="Which ones"')]  # where the LEGO and card ones are
+    for path in ("/", "/raffles", "/settings"):
         page = client.get(path).text
         bar = page[page.index('id="tabBar"'):page.index('id="moreSheet"')]
         assert 'href="/drops"' in bar and 'href="/drops"' in page[page.index('aria-label="Pages"'):page.index("</nav>")] and 'href="/drops"' in page[page.index('id="moreSheet"'):]
+        assert "Limited Drops" in page and "Vinyl &amp; Drops" not in page and "Vinyl & Drops" not in page
 
 
-def test_the_radar_is_in_the_order_of_its_dates(app, client, filled):
-    page = client.get("/drops?lane=radar").text
-    assert list(cards(page))[-1] == "rradar" and "Est. profit £40" in page and "Pre-orders open now" in page and "members only" in page and "4,000" in page
+def test_what_is_coming_is_in_the_order_of_its_dates(app, client, filled):
+    page = client.get("/drops?kind=coming").text
+    assert list(cards(page))[-1] == "rmario" and "Est. profit £40" in page and "Pre-orders open now" in page and "members only" in page and "4,000" in page
 
 
 def test_an_empty_page_and_a_guest(app, anon_client, client, filled):
@@ -144,7 +154,7 @@ def test_what_a_shop_wrote_cannot_become_part_of_the_page(app, client):
 def test_one_that_sold_out_is_still_there_from_its_alert(app, client, filled):
     drop_items.gone(app.state.session_factory, ["https://blood-records.co.uk/products/slug"])
     name = f"i{filled['slug']}"
-    page = client.get("/drops?lane=vinyl").text
+    page = client.get("/drops").text
     assert name in cards(page[page.index("data-gone-list"):]) and name not in cards(page[:page.index("data-gone-list")])
     page = client.get(f"/drops?show={name}").text
     assert page.count(f'id="drop-{name}"') == 1 and "data-shown" in cards(page)[name] and "Sold out" in cards(page)[name] and page.index("data-from-alert") < page.index(f'id="drop-{name}"')
@@ -161,7 +171,7 @@ def test_a_closed_vault_is_no_longer_among_those_to_buy(app, client, filled):
     with app.state.session_factory() as db:
         db.get(DropItem, filled["flo"]).closes_at = NOW - timedelta(hours=1)
         db.commit()
-    page = client.get("/drops?lane=vinyl").text
+    page = client.get("/drops").text
     assert "Vault closed" in cards(page[page.index("data-gone-list"):])[f"i{filled['flo']}"]
 
 
@@ -180,8 +190,89 @@ def test_old_things_leave_the_page_and_later_the_list(app, client, filled):
 
 def test_a_long_list_comes_in_pages(app, client):
     drop_items.put(app.state.session_factory, [item(f"r{n}", f"Artist {n} - Album") for n in range(drop_board.A_PAGE + 5)])
-    first, second = client.get("/drops?lane=vinyl").text, client.get("/drops?lane=vinyl&page=2").text
+    first, second = client.get("/drops").text, client.get("/drops?page=2").text
     assert len(cards(first)) == drop_board.A_PAGE and "data-later" in first and len(cards(second)) == 5 and "data-later" not in second and not cards(first).keys() & cards(second).keys()
+
+
+def test_a_release_with_pre_orders_open_says_how_long_it_ties_up_money(client, filled):
+    found = cards(client.get("/drops?kind=coming").text)
+    assert "data-long-wait" in found["rmario"] and "data-long-wait" not in found["d1"]
+
+
+def test_what_a_shop_no_longer_lists_is_not_there_to_buy(app, client, filled):
+    """A shop that stopped answering: nobody said that it has sold out."""
+    with app.state.session_factory() as db:
+        for name in ("inxs", "suede"):
+            db.get(DropItem, filled[name]).seen_at = NOW - timedelta(days=12)
+        db.commit()
+    page = client.get("/drops").text
+    here, gone = cards(page[:page.index("data-gone-list")]), cards(page[page.index("data-gone-list"):])
+    assert "may have gone" in gone[f"i{filled['inxs']}"] and f"i{filled['suede']}" in here  # not out for eighty days: a pre-order
+
+
+def test_all_that_has_gone_can_be_seen_and_is_counted(app, client):
+    urls = drop_items.put(app.state.session_factory, [item(f"r{n}", f"Artist {n} - Album") for n in range(drop_board.A_PAGE + 5)])
+    drop_items.gone(app.state.session_factory, urls)
+    page = client.get("/drops").text
+    assert f"({drop_board.A_PAGE + 5})</summary>" in page and len(cards(page)) == drop_board.A_FEW and 'href="/drops?kind=gone"' in page
+    first, second = client.get("/drops?kind=gone").text, client.get("/drops?kind=gone&page=2").text
+    assert len(cards(first)) == drop_board.A_PAGE and "data-later" in first and len(cards(second)) == 5 and "/drops?kind=gone&amp;page=2" in first
+
+
+def test_a_draw_that_was_told_stays_after_it_has_closed(app, client, filled):
+    with app.state.session_factory() as db:
+        draw, skip = db.get(Raffle, "draw2"), db.get(Raffle, "skip")
+        draw.status, draw.closes_at = "closed", None  # (no time was ever given)
+        skip.told_to = ",1,"
+        db.commit()
+    page = client.get("/drops").text
+    assert "rskip" in cards(page[:page.index("data-gone-list")]) and "Closed" in cards(page[page.index("data-gone-list"):])["rdraw2"]
+
+
+# ---- what the page says of the user's own phone ----
+def test_told_and_silent_are_each_users_own(app, client, filled):
+    sessions = app.state.session_factory
+    with sessions() as db:
+        other = User(email="other@example.com", display_name="Other", password_hash="x")
+        db.add(other)
+        db.commit()
+        other_id = other.id
+        record = Drop(key="rec", lane="vinyl", title="FLO - Club", edition="Red Vinyl", shop="x", url="https://bad-world.co.uk/products/z", opens_at_uk=SOON, source="research", alerts=True)
+        unknown = Drop(key="unk", lane="book", title="A Book", shop="x", url="https://example.co.uk/products/z", opens_at_uk=SOON, source="research", alerts=False)
+        db.add_all([record, unknown])
+        for row in (db.get(Drop, 1), record, db.get(Raffle, "mario"), db.get(DropItem, filled["flo"])):
+            drop_items.note_told(row, other_id)
+            row.told_at = row.notified_at = NOW
+        db.commit()
+        numbers = record.id, unknown.id
+    found = cards(client.get("/drops").text)
+    assert not any("data-told" in found[k] for k in ("d1", "rmario", f"i{filled['flo']}", f"d{numbers[0]}"))
+    assert "Silent: no copy limit stated" in found[f"d{numbers[0]}"] and "Listed only, no alert" in found[f"d{numbers[1]}"] and "Silent" not in found[f"d{numbers[1]}"]
+    with sessions() as db:
+        for row in (db.get(Drop, numbers[0]), db.get(Raffle, "mario")):
+            drop_items.note_told(row, me(app))
+            drop_items.note_told(row, me(app))
+            assert row.told_to == f",{other_id},{me(app)},"
+        db.commit()
+    found = cards(client.get("/drops").text)
+    assert all("data-told" in found[k] and "data-silent" not in found[k] for k in (f"d{numbers[0]}", "rmario"))  # told for the watchlist: not silent
+
+
+def test_a_signed_record_is_not_called_silent(app, client):
+    numbers = drop_items.put(app.state.session_factory, [item("s", "FLO - Club (Signed LP)"), item("v", "FLO - Night (Signed LP)", edition="vault", out_on=FAR)])
+    found = cards(client.get("/drops").text)
+    signed, vault = (f"i{n}" for n in numbers.values())
+    assert "data-silent" not in found[signed] and "Open Vault — Silent" in found[vault]
+
+
+# ---- two things on one page of a shop ----
+def test_two_books_posted_with_the_shops_list_page_are_two(app):
+    sessions, page = app.state.session_factory, "https://www.warhammer.com/en-GB/pre-orders"
+    book = dict(source="limited", lane="warhammer", shop="Warhammer")
+    one, two, again = (drop_items.put(sessions, [item("x", title, url=page, **book)])[page] for title in ("Ashes of the Imperium", "Fire Caste", "Ashes of the  Imperium"))
+    assert one == again != two
+    own = "https://www.warhammer.com/en-GB/shop/ashes-of-the-imperium"
+    assert drop_items.put(sessions, [item("x", "Ashes", url=own, **book)])[own] == drop_items.put(sessions, [item("x", "Ashes, Limited Edition", url=own, **book)])[own]
 
 
 # ---- the A-List ----
@@ -191,10 +282,10 @@ def names(app):
 
 
 def test_an_artist_goes_on_the_list_with_one_tap(app, client, filled):
-    page = client.get("/drops?lane=vinyl").text
+    page = client.get("/drops").text
     assert "data-add-artist" in cards(page)[f"i{filled['flo']}"] and "data-add-artist" not in cards(page)[f"i{filled['slug']}"]
-    reply = client.post("/drops/a-list", data={"artist": "FLO", "back": "vinyl"}, follow_redirects=False)
-    assert reply.status_code == 303 and reply.headers["location"] == "/drops?lane=vinyl&listed=FLO"
+    reply = client.post("/drops/a-list", data={"artist": "FLO", "back": "vault"}, follow_redirects=False)
+    assert reply.status_code == 303 and reply.headers["location"] == "/drops?kind=vault&listed=FLO"
     page = client.get(reply.headers["location"]).text
     assert "FLO is on your A-List" in page and "data-a-list" in cards(page)[f"i{filled['flo']}"] and "data-silent" not in cards(page)[f"i{filled['flo']}"]
     client.post("/drops/a-list", data={"artist": "flo"})
@@ -202,6 +293,15 @@ def test_an_artist_goes_on_the_list_with_one_tap(app, client, filled):
     client.post("/drops/a-list", data={"artist": "Tyler, The Creator", "back": "https://evil.example"})
     assert names(app) == ["FLO\nTyler The Creator"]
     assert "data-just-listed" not in client.get("/drops?listed=Nobody").text
+
+
+def test_signing_in_comes_back_to_the_page_not_to_the_form(app, anon_client, client, filled):
+    anon_client.cookies.clear()
+    asked = {"follow_redirects": False}
+    assert anon_client.post("/drops/a-list", data={"artist": "FLO", "back": "vault"}, **asked).headers["location"] == "/login?next=/drops?kind=vault"
+    assert anon_client.post("/drops/a-list", data={"artist": "FLO", "back": "//evil.example"}, **asked).headers["location"] == "/login?next=/drops"
+    assert anon_client.post("/settings/artists", data={"vinyl_artists": "FLO"}, **asked).headers["location"] == "/login?next=/settings"
+    assert f'href="/login?next=/drops%3Fshow%3Di{filled["slug"]}"' in anon_client.get(f"/drops?show=i{filled['slug']}").text  # what the alert was about is still there after it
 
 
 def test_the_list_is_kept_in_settings(app, client):
@@ -252,11 +352,11 @@ def record(handle, title, **more):
 def test_new_records(app, phone):
     drops = app.state.shop_watch.drops
     assert isinstance(drops, VinylDrops)
-    told, silent = asyncio.run(drops("Bad World", "https://bad-world.co.uk", "shop-badworld-new", [record("a", "Bicep - Slug", copies=500, pressing="limited to 500 copies"), record("b", "FLO - Club", pre_order=True, out_on=FAR)]))
+    done = asyncio.run(drops("Bad World", "https://bad-world.co.uk", "shop-badworld-new", [record("a", "Bicep - Slug", copies=500, pressing="limited to 500 copies"), record("b", "FLO - Club", pre_order=True, out_on=FAR)]))
     one, = phone
     (card,) = opened(one).values()
     assert "Bicep - Slug" in card and "/500" in card and one["url"].endswith("#drop-i1") and dict(one["links"])["Buy"] == "https://bad-world.co.uk/products/a"
-    assert told == {"https://bad-world.co.uk/products/a"} and silent == {"https://bad-world.co.uk/products/b"} and "FLO - Club" in one["page"].text  # listed, and nobody was told
+    assert done.told.keys() == {"https://bad-world.co.uk/products/a"} and done.silent == {"https://bad-world.co.uk/products/b"} and not done.missed and "FLO - Club" in one["page"].text  # listed, and nobody was told
 
 
 def test_many_new_records_in_one_message(app, phone):
@@ -278,7 +378,7 @@ def test_limited_editions_from_the_channels(app, phone, launch, payload, words):
 
 def test_a_record_without_a_number_from_a_channel_is_only_listed(app, phone, client, launch):  # noqa: F811
     launch([], post("FLO - Therapy At The Club (Limited Edition Vinyl)", "https://www.roughtrade.com/en-gb/product/y", "£39.99", "Pre-order. Ships in 12 weeks"))
-    assert phone == [] and "FLO - Therapy At The Club" in client.get("/drops?lane=vinyl").text
+    assert phone == [] and "FLO - Therapy At The Club" in client.get("/drops").text
 
 
 def test_the_drop_calendar(app, phone, filled):
@@ -324,3 +424,90 @@ def test_a_coming_record_without_a_number_is_only_listed(app, client):
     assert not wants(me(app), record) and wants(me(app), capped) and wants(me(app), book)
     client.post("/settings/artists", data={"vinyl_artists": "FLO"})
     assert wants(me(app), record)
+
+
+def test_a_coming_record_nobody_waits_for_is_told_when_somebody_does(app, client, phone):
+    calendar = app.state.drop_calendar
+    app.state.settings.drop_research_enabled = True
+    with app.state.session_factory() as db:
+        db.add_all([Drop(key="r", lane="vinyl", title="FLO - Club", edition="Red Vinyl", shop="Bad World", url="https://bad-world.co.uk/products/z", opens_at_uk=f"{SOON}T18:00", time_stated=True, source="research", alerts=True),
+                    Drop(key="n", lane="vinyl", title="Bicep - Slug", numbered=True, shop="Bad World", url="https://bad-world.co.uk/products/y", opens_at_uk=f"{SOON}T18:00", time_stated=True, source="research", alerts=True)])
+        db.commit()
+    asyncio.run(calendar.tell())
+    one, = phone
+    assert list(opened(one)) == ["d2"] and "Numbered" in opened(one)["d2"]
+    with app.state.session_factory() as db:
+        quiet, loud = db.get(Drop, 1), db.get(Drop, 2)
+        assert (quiet.told_for, quiet.told_at, quiet.told_to) == ("", None, "") and loud.told_to == f",{me(app)}," and loud.told_for
+    client.post("/settings/artists", data={"vinyl_artists": "FLO"})
+    asyncio.run(calendar.tell())
+    assert len(phone) == 2 and list(opened(phone[1])) == ["d1"]
+
+
+def test_one_users_broken_settings_do_not_cost_the_others_a_drop(app, phone, monkeypatch):
+    calendar = app.state.drop_calendar
+    with app.state.session_factory() as db:
+        db.add(User(email="other@example.com", display_name="Other", password_hash="x"))
+        db.add(Drop(key="n", lane="game", title="Paper Harbour", shop="Super Rare Games", url="https://superraregames.com/products/y", opens_at_uk=f"{SOON}T18:00", time_stated=True, source="research", alerts=True))
+        db.commit()
+    app.state.settings.drop_research_enabled = True
+    ours = me(app)
+
+    def wants(user_id, drop):
+        if user_id == ours:
+            raise RuntimeError("their list cannot be read")
+        return True
+
+    monkeypatch.setattr(calendar, "wants", wants)
+    asyncio.run(calendar.tell())
+    with app.state.session_factory() as db:
+        assert len(phone) == 1 and f",{ours}," not in db.get(Drop, 1).told_to != ""
+
+
+def test_a_drop_the_shop_took_down_still_opens_from_its_alert(app, client, filled):
+    calendar = app.state.drop_calendar
+    with app.state.session_factory() as db:
+        db.get(Drop, 1).told_for = db.get(Drop, 1).opens_at_uk
+        db.commit()
+    calendar._forget(1)
+    calendar._forget(2)
+    with app.state.session_factory() as db:
+        assert db.get(Drop, 1).taken_off and db.get(Drop, 2) is None
+    page = client.get("/drops?show=d1").text
+    assert "Taken off by the shop" in cards(page)["d1"] and "data-show-gone" not in page
+    assert "d1" not in cards(client.get("/drops?kind=coming").text) and "Paper Harbour" not in client.get("/raffles").text
+    assert all(1 not in {d.id for d in due} for due in calendar._due(NOW + timedelta(days=2)))
+
+
+@pytest.mark.parametrize("more,run,numbered", [
+    ({"limited_words": "limited to 750 copies"}, 750, False), ({"limited_words": "hand-numbered edition of 1,500"}, 1500, True), ({"limited_words": "hand-numbered"}, None, True),
+    ({"edition": "Numbered Edition"}, None, True), ({"run_size": 300, "limited_words": "limited to 750 copies"}, 300, False), ({"limited_words": "limited edition"}, None, False)])
+def test_a_run_that_stands_in_the_words_of_the_research_list(app, more, run, numbered):
+    entry = drop_calendar.read_entry({"title": "FLO - Club", "lane": "vinyl", "url": "https://bad-world.co.uk/products/z", "opens": SOON, **more}, NOW)
+    assert entry["run_size"] == run and entry["numbered"] is numbered
+    app.state.drop_calendar.put(entry)
+    with app.state.session_factory() as db:
+        assert drop_board.is_told(db.get(Drop, 1), []) is bool(run or numbered)
+
+
+# ---- the other messages ----
+def test_a_holding_and_an_auction_open_themselves(app, phone, client):
+    assert asyncio.run(app.state.holdings_check.alert(me(app), "Target reached", "x", True, 12)) and asyncio.run(app.state.auction_hunter.alert(me(app), "Auction ending", "x", True, 7))
+    assert asyncio.run(app.state.auction_hunter.alert(me(app), "3 auctions", "x", False))
+    assert [m["url"] for m in phone] == ["/holdings#holding-12", "/auctions?show=7#auction-7", "/auctions"]
+    assert "data-show-gone" in phone[1]["page"].text and "data-show-gone" not in phone[2]["page"].text  # over since
+
+
+def test_a_watchlist_message_is_noted_on_the_records_card(app, phone, client, filled):
+    hit = WatchHit(0, me(app), "INXS", None, "INXS - All Juiced Up", 30.0, None, "https://bad-world.co.uk/products/inxs", "Recordstore", "x", "")
+    assert asyncio.run(app.state.worker_pool.watchlist.notify(hit))
+    card = cards(client.get("/drops").text)[f"i{filled['inxs']}"]
+    assert "data-told" in card and "data-silent" not in card
+
+
+def test_a_draws_message_is_noted_for_who_got_it(app, phone, client, filled):
+    with app.state.session_factory() as db:
+        raffle = db.get(Raffle, "mario")
+    assert "data-told" not in cards(client.get("/drops").text)["rmario"]
+    assert asyncio.run(app.state.raffle_scanner.notify(raffle, kind="preorder"))
+    assert "data-told" in cards(client.get("/drops").text)["rmario"]

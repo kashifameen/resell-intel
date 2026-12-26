@@ -171,6 +171,12 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("closing_alert_at", "DATETIME"),
             ("preorder_state", "VARCHAR(16) NOT NULL DEFAULT ''"),
             ("preorder_alert_at", "DATETIME"),
+            ("told_to", "TEXT NOT NULL DEFAULT ''"),
+        ],
+        "drops": [
+            ("told_to", "TEXT NOT NULL DEFAULT ''"),
+            ("numbered", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("taken_off", "BOOLEAN NOT NULL DEFAULT 0"),
         ],
         "radar_runs": [
             ("cost_usd", "FLOAT NOT NULL DEFAULT 0"),

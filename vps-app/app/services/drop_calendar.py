@@ -56,7 +56,9 @@ from app.services import lanes
 from app.services.normalizer import is_excluded_category, is_second_hand, is_single_card, is_unsealed_lego
 from app.services.price_history import page_key
 from app.services.raffles import LONDON
+from app.services.drop_items import note_told
 from app.services.safe_web import Page, host_of, is_safe_public_url, read_page, refuse_unsafe_request
+from app.services.scarcity import is_numbered, stated_copies
 from app.services.shop_list import known_shop
 from app.services.shop_watch import REFUSED_PAUSE_SECONDS, REFUSED_STATUSES, SLOW_DOWN_SECONDS, parse_shopify_products
 from app.services.stacking import shop_key
@@ -446,11 +448,12 @@ def read_entry(item: Any, now: datetime) -> dict[str, Any]:
             url, shop, is_known = url or GAMES_WORKSHOP, "Warhammer", True
     else:
         wanted = ALERT if _LIMITED_RE.search(f"{whole} {scarce}") else SHOW
-    members = _yes(item, "members_only", False)
+    members, said = _yes(item, "members_only", False), f"{whole}. {scarce}"  # "limited to 750 copies" may stand in the words alone
+    copies = _number(item, "run_size", 1_000_000, whole=True) or int(stated_copies(said).replace(",", "") or 0) or None
     return {"key": drop_key(lane, title, f"{edition} members only" if members else edition), "lane": lane, "title": title,
             "edition": edition if edition.lower() not in title.lower() else "", "url": url,
             "shop": shop or named or "UK shops", "opens_at_uk": opens, "time_stated": stated and "T" in opens, "price_gbp": _number(item, "price_gbp", 5000),
-            "run_size": _number(item, "run_size", 1_000_000, whole=True), "per_customer": _number(item, "per_customer", 100, whole=True),
+            "run_size": copies, "numbered": is_numbered(said), "per_customer": _number(item, "per_customer", 100, whole=True),
             "members_only": members, "source": RESEARCH,
             # a message that says "be quick" must not lead to a shop the app has never heard of: that one is only shown, by its address
             "alerts": wanted == ALERT and is_known}
@@ -652,7 +655,7 @@ class DropCalendar:
         """The pages of what opens tomorrow or later today and has not been looked at since the day before began: dates move."""
         today = now.astimezone(LONDON).date()
         with self.session_factory() as db:
-            rows = db.execute(select(Drop).where(Drop.source == shop.key, Drop.opens_at_uk >= today.isoformat(),
+            rows = db.execute(select(Drop).where(Drop.source == shop.key, Drop.taken_off.is_(False), Drop.opens_at_uk >= today.isoformat(),
                                                  Drop.opens_at_uk < (today + timedelta(days=2)).isoformat())).scalars().all()
         waiting = self.state[shop.key]["waiting"]
         return [r.url for r in rows if moment(r.opens_at_uk) > now and waiting.get(r.url, {}).get("after", 0.0) <= now.timestamp()
@@ -791,9 +794,13 @@ class DropCalendar:
                 db.commit()
 
     def _forget(self, drop_id: int) -> None:
+        """One somebody was told about stays, marked: a tap on that message must not find nothing, nor the next drop under the same number."""
         with self.session_factory() as db:
             if (row := db.get(Drop, drop_id)) is not None:
-                db.delete(row)
+                if row.told_to or row.told_at or row.told_for:
+                    row.taken_off = True
+                else:
+                    db.delete(row)
                 db.commit()
         self.stats["taken off by the shop"] += 1
 
@@ -827,6 +834,7 @@ class DropCalendar:
             for name in ("url", "image", "price_gbp", "run_size", "per_customer"):
                 if found.get(name):
                     setattr(row, name, found[name])
+            row.numbered, row.taken_off = bool(row.numbered or found.get("numbered")), False
             db.commit()
         self.stats[outcome] += 1
         return outcome
@@ -887,7 +895,7 @@ class DropCalendar:
         """(first messages, "it opens soon" messages) that are due."""
         since = (now.astimezone(LONDON).date() - timedelta(days=1)).isoformat()
         with self.session_factory() as db:
-            rows = [r for r in db.execute(select(Drop).where(Drop.alerts.is_(True), Drop.opens_at_uk >= since,
+            rows = [r for r in db.execute(select(Drop).where(Drop.alerts.is_(True), Drop.taken_off.is_(False), Drop.opens_at_uk >= since,
                                                              or_(Drop.told_for != Drop.opens_at_uk, Drop.soon_for != Drop.opens_at_uk))
                                           .order_by(Drop.opens_at_uk, Drop.title)).scalars() if self.is_on(r.source)]
         return [r for r in rows if first_due(r, now) and not self._more_to_come(r, now)], [r for r in rows if soon_due(r, now)]
@@ -910,23 +918,29 @@ class DropCalendar:
         return await self._send(soon, who, now, soon=True) + await self._send(first, who, now, soon=False)
 
     async def _send(self, drops: list[Drop], who: list[int], now: datetime, *, soon: bool) -> int:
-        """Written down before it is sent, and taken back when it reached nobody: a restart in between must not send it twice."""
-        if not drops:
+        """Written down before it is sent, and taken back when it reached nobody: a restart in between must not send it twice.
+        What nobody wants is not written down: whoever puts the artist on their A-List tomorrow is still told in time."""
+        lists: dict[int, list[Drop]] = {}
+        for user_id in who:
+            try:
+                lists[user_id] = [d for d in drops if not self.muted(user_id, full_name(d), d.url) and self.wants(user_id, d)]
+            except Exception as exc:  # one person's settings must not cost the others the message
+                logger.warning("What user %s wants to hear of is not known: %s", user_id, exc)
+        wanted = {d.id for mine in lists.values() for d in mine}
+        if not wanted:
             return 0
         before = {d.id: (d.told_for, d.told_at, d.soon_for) for d in drops}
         was = {d.id: d.told_for for d in drops}
-        self._note([d.id for d in drops], lambda row: (row.told_for, row.told_at, row.opens_at_uk) if soon else (row.opens_at_uk, now, row.soon_for))
+        self._note(sorted(wanted), lambda row: (row.told_for, row.told_at, row.opens_at_uk) if soon else (row.opens_at_uk, now, row.soon_for))
         told: set[int] = set()
-        wanted: set[int] = set()
-        for user_id in who:
-            mine = [d for d in drops if not self.muted(user_id, full_name(d), d.url) and self.wants(user_id, d)]
+        for user_id, mine in lists.items():
             if not mine:
                 continue
-            wanted |= {d.id for d in mine}
             try:
                 if await self.notify(user_id, *message(mine, now, soon=soon, before=was), [d.id for d in mine]) is not False:
                     told |= {d.id for d in mine}
-            except Exception as exc:  # one person's settings must not cost the others the message
+                    self._note_told([d.id for d in mine], user_id)
+            except Exception as exc:
                 logger.warning("A drop message failed for user %s: %s", user_id, exc)
         if missed := sorted(wanted - told):
             self._note(missed, lambda row: before[row.id])
@@ -939,6 +953,13 @@ class DropCalendar:
         with self.session_factory() as db:
             for row in db.execute(select(Drop).where(Drop.id.in_(ids))).scalars():
                 row.told_for, row.told_at, row.soon_for = values(row)
+            db.commit()
+
+    def _note_told(self, ids: list[int], user_id: int) -> None:
+        """For the page, which says to each what their own phone was told."""
+        with self.session_factory() as db:
+            for row in db.execute(select(Drop).where(Drop.id.in_(ids))).scalars():
+                note_told(row, user_id)
             db.commit()
 
     def _who(self) -> list[int]:
@@ -954,7 +975,7 @@ class DropCalendar:
         now = self._now()
         today = now.astimezone(LONDON).date()
         with self.session_factory() as db:
-            rows = [r for r in db.execute(select(Drop).where(Drop.opens_at_uk >= today.isoformat(),
+            rows = [r for r in db.execute(select(Drop).where(Drop.taken_off.is_(False), Drop.opens_at_uk >= today.isoformat(),
                                                              Drop.opens_at_uk < (today + timedelta(days=days + 1)).isoformat())
                                           .order_by(Drop.opens_at_uk, Drop.title)).scalars() if self.is_on(r.source)]
         return [{"d": r, "name": full_name(r), "lane": LANE_NAMES.get(r.lane, r.lane), "when": when_label(r.opens_at_uk), "terms": terms(r),

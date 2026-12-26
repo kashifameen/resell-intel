@@ -50,7 +50,7 @@ def held(app, client, monkeypatch, tmp_path):
     settings = app.state.settings.model_copy(update={"compsapi_key": "k", "version_file_path": str(tmp_path / "v.txt")})
     guard = SearchGuard(settings, app.state.session_factory)
 
-    async def alert(user_id, title, body, sure):
+    async def alert(user_id, title, body, sure, number=0):
         told.append((user_id, title, body, sure))
         return clock.sends if hasattr(clock, "sends") else True
 

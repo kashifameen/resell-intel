@@ -46,7 +46,7 @@ from app.services.postage import with_postage
 from app.services.product_key import plain_title, product_key
 from app.services.said_elsewhere import full_title
 from app.services.same_item import is_same_item
-from app.services.scarcity import CAPPED, artist_in, artist_list, on_list
+from app.services.scarcity import CAPPED, VAULT, artist_in, artist_list, on_list
 from app.services.search_guard import DEAD_END, OVER_CAP, RESERVED
 from app.services.shop_list import is_known_name
 from app.services.vinyl_drops import edition_line, edition_of, facts_of, today_uk, wait_line
@@ -242,17 +242,17 @@ class NewReleaseAlert:
         said_there = ". ".join(line for line in lead.unified_text.splitlines() if not _STOCK_LINE_RE.search(line))  # "Stock: 120 available" is no edition of 120
         facts = facts_of(title, said_there, sort="pre-order" if _PRE_ORDER_RE.search(lead.unified_text) else "")
         number = self._list(lead, post, drop_items.LIMITED, lane, title, said, facts)
-        who = self._who_wants(title, post.product_url, number, any_record=lane != VINYL or edition_of(facts) == CAPPED or bool(_SIGNED_RE.search(title)))
+        capped_record = lane == VINYL and edition_of(facts) == CAPPED  # "alert immediately": outside the day's six, and it takes no place among them
+        who = self._who_wants(title, post.product_url, number, any_record=lane != VINYL or capped_record or bool(_SIGNED_RE.search(title)) and edition_of(facts) != VAULT)
         if not who:
             return ""
         self._limited = {k: v for k, v in self._limited.items() if time.time() - v["at"] < REMEMBERED_DAYS * 86400}
-        told = [v["title"] for v in self._limited.values() if v["day"] == today]
+        told = [v["title"] for v in self._limited.values() if v["day"] == today and not v.get("capped")]
         others = sum(not _COLLECTORS_RE.search(t.replace("’", "'")) for t in told)
-        if len(told) >= LIMITED_A_DAY or key in self._limited \
-                or not _COLLECTORS_RE.search(title.replace("’", "'")) and others >= LIMITED_A_DAY - KEPT_FOR_COLLECTORS \
-                or any(is_same_item(title, SoldCompItem(price_gbp=1.0, title=v["title"])) for v in self._limited.values()):
+        full = len(told) >= LIMITED_A_DAY or not _COLLECTORS_RE.search(title.replace("’", "'")) and others >= LIMITED_A_DAY - KEPT_FOR_COLLECTORS
+        if full and not capped_record or key in self._limited or any(is_same_item(title, SoldCompItem(price_gbp=1.0, title=v["title"])) for v in self._limited.values()):
             return ""
-        self._limited[key] = {"title": title, "at": time.time(), "day": today}  # before the first await: the next worker may have the same post
+        self._limited[key] = {"title": title, "at": time.time(), "day": today, "capped": capped_record}  # before the first await: the next worker may have the same post
         sent = False
         try:
             known = [line for line in (edition_line(facts) if edition_of(facts) == CAPPED else "", wait_line(facts["out_on"], today_uk())) if line]
@@ -287,7 +287,7 @@ class NewReleaseAlert:
     def _load(self) -> dict[str, dict[str, Any]]:
         try:
             kept = json.loads(self.path.read_text(encoding="utf-8")) if self.path is not None else {}
-            return {str(k): {"title": str(v["title"]), "at": float(v["at"]), "day": str(v["day"])} for k, v in kept.items()}
+            return {str(k): {"title": str(v["title"]), "at": float(v["at"]), "day": str(v["day"]), "capped": bool(v.get("capped"))} for k, v in kept.items()}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return {}
 

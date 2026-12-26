@@ -2,6 +2,7 @@
 that tie up cash for months"). The shops, their robots.txt and their pages as they were that day; no real network."""
 
 import asyncio
+import json
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -208,7 +209,8 @@ def test_ebay_sales_the_app_already_has_are_a_reason_when_they_clear_the_bar(app
     hit, = shops.told
     title, body = hit_alert(hit)
     assert title.startswith("VINYL OVER YOUR PROFIT BAR: FLO") and "Sells for about £130.00 on eBay (4 sales)" in body and "no profit is promised" not in body
-    assert "Sells for about £130.00" in rows(app)["flo"].note
+    row = rows(app)["flo"]
+    assert "130" not in f"{row.note} {row.said} {row.about}"  # the page is open to everybody, and the profit is this user's own
 
 
 @pytest.mark.parametrize("more", [dict(value_market_gbp=60.0, avg_sold_price_gbp=60.0), dict(comps_used=1), dict(ingested_at=NOW - timedelta(days=45))], ids=["too little", "one sale", "old"])
@@ -342,3 +344,170 @@ def test_from_a_channel_a_record_without_a_number_needs_the_a_list(app):
     a_list(app, "FLO")
     assert len(alert._who_wants("FLO - Therapy (Limited Edition Vinyl)", "https://hmv.com/x", 0, any_record=False)) == 1
     assert new_release._SIGNED_RE.search("Hand-Signed LP") and not new_release._SIGNED_RE.search("Unsigned LP")
+
+
+# ---- found by the review of 26 Dec 2026 ----
+def test_a_silent_record_that_turns_out_to_be_capped_is_told(app, web, shops):
+    web.refuse[f"{WORLD}/products/flo"] = 503  # its page could not be read when it was new
+    after_first_read(web, shops, world("flo", "FLO - Therapy At The Club", about="red vinyl via Bad World"))
+    assert shops.told == [] and rows(app)["flo"].edition == "unstated"
+    web.refuse.clear()
+    web.vaults["flo"] = "<main><p>Strictly limited to 750 copies</p></main>"
+    again = shops.again()  # and it is remembered over an update
+    poll(again)
+    poll(again)
+    assert [h.tag for h in shops.told] == ["LIMITED VINYL /750"]
+
+
+def test_what_was_there_before_us_is_not_told_for_its_number(app, web, shops):
+    """Only what was new and silent is looked at again, not the whole shop."""
+    web.world = [world("a", "A - One", days=100), world("b", "B - Two", about="red vinyl via Bad World", days=100)]
+    poll(shops)
+    web.world[1] = world("b", "B - Two", about="red vinyl, limited to 500 copies", days=100)
+    poll(shops)
+    assert shops.told == [] and rows(app)["b"].edition == "capped"
+
+
+def test_a_capped_one_is_told_before_the_pages_of_others_are_read(app, web, shops):
+    order = []
+    notify = shops.drops.notify
+
+    async def noting(hit):
+        order.append(len(web.pages_read()))
+        return await notify(hit)
+
+    shops.drops.notify = noting
+    web.vaults = {f"r{n}": vault_page() for n in range(4)}
+    after_first_read(web, shops, *(world(f"r{n}", f"R{n} - Album", about="red vinyl via Bad World", tags=["Pre-Order"]) for n in range(4)), world("poppy"))
+    assert order == [0] and len(shops.told) == 1 and len(web.pages_read()) >= 4
+
+
+def test_a_signed_record_without_a_number_is_told_quietly(app, web, shops):
+    web.assai = [assai("old", "Suede - Night Thoughts Vinyl LP", "red vinyl", 100)]
+    web.world = [world("w", days=100)]
+    poll(shops)
+    web.assai += [assai("s", "Self Esteem - Prioritise Pleasure Signed Vinyl LP", "Exclusive red vinyl"), assai("p", "Self Esteem - Compliments Vinyl LP", "Exclusive red vinyl. She signed to Fiction in 2019")]
+    poll(shops)
+    hit, = shops.told
+    assert hit.tag == "SIGNED VINYL" and hit.quiet and hit_alert(hit)[0].startswith("SIGNED VINYL: Self Esteem - Prioritise Pleasure") and "No number of copies is stated" in hit.note
+    assert rows(app)["p"].told_to == ""
+
+
+def test_a_record_of_an_ordinary_shop_keeps_its_price_up_to_date(app, web, shops):
+    web.assai, web.world = [assai("old", "Suede - Night Thoughts Vinyl LP", "red vinyl", 100)], [world("w", days=100)]
+    poll(shops)
+    web.assai.append(assai("plain", "PINS - Dreams Vinyl LP", "Exclusive blue vinyl"))
+    poll(shops)
+    web.assai[1]["variants"][0]["price"] = "19.00"
+    poll(shops)
+    assert rows(app)["plain"].price_gbp == 19.0 and "old" not in rows(app)
+
+
+def test_a_store_that_cannot_be_written_does_not_repeat_a_vault_every_hour(app, web, shops, monkeypatch):
+    a_list(app, "FLO")
+    web.vaults["flo"] = vault_page()
+    monkeypatch.setattr(drop_items, "told", lambda *a, **k: None)
+    after_first_read(web, shops, FLO())
+    poll(shops)
+    poll(shops.again())
+    assert len(shops.told) == 1
+
+
+def test_a_record_the_old_version_told_is_not_told_again(app, web, shops):
+    web.vaults["flo"] = vault_page()
+    after_first_read(web, shops, FLO())
+    shops.told_drops = {f"{WORLD}/products/flo": [NOW.timestamp(), None]}
+    shops.hushed.clear()
+    a_list(app, "FLO")
+    poll(shops)
+    assert shops.told == []
+
+
+def test_the_old_versions_file_is_still_understood(app, web, shops):
+    """told_drops was a time alone, and what waited to be told had no number of copies."""
+    after_first_read(web, shops)
+    poll(shops)
+    data = json.loads(shops.path.read_text())
+    late = {"id": "x", "title": "Poppy - Negative Spaces - Bad World Vinyl", "url": f"{WORLD}/products/x", "price": 45.0, "available": True, "cart": "", "image": "", "pressing": "numbered, limited to 500 copies", "label": "Bad World"}
+    data["told_drops"], data["untold"] = {f"{WORLD}/products/y": NOW.timestamp()}, {late["url"]: {"shop": "Bad World", "since": NOW.timestamp(), "record": late}}
+    del data["hushed"]
+    shops.path.write_text(json.dumps(data))
+    after = shops.again()
+    assert after.told_drops == {f"{WORLD}/products/y": [NOW.timestamp(), None]}
+    poll(after)
+    assert [h.tag for h in shops.told] == ["LIMITED VINYL /500"] and after.untold == {}
+
+
+def another_user(app, email="two@example.com"):
+    with app.state.session_factory() as db:
+        first = db.execute(select(User).order_by(User.id)).scalars().first()
+        db.add(User(email=email, password_hash=first.password_hash, is_admin=False))
+        db.commit()
+        return db.execute(select(User.id).where(User.email == email)).scalar_one()
+
+
+def test_one_phone_that_failed_is_tried_again_and_the_other_is_left_alone(app, web, shops):
+    second, notify, down = another_user(app), shops.drops.notify, [True]
+
+    async def half(hit):
+        return False if down[0] and hit.user_id != second else await notify(hit)
+
+    shops.drops.notify = half
+    after_first_read(web, shops, world("poppy"))
+    assert [h.user_id for h in shops.told] == [second]
+    poll(shops)
+    assert len(shops.told) == 1
+    down[0] = False
+    poll(shops)
+    poll(shops)
+    assert len(shops.told) == 2 and shops.told[1].user_id != second and shops.untold == {}
+
+
+def test_one_record_that_cannot_be_judged_costs_the_others_nothing(app, web, shops):
+    shops.drops.watched = lambda *a: 1 / 0
+    after_first_read(web, shops, FLO(), world("poppy"))
+    assert [h.tag for h in shops.told] == ["LIMITED VINYL /500"] and "flo" in rows(app)
+
+
+def test_refused_pages_are_left_alone_longer_and_longer_and_the_list_is_not(app, web, shops):
+    web.refuse[f"{WORLD}/products/flo"] = 429
+    after_first_read(web, shops, FLO())
+    hours = []
+    for _ in range(4):
+        hours.append(round((shops.refused_until["Bad World: record pages"] - datetime.now(timezone.utc).timestamp()) / 3600, 1))
+        shops.refused_until = {}
+        poll(shops)
+    assert hours == [0.9, 1.8, 3.7, 7.3] and shops.refused_until["Bad World"] - datetime.now(timezone.utc).timestamp() < 3600
+    shops.refused_until.pop("Bad World")
+    read = web.pages_read()
+    web.world.append(world("poppy"))
+    poll(shops)
+    assert web.pages_read() == read and [h.term for h in shops.told] == ["Poppy - Negative Spaces - Bad World Vinyl"]
+
+
+def test_a_vault_that_was_made_longer_is_read_again(app, web, shops):
+    web.vaults["flo"] = vault_page(closes=NOW + timedelta(seconds=2))
+    after_first_read(web, shops, FLO())
+    facts = shops.facts[f"{WORLD}/products/flo"]
+    facts["closes_at"], facts["read"] = (NOW - timedelta(hours=1)).isoformat(), (NOW - timedelta(days=2)).timestamp()
+    later = (NOW + timedelta(days=3)).replace(microsecond=0)
+    web.vaults["flo"] = vault_page(closes=later)
+    poll(shops)
+    poll(shops)
+    assert rows(app)["flo"].closes_at.replace(tzinfo=timezone.utc) == later and web.pages_read().count("flo") == 2
+
+
+def test_a_longer_read_of_a_list_is_no_news(app, web, shops):
+    """Recordstore's list was cut off at 250: what stands below that is found now, and has been there for months."""
+    shop = next(s for s in shops.shopify if s.name == "Assai Records")
+    old = [{"id": str(n), "available": True, "price": 20.0, "published": (NOW - timedelta(days=200)).isoformat(), "was": None} for n in range(4)]
+    shop.changes(old[:2], "x", whole=False)
+    assert shop.cut == {"x"} and shop.changes(old, "x", whole=True) == [] and shop.cut == set()
+    assert [c.kind for c in shop.changes([*old, {**old[0], "id": "9"}], "x", whole=True)] == ["restock"]
+
+
+def test_the_shops_own_page_and_a_channels_link_to_a_colour_are_one_record(app, web, shops):
+    after_first_read(web, shops, world("poppy"))
+    row = rows(app)["poppy"]
+    found = drop_items.put(app.state.session_factory, [{"source": "limited", "lane": "vinyl", "title": "Poppy vinyl", "url": f"{WORLD}/products/poppy?variant=123", "shop": "Bad World", "price_gbp": 45.0}])
+    assert list(found.values()) == [row.id] and drop_items.key_of("https://x.co.uk/products/a?variant=1", "cards") != drop_items.key_of("https://x.co.uk/products/a", "cards")

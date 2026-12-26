@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% block title %}Vinyl &amp; Drops | Resell Intel UK{% endblock %}
+{% block title %}Limited Drops | Resell Intel UK{% endblock %}
 
 {% from "partials/icons.html" import icon %}
 
-{% macro address(on=lane, which="", at=1) %}/drops{% if on or which or at > 1 %}?{% if on %}lane={{ on }}{% endif %}{% if which %}&kind={{ which }}{% endif %}{% if at > 1 %}{% if on %}&{% endif %}page={{ at }}{% endif %}{% endif %}{% endmacro %}
+{% macro address(which=kind, at=1) %}/drops{% if which or at > 1 %}?{% if which %}kind={{ which }}{% endif %}{% if at > 1 %}{% if which %}&amp;{% endif %}page={{ at }}{% endif %}{% endif %}{% endmacro %}
 
 {% macro card(c, from_alert=False) %}
-<article id="drop-{{ c.id }}" data-drop-card="{{ c.id }}" data-pill="{{ c.pill }}"{% if from_alert %} data-shown{% endif %} class="flex scroll-mt-20 flex-col rounded-xl border bg-panel p-3.5 {% if from_alert %}border-emerald-500/60 ring-2 ring-emerald-400{% else %}border-line{% endif %}{% if c.gone %} opacity-75{% endif %}">
+<article id="drop-{{ c.id }}" data-drop-card="{{ c.id }}"{% if from_alert %} data-shown{% endif %} class="flex scroll-mt-20 flex-col rounded-xl border bg-panel p-3.5 {% if from_alert %}border-emerald-500/60 ring-2 ring-emerald-400{% else %}border-line{% endif %}{% if c.gone %} opacity-75{% endif %}">
   <div class="flex items-start gap-3">
     <span class="relative flex h-20 w-20 flex-none items-center justify-center overflow-hidden rounded-lg bg-raised text-slate-600">{{ icon("drops", 30) }}{% if c.image %}<img src="{{ c.image }}" alt="" loading="lazy" referrerpolicy="no-referrer" data-drop class="absolute inset-0 h-full w-full bg-slate-900 object-cover">{% endif %}</span>
     <div class="min-w-0 flex-1">
@@ -32,7 +32,7 @@
     {% if c.facts %}<p>{{ c.facts|join(" · ") }}</p>{% endif %}
     {% if c.note %}<p class="text-slate-400">{{ c.note }}</p>{% endif %}
     {% if not is_guest %}
-    {% if c.silent and not c.gone %}<p class="text-slate-500" data-silent>{% if c.tone == "vault" %}Open Vault — Silent{% else %}Silent: no copy limit stated{% endif %}</p>
+    {% if c.silent and not c.gone %}<p class="text-slate-500" data-silent>{{ c.silent }}</p>
     {% elif c.told %}<p class="text-slate-500" data-told>Your phone was told</p>{% endif %}
     {% endif %}
   </div>
@@ -42,7 +42,7 @@
     {% if c.url %}<a href="{{ c.url }}" target="_blank" rel="noopener noreferrer" class="btn {% if not c.cart_url and not c.gone %}btn-go{% endif %}" data-buy>{{ "Shop page" if c.gone or c.cart_url else c.buy }} {{ icon("open", 14) }}</a>{% endif %}
     {% if c.more_url %}<a href="{{ c.more_url }}" class="btn">{{ c.more }}</a>{% endif %}
     {% if c.can_list and not c.listed and not is_guest and c.tone != "capped" and not c.gone %}
-    <form method="post" action="/drops/a-list"><input type="hidden" name="artist" value="{{ c.artist }}"><input type="hidden" name="back" value="{{ lane }}"><button type="submit" class="btn btn-quiet" data-add-artist title="Tell me about every record by {{ c.artist }}">{{ icon("plus", 14) }} A-List</button></form>
+    <form method="post" action="/drops/a-list"><input type="hidden" name="artist" value="{{ c.artist }}"><input type="hidden" name="back" value="{{ kind }}"><button type="submit" class="btn btn-quiet" data-add-artist title="Tell me about every record by {{ c.artist }}">{{ icon("plus", 14) }} A-List</button></form>
     {% endif %}
   </div>
 </article>
@@ -52,10 +52,10 @@
 <div class="space-y-4">
   <div>
     <div class="flex items-center justify-between gap-3">
-      <h1 class="text-xl font-extrabold tracking-tight text-white sm:text-2xl">Vinyl &amp; Drops</h1>
+      <h1 class="text-xl font-extrabold tracking-tight text-white sm:text-2xl">Limited Drops</h1>
       {% if not is_guest %}<a href="/settings#artists" class="btn whitespace-nowrap" data-edit-artists>{{ icon("settings", 16) }} A-List{% if artists %} ({{ artists|length }}){% endif %}</a>{% endif %}
     </div>
-    <p class="mt-1 max-w-3xl text-sm text-slate-400">Everything limited the app found, and what is coming. Capped records go to your phone at once; open vaults are only listed here, unless the artist is on your <span class="whitespace-nowrap">A-List</span>.</p>
+    <p class="mt-1 max-w-3xl text-sm text-slate-400">Everything limited outside LEGO and cards: records, books, games and collectibles, for sale now or coming. Open vaults are only listed here, unless the artist is on your <span class="whitespace-nowrap">A-List</span>. LEGO and card releases are under <a href="/raffles" class="font-semibold text-emerald-300 underline">Raffles</a>.</p>
   </div>
 
   {% if just_listed %}<p class="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm text-emerald-100" role="status" data-just-listed>{{ just_listed }} is on your A-List. Your phone is told about their records from now on, open vaults included.</p>{% endif %}
@@ -67,18 +67,13 @@
   </section>
   {% elif show_gone %}<p class="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200" data-show-gone>The one in your alert is no longer kept. These are the ones that are.</p>{% endif %}
 
-  <nav class="flex flex-wrap items-center gap-2" aria-label="Kinds of drop">
-    <a href="{{ address(on='') }}" class="chip" aria-pressed="{{ 'false' if lane else 'true' }}" role="button">All <small>{{ all_here }}</small></a>
-    {% for key, name in pills.items() %}<a href="{{ address(on=key) }}" class="chip" aria-pressed="{{ 'true' if lane == key else 'false' }}" role="button" data-pill-link="{{ key }}">{{ name }} <small>{{ counts[key] }}</small></a>{% endfor %}
+  <nav class="no-bar -mx-3 flex items-center gap-2 overflow-x-auto px-3 sm:mx-0 sm:flex-wrap sm:px-0" aria-label="Which ones">
+    <a href="{{ address(which='') }}" class="chip" aria-pressed="{{ 'false' if kind else 'true' }}" role="button">All <small>{{ all_here }}</small></a>
+    {% for key, name, count in kinds %}<a href="{{ address(which=key) }}" class="chip" aria-pressed="{{ 'true' if kind == key else 'false' }}" role="button" data-kind-link="{{ key }}">{{ name }} <small>{{ count }}</small></a>{% endfor %}
   </nav>
-  {% if kinds %}
-  <nav class="flex flex-wrap items-center gap-2" aria-label="Kinds of record">
-    <a href="{{ address() }}" class="chip" aria-pressed="{{ 'false' if kind else 'true' }}" role="button">Every record</a>
-    {% for key, name in kind_names.items() %}<a href="{{ address(which=key) }}" class="chip" aria-pressed="{{ 'true' if kind == key else 'false' }}" role="button">{{ name }} <small>{{ kinds[key] }}</small></a>{% endfor %}
-  </nav>
-  {% endif %}
 
-  {% if lane == "radar" %}<p class="text-sm text-slate-400">What goes on sale or comes out in the next months, soonest first. The profits are estimates: nothing has sold yet. <a href="/raffles" class="font-semibold text-emerald-300 underline">Raffles</a> has the reasons behind each one.</p>{% endif %}
+  {% if kind == "coming" %}<p class="text-sm text-slate-400">What goes on sale or comes out in the next months, soonest first. The profits are estimates: nothing has sold yet.</p>
+  {% elif kind == "gone" %}<h2 class="text-sm font-bold text-slate-200">Sold out or closed in the last {{ gone_days }} days ({{ all_gone }})</h2>{% endif %}
 
   {% if cards %}
   <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-cards>{% for c in cards %}{{ card(c) }}{% endfor %}</div>
@@ -90,15 +85,16 @@
   {% endif %}
   {% if number > 1 or later %}
   <div class="flex gap-2">
-    {% if number > 1 %}<a href="{{ address(which=kind, at=number - 1) }}" class="btn flex-1">Newer</a>{% endif %}
-    {% if later %}<a href="{{ address(which=kind, at=number + 1) }}" class="btn flex-1" data-later>Older</a>{% endif %}
+    {% if number > 1 %}<a href="{{ address(at=number - 1) }}" class="btn flex-1">Newer</a>{% endif %}
+    {% if later %}<a href="{{ address(at=number + 1) }}" class="btn flex-1" data-later>Older</a>{% endif %}
   </div>
   {% endif %}
 
   {% if gone %}
   <details class="rounded-xl border border-line p-3" data-gone-list>
-    <summary class="cursor-pointer text-sm font-semibold text-slate-200">Sold out or closed in the last {{ gone_days }} days ({{ gone|length }})</summary>
+    <summary class="cursor-pointer text-sm font-semibold text-slate-200">Sold out or closed in the last {{ gone_days }} days ({{ all_gone }})</summary>
     <div class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{% for c in gone %}{{ card(c) }}{% endfor %}</div>
+    {% if all_gone > gone|length %}<a href="{{ address(which='gone') }}" class="btn mt-3 w-full" data-all-gone>See all {{ all_gone }}</a>{% endif %}
   </details>
   {% endif %}
 </div>

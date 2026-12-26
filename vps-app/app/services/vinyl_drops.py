@@ -6,7 +6,7 @@ eBay sales, and asking for them would only use up a search. The alert says exact
 after weeks does get its price looked up, in the ordinary queue and within the ordinary limits.
 
 Who is told of what (the user, 26 Dec 2026, "so I don't get spammed with uncapped pre-orders that tie up cash for months"): a numbered or
-capped run always. A vault that makes as many as are ordered, or a pressing nobody gives a number for, only when the artist is on the user's
+capped run always, and a signed one whose number nobody gives, more quietly. A vault that makes as many as are ordered, or a pressing nobody gives a number for, only when the artist is on the user's
 A-List (Settings), when their own watchlist names it, or when eBay prices the app already has clear their profit bar. See
 services/scarcity.py for how the two are told apart.
 
@@ -48,9 +48,11 @@ AGAIN_DAYS = 14  # a record that is back after so long is told again
 AT_ONCE = 3  # more records than this from one read: one message for all of them
 _RECORD_RE = re.compile(r"\b(?:vinyl|\d?x?lps?|picture\s+disc|pressed|pressing|splatter|swirl|liquid|(?:7|10|12)\s?(?:\"|”|''|-?inch))", re.IGNORECASE)
 # What it is, at the end of its name or its type: "Bicep Tour T-Shirt", "Slug (Cassette)". Not "Magical Mystery Tour" or "LP + Signed Poster"
-_NOT_A_RECORD_RE = re.compile(r"\b(?:t-?shirt|tee|hoodie|tote(?:\s+bag)?|slipmat|cassette|cd|poster|gift\s*card|tickets?|mystery\s+(?:box|record|bundle|vinyl|lp))s?\b", re.IGNORECASE)
+_NOT_A_RECORD_RE = re.compile(r"\b(?:t-?shirt|tee|hoodie|tote(?:\s+bag)?|slipmat|cassette|cd|poster|gift\s*card|tickets?|beanie|socks|mug|sticker|pin\s+badge|key\s?ring|art\s+print|record\s+frame|jumper|sweatshirt|mystery\s+(?:box|record|bundle|vinyl|lp))s?\b", re.IGNORECASE)
+_RECORD_FIRST_RE = re.compile(r"\b(?:(?P<record>vinyl|\d?x?lps?|picture\s+disc|splatter)|cds?|cassettes?|books?|hardback|paperback|t-?shirts?|hats?|cap|hoodies?|tickets?)\b", re.IGNORECASE)
 _WITH_IT_RE = re.compile(r"(?:\+|&|\bwith\b|\bincl\w*|\bplus\b).*$", re.IGNORECASE)
 _WORN_RE = re.compile(r"\b(?:b[\s-]?grade|ex[\s-]?display|pre[\s-]?owned|second[\s-]?hand|used|test\s+press(?:ing)?s?\s+\(used\)|(?:dented|bumped|creased|damaged)\s+(?:sleeve|corner|copy|copies|box|stock)|\((?:damaged|dented|bumped|creased)\))\b", re.IGNORECASE)
+_SIGNED_RE = re.compile(r"(?<!un)(?<!not )\b(?:signed|autographed)\b", re.IGNORECASE)
 _LIMITED_RE = re.compile(r"\blimited[\s-]+(?:\w+[\s-]+){0,2}(?:edition|press(?:ing)?|run|vinyl|lp|copies|quantit)", re.IGNORECASE)
 # "exclusive 'Atlantic Red' liquid-filled LP" and "pressed to flower filled LP with pull-out booklet via Bad World", but not "vinyl LP with an
 # exclusive interview", "recorded exclusively at Abbey Road" or "black vinyl LP. Shipped by Bad World"
@@ -69,9 +71,15 @@ def is_new_record(title: str, kind: str = "") -> bool:
         and not re.search(r"\b(?:event|ticket|gift\s*card|digital|clothing|t-?shirt|hoodie|book|poster|cd|cassette)s?\b", re.sub(r"(?i)vinyl.*", "", kind), re.IGNORECASE)
 
 
-def is_record(title: str, kind: str = "", about: str = "") -> bool:
-    """A new record, by its own name and sort. ``about``: what a label's shop says of it, for its titles are often only "Artist - Album"."""
-    return is_new_record(title, kind) and _RECORD_RE.search(f"{title} {kind} {plain(about)}") is not None
+def is_record(title: str, kind: str = "", about: str = "", *, label: bool = False) -> bool:
+    """A new record, by its own name and sort, or else by what the shop says of it: titles are often only "Artist - Album". A ``label`` that
+    sells nothing but its records need not say so. Where a record shop's description has a CD or a book in it as well, the first named counts."""
+    if not is_new_record(title, kind):
+        return False
+    if label or _RECORD_RE.search(f"{title} {kind}"):
+        return True
+    text = _RECORD_FIRST_RE.search(plain(about))
+    return text is not None and text["record"] is not None
 
 
 def limited_pressing(title: str, about: str, label: str) -> str:
@@ -100,15 +108,23 @@ def today_uk() -> date:
     return datetime.now(LONDON).date()
 
 
-def facts_of(title: str, about: str, *, shop: str = "", vendor: str = "", sort: str = "", today: date | None = None) -> dict[str, Any]:
-    """What a record's description says of its run and its date. ``sort``: the shop's own type and tags ("Pre-Order")."""
+def _day_of(when: str) -> date | None:
+    try:
+        return datetime.fromisoformat(when.replace("Z", "+00:00")).date() if when else None
+    except ValueError:
+        return None
+
+
+def facts_of(title: str, about: str, *, shop: str = "", vendor: str = "", sort: str = "", listed: str = "", today: date | None = None) -> dict[str, Any]:
+    """What a record's description says of its run and its date. ``sort``: the shop's own type and tags ("Pre-Order"). ``listed``: when it went up,
+    which is what "out 5th September" goes by."""
     text = plain(about)
     both = f"{title}. {text}"
-    copies, out_on = stated_copies(both), out_date(text, today or today_uk())
+    copies, out_on = stated_copies(both), out_date(text, today or today_uk(), _day_of(listed))
     maker = " ".join((vendor or "").split())
     if maker.lower() in {"", "various", "various artists", shop.lower()}:
         maker = artist_in(title) or whose(text)
-    return {"copies": int(copies.replace(",", "")) if copies else None, "numbered": is_numbered(both), "timed": is_timed(both), "out_on": out_on, "closes_at": "",
+    return {"copies": int(copies.replace(",", "")) if copies else None, "numbered": is_numbered(both), "signed": is_signed({"title": title}), "timed": is_timed(both), "out_on": out_on, "closes_at": "",
             "pre_order": bool(out_on) or is_pre_order(f"{sort} . {title}"), "artist": maker[:120], "about": text[:300].strip(" .")}
 
 
@@ -122,8 +138,9 @@ def add_page_facts(product: dict[str, Any], page: str, today: date | None = None
 
 
 def edition_of(product: dict[str, Any], today: date | None = None) -> str:
+    """Of a signed one that names no date the pre-order is no sign of an open run: nobody signs as many as are ordered."""
     return edition_kind(copies=product.get("copies"), numbered=product.get("numbered", False), timed=product.get("timed", False) or bool(product.get("closes_at")),
-                        pre_order=product.get("pre_order", False), out_on=product.get("out_on", ""), today=today or today_uk())
+                        pre_order=product.get("pre_order", False) and not (is_signed(product) and not product.get("out_on")), out_on=product.get("out_on", ""), today=today or today_uk())
 
 
 def pressing_title(title: str, label: str) -> str:
@@ -161,7 +178,7 @@ def record_page(url: str, page: str, label: str) -> dict[str, Any] | None:
         return add_page_facts({"id": url.rstrip("/").rsplit("/", 1)[-1], "title": pressing_title(title, label)[:250], "url": url, "price": price, "was": None,
                 "available": available, "cart": cart_url(url, variant[1] if variant else ""), "mixed": len({p[0] for p in priced}) > 1,
                 "image": str((image[0] if isinstance(image, list) and image else image) or ""), "type": kind, "published": "",
-                "pressing": limited_pressing(title, about, label), "label": label, "record": is_record(title, kind, about), **facts_of(title, about, shop=label, sort=kind)}, page)
+                "pressing": limited_pressing(title, about, label), "label": label, "record": is_record(title, kind, about, label=True), **facts_of(title, about, shop=label, sort=kind)}, page)
     return None
 
 
@@ -169,9 +186,18 @@ def record_page(url: str, page: str, label: str) -> dict[str, Any] | None:
 class Reason:
     """Why a user is told about a record at once. Without one it is only listed."""
 
-    code: str  # capped / a-list / watchlist / comps
+    code: str  # capped / a-list / watchlist / comps / signed
     words: str = ""  # a line for the alert
     value: str = ""  # what it sells for, when that is the reason
+
+
+@dataclass
+class Told:
+    """What became of the records at one shop, by their pages."""
+
+    told: dict[str, set[int]]  # the users whose phones have it, now or since another watcher found it
+    missed: dict[str, set[int]]  # those it should have reached, and did not
+    silent: set[str]  # nobody has a reason to be told
 
 
 @dataclass(frozen=True)
@@ -221,10 +247,14 @@ class VinylDrops:
         self.stats: Counter = Counter()
 
     # ---- the list --------------------------------------------------------------------------------------------
-    async def keep(self, shop: str, products: list[dict[str, Any]], gone: Iterable[str] = (), *, shop_url: str = "", listed: Iterable[str] = ()) -> None:
+    async def keep(self, shop: str, products: list[dict[str, Any]], gone: Iterable[str] = (), *, shop_url: str = "", listed: Iterable[str] = (),
+                   if_known: Iterable[dict[str, Any]] = ()) -> None:
         """Bring /drops up to date with what a shop has now. ``shop_url``: its whole list was read, so that whatever is not ``listed`` has
-        gone. Never raises."""
+        gone. ``if_known``: these only when they are there already. Never raises."""
         try:
+            if if_known := list(if_known):
+                known = await asyncio.to_thread(drop_items.rows_of, self.session_factory, [p["url"] for p in if_known])
+                products = [*products, *(p for p in if_known if p["url"] in known)]
             if products:
                 await asyncio.to_thread(drop_items.put, self.session_factory, [item_of(shop, p) for p in products])
             await asyncio.to_thread(drop_items.gone, self.session_factory, gone, but=listed, at=shop_url)
@@ -233,48 +263,54 @@ class VinylDrops:
             logger.warning("Could not list the records at %s: %s", shop, exc)
 
     # ---- telling ---------------------------------------------------------------------------------------------
-    async def __call__(self, shop: str, base_url: str, channel: str, products: list[dict[str, Any]]) -> tuple[set[str], set[str]]:
-        """(the pages somebody was told about, those nobody has a reason to be told about). Never raises."""
-        told: set[str] = set()
-        silent: set[str] = set()
-        self.told_now = set()
+    async def __call__(self, shop: str, base_url: str, channel: str, products: list[dict[str, Any]], only: dict[str, set[int]] | None = None) -> Told:
+        """Store these new records and tell whoever has a reason to hear of them. ``only``: of a page that some phones have already, the users
+        still to be told. Never raises."""
+        out, only = Told({}, {}, set()), only or {}
         try:
             found = [{**item_of(shop, p), "listed_at": None} for p in products]  # news from now on, though its page may have been up for months
             numbers = await asyncio.to_thread(drop_items.put, self.session_factory, found)
             users = await asyncio.to_thread(self._users)
             reasons = await asyncio.to_thread(self._reasons, users, products)
-            silent = {p["url"] for p in products if not any(p["url"] in mine for mine in reasons.values())} if users else set()
+            out.silent = {p["url"] for p in products if not any(p["url"] in mine for mine in reasons.values())} if users else set()
             rows = await asyncio.to_thread(drop_items.rows_of, self.session_factory, [p["url"] for p in products])
             for user in users:
-                heard = {url for url in reasons[user.id] if url in rows and self._heard(rows[url], user.id)}  # from a Discord channel (new_release.py)
+                mine = [p for p in products if p["url"] in reasons[user.id] and user.id in only.get(p["url"], {user.id})]
+                heard = {p["url"] for p in mine if p["url"] in rows and self._heard(rows[p["url"]], user.id)}  # from a Discord channel (new_release.py)
                 self.told_now |= {(user.id, url) for url in heard}
-                told |= heard | await self._tell(user, shop, base_url, channel, [p for p in products if p["url"] not in heard], reasons[user.id], numbers)
-            self.stats["told"] += len(told)
-            self.stats["listed only"] += len(silent)
+                told = heard | await self._tell(user, shop, base_url, channel, [p for p in mine if p["url"] not in heard], reasons[user.id], numbers)
+                for p in mine:
+                    (out.told if p["url"] in told else out.missed).setdefault(p["url"], set()).add(user.id)
+            self.stats["told"] += len(out.told)
+            self.stats["listed only"] += len(out.silent)
         except Exception as exc:
             logger.warning("Could not tell about new records at %s: %s", shop, exc)
-        return told, silent
+        return out
 
-    async def look_again(self, shop: str, base_url: str, channel: str, products: list[dict[str, Any]]) -> int:
-        """A vault is open for days. An artist put on the A-List since, or an eBay price that came in, is a reason to tell about it now."""
+    async def look_again(self, shop: str, base_url: str, channel: str, products: list[dict[str, Any]], *, hushed: Iterable[str] = (),
+                         heard: Callable[[str, int], bool] = lambda url, user_id: False) -> dict[str, set[int]]:
+        """What was only listed may have become worth a message: an artist put on the A-List since, an eBay price that came in, or a number of
+        copies that the shop added. ``products``: what is in stock. Looked at are the open vaults, and whatever was new lately without a
+        number (``hushed``). ``heard``: whether a user was told already. Returns page -> who was told now. Never raises."""
+        out: dict[str, set[int]] = {}
         try:
-            now = datetime.now(timezone.utc)
-            open_ones = {p["url"]: p for p in products if edition_of(p) == VAULT and p.get("available") and p.get("price")
+            now, hushed = datetime.now(timezone.utc), set(hushed)
+            open_ones = {p["url"]: p for p in products if p.get("available") and p.get("price") and (edition_of(p) == VAULT or p["url"] in hushed)
                          and not (p.get("closes_at") and datetime.fromisoformat(p["closes_at"]) <= now)}
             if not open_ones:
-                return 0
+                return out
             rows = await asyncio.to_thread(drop_items.rows_of, self.session_factory, list(open_ones))
-            users, n = await asyncio.to_thread(self._users), 0
             numbers = {url: row.id for url, row in rows.items()}
-            for user in users:
-                mine = [open_ones[url] for url, row in rows.items() if not drop_items.was_told(row, user.id)]
-                reasons = {url: r for url, r in (await asyncio.to_thread(self._reasons, [user], mine))[user.id].items() if r.code in ("a-list", "comps")} if mine else {}
-                n += len(await self._tell(user, shop, base_url, channel, mine, reasons, numbers))
-            self.stats["told later"] += n
-            return n
+            for user in await asyncio.to_thread(self._users):
+                mine = [p for url, p in open_ones.items() if not (heard(url, user.id) or (user.id, url) in self.told_now or url in rows and drop_items.was_told(rows[url], user.id))]
+                reasons = (await asyncio.to_thread(self._reasons, [user], mine))[user.id] if mine else {}
+                reasons = {url: r for url, r in reasons.items() if url in hushed or r.code in ("a-list", "comps")}
+                for url in await self._tell(user, shop, base_url, channel, mine, reasons, numbers):
+                    out.setdefault(url, set()).add(user.id)
+            self.stats["told later"] += len(out)
         except Exception as exc:
-            logger.warning("Could not look at the open vaults at %s again: %s", shop, exc)
-            return 0
+            logger.warning("Could not look at the records at %s again: %s", shop, exc)
+        return out
 
     @staticmethod
     def _heard(row: DropItem, user_id: int) -> bool:
@@ -302,18 +338,18 @@ class VinylDrops:
                 told |= {p["url"] for p in records}
                 self.told_now |= {(user.id, p["url"]) for p in records}
                 for p in records:
-                    await asyncio.to_thread(drop_items.told, self.session_factory, [numbers.get(p["url"], 0)], user.id, reasons[p["url"]].value)
+                    await asyncio.to_thread(drop_items.told, self.session_factory, [numbers.get(p["url"], 0)], user.id)
         return told
 
     def _one(self, user: _User, shop: str, channel: str, p: dict[str, Any], reason: Reason, number: int) -> WatchHit:
         kind, copies, today = edition_of(p), p.get("copies"), today_uk()
         tag = {"a-list": "A-LIST VINYL", "watchlist": "WATCHLIST VINYL", "comps": "VINYL OVER YOUR PROFIT BAR"}.get(reason.code) \
-            or (f"LIMITED VINYL /{copies:,}" if copies else "NUMBERED VINYL")
+            or ("SIGNED VINYL" if reason.code == "signed" else f"LIMITED VINYL /{copies:,}" if copies else "NUMBERED VINYL")
         lines = [edition_line(p), wait_line(p.get("out_on", ""), today), reason.words,
                  "" if reason.value else "New, so there are no eBay sales to go by yet and no profit is promised"]
-        return self._hit(user, shop, channel, term=with_artist(p["title"], p.get("artist", "")), title=p.get("pressing") or ("" if kind == CAPPED else "as many as are ordered"), price_gbp=p["price"], url=p["url"],
+        return self._hit(user, shop, channel, term=with_artist(p["title"], p.get("artist", "")), title=p.get("pressing") or ("as many as are ordered" if kind == VAULT else ""), price_gbp=p["price"], url=p["url"],
                          cart_url=p.get("cart", ""), note="\n".join(line for line in lines if line), tag=tag, page=drop_items.page_of([number]),
-                         quiet=kind == CAPPED and reason.code == "capped" and (copies or 0) > SMALL_RUN)
+                         quiet=reason.code == "signed" or reason.code == "capped" and not reason.words and (copies or 0) > SMALL_RUN)
 
     def _many(self, user: _User, shop: str, base_url: str, channel: str, mine: list[dict[str, Any]], reasons: dict[str, Reason], numbers: dict[str, int]) -> WatchHit:
         def line(p: dict[str, Any]) -> str:
@@ -322,8 +358,8 @@ class VinylDrops:
 
         names = [line(p) for p in mine[:8]] + ([f"and {len(mine) - 8} more"] if len(mine) > 8 else [])
         return self._hit(user, shop, channel, term=f"{len(mine)} records at {shop}", title="\n".join(names), price_gbp=None, url=base_url, cart_url="",
-                         note="New, so there are no eBay sales to go by yet and no profit is promised", tag="LIMITED VINYL" if any(r.code == "capped" for r in reasons.values()) else "VINYL FOR YOU",
-                         page=drop_items.page_of(numbers.get(p["url"], 0) for p in mine), items=tuple((line(p), p["url"]) for p in mine))
+                         note="New, so there are no eBay sales to go by yet and no profit is promised", tag="LIMITED VINYL" if any(reasons[p["url"]].code in ("capped", "signed") for p in mine) else "VINYL FOR YOU",
+                         page=drop_items.page_of(numbers.get(p["url"], 0) for p in mine), quiet=all(r.code == "signed" for r in (reasons[p["url"]] for p in mine)), items=tuple((line(p), p["url"]) for p in mine))
 
     @staticmethod
     def _hit(user: _User, shop: str, channel: str, **kw) -> WatchHit:
@@ -331,8 +367,19 @@ class VinylDrops:
 
     # ---- the reasons -----------------------------------------------------------------------------------------
     def _reasons(self, users: list[_User], products: list[dict[str, Any]]) -> dict[int, dict[str, Reason]]:
-        """user -> page -> why. In a thread: a price of the app's own is a look into the database."""
-        return {user.id: {p["url"]: reason for p in products if (reason := self.reason(user, p)) is not None} for user in users}
+        """user -> page -> why. In a thread: a price of the app's own is a look into the database. One record that cannot be judged costs the
+        others nothing."""
+        out: dict[int, dict[str, Reason]] = {user.id: {} for user in users}
+        for user in users:
+            for p in products:
+                try:
+                    if (reason := self.reason(user, p)) is not None:
+                        out[user.id][p["url"]] = reason
+                except Exception as exc:
+                    logger.warning("Could not tell whether %s matters to user %s: %s", p.get("url"), user.id, exc)
+                    if edition_of(p) == CAPPED:
+                        out[user.id][p["url"]] = Reason("capped")
+        return out
 
     def reason(self, user: _User, p: dict[str, Any]) -> Reason | None:
         artist = on_list(user.artists, p.get("artist", ""), p["title"], p.get("about", ""))
@@ -345,6 +392,8 @@ class VinylDrops:
             return Reason("watchlist", f"Fits your watchlist entry: {term}")
         if value := over_the_bar(self.book, user.runtime, user.id, p["title"], p["price"]):
             return Reason("comps", value, value)
+        if is_signed(p) and edition_of(p) != VAULT:
+            return Reason("signed")
         return None
 
     def _users(self) -> list[_User]:
@@ -360,6 +409,11 @@ class VinylDrops:
         return out
 
 
+def is_signed(p: dict[str, Any]) -> bool:
+    """By its name: a description may well say who "signed to Domino"."""
+    return p.get("signed") or _SIGNED_RE.search(p.get("title") or "") is not None
+
+
 def edition_line(p: dict[str, Any]) -> str:
     """What is known of the run, in one line."""
     kind = edition_of(p)
@@ -367,8 +421,9 @@ def edition_line(p: dict[str, Any]) -> str:
         return f"{'Numbered. ' if p.get('numbered') else ''}{p['copies']:,} copies, and no more" if p.get("copies") else "Numbered. How many there are is not said"
     if kind == VAULT:
         closes = datetime.fromisoformat(p["closes_at"]).astimezone(LONDON) if p.get("closes_at") else None
-        return "Open vault: as many are made as are ordered" + (f". Closes {closes:%a %-d %b %H:%M}" if closes else "")
-    return "No copy limit is stated"
+        numbered = "Each copy gets its number, but as" if p.get("numbered") else "Open vault: as"
+        return f"{numbered} many are made as are ordered" + (f". Closes {closes:%a %-d %b %H:%M}" if closes else "")
+    return "Signed. No number of copies is stated" if is_signed(p) else "No copy limit is stated"
 
 
 def wait_line(out_on: str, today: date) -> str:

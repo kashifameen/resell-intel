@@ -118,11 +118,13 @@ def create_app(
         for user, rt in targets:
             topic = (rt.ntfy_topic or "").strip() or (app_settings.ntfy_topic if user.id == main_admin else "")
             try:
-                sent = await send_user_alert(
+                if await send_user_alert(
                     app_settings, session_factory, user_id=user.id, topic=topic, title=title, body=body,
                     click_url=f"{app_settings.normalized_base_url}/raffles?show={raffle.id}#raffle-{raffle.id}",
                     links=[("Open shop page", raffle.entry_url or "")],
-                ) or sent
+                ):
+                    sent = True
+                    drop_items.told_draw(session_factory, raffle.id, user.id)
             except Exception:  # one person's settings must not cost the others the alert
                 logging.getLogger("resell-intel.main").exception("Raffle alert failed for user %s", user.id)
         return sent
@@ -134,7 +136,7 @@ def create_app(
     from sqlalchemy import select
 
     from app.models import Drop, User
-    from app.services import drop_board
+    from app.services import drop_board, drop_items
     from app.services.scarcity import artist_list
 
     async def _watch_alert(hit) -> bool:
@@ -165,7 +167,7 @@ def create_app(
             body = "\n".join(part for part in (name, hold.in_short() if hold else "", now, rest) if part)
         shelf = "retiring" if hit.source == "retiring" else "release" if hit.source in ("limited", "unsold", "drop") else "watchlist"
         several = hit.source == "drop" and hit.price_gbp is None  # a whole list of records (services/vinyl_drops.py)
-        return await send_user_alert(
+        sent = await send_user_alert(
             app_settings, session_factory, user_id=hit.user_id, topic=topic, title=title, body=body,
             click_url=home + (hit.page or "/watchlist") if hit.page or not hit.url else hit.url,  # (kept, a tap opens it under Past alerts)
             about=sent_alerts.About(title="" if several else name, url=hit.url, price=hit.price_gbp, shelf=shelf, open_here=not hit.page, items=list(hit.items)),
@@ -176,16 +178,22 @@ def create_app(
                    ("Long-term holds", home + "/holds") if hit.source == "retiring" else ("My watchlist", home + "/watchlist")],
             also_admin_channels=is_admin,
         )
+        if sent and hit.url and hit.source not in ("limited", "unsold", "drop"):  # (those note it themselves)
+            drop_items.told_page(session_factory, [hit.url], hit.user_id)
+        return sent
 
-    async def _holding_alert(user_id: int, title: str, body: str, sure: bool) -> bool:
+    async def _holding_alert(user_id: int, title: str, body: str, sure: bool, number: int = 0) -> bool:
         """A holding reached the price its owner wants."""
-        return await _own_alert(user_id, title, body, "/holdings", "My holdings", "holding")
+        return await _own_alert(user_id, title, body, "/holdings" + (f"#holding-{number}" if number else ""), "My holdings", "holding")
 
     async def _many_hits_alert(user_id: int, title: str, body: str, hits: list) -> bool:
         retiring = all(hit.source == "retiring" for hit in hits)
         about = sent_alerts.About(shelf="retiring" if retiring else "watchlist", open_here=True,
                                   items=[(hit.title + (f": £{hit.price_gbp:.2f}" if hit.price_gbp is not None else ""), hit.url) for hit in hits])
-        return await _own_alert(user_id, title, body, "/holds" if retiring else "/watchlist", "Long-term holds" if retiring else "My watchlist", "watchlist", about=about)
+        sent = await _own_alert(user_id, title, body, "/holds" if retiring else "/watchlist", "Long-term holds" if retiring else "My watchlist", "watchlist", about=about)
+        if sent and not retiring:
+            drop_items.told_page(session_factory, [hit.url for hit in hits if hit.url], user_id)
+        return sent
 
     async def _drop_alert(user_id: int, title: str, body: str, drops: list[int]) -> bool:
         """Something goes on sale at a set time (services/drop_calendar.py), one or several at once."""
@@ -367,8 +375,9 @@ def create_app(
                                    runtime_for=lambda db, user_id: get_or_create_runtime_settings(db, app_settings, user_id))
     holdings_check.log = search_log
 
-    async def _auction_alert(user_id: int, title: str, body: str, urgent: bool) -> bool:
-        return await _own_alert(user_id, title, body, "/auctions", "Auctions", "auction" if urgent else "auctions")
+    async def _auction_alert(user_id: int, title: str, body: str, urgent: bool, number: int = 0) -> bool:
+        page = f"/auctions?show={number}#auction-{number}" if number else "/auctions"
+        return await _own_alert(user_id, title, body, page, "Auctions", "auction" if urgent else "auctions")
 
     def _auction_limits() -> tuple[int, int]:
         with session_factory() as db:

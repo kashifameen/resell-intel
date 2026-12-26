@@ -206,7 +206,7 @@ def test_a_whole_wall_of_records_is_one_message(web, labels):
 def test_blood_records_is_read_from_its_sitemap_and_pages_only(web, labels):
     web.pages = {f"r{n}": record(f"Artist {n} - Album", stock="OutOfStock") for n in range(12)}
     asyncio.run(labels.poll())
-    assert web.record_pages() == ["r7", "r8", "r9", "r10", "r11"] and labels.told == []  # the newest few, and nothing of the old ones
+    assert web.record_pages() == ["r11", "r10", "r9", "r8", "r7"] and labels.told == []  # the newest few, and nothing of the old ones
     web.asked.clear()
     web.pages["bicep"] = record()
     asyncio.run(labels.poll())
@@ -255,7 +255,7 @@ def test_a_page_that_never_works_is_given_up(web, labels):
         asyncio.run(labels.poll())
     assert web.record_pages().count("broken") == 5
     shop = next(s for s in labels.shopify if isinstance(s, LabelPages))
-    shop.coming[f"{BLOOD}/products/r1"] = [time.time() - 40 * 86400, 0, 0.0, False]
+    shop.coming[f"{BLOOD}/products/r1"] = [time.time() - 40 * 86400, 0, 0.0, False, False]
     asyncio.run(labels.poll())
     assert shop.coming == {}
 
@@ -359,3 +359,72 @@ def test_both_have_a_name_and_a_switch(app):
     assert {"shop_watch_badworld", "shop_watch_bloodrecords"} <= set(KEYS)
     assert {"Bad World", "Blood Records"} <= app.state.shop_watch.status()["shops"].keys() and app.state.shop_watch.drops is not None
     assert "pressing" not in parse_shopify_products({"products": [world("x")]}, "https://assai.co.uk")[0]
+
+
+# ---- found by the review of 26 Dec 2026: Blood Records on /drops ----
+def rows(app):
+    from sqlalchemy import select
+
+    from app.models import DropItem
+
+    with app.state.session_factory() as db:
+        return {r.url.rsplit("/", 1)[-1]: r for r in db.execute(select(DropItem)).scalars()}
+
+
+def blood(watch):
+    return next(s for s in watch.shopify if isinstance(s, LabelPages))
+
+
+def test_what_was_on_sale_before_is_listed_a_handful_an_hour_and_not_told(app, web, labels):
+    web.pages = {f"r{n}": record(f"Artist {n} - Album") for n in range(30)}
+    for _ in range(6):
+        asyncio.run(labels.poll())
+    assert set(rows(app)) == {f"r{n}" for n in range(10, 30)} and labels.told == [] and len(web.record_pages()) == 20  # each once, five a round
+
+
+def test_a_record_that_sells_out_at_blood_records_says_so(app, web, labels):
+    web.pages = {"r1": record("Artist 1 - Album"), "r2": record("Artist 2 - Album"), "r3": record("Artist 3 - Album")}
+    asyncio.run(labels.poll())
+    web.pages["r1"] = record("Artist 1 - Album", stock="OutOfStock")
+    del web.pages["r2"]  # its page is gone altogether
+    asyncio.run(labels.poll())
+    assert rows(app)["r1"].in_stock and not rows(app)["r2"].in_stock  # r1 was read less than six hours ago
+    shop = blood(labels)
+    shop.on_sale = {u: at - 7 * 3600 for u, at in shop.on_sale.items()}
+    after = labels.again
+    asyncio.run(labels.poll())
+    assert not rows(app)["r1"].in_stock and rows(app)["r3"].in_stock and set(shop.on_sale) == {f"{BLOOD}/products/r3"} and labels.told == [] and after
+
+
+def test_records_on_sale_leave_room_for_new_ones(app, web, labels):
+    web.pages = {f"r{n}": record(f"Artist {n} - Album") for n in range(8)}
+    asyncio.run(labels.poll())
+    asyncio.run(labels.poll())
+    shop = blood(labels)
+    shop.on_sale = {u: at - 7 * 3600 for u, at in shop.on_sale.items()}
+    web.pages |= {f"n{n}": record(f"New {n} - Album") for n in range(6)}
+    web.asked.clear()
+    asyncio.run(labels.poll())
+    assert [p[0] for p in web.record_pages()] == ["n"] * 4 + ["r"]
+
+
+def test_an_update_from_the_old_version_lists_what_is_on_sale(app, web, labels):
+    web.pages = {"r1": record("Artist 1 - Album"), "r2": record("Artist 2 - Album")}
+    asyncio.run(labels.poll())
+    from sqlalchemy import delete
+
+    from app.models import DropItem
+
+    with app.state.session_factory() as db:
+        db.execute(delete(DropItem))
+        db.commit()
+    data = json.loads(labels.path.read_text())
+    for name in ("on_sale", "unlisted", "cut"):
+        data["shops"]["Blood Records"].pop(name)
+    data["shops"]["Blood Records"]["coming"] = {f"{BLOOD}/products/old": [time.time(), 0]}
+    labels.path.write_text(json.dumps(data))
+    after = labels.again()
+    asyncio.run(after.poll())
+    assert set(rows(app)) == {"r1", "r2"} and after.told == []
+    asyncio.run(after.poll())
+    assert not blood(after).unlisted

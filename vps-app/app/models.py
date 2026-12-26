@@ -860,6 +860,7 @@ class Raffle(Base):
     preorder_state: Mapped[str] = mapped_column(String(16), default="", nullable=False)  # "open" / YYYY-MM-DD / YYYY-MM-DDTHH:MM (UK) / ""
     preorder_alert_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     closing_alert_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # "closes soon"
+    told_to: Mapped[str] = mapped_column(Text, default="", nullable=False)  # ",1,4,": the users whose phones were told
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
     @validates("entry_url", "image_url")
@@ -903,6 +904,9 @@ class Drop(Base):
     told_for: Mapped[str] = mapped_column(String(16), default="", nullable=False)
     told_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     soon_for: Mapped[str] = mapped_column(String(16), default="", nullable=False)
+    told_to: Mapped[str] = mapped_column(Text, default="", nullable=False)  # ",1,4,": the users whose phones were told
+    numbered: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    taken_off: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # the shop took its page down after somebody was told: the alert still opens it
 
     @validates("url", "image")
     def _only_links(self, key: str, value: str | None) -> str:

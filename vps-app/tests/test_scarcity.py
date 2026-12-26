@@ -100,3 +100,92 @@ def test_the_list_as_it_is_typed():
     assert artist_list("Tyler, The Creator\n\n  Fontaines   D.C. \nthe beatles\nBeatles\n") == ["Tyler, The Creator", "Fontaines D.C.", "the beatles"]
     assert artist_list("FLO, Sleep Token; Bicep") == ["FLO", "Sleep Token", "Bicep"] and artist_list("") == artist_list(" \n , ") == []
     assert artist_in("Bicep – Slug") == "Bicep" and artist_in("petal") == "" and whose("Olivia Dean's The Art of Loving") == "Olivia Dean" and whose("A new album") == ""
+
+
+# ---- the ways shops write it: collected from their pages and from what a reviewer tried ----
+@pytest.mark.parametrize("text,copies", [
+    ('Limited edition 12" vinyl', ''), ("Limited edition 10'' vinyl", ''), ("Limited edition 12 inch single", ""), ("Limited edition 24-page booklet", ""), ("limited edition 16-track LP", ""),
+    ("Limited edition 180-gram vinyl", ""), ("Where Is The Sunshine? / 2001 - an oddity", ""), ("9 / 10 NME", ""), ("2LP / 180 gram", ""), ("24 / 192", ""), ("24/192", ""), ("NME 10/10", ""),
+    ("75 signed copies available!", "75"), ("only 300 signed copies available!", "300"), ("300 signed copies available only!", "300"), ("1 of 750", "750"), ("500 copies.", "500"),
+    ("Limited edition splatter LP, 500 copies", "500"), ("Ltd to 500", "500"), ("Run Size: 500", "500"), ("Edition: 500 copies", "500"), ("Limited to approx. 500 copies", "500"),
+    ("Limited to a total of 500", "500"), ("Not repressed and limited to 500", "500"), ("No repress and limited to 500", "500"), ("Red LP/500", "500"), ("xx/500", "500"), ("500 worldwide", "500"),
+    ("Only 500 were pressed", "500"), ("Limited to 1K copies", "1000"), ("Limited to five hundred copies", "500"), ("Their debut EP was limited to 300 copies", ""),
+    ("The launch show is limited to 250 people", ""), ("Originally limited to 500 in 2011, now repressed", ""), ("The previous pressing was limited to 500 copies worldwide", ""),
+    ("Sold 500 copies worldwide", ""), ("Limited, numbered pressing 750*", "750"), ("numbered 1-500", "500"), ("numbered out of 500", "500"), ("hand numbered to 500", "500"),
+    ("Numbered 001 / 1,000", "1,000"), ("Exclusive Limited Pressing: 300 units", "300"), ("SNAP Edition collectors pressing of 500 copies only.", "500"),
+    ("is strictly limited to 1000 copies and comes", "1000"), ("150 signed bundles only!", "150"), ("Only 100 Available!", "100"), ("Limited to 500 Neon Orange LP", "500"),
+    ("Limited pressing of 1,000 * (500 UK)", "1,000"), ("Limited UK pressing of 300 *", "300"), ("The edition of 250 boxes is a", "250"), ("Limited to 100 x RAWFEAR / 100 x RELIVE", "100"),
+    ("limited to 1983 copies", "1983"), ("Limited to 2000", "2000"), ("limited edition of 2025", ""), ("a limited run of 2,000", "2,000"),
+    ("Originally released in 1983 in a run of 500, this reissue is limited to 1000 copies", "1000"), ("Limited to 500 copies. Sold out.", "500"), ("one of the Mercury Prize 2025 Albums of the year", ""),
+    ("by the 100 artists to watch", ""), ("celebrating 25 years", ""), ("limited to 2 per customer", ""), ("Limited to 50 per household", ""), ("The band sold out 500 dates", ""),
+    ("over 500 copies sold", ""), ("First 200 copies are signed", ""), ("Limited to 72 hours", ""), ("Limited edition of 500, sold out in minutes", ""),
+    ("Hand-numbered edition of 1500 – limited to 1 per person", "1500"), ("100 copies left", ""), ("Limited to 500 copies, 20 remaining", "500"), ("1 of 1", ""), ("500 copy pressing", "500"),
+    ("Exclusive 500 only print signed", "500"), ("Tour limited to 12 dates", ""), ('limited edition 7" (500 copies)', '500'), ("LP – 500 copies worldwide – red", "500"),
+    ("500 available in stores now", ""), ("copies: 750", "750"), ("Limited edition (500)", "500"), ("limited edition - 500 copies", "500"), ("Limited pressing 1,500* . ", "1,500"),
+    ("pressed on 180g vinyl and limited to 500 copies", "500"), ("no more than 500 copies", "500"), ("Limited to 500 units worldwide, includes 12-page booklet", "500"), ("limited to a run of 500", "500"),
+    ("Ltd. 500 copies", "500"), ("limited run of just 300 copies", "300"), ("Numbered Days, 500 copies", "500"), ("It is limited to 10,000 copies", "10,000"), ("limited to 500 people", ""),
+    ("Press of 500", "500"), ("limited to only 1000 worldwide!", "1000"), ("strictly limited edition coloured vinyl 12” records featuring remixes", ""), ("Limited to 750 hand-numbered copies", "750"),
+    ("Limited to 750 sets worldwide", "750"), ("available in a limited 7,500 pressing", "7,500"), ("£500 limited edition", ""), ("Limited to 14 days", "")])
+def test_more_ways_to_state_a_run(text, copies):
+    assert stated_copies(text) == copies
+
+
+@pytest.mark.parametrize("text,numbered", [
+    ("Numbered Days", False), ("The numbered edition has sold out", False), ("hand-numbered out of the total number sold at the end of the 24-hour pre-order", False), ("My days are numbered", False),
+    ("hand-numbered", True), ("Numbered edition", True), ("Limited & numbered", True), ("individually numbered sleeve", True), ("foil-numbered", True), ("Each copy is numbered", True),
+    ("numbered and signed", True), ("First 100 numbered", False), ("sides are numbered", False), ("Limited, numbered pressing", True), ("Hand numbered*", True), ("numbered 1-500", True),
+    ("Not numbered", False), ("(numbered)", True), ("Numbered LP", True), ("numbered copies", True)])
+def test_more_ways_to_say_numbered(text, numbered):
+    assert is_numbered(text) is numbered
+
+
+@pytest.mark.parametrize("text,out_on,listed", [
+    ("Release Date: 12/03/2027", "2027-03-12", None), ("Expected 05.02.2027", "2027-02-05", None), ("Out 12/03/27", "2027-03-12", None), ("Shipping mid-June 2027", "2027-06", None),
+    ("Coming 5 March 2027", "2027-03-05", None), ("Street date 5 March 2027", "2027-03-05", None), ("Out 5th September", "", date(2026, 7, 1)), ("Out 5th March", "2027-03-05", date(2026, 12, 1)),
+    ("due to be released on the 18th April", "2027-04-18", date(2026, 12, 1)), ("Out 5th September", "", None), ("Release date 5 March 2027. Pre-orders ship from 2 April 2027.", "2027-04-02", None),
+    ("Available to pre-order until 5 January 2027. Released 12 March 2027", "2027-03-12", None), ("Pre-orders close 5 January 2027", "", None),
+    ("Released digitally on 8 January 2027 and on vinyl on 12 March 2027", "2027-03-12", None), ("Out now. Tour starts 5 March 2027", "", None), ("on tour from 5 March 2027", "", None),
+    ("Originally released on 12 March", "", date(2026, 12, 1)), ("ships in 10-12 weeks", "2027-03-20", None), ("Dispatch Q2 2027", "2027-06", None), ("Released 31 February 2027", "", None),
+    ("the album is out, featuring 5 marvellous songs", "", None), ("Out on May 2027", "2027-05", None),
+    ("The new album by the band will finally be released by Domino Recordings all over the world on Friday 5 March 2027", "2027-03-05", None),
+    ("Deliveries expected w/c 15th March 2027", "2027-03-15", None), ("Released: March 12th, 2027", "2027-03-12", None), ("available 24/192", "", None),
+    ("Release Date Friday 19th February 2027 All pre orders will be dispatched", "2027-02-19", None), ("released 2027-04-01", "2027-04-01", None), ("Due 14 Feb", "2027-02-14", None),
+    ("ships within 2 weeks", "2027-01-09", None), ("Released 12/2026", "", None), ("Playlist 12.5.27 release", "", None)])
+def test_more_ways_to_write_a_date(text, out_on, listed):
+    assert out_date(text, TODAY, listed) == out_on
+
+
+@pytest.mark.parametrize("names,artist,title,about,found", [
+    (["Pink"], "", "petal", "A hot pink splatter LP", ""), (["Pink"], "", "Something", "Pink vinyl edition of the album", ""), (["P!nk"], "P!nk", "P!nk - Trustfall", "", "P!nk"),
+    (["Pink"], "P!nk", "P!nk - Trustfall", "", "Pink"),
+    (['The Cure'], 'Olivia Rodrigo', 'Olivia Rodrigo - the cure (The Unraveled Edit)', "The second single from Olivia Rodrigo's third album, 'the cure', comes pressed", ''),
+    (['The Cure'], '', 'the cure (The Unraveled Edit)', "The second single from Olivia Rodrigo's third album, 'the cure', comes pressed", ''),
+    (['Olivia Rodrigo', 'The Cure'], '', 'the cure (The Unraveled Edit)', "The second single from Olivia Rodrigo's highly anticipated third album", 'Olivia Rodrigo'),
+    (["The Cure"], "The Cure", "The Cure - Songs", "", "The Cure"), (["The Cure"], "", "Songs Of A Lost World", "The Cure return with their first album in years", "The Cure"),
+    (["The Cure"], "", "Songs", "the cure for boredom", ""), (["The Band"], "", "X", "The band return with a new record", ""),
+    (["Fontaines D.C."], "Fontaines DC", "Fontaines DC - Romance", "", "Fontaines D.C."), (['Fontaines DC'], '', 'Romance', "Dublin's Fontaines D.C. return with their fourth album", 'Fontaines DC'),
+    (['Fontaines DC'], 'Dublin', 'Romance', "Dublin's Fontaines D.C. return with their fourth album", 'Fontaines DC'), (["REM"], "R.E.M.", "R.E.M. - Monster", "", "REM"),
+    (["MIA"], "M.I.A.", "M.I.A. - Kala", "", "MIA"), (["ACDC"], "AC/DC", "AC/DC - Power Up", "", "ACDC"), (["AC/DC"], "ACDC", "ACDC - Power Up", "", "AC/DC"), (["LØLØ"], "LOLO", "LOLO - x", "", "LØLØ"),
+    (["LOLO"], "LØLØ", "LØLØ - x", "", "LOLO"), (["Miley Cyrus"], "Miley", "Miley - Bass Persuades", "Miley Cyrus tenth album", "Miley Cyrus"),
+    (["Taylor Swift"], "Taylor", "Taylor - x", "about somebody", ""), (["Addison Rae"], "", "Addison", "Addison’s Rae’s debut album Addison comes to pink sparkle", "Addison Rae"),
+    (["FLO"], "Flo Rida", "Flo Rida - Low", "", ""), (['FLO'], '', 'Low', "Flo Rida's best", ''), (['FLO'], '', 'Access All Areas', "FLO's debut album", 'FLO'),
+    (["Pink"], "Pink Floyd", "Pink Floyd - Animals", "Pink Floyd", ""), (["Pink"], "", "Animals LP", "Pink Floyd return", ""), (["Blue"], "", "Blue Lines", "Massive Attack", ""),
+    (["Bicep"], "", "Bicep Slug LP", "", "Bicep"), (["Radiohead"], "", "Radiohead OK Computer LP", "", "Radiohead"),
+    (["beabadoobee"], "", "Fake It Flowers", "beabadoobee’s debut album ‘Fake It Flowers’", "beabadoobee"),
+    (["Beabadoobee"], "", "Fake It Flowers", "beabadoobee’s debut album ‘Fake It Flowers’", "Beabadoobee"), (["Ariana Grande"], "", "petal", "for fans of Ariana Grande and others", ""),
+    (['Ariana Grande'], '', 'petal', "Ariana Grande's 2026 studio album", 'Ariana Grande'), (["Ariana Grande"], "", "petal", "The eighth album from Ariana Grande, petal", "Ariana Grande"),
+    (["Fred again.."], "x", "x - y", "Produced by Fred again..", ""), (["Fred again.."], "Fred again..", "Fred again.. - USB", "", "Fred again.."),
+    (["Mk.gee"], "Mk.gee", "Mk.gee - Two Star", "", "Mk.gee"), (["Sleep"], "", "x", "Sleep Token return", ""), (["A$AP Rocky"], "ASAP Rocky", "", "", "A$AP Rocky"),
+    (["Billie Eilish", "Lana Del Rey"], "Lana Del Rey", "", "", "Lana Del Rey"), (["Dave"], "", "x", "Dave Grohl returns", ""), (["Raye"], "RAYE", "RAYE - x", "", "Raye"),
+    (['RAYE'], '', 'x', "South London's RAYE returns", 'RAYE'), (["ROSÉ"], "", "x", "ROSÉ’s debut", "ROSÉ"),
+    (["Suki Waterhouse"], "", "x", "Memoir of a Sparklemuffin by Suki Waterhouse. LP", "Suki Waterhouse")])
+def test_who_is_on_the_list(names, artist, title, about, found):
+    assert on_list(names, artist, title, about) == found
+
+
+@pytest.mark.parametrize("text,artist", [
+    ("Dublin's Fontaines D.C. return", ''), ("Addison’s Rae’s debut album", "Addison Rae"), ("Ariana Grande's 2026", 'Ariana Grande'), ("It's been", ''), ("This year's best", ''),
+    ("Olivia Dean's The Art of", 'Olivia Dean'), ("Fontaines D.C.'s fourth", 'Fontaines D.C.'), ("South London's RAYE", ''), ("The band's debut", ''), ("Tyler, The Creator's new", ''),
+    ("The Last Dinner Party's debut", 'The Last Dinner Party')])
+def test_whose_record_a_description_says_it_is(text, artist):
+    assert whose(text) == artist
