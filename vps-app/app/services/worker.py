@@ -332,7 +332,7 @@ def build_deal_from_analysis(analysis, *, lead_meta: dict, owner_user_id: int | 
 _REANALYZE_KEEP = {"live_market_json", "vinted_price_gbp", "before_move_json", 
     "id", "owner_user_id", "guild_name", "channel_name", "channel_id", "raw_text", "ingested_at", "posted_at", "status",
     "actual_buy_gbp", "actual_sell_gbp", "realized_profit_gbp", "notified_at",
-    "link_status", "link_status_detail", "link_checked_at", "link_dead_since", "link_dead_strikes", "link_unknown_streak",
+    "link_status", "link_status_detail", "link_checked_at", "link_dead_since", "link_dead_strikes", "link_unknown_streak", "page_answer_json",
     "also_at_json", "price_signal", "seen_in", "cart_url",
 }
 

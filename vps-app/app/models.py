@@ -233,6 +233,7 @@ class Deal(Base):
     live_market_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
     # its figures at the shop it was found at, kept when it moves to another shop: Analytics counts what was alerted (JSON)
     before_move_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    page_answer_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)  # services/page_answer.py: what its page said last (JSON)
     sold_30d_count: Mapped[int | None] = mapped_column(Integer, nullable=True)  # eBay UK sales in the last 30 days
 
     # services/valuation.py: the range one unit will sell for, and how sure we are. avg_sold_price_gbp stays the price the profit

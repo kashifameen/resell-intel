@@ -1,0 +1,2 @@
+{# What the app says of a set to keep for years, in two or three words #}
+{% macro hold_badge(h) %}<span data-hold="{{ h.level }}" class="badge {{ {'good': 'badge-good', 'fair': 'badge-fair', 'slow': 'badge-weak', 'no': 'badge-bad'}.get(h.level, 'badge-flat') }}">{{ h.label }}</span>{% endmacro %}

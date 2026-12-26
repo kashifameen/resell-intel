@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Why hold {{ h.title }} | Resell Intel UK{% endblock %}
+
+{% from "partials/money.html" import gbp %}
+{% from "partials/icons.html" import icon %}
+{% from "partials/hold_badge.html" import hold_badge %}
+
+{% block content %}
+{% macro reasons(rows, sign, tone) %}
+<ul class="mt-3 space-y-3">
+  {% for r in rows %}
+  <li class="flex gap-3 text-sm leading-relaxed text-slate-200"><span aria-hidden="true" class="mt-0.5 font-mono font-bold {{ tone }}">{{ sign }}</span>
+    <div class="min-w-0"><p class="break-words">{{ r.text }}</p>
+    {% if r.source or r.link %}<p class="mt-0.5 text-xs text-slate-400">{% if r.source %}Source: <a href="{{ study.SOURCES[r.source].url }}" target="_blank" rel="noopener noreferrer" class="underline hover:text-white">{{ study.SOURCES[r.source].name }}</a>{% endif %}{% if r.source and r.link %} · {% endif %}{% if r.link %}<a href="{{ r.link[1] }}" target="_blank" rel="noopener noreferrer" class="underline hover:text-white">{{ r.link[0] }}</a>{% endif %}</p>{% endif %}</div>
+  </li>
+  {% endfor %}
+</ul>
+{% endmacro %}
+
+<div class="mx-auto max-w-3xl space-y-5" data-hold-report="{{ h.number }}">
+  <a href="/holds" class="inline-flex items-center gap-1.5 text-sm font-medium text-slate-400 hover:text-emerald-300">← Long-term holds</a>
+
+  <section class="rounded-xl border border-line bg-panel p-4 sm:p-5">
+    <div class="flex flex-wrap items-center gap-2">{{ hold_badge(h) }}<span class="text-xs text-slate-400">LEGO {{ h.number }}{% if h.facts %} · {{ h.series }} · {{ h.facts.year }}{% if h.facts.pieces %} · about {{ "{:,}".format(h.facts.pieces) }} pieces{% endif %}{% endif %}</span></div>
+    <h1 class="mt-2 break-words text-xl font-extrabold leading-tight tracking-tight text-white sm:text-2xl">{{ h.title }}</h1>
+    {% if h.was %}<p class="mt-3 rounded-lg border border-line bg-raised px-3 py-2 text-[13px] text-slate-200" data-was>The deal you came from was {{ gbp(h.was.price) }} at {{ h.was.shop }}. {{ h.over }}{% if h.offer %} This report is about the cheapest price now.{% endif %}</p>{% endif %}
+    <p class="mt-3 text-[15px] leading-relaxed text-slate-100" data-verdict>{{ h.verdict }}</p>
+    <dl class="mt-4 grid grid-cols-2 gap-3 border-t border-line pt-4 text-xs sm:grid-cols-4">
+      <div><dt class="text-slate-400">Price now</dt><dd class="font-mono text-lg font-bold text-white">{% if h.offer %}{{ gbp(h.offer.price) }}{% else %}None{% endif %}</dd>{% if h.offer %}<dd class="break-words text-slate-400">{{ h.offer.shop }}{% if h.offer.code %}, with a code{% endif %}, {{ time_ago(h.offer.seen) }}</dd>{% endif %}</div>
+      <div><dt class="text-slate-400">UK retail price</dt><dd class="font-mono text-lg font-bold text-white">{{ gbp(h.set.rrp) }}</dd>{% if h.off >= 1 %}<dd class="text-slate-400">now {{ "%.0f"|format(h.off) }}% under</dd>{% endif %}</div>
+      <div><dt class="text-slate-400">Sells for on eBay</dt><dd class="font-mono text-lg font-bold text-white">{% if h.known %}{{ gbp(h.known.market) }}{% else %}Not known{% endif %}</dd>{% if h.known %}<dd class="text-slate-400">{% if h.known.sales %}{{ h.known.sales }} sale{{ '' if h.known.sales == 1 else 's' }}, {% endif %}{{ time_ago(h.known.on) }}</dd>{% endif %}</div>
+      <div><dt class="text-slate-400">Pay at most</dt><dd class="font-mono text-lg font-bold text-white">{% if h.pay_at_most %}{{ gbp(h.pay_at_most) }}{% else %}–{% endif %}</dd><dd class="text-slate-400">{% if h.known %}for a good hold{% else %}a guess, no eBay price{% endif %}</dd></div>
+    </dl>
+    <div class="mt-4 flex flex-wrap gap-2">
+      {% if h.offer and h.offer.url %}<a href="{{ h.offer.url }}" target="_blank" rel="noopener noreferrer" class="btn {% if h.worth_it %}btn-go{% endif %}">Buy {{ icon("open", 14) }}</a>{% endif %}
+      <a href="{{ ebay_sold_query_url('LEGO ' ~ h.number) }}" target="_blank" rel="noopener noreferrer" class="btn">eBay sold {{ icon("open", 14) }}</a>
+      {% if h.offer and h.offer.deal_id %}<a href="/log/{{ h.offer.deal_id }}" data-window-title="Log purchase" class="btn">{{ icon("plus", 16) }} Log purchase</a><a href="/reports/{{ h.offer.deal_id }}" class="btn">Deal report</a>{% endif %}
+    </div>
+  </section>
+
+  <section class="rounded-xl border border-line bg-panel p-4 sm:p-5" aria-labelledby="why" data-why>
+    <h2 id="why" class="text-base font-bold text-white">{% if h.level in ("good", "fair") %}Why it is worth holding{% else %}What speaks for holding it{% endif %}</h2>
+    {{ reasons(h.why(), "+", "text-emerald-300") }}
+  </section>
+
+  <section class="rounded-xl border border-line bg-panel p-4 sm:p-5" aria-labelledby="against" data-against>
+    <h2 id="against" class="text-base font-bold text-white">What speaks against it</h2>
+    {{ reasons(h.against(), "−", "text-rose-300") }}
+  </section>
+
+  {% set outcomes = h.outcomes() %}
+  {% if outcomes %}
+  <section class="rounded-xl border border-line bg-panel p-4 sm:p-5" aria-labelledby="sums" data-sums>
+    <h2 id="sums" class="text-base font-bold text-white">What it could make</h2>
+    <p class="mt-1 text-[13px] text-slate-400">For one bought at {{ gbp(h.offer.price) }}, after {{ "%g"|format(h.fee * 100) }}% fees and {{ gbp(h.postage) }} postage. What other sets did, not a forecast for this one.</p>
+    <table class="mt-3 w-full text-sm">
+      <thead><tr class="text-left text-xs text-slate-400"><th scope="col" class="pb-2 font-medium">When</th><th scope="col" class="pb-2 pl-3 text-right font-medium">Sells for</th><th scope="col" class="pb-2 whitespace-nowrap pl-3 text-right font-medium">You make</th></tr></thead>
+      <tbody class="divide-y divide-line">
+        {% for o in outcomes %}<tr><td class="py-2.5 text-slate-200">{{ o.when }}{% if o.rise is not none %} <span class="whitespace-nowrap text-slate-400">(+{{ "%.0f"|format(o.rise) }}%)</span>{% endif %}</td><td class="whitespace-nowrap py-2.5 pl-3 text-right font-mono text-slate-200">{{ gbp(o.sells_for) }}</td><td class="whitespace-nowrap py-2.5 pl-3 text-right font-mono font-bold {% if o.profit >= 0 %}text-emerald-300{% else %}text-rose-300{% endif %}">{{ gbp(o.profit) }}</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </section>
+  {% endif %}
+
+  <section class="rounded-xl border border-line bg-panel p-4 text-sm leading-relaxed text-slate-200 sm:p-5" aria-labelledby="plan" data-plan>
+    <h2 id="plan" class="text-base font-bold text-white">If you hold it</h2>
+    <ul class="mt-3 list-disc space-y-1.5 pl-5">
+      <li>Plan to keep it until {{ h.sell_from }} at least. Only use money you will not need before then.</li>
+      {% if h.enough_today and not h.looks_wrong %}<li>It already sells for more than your own minimum needs ({{ gbp(h.target) }}). So keep it only for a bigger profit, and sell when its price stops rising.</li>{% elif h.target and not h.looks_wrong %}<li>Sell when eBay's sold price reaches about {{ gbp(h.target) }}. {% if h.target > h.even_at %}That leaves your own minimum profit after fees and postage.{% else %}That only brings your money back: your minimum profit is set to nothing in Settings.{% endif %}</li>{% endif %}
+      <li>Look at it again when LEGO announces a new version of the same thing. That can be the moment to sell.</li>
+      <li>Keep it sealed, dry and out of the sun, and keep the receipt. A torn seal or a crushed box makes it a different thing to sell.</li>
+    </ul>
+  </section>
+
+  {% if h.odd %}<p class="rounded-xl border border-line bg-panel p-4 text-[13px] text-slate-300" data-odd>Not counted: {% for o in h.odd[:3] %}{{ gbp(o.price) }} at {{ o.shop }}{% if not loop.last %}, {% endif %}{% endfor %}. That is less than a quarter of the retail price, so it is a mistake or only a part of the set.</p>{% endif %}
+
+  {% if h.others %}
+  <section class="rounded-xl border border-line bg-panel p-4 sm:p-5" aria-labelledby="others" data-others>
+    <h2 id="others" class="text-base font-bold text-white">Also at</h2>
+    <ul class="mt-2 divide-y divide-line text-sm">{% for o in h.others[:6] %}<li class="flex items-center justify-between gap-3 py-2">{% if o.url %}<a href="{{ o.url }}" target="_blank" rel="noopener noreferrer" class="min-w-0 break-words underline hover:text-emerald-300">{{ o.shop }}{% if o.code %}, with a code{% endif %}</a>{% else %}<span>{{ o.shop }}{% if o.code %}, with a code{% endif %}</span>{% endif %}<span class="shrink-0 text-right"><span class="font-mono font-bold text-white">{{ gbp(o.price) }}</span> <span class="text-xs text-slate-400">{{ time_ago(o.seen) }}</span></span></li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+
+  <details class="rounded-xl border border-line bg-panel p-4 text-[13px] leading-relaxed text-slate-300" id="sources">
+    <summary class="cursor-pointer text-sm font-bold text-white">Where this comes from</summary>
+    <ul class="mt-3 space-y-2">{% for s in h.sources() %}<li><a href="{{ s.url }}" target="_blank" rel="noopener noreferrer" class="font-semibold text-slate-100 underline hover:text-white">{{ s.name }}</a><br />{{ s.what }}.</li>{% endfor %}</ul>
+  </details>
+</div>
+{% endblock %}

@@ -31,7 +31,7 @@ logger = logging.getLogger("resell-intel.sent-alerts")
 
 KEEP_DAYS = 60
 A_PAGE = 30
-SHELVES = {"deal": "Deals", "watchlist": "Watchlist", "retiring": "Retiring LEGO", "release": "Raffles and releases", "auction": "Auctions", "holding": "Holdings"}
+SHELVES = {"deal": "Deals", "watchlist": "Watchlist", "retiring": "Long-term holds", "release": "Raffles and releases", "auction": "Auctions", "holding": "Holdings"}
 _SHELF_OF = {"raffle": "release", "limited": "release", "drop": "release", "auctions": "auction"}  # by the kind of alert (services/notifier.py)
 CHECKED_BEFORE, CHECKED_AFTER = timedelta(hours=2), timedelta(hours=24)  # so far from the alert its own eBay check may lie
 NO_CHECK = "-"  # on an alert that was never checked, once its time for that is over
@@ -152,9 +152,9 @@ def worth_today(book, runtime, user_id: int, title: str, price: float | None, no
     if known is None or known.on < (now or datetime.now(timezone.utc)) - KNOWN_FOR:
         return ""
     sized = with_postage(runtime, title, price)
-    today = calculate_uk_roi(buy_price_gbp=price, avg_sold_price_gbp=known.market, fee_pct=sized.platform_fee_pct, shipping_gbp=sized.default_shipping_gbp, min_roi_pct=0.0,
-                             min_net_profit_gbp=0.0).net_profit_gbp
-    return f"Sells for about £{known.market:.2f} on eBay now: " + (f"£{today:.2f} profit" if today > 0 else f"a loss of £{-today:.2f}") + " if you sold it today"
+    today = round(calculate_uk_roi(buy_price_gbp=price, avg_sold_price_gbp=known.market, fee_pct=sized.platform_fee_pct, shipping_gbp=sized.default_shipping_gbp, min_roi_pct=0.0,
+                             min_net_profit_gbp=0.0).net_profit_gbp, 2)
+    return f"Sells for about £{known.market:.2f} on eBay now: " + (f"£{today:.2f} profit" if today > 0 else f"a loss of £{-today:.2f}" if today < 0 else "just your money back") + " if you sold it today"
 
 
 def first_fill(session_factory: sessionmaker[Session], now: datetime | None = None) -> int:

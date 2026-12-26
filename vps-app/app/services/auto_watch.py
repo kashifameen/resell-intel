@@ -273,6 +273,8 @@ class AutoWatch:
                 db.add(row)
                 added += 1
             elif source == "auto" or row.source in ("release", "retiring"):
+                if row.source == "retiring" and not row.hits:
+                    row.last_hit_at = None  # an offer that was too dear to hold: nobody was told of it, so it keeps nothing quiet
                 row.source = source  # a weekly find, a new release or a retiring set that has since sold for real
             row.note, row.value_gbp, row.payout_gbp, row.target_price_gbp, row.sold_30d = title[:200], value, payout, target, sold_30d
             row.last_win_at, row.expires_at = now, now + timedelta(days=self.settings.auto_watch_days)

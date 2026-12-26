@@ -481,7 +481,7 @@ class ProductMemory:
             best = payout.best
             skip = {"id", "ingested_at", "posted_at", "status", "notified_at", "also_at_json", "actual_buy_gbp", "actual_sell_gbp",
                     "realized_profit_gbp", "link_status", "link_status_detail", "link_checked_at", "link_dead_since",
-                    "link_dead_strikes", "link_unknown_streak", "before_move_json", "cart_url"}
+                    "link_dead_strikes", "link_unknown_streak", "before_move_json", "page_answer_json", "cart_url"}
             fields = {c.key: getattr(known, c.key) for c in Deal.__table__.columns if c.key not in skip}
             checked = _aware(known.ingested_at).strftime("%-d %b")
             fields.update(

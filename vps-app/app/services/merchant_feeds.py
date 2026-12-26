@@ -304,6 +304,8 @@ class MerchantFeeds:
         self.feeds: dict[str, dict[str, Any]] = {}  # feed id -> when it is due, its validators and what was in it
         self.prices: dict[str, dict[str, float]] = {}  # feed id -> product page -> the price last time
         self.aimed: dict[str, list[str]] = {}  # feed id -> the products that were at somebody's target price last time
+        self.refused: dict[str, dict[str, dict[str, Any]]] = {}  # feed id -> product -> {"product", "users" for whom it was too dear to hold} (Watchlist.not_wanted)
+        self.page_prices = None  # services/page_price.py: what a page on the feed or of an alert asks now (set in main.py)
         self.weekly_wants = lambda: 0  # searches an hour the weekly check still needs (set in main.py)
         self.waiting: dict[str, Find] = {}  # product page -> a find, until the search guard has room
         self.out: dict[str, tuple[str, Find, float]] = {}  # page key -> (product page, what was handed on, when)
@@ -312,6 +314,7 @@ class MerchantFeeds:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             self.feeds, self.prices, self.aimed = dict(data["feeds"]), dict(data["prices"]), dict(data["aimed"])
+            self.refused = {feed: {k: each for k, each in kept.items() if isinstance(each, dict)} for feed, kept in (data.get("refused") or {}).items()}
             self.waiting = {u: Find(**{**w, "payload": IngestPayload.model_validate(w["payload"])}) for u, w in data["waiting"].items()}
         except FileNotFoundError:
             pass
@@ -320,7 +323,7 @@ class MerchantFeeds:
 
     def _save(self) -> None:
         unfinished = {url: find for url, find, _ in self.out.values()}
-        data = {"feeds": self.feeds, "prices": self.prices, "aimed": self.aimed,
+        data = {"feeds": self.feeds, "prices": self.prices, "aimed": self.aimed, "refused": self.refused,
                 "waiting": {u: {**vars(f), "claimed": f.claimed or u in unfinished, "payload": f.payload.model_dump(mode="json")}
                             for u, f in {**unfinished, **self.waiting}.items()}}
         try:
@@ -451,6 +454,8 @@ class MerchantFeeds:
             with tempfile.TemporaryFile() as file:
                 if not await self._download(url, file, state):
                     self.stats["unchanged"] += 1
+                    if again := self.refused.get(name):  # the shop's list is the same, but eBay's price may not be
+                        self.refused[name] = await self._watched(name, [each["product"] for each in again.values()], self.prices.get(name, {}), set())
                     return False
                 reading = await asyncio.to_thread(self._sift, file)
         except FeedError as exc:
@@ -485,7 +490,9 @@ class MerchantFeeds:
                 part = mine[i:i + AT_A_TIME]
                 signals, usual = await asyncio.to_thread(self.history.observe_shop, shop, part)
                 await self._found(name, shop, [p for p in part if p["url"] in signals], signals, usual)
-        await self._watched(name, products, before, named_before)
+        if self.page_prices is not None:
+            await asyncio.to_thread(lambda: [self.page_prices.note(p["url"], p["title"], p["price"]) for p in products if p["price"] != before.get(p["id"], p["price"])])
+        self.refused[name] = await self._watched(name, products, before, named_before)
         self.prices[name] = {**(before if partial else {}), **{p["id"]: p["price"] for p in products}}
         self.aimed[name] = [p["id"] for p in products if p["aimed"]]
         named = reading.named | named_before if partial else reading.named
@@ -511,26 +518,34 @@ class MerchantFeeds:
             else:
                 self.waiting[p["url"]] = find
 
-    async def _watched(self, name: str, products: list[dict[str, Any]], before: dict[str, float], named_before: set[bytes]) -> None:
+    async def _watched(self, name: str, products: list[dict[str, Any]], before: dict[str, float], named_before: set[bytes]) -> dict[str, dict[str, Any]]:
         """New and cheaper products against the watchlists. In a feed read for the first time everything is new, so then only
         entries with a target price count, as for a product that was there all along when the entry was added: "tell me about
-        anything LEGO" must not set off 300 alerts. Several from one shop are one message."""
+        anything LEGO" must not set off 300 alerts. Several from one shop are one message. What was too dear to hold is asked about
+        again each time, for the user it was too dear for only: eBay may pay more by then. Returns those, for ``refused``."""
+        refused, whose = {}, {}
         if self.watchlist is None or not getattr(self.settings, "watchlist_enabled", True):
-            return
-        aimed_before, by_shop = set(self.aimed.get(name, ())), {}
+            return refused
+        aimed_before, by_shop, again = set(self.aimed.get(name, ())), {}, self.refused.get(name) or {}
         for p in products:
             if not p["wanted"]:
                 continue
             news = bool(named_before) and _short(p["id"]) not in named_before or p["price"] < before.get(p["id"], 0) * CHANGED
-            if not news and not (p["aimed"] and p["id"] not in aimed_before):
+            fresh, waiting = news or p["aimed"] and p["id"] not in aimed_before, set((again.get(p["id"]) or {}).get("users", ()))
+            if not fresh and not (p["aimed"] and waiting):
                 continue
             text = f"[Embed 1]\nTitle: {p['title']}\nURL: {p['url']}\nPrice: £{p['price']:.2f}\n" + (f"Was: £{p['was']:.2f}\n" if p["was"] else "") + f"Retailer: {p['shop']}"
-            hits = self.watchlist.check(text, [p["url"]], shop_channel(MERCHANT_FEEDS, "price-drop"), only_targets=not news)
+            hits = self.watchlist.check(text, [p["url"]], shop_channel(MERCHANT_FEEDS, "price-drop"), only_targets=not news,
+                                         not_for=() if fresh else self.watchlist.users() - waiting)
             by_shop.setdefault(p["shop"], []).extend(hits)
+            whose.update((id(hit), p) for hit in hits)
             await asyncio.sleep(0)
         for shop, hits in by_shop.items():
             self.stats["watchlist_hit"] += len(hits)
-            await self.watchlist.send_all(hits, shop)
+            for hit in await self.watchlist.send_all(hits, shop):
+                p = whose[id(hit)]
+                refused.setdefault(p["id"], {"product": {k: p[k] for k in ("id", "title", "url", "price", "was", "shop", "wanted", "aimed")}, "users": []})["users"].append(hit.user_id)
+        return refused
 
     # ---- finds, on to the paid check -------------------------------------------------------------------------
     async def _hand_on(self, find: Find) -> str:
@@ -591,7 +606,7 @@ class MerchantFeeds:
         urls = feed_urls(self.settings.affiliate_feed_urls)
         ids = {feed_id(u) for u in urls}
         self.feeds = {k: v for k, v in self.feeds.items() if k in ids}
-        self.prices, self.aimed = ({k: v for k, v in kept.items() if k in ids} for kept in (self.prices, self.aimed))
+        self.prices, self.aimed, self.refused = ({k: v for k, v in kept.items() if k in ids} for kept in (self.prices, self.aimed, self.refused))
         for old in self.path.parent.glob("merchant_feed_*.seen"):
             if old.stem.removeprefix("merchant_feed_") not in ids:
                 old.unlink(missing_ok=True)

@@ -74,6 +74,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("vinted_price_gbp", "FLOAT"),
             ("live_market_json", "TEXT NOT NULL DEFAULT '{}'"),
             ("before_move_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("page_answer_json", "TEXT NOT NULL DEFAULT '{}'"),
             ("sold_30d_count", "INTEGER"),
             ("price_signal", "VARCHAR(160) NOT NULL DEFAULT ''"),
             ("seen_in", "VARCHAR(300) NOT NULL DEFAULT ''"),

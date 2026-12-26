@@ -34,8 +34,8 @@
       </a>
 
       <nav class="ml-2 hidden min-w-0 flex-1 items-center gap-0.5 lg:flex" aria-label="Pages">
-        {% for key, href, label in [("feed", "/", "Feed"), ("drops", "/drops", "Vinyl & Drops"), ("holdings", "/holdings", "Holdings"), ("ledger", "/ledger", "Ledger"), ("watchlist", "/watchlist", "Watchlist"), ("auctions", "/auctions", "Auctions"), ("raffles", "/raffles", "Raffles"), ("scan", "/scan", "Scan")] + ([("analytics", "/analytics", "Analytics")] if admin else []) %}
-        <a href="{{ href }}" class="whitespace-nowrap rounded-lg px-2 py-1.5 text-sm font-medium transition-colors xl:px-2.5 {% if active_nav == key %}bg-raised text-white{% else %}text-slate-400 hover:text-white{% endif %}" {% if active_nav == key %}aria-current="page"{% endif %}>{{ label }}</a>
+        {% for key, href, label in [("feed", "/", "Feed"), ("drops", "/drops", "Vinyl & Drops"), ("holdings", "/holdings", "Holdings"), ("ledger", "/ledger", "Ledger"), ("watchlist", "/watchlist", "Watchlist"), ("auctions", "/auctions", "Auctions"), ("holds", "/holds", "Long-term holds"), ("raffles", "/raffles", "Raffles"), ("scan", "/scan", "Scan")] + ([("analytics", "/analytics", "Analytics")] if admin else []) %}
+        <a href="{{ href }}" class="whitespace-nowrap rounded-lg px-1.5 py-1.5 text-sm font-medium transition-colors min-[1100px]:px-2 xl:px-2.5 {% if active_nav == key %}bg-raised text-white{% else %}text-slate-400 hover:text-white{% endif %}" {% if active_nav == key %}aria-current="page"{% endif %}>{% if key == "drops" %}<span class="xl:hidden">Drops</span><span class="hidden xl:inline">{{ label }}</span>{% elif key == "holds" %}Long-term<span class="sr-only"> holds</span>{% else %}{{ label }}{% endif %}</a>
         {% endfor %}
       </nav>
 
@@ -68,7 +68,7 @@
       {% for key, href, label in [("feed", "/", "Feed"), ("drops", "/drops", "Drops"), ("scan", "/scan", "Scan"), ("holdings", "/holdings", "Holdings"), ("ledger", "/ledger", "Ledger")] %}
       <a href="{{ href }}" class="flex h-14 flex-col items-center justify-center gap-1 {% if active_nav == key %}text-emerald-300{% else %}text-slate-400 active:text-white{% endif %}" {% if active_nav == key %}aria-current="page"{% endif %}>{{ icon(key, 22) }}<span>{{ label }}</span></a>
       {% endfor %}
-      <button type="button" data-open-box="moreSheet" class="flex h-14 flex-col items-center justify-center gap-1 {% if active_nav in ('inbox', 'watchlist', 'auctions', 'raffles', 'analytics', 'alerts', 'settings') %}text-emerald-300{% else %}text-slate-400 active:text-white{% endif %}" aria-haspopup="dialog">{{ icon("more", 22) }}<span>More</span></button>
+      <button type="button" data-open-box="moreSheet" class="flex h-14 flex-col items-center justify-center gap-1 {% if active_nav in ('inbox', 'watchlist', 'holds', 'auctions', 'raffles', 'analytics', 'alerts', 'settings') %}text-emerald-300{% else %}text-slate-400 active:text-white{% endif %}" aria-haspopup="dialog">{{ icon("more", 22) }}<span>More</span></button>
     </div>
   </nav>
 
@@ -79,7 +79,7 @@
         <button type="button" data-close-box aria-label="Close" class="btn btn-quiet btn-icon">{{ icon("close") }}</button>
       </div>
       <div class="overflow-y-auto p-2">
-        {% for key, href, label, says in [("inbox", "/alerts/sent", "Past alerts", "Everything your phone was told about"), ("drops", "/drops", "Vinyl & Drops", "Limited records, books, games and what is coming"), ("watchlist", "/watchlist", "Watchlist", "Products to be told about"), ("auctions", "/auctions", "Auctions", "eBay auctions under your max bid"), ("raffles", "/raffles", "Raffles and drops", "Upcoming releases and draws")] + ([("analytics", "/analytics", "Analytics", "Channels, drop times and what-if")] if admin else []) + [("alerts", "/alerts", "Alert settings", "Choose what your phone is told about"), ("settings", "/settings", "Settings", "Profit bar, fees and discounts")] %}
+        {% for key, href, label, says in [("inbox", "/alerts/sent", "Past alerts", "Everything your phone was told about"), ("drops", "/drops", "Vinyl & Drops", "Limited records, books, games and what is coming"), ("holds", "/holds", "Long-term holds", "LEGO to buy now and keep for years"), ("watchlist", "/watchlist", "Watchlist", "Products to be told about"), ("auctions", "/auctions", "Auctions", "eBay auctions under your max bid"), ("raffles", "/raffles", "Raffles and drops", "Upcoming releases and draws")] + ([("analytics", "/analytics", "Analytics", "Channels, drop times and what-if")] if admin else []) + [("alerts", "/alerts", "Alert settings", "Choose what your phone is told about"), ("settings", "/settings", "Settings", "Profit bar, fees and discounts")] %}
         <a href="{{ href }}" class="flex min-h-[56px] items-center gap-3 rounded-lg px-3 py-2 {% if active_nav == key %}bg-raised text-emerald-300{% else %}text-slate-200 active:bg-raised{% endif %}">{{ icon(key, 22) }}<span><span class="block text-[15px] font-semibold">{{ label }}</span><span class="block text-xs text-slate-400">{{ says }}</span></span></a>
         {% endfor %}
         <button type="button" data-install hidden class="flex min-h-[56px] w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-slate-200 active:bg-raised">{{ icon("install", 22) }}<span><span class="block text-[15px] font-semibold">Install the app</span><span data-install-how class="block text-xs text-slate-400">Opens full screen from your home screen</span></span></button>
@@ -103,6 +103,7 @@
         <p><strong class="block text-white">Buying one</strong> <span class="font-semibold text-slate-100">Buy</span> opens the shop. <span class="font-semibold text-slate-100">Log</span> opens a purchase form that is already filled in; one more tap saves it to your Holdings and Ledger.</p>
         <p><strong class="block text-white">Vinyl &amp; Drops</strong> Every limited record, Warhammer book, game and collectible the app found is on <a href="/drops" class="font-semibold text-emerald-300 underline">one page</a>, with how many were made and when it is sent out. Records anybody can order until a clock runs out are listed there without an alert, unless the artist is on your <a href="/settings#artists" class="font-semibold text-emerald-300 underline">A-List</a>.</p>
         <p class="lg:hidden"><strong class="block text-white">Swipe a card</strong> Right to log a purchase, left to dismiss it. You can undo a dismissal, or mute the product for a month.</p>
+        <p><strong class="block text-white">Long-term holds</strong> Some LEGO sets lose money today and are still worth keeping. <a href="/holds" class="font-semibold text-emerald-300 underline">Long-term holds</a> lists those about to go, each with a report on why it is worth holding.</p>
         <p><strong class="block text-white">Alerts</strong> Every alert you were sent is kept under <a href="/alerts/sent" class="font-semibold text-emerald-300 underline">Past alerts</a>, the bell at the top. Choose what your phone is told about under <a href="/alerts" class="font-semibold text-emerald-300 underline">Alert settings</a>. Your profit bar, fees and discounts are under <a href="/settings" class="font-semibold text-emerald-300 underline">Settings</a>.</p>
         <div class="hidden lg:block">
           <strong class="block text-white">Keys on the feed</strong>

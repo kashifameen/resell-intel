@@ -28,6 +28,7 @@
   {% for key, label in [("all", "Live"), ("gems", "Gems"), ("near_miss", "Near misses"), ("watching", "Watching"), ("bought", "Bought"), ("passed", "Dismissed"), ("scans", "My scans"), ("disqualified", "Disqualified")] if not is_guest or key in ("all", "gems", "near_miss", "disqualified") %}
   <a href="{{ address(view=key) }}" class="tab" {% if active_filter == key or (key == 'all' and active_filter == 'high_roi') %}aria-current="page"{% endif %}>{{ label }}</a>
   {% endfor %}
+  {% if not is_guest %}<a href="/holds" class="tab">Long-term holds</a>{% endif %}
   {% if current_user and current_user.is_admin %}<a href="{{ address(view='gone') }}" title="Deals hidden because the buy link sold out or the listing ended" class="tab" {% if active_filter == 'gone' %}aria-current="page"{% endif %}>Sold out{% if gone_count %} <span class="font-mono text-xs text-slate-500">{{ gone_count }}</span>{% endif %}</a>{% endif %}
   {% if active_filter in ('all', 'high_roi', 'gems') %}<a href="{{ address() }}&hide_dq={{ '0' if hide_disqualified else '1' }}" title="Remembered on this device" class="tab ml-auto font-medium">{{ "Show disqualified too" if hide_disqualified else "Hide disqualified" }}</a>{% endif %}
 </nav>
