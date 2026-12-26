@@ -44,15 +44,14 @@ from app.services.watchlist import WatchHit
 logger = logging.getLogger("resell-intel.vinyl-drops")
 
 LEAST_SALES, KNOWN_DAYS = 2, 30  # what an eBay price of the app's own must rest on to be a reason
-AGAIN_DAYS = 14  # a record that is back after so long is told again
 AT_ONCE = 3  # more records than this from one read: one message for all of them
 _RECORD_RE = re.compile(r"\b(?:vinyl|\d?x?lps?|picture\s+disc|pressed|pressing|splatter|swirl|liquid|(?:7|10|12)\s?(?:\"|”|''|-?inch))", re.IGNORECASE)
 # What it is, at the end of its name or its type: "Bicep Tour T-Shirt", "Slug (Cassette)". Not "Magical Mystery Tour" or "LP + Signed Poster"
 _NOT_A_RECORD_RE = re.compile(r"\b(?:t-?shirt|tee|hoodie|tote(?:\s+bag)?|slipmat|cassette|cd|poster|gift\s*card|tickets?|beanie|socks|mug|sticker|pin\s+badge|key\s?ring|art\s+print|record\s+frame|jumper|sweatshirt|mystery\s+(?:box|record|bundle|vinyl|lp))s?\b", re.IGNORECASE)
 _RECORD_FIRST_RE = re.compile(r"\b(?:(?P<record>vinyl|\d?x?lps?|picture\s+disc|splatter)|cds?|cassettes?|books?|hardback|paperback|t-?shirts?|hats?|cap|hoodies?|tickets?)\b", re.IGNORECASE)
 _WITH_IT_RE = re.compile(r"(?:\+|&|\bwith\b|\bincl\w*|\bplus\b).*$", re.IGNORECASE)
-_WORN_RE = re.compile(r"\b(?:b[\s-]?grade|ex[\s-]?display|pre[\s-]?owned|second[\s-]?hand|used|test\s+press(?:ing)?s?\s+\(used\)|(?:dented|bumped|creased|damaged)\s+(?:sleeve|corner|copy|copies|box|stock)|\((?:damaged|dented|bumped|creased)\))\b", re.IGNORECASE)
-_SIGNED_RE = re.compile(r"(?<!un)(?<!not )\b(?:signed|autographed)\b", re.IGNORECASE)
+_WORN_RE = re.compile(r"\b(?:b[\s-]?grade|ex[\s-]?display|pre[\s-]?owned|second[\s-]?hand|(?<!the )used\s+(?:vinyl|lps?|cop(?:y|ies)|records?|condition)|(?:dented|bumped|creased|damaged)\s+(?:sleeve|corner|copy|copies|box|stock))\b|\((?:damaged|dented|bumped|creased|used)\b|(?<!the )\bused\s*$|[-–]\s*used\b\s*(?:$|[-–])", re.IGNORECASE)  # "The Used" and "Used to This" are names
+_SIGNED_RE = re.compile(r"(?<!un)(?<!not )\b(?:signed(?!,?\s+(?:&\s+)?sealed)|autographed)\b", re.IGNORECASE)  # "Signed, Sealed & Delivered"
 _LIMITED_RE = re.compile(r"\blimited[\s-]+(?:\w+[\s-]+){0,2}(?:edition|press(?:ing)?|run|vinyl|lp|copies|quantit)", re.IGNORECASE)
 # "exclusive 'Atlantic Red' liquid-filled LP" and "pressed to flower filled LP with pull-out booklet via Bad World", but not "vinyl LP with an
 # exclusive interview", "recorded exclusively at Abbey Road" or "black vinyl LP. Shipped by Bad World"
@@ -315,7 +314,7 @@ class VinylDrops:
     @staticmethod
     def _heard(row: DropItem, user_id: int) -> bool:
         """Told already, and not so long ago that its coming back is news."""
-        return drop_items.was_told(row, user_id) and row.told_at is not None and drop_items.aware(row.told_at) > datetime.now(timezone.utc) - timedelta(days=AGAIN_DAYS)
+        return drop_items.was_told(row, user_id) and row.told_at is not None and drop_items.aware(row.told_at) > datetime.now(timezone.utc) - timedelta(days=drop_items.AGAIN_DAYS)
 
     async def _tell(self, user: _User, shop: str, base_url: str, channel: str, products: list[dict[str, Any]], reasons: dict[str, Reason], numbers: dict[str, int]) -> set[str]:
         """One message for each record this user has a reason to hear of, or one for all of them."""

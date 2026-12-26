@@ -859,3 +859,66 @@ def test_a_drop_message_goes_out_like_the_others_but_never_as_high_priority(app,
     one, two = sent
     assert one["kind"] == "drop" and one["click_url"].endswith(f"/drops?show=d{number}#drop-d{number}") and one["links"][0] == ("Shop page", f"{SRG}/products/paper-harbour")
     assert two["click_url"].endswith(f"/drops?show=d{number},d{number + 1}#drop-d{number}") and two["links"][0] == ("Shop page", "")
+
+
+# ---- the second review, 26 Dec 2026 ----
+def _taken_down_after_the_first_message(world):
+    shop = world.shops["superraregames.com"]
+    shop |= {"/products.json": [listed("SRG#170: Paper Harbour (Switch)", "paper-harbour", 1)], "/products/paper-harbour": srg_page()}
+    world.run(60 * 24 * 5, tell=True)
+    page, products = shop.pop("/products/paper-harbour"), shop["/products.json"]
+    shop["/products.json"] = []
+    world.run(60 * 24, tell=True)
+    assert world.rows()[0].taken_off and len(world.told) == 1
+    return shop, page, products
+
+
+def test_a_drop_the_shop_puts_back_is_told_as_it_opens(world):
+    shop, page, products = _taken_down_after_the_first_message(world)
+    shop["/products/paper-harbour"], shop["/products.json"] = page, products
+    world.run(60 * 48, tell=True)
+    assert not world.rows()[0].taken_off and [t for t, _, _ in world.told][1:] == ["OPENS AT 18:00: SRG#170: Paper Harbour (Switch) - £37.20"]
+
+
+def test_a_page_that_stays_away_is_asked_for_once_a_day(world):
+    shop, _, products = _taken_down_after_the_first_message(world)
+    shop["/products.json"] = products  # the list has it, its page is not found
+    before = world.paths().count("/products/paper-harbour")
+    world.run(60 * 24, tell=True)
+    assert world.paths().count("/products/paper-harbour") - before <= 2 and world.rows()[0].taken_off
+
+
+def test_a_drop_the_shop_took_down_comes_back_with_the_research_list(world):
+    _taken_down_after_the_first_message(world)
+    world.app.state.settings.drop_research_enabled = True
+    row, = _take(world, {"lane": "game", "title": "Paper Harbour (Switch)", "opens": "2026-11-12T18:00", "url": f"{SRG}/products/paper-harbour", "limited_words": "limited to 4,000"})
+    assert not row.taken_off and row.source == "research"
+    world.run(60 * 48, tell=True)
+    assert len(world.told) == 2 and world.told[1][0].startswith("OPENS AT 18:00")
+
+
+def test_the_one_phone_that_failed_is_tried_again_and_the_other_is_left_alone(world):
+    with world.app.state.session_factory() as db:
+        db.add(User(email="two@example.com", password_hash="x", is_admin=False))
+        db.commit()
+        one, two = db.execute(select(User.id).order_by(User.id)).scalars()
+    got, down = [], {two}
+
+    async def notify(user_id, title, body, drops):
+        if user_id not in down:
+            got.append((user_id, title.split(":")[0]))
+        return user_id not in down
+
+    world.calendar.notify = notify
+    world.add()
+    world.tell("2026-11-12T17:45")
+    world.tell("2026-11-12T17:46")
+    assert got == [(one, "OPENS AT 18")]
+    world.tell("2026-11-12T17:51")  # still down
+    down.clear()
+    for minute in range(52, 60):
+        world.tell(f"2026-11-12T17:{minute}")
+    assert got == [(one, "OPENS AT 18"), (two, "OPENS AT 18")] and world.rows()[0].told_to == f",{one},{two},"
+    world.calendar._late = [dc._Late(two, {world.rows()[0].id: "2026-11-12T18:00"}, True, world.now)]
+    world.tell("2026-11-12T19:00")  # too late to be of use
+    assert len(got) == 2

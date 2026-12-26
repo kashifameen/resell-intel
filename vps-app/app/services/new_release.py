@@ -74,7 +74,9 @@ _AHEAD_RE = re.compile(  # not out yet, or out today
     r"\bpre-?\s?(?:orders?|sale)\b|\bcoming\s+soon\b|\bnew\s+(?:series|release|launch|drop)\b|\brelease(?:s|d)?\s*(?:date|day|on|today|:)|\blaunch(?:es|ed|ing)?\b"
     r"|\bdrop(?:s|ped|ping)?\s+(?:today|now|at|on|live)\b|\bjust\s+(?:dropped|released|landed|announced)\b|\b(?:out|now)\s+(?:now|live|available)\b|\bgoes?\s+live\b", re.IGNORECASE)
 _PRE_ORDER_RE = re.compile(r"\bpre-?\s?(?:orders?|sale)\b", re.IGNORECASE)
-_STOCK_LINE_RE = re.compile(r"\b(?:stock|qty|quantity|sizes?|in\s+total|left)\b", re.IGNORECASE)
+# A stock checker's own field, "Stock: 120 available" or "120 in total": no edition of 120. Not "Limited to 500 copies. In stock now"
+_STOCK_LINE_RE = re.compile(
+    r"^\W*(?:description:\W*)?(?:(?:(?:in|total|current|available)\s+)?(?:stock|qty|quantity|sizes?)\b[\w\s]{0,20}[:=]|(?:in\s+)?total\s*[:=]|\d[\d,]*\s+(?:in\s+total|in\s+stock|left)\W*$)", re.IGNORECASE)
 _PLAIN_EDITION_RE = re.compile(r"\bpaper\s?back\b|\bmmpb\b|\bcassettes?\b", re.IGNORECASE)
 _FILM_RE = re.compile(r"\b(?:ultra\s+hd|uhd|blu-?\s?ray|steel\s?book)\b", re.IGNORECASE)  # ("4K" alone is a drone, a camera or a television)
 _COLLECTORS_RE = re.compile(r"\bcollector'?s?\s+(?:[\w-]+\s+){0,2}?ed(?:itio)?ns?\b", re.IGNORECASE)
@@ -214,7 +216,9 @@ class NewReleaseAlert:
             "cart_url": _checkout(lead, post)["cart_url"], "image": next(iter(lead.image_urls or []), ""), "price_gbp": post.price, "note": note,
             "edition": edition_of(facts), "run_size": facts.get("copies"), "numbered": facts.get("numbered", False), "said": edition_line(facts) if facts.get("copies") or facts.get("numbered") else "",
             "pre_order": facts.get("pre_order", False), "out_on": facts.get("out_on", "")}])
-        return found.get(post.product_url, 0)
+        number = found.get(post.product_url, 0)
+        drop_items.note_alerted(self.session_factory, number, post.product_url, title)  # a watchlist hit goes out before the post gets here
+        return number
 
     def _who(self, title: str, price: float, value: float) -> list[tuple[int, float]]:
         from app.services.research import calculate_uk_roi
@@ -239,7 +243,7 @@ class NewReleaseAlert:
         title, today = plain_title(post.title), datetime.now(LONDON).date().isoformat()
         key = key_of(title, post.product_url)
         lane = lane_of(title, post.product_url) or ("film" if _FILM_RE.search(title) and not _GAME_RE.search(title) else GAME)
-        said_there = ". ".join(line for line in lead.unified_text.splitlines() if not _STOCK_LINE_RE.search(line))  # "Stock: 120 available" is no edition of 120
+        said_there = ". ".join(line for line in lead.unified_text.splitlines() if not _STOCK_LINE_RE.search(line))
         facts = facts_of(title, said_there, sort="pre-order" if _PRE_ORDER_RE.search(lead.unified_text) else "")
         number = self._list(lead, post, drop_items.LIMITED, lane, title, said, facts)
         capped_record = lane == VINYL and edition_of(facts) == CAPPED  # "alert immediately": outside the day's six, and it takes no place among them

@@ -4,7 +4,8 @@ The user, 26 Dec 2026: "I'm receiving push notifications for vinyl and other new
 web app." So whoever finds one stores it here first and only then tells anybody, and the alert opens it here. What is not told, because as
 many are made as are ordered (services/scarcity.py), is here as well and says so.
 
-A product is its page: the same record found by the shop watcher and posted in a Discord channel is one entry.
+A product is its page: the same record found by the shop watcher and posted in a Discord channel is one entry. Two pressings that a channel
+posts from one page ("Red, /500" and "Signed, /100") are two, and so are two books posted with the shop's list of pre-orders.
 """
 
 from __future__ import annotations
@@ -14,19 +15,20 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.models import Drop, DropItem, Raffle
+from app.models import Drop, DropItem, Raffle, SentAlert, web_link
 from app.services.lanes import VINYL
 from app.services.one_card import page_of as shop_page
 from app.services.scarcity import CAPPED, UNSTATED, VAULT
 
 logger = logging.getLogger("resell-intel.drop-items")
 
+AGAIN_DAYS = 14  # what is back after so long is news again
 KEEP_DAYS = 60  # after it sold out or was last seen, as long as an alert about it is kept (services/sent_alerts.py)
 MOST_SHOWN = 40  # items one alert can name in its address
 LABEL, SHOP, LIMITED, UNSOLD = "label", "shop", "limited", "unsold"  # who found it: a label's own shop, a record shop, services/new_release.py (two)
@@ -54,15 +56,49 @@ def key_of(url: str, lane: str = "") -> str:
 
 
 # "warhammer.com/en-GB/pre-orders": a channel posts it for each of the books on it
-_LIST_PAGE_RE = re.compile(r"^/?(?:[a-z]{2}(?:[-_][a-z]{2})?/?)?$|/(?:pre-?orders?|new|new-in|new-releases?|coming-soon|latest|exclusives?|limited-editions?|whats-new|sale|search|shop|store)/?$|/(?:collections?|categor(?:y|ies)|c|plp)/(?!.*/products?/)[^?#]*$", re.IGNORECASE)
+_LIST_PAGE_RE = re.compile(
+    r"^/?(?:[a-z]{2}(?:[-_][a-z]{2})?/?)?$|/(?:new|new-in|new-and-exclusive|new-arrivals|new-releases?|coming-soon|latest|exclusives?|limited-editions?|whats-new|sale|search|shop|store|plp)/?$"
+    r"|/pre-?orders?(?:\.\w{2,5})?/?$|/(?:pre-?orders?|campaigns?)/[\w-]+/?$|/(?:collections?|categor(?:y|ies)|c|plp)/(?!.*/products?/)[^?#]*$", re.IGNORECASE)
+_ANY_NAME = frozenset(  # words that say nothing of which product it is
+    "a an the and of with for on in by new limited edition editions exclusive exclusively vinyl lp 2lp 3lp lps record records album pre order preorder hardback hardcover book collector collectors s "
+    "version pressing variant release special deluxe uk official".split())
 
 
-def _key_for(f: dict[str, Any]) -> str:
-    """Its page. Of a page that lists many products, the page and the name."""
-    key = key_of(f.get("url") or "", f.get("lane") or "")
-    if key and f.get("source") in (LIMITED, UNSOLD) and _LIST_PAGE_RE.search(urlsplit(f["url"]).path):
-        return hashlib.sha256(f"{key}:{' '.join(re.findall(r'[^\W_]+', f['title'].lower()))}".encode()).hexdigest()
-    return key
+def _words(title: str) -> set[str]:
+    return set(re.findall(r"[^\W_]+", (title or "").lower())) - _ANY_NAME
+
+
+def _which(url: str) -> str:
+    """The colour or pressing a Shopify address names."""
+    return next((value for name, value in parse_qsl(urlsplit(url or "").query) if name.lower() == "variant"), "")
+
+
+def _another(row: DropItem, title: str, url: str, copies: int | None = None) -> bool:
+    """Whether a post from the page of ``row`` is about something else there. The words of one product's posts vary: those of two share little."""
+    mine, theirs, ours, named = _which(url), _which(row.url), _words(title), _words(row.title)
+    if mine and mine == theirs:
+        return False
+    if copies and row.run_size and copies != row.run_size:
+        return True
+    if mine and theirs:
+        return ours != named
+    return bool(ours and named) and 2 * len(ours & named) < min(len(ours), len(named))
+
+
+def _named_key(page: str, title: str) -> str:
+    return hashlib.sha256(f"{page}:{' '.join(re.findall(r'[^\W_]+', title.lower()))}".encode()).hexdigest()
+
+
+def _keys_for(db: Session, f: dict[str, Any]) -> tuple[str, str]:
+    """(what it is kept under, its product page): the page; of a page with several products the page and the name, and no page of its own."""
+    page = key_of(f.get("url") or "", f.get("lane") or "")
+    if not page or f.get("source") not in (LIMITED, UNSOLD):
+        return page, page
+    if _LIST_PAGE_RE.search(urlsplit(f["url"]).path):
+        return _named_key(page, f["title"]), ""
+    there = db.execute(select(DropItem).where(DropItem.page == page).order_by(DropItem.id)).scalars().all()
+    own = next((r for r in there if r.source in (LABEL, SHOP)), None) or next((r for r in there if not _another(r, f["title"], f["url"], f.get("run_size"))), None)
+    return own.key if own is not None else page if not there else _named_key(page, f"{f['title']} {f.get('run_size') or ''} {_which(f['url'])}"), page
 
 
 def put(session_factory: sessionmaker[Session], found: list[dict[str, Any]], now: datetime | None = None) -> dict[str, int]:
@@ -81,7 +117,8 @@ def put(session_factory: sessionmaker[Session], found: list[dict[str, Any]], now
 
 def _put(session_factory: sessionmaker[Session], found: list[dict[str, Any]], now: datetime) -> dict[str, int]:
     with session_factory() as db:
-        keys = {key: f for f in found if f.get("title") and (key := _key_for(f))}
+        placed = [(*_keys_for(db, f), f) for f in found if f.get("title")]
+        keys, pages = {key: f for key, _, f in placed if key}, {key: page for key, page, _ in placed}
         rows = {r.key: r for r in db.execute(select(DropItem).where(DropItem.key.in_(keys))).scalars()} if keys else {}
         for key, f in keys.items():
             row = rows.get(key)
@@ -91,6 +128,7 @@ def _put(session_factory: sessionmaker[Session], found: list[dict[str, Any]], no
                 db.add(row)
             elif f.get("in_stock", True) and not row.in_stock:
                 row.changed_at = now  # back
+            row.page = pages[key]
             _fill(row, f)
             row.in_stock, row.seen_at = f.get("in_stock", True), now
         db.commit()
@@ -108,7 +146,7 @@ def _fill(row: DropItem, f: dict[str, Any]) -> None:
         if name == "numbered" and not value or name == "edition" and value == UNSTATED and row.edition == VAULT and not sure:
             continue  # a post that leaves it out takes nothing back
         setattr(row, name, str(value)[:_TEXTS[name]] if name in _TEXTS else value)
-    if row.run_size or row.numbered:
+    if row.run_size or row.numbered and row.edition != VAULT:  # numbered, and as many as are ordered: still a vault
         row.edition = CAPPED
 
 
@@ -120,12 +158,12 @@ def gone(session_factory: sessionmaker[Session], urls: Iterable[str], now: datet
         if not keys and not at:
             return 0
         with session_factory() as db:
-            fits = DropItem.key.in_(keys)
+            fits = DropItem.page.in_(keys)
             if at:
                 still = {key_of(u) for u in but}
                 missing = [key for key, url in db.execute(select(DropItem.key, DropItem.url).where(DropItem.in_stock.is_(True), DropItem.source.in_((LABEL, SHOP))))
                            if url.startswith(f"{at.rstrip('/')}/") and key not in still]
-                fits = DropItem.key.in_({*keys, *missing})
+                fits = or_(fits, DropItem.key.in_(missing))
             n = db.execute(update(DropItem).where(fits, DropItem.in_stock.is_(True)).values(in_stock=False, changed_at=now)).rowcount
             db.commit()
             return n
@@ -138,8 +176,10 @@ def told(session_factory: sessionmaker[Session], ids: Iterable[int], user_id: in
     """This user's phone was told about them. What the alert said of their profit is not kept here: the page is open to everybody."""
     try:
         with session_factory() as db:
+            now = now or datetime.now(timezone.utc)
             for row in db.execute(select(DropItem).where(DropItem.id.in_([n for n in ids if n]))).scalars():
-                row.told_at = now or datetime.now(timezone.utc)
+                _news_again(row, now)
+                row.told_at = now
                 note_told(row, user_id)
             db.commit()
     except Exception as exc:
@@ -188,14 +228,45 @@ def told_draw(session_factory: sessionmaker[Session], number: str, user_id: int)
         logger.warning("Could not note who was told: %s", exc.__class__.__name__)
 
 
-def told_page(session_factory: sessionmaker[Session], urls: Iterable[str], user_id: int) -> None:
-    """An alert about these shop pages reached the user, whoever sent it: a watchlist hit, say. Their entries here, if there are any, say so too."""
+def _news_again(row: DropItem, now: datetime) -> None:
+    """A record of a shop's that is back after weeks is told anew: who heard of it then has not heard of it now, and is tried again if their
+    phone does not answer."""
+    if row.source in (LABEL, SHOP) and row.told_at is not None and aware(row.told_at) <= now - timedelta(days=AGAIN_DAYS):
+        row.told_to = ""
+
+
+def told_page(session_factory: sessionmaker[Session], about: Iterable[tuple[str, str]], user_id: int) -> None:
+    """An alert about these (shop page, title) reached the user, whoever sent it: a watchlist hit, say. Their entries here, if there are any,
+    say so too."""
     try:
+        now = datetime.now(timezone.utc)
         with session_factory() as db:
-            keys = {key for url in urls for key in (key_of(url), key_of(url, VINYL))} - {""}
-            for row in db.execute(select(DropItem).where(DropItem.key.in_(keys))).scalars() if keys else ():
-                note_told(row, user_id)
-                row.told_at = datetime.now(timezone.utc)
+            for url, title in about:
+                keys = {key_of(url), key_of(url, VINYL)} - {""}
+                there = db.execute(select(DropItem).where(or_(DropItem.page.in_(keys), DropItem.url == web_link(url)))).scalars().all() if keys else []
+                for row in there:
+                    if len(there) == 1 and row.page or not _another(row, title, url):
+                        _news_again(row, now)
+                        note_told(row, user_id)
+                        row.told_at = now
+            db.commit()
+    except Exception as exc:
+        logger.warning("Could not note who was told: %s", exc.__class__.__name__)
+
+
+def note_alerted(session_factory: sessionmaker[Session], number: int, url: str, title: str) -> None:
+    """Whoever had an alert about this page within the last day, before it was listed here, was told of it."""
+    try:
+        now = datetime.now(timezone.utc)
+        with session_factory() as db:
+            if (row := db.get(DropItem, number) if number else None) is None or not web_link(url):
+                return
+            sent = db.execute(select(SentAlert.user_id, SentAlert.product_title).where(SentAlert.product_url == web_link(url), SentAlert.reached.is_(True),
+                                                                                       SentAlert.sent_at >= now - timedelta(days=1))).all()
+            for user_id, about in sent:
+                if not was_told(row, user_id) and not _another(row, about, url):
+                    note_told(row, user_id)
+                    row.told_at = now
             db.commit()
     except Exception as exc:
         logger.warning("Could not note who was told: %s", exc.__class__.__name__)

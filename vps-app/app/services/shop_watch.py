@@ -656,7 +656,8 @@ class ShopWatch:
         if products or everything:
             if shop.kind == VINYL:
                 known = [self._with_facts(p) for p in products.values()]
-                await self._announce(shop, [p for p in known if p["id"] in changes and changes[p["id"]].kind != "price-drop" and p["record"] and edition_of(p) == CAPPED], known, counts, early=True)
+                await self._announce(shop, [p for p in known if p["id"] in changes and changes[p["id"]].kind != "price-drop" and p["record"] and edition_of(p) == CAPPED
+                                            and (p["copies"] or not shop.label)], known, counts, early=True)  # (only numbered: its page may say that it is a vault)
                 shown = await self._read_records(client, shop, list(products.values()), changes, counts)
                 products = {p["id"]: p for p in shown}
                 changes = {i: replace(c, product=products[i]) for i, c in changes.items()}
@@ -668,7 +669,7 @@ class ShopWatch:
                             counts: Counter) -> list[dict[str, Any]]:
         """At a label's own shop the pages of a few records in stock are read, once each: when its vault closes and when it comes out are
         said nowhere else. What is new or back comes first, and its page again, for a record can be back without a vault; so can one whose vault
-        should have closed. A capped one is left for last: that it is, its description says, and everybody has been told."""
+        should have closed. One whose number of copies is known is left for last: that its description says, and everybody has been told."""
         now = time.time()
         self.facts = {u: f for u, f in self.facts.items() if now - f["seen"] < FACTS_DAYS * 86400}
         here = {p["url"] for p in products}
@@ -677,8 +678,8 @@ class ShopWatch:
         if shop.label:
             fresh = {c.product["url"] for c in changes.values() if c.kind != "price-drop"}
             to_read = [p for p in products if p["available"] and p["price"] and p["record"]
-                       and (p["url"] in fresh and edition_of(p) != CAPPED or p["url"] not in self.facts or self._vault_should_be_closed(self.facts[p["url"]], now))]
-            to_read.sort(key=lambda p: (p["url"] not in fresh, edition_of(p) == CAPPED, not p["pre_order"]))
+                       and (p["url"] in fresh and not p["copies"] or p["url"] not in self.facts or self._vault_should_be_closed(self.facts[p["url"]], now))]
+            to_read.sort(key=lambda p: (p["url"] not in fresh, bool(p["copies"]), not p["pre_order"]))
             for p in to_read[:MAX_RECORD_PAGES] if time.time() >= self.refused_until.get(f"{shop.name}{PAGES}", 0.0) else []:
                 if not await self._may_read(client, shop, p["url"], counts):
                     break
@@ -743,12 +744,18 @@ class ShopWatch:
         now = time.time()
         self.hushed = {u: at for u, at in self.hushed.items() if now - at < DROP_AGAIN_DAYS * 86400}
         if not first:
-            for url, users in (await self.drops.look_again(shop.name, shop.base_url, shop_channel(shop.name, "new"), in_stock, hushed=self.hushed, heard=self._heard)).items():
+            for url, users in (await self.drops.look_again(shop.name, shop.base_url, shop_channel(shop.name, "new"), in_stock, hushed=self.hushed,
+                                                                heard=lambda url, user_id: self._heard(url, user_id) or self._waits(url, user_id))).items():
                 self._note_told(url, users)
 
     def _heard(self, url: str, user_id: int) -> bool:
         when, users = self.told_drops.get(url, (0.0, []))
         return bool(when) and (users is None or user_id in users)
+
+    def _waits(self, url: str, user_id: int) -> bool:
+        """This user's message about it failed: _announce sends it again at the next read. (Without names: everybody's did.)"""
+        late = self.untold.get(url)
+        return late is not None and (not late["users"] or user_id in late["users"])
 
     def _note_told(self, url: str, users: set[int]) -> None:
         _, before = self.told_drops.get(url, (0.0, []))

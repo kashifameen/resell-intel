@@ -921,7 +921,8 @@ class DropItem(Base):
     __table_args__ = {"sqlite_autoincrement": True}  # a number stands in an alert on somebody's phone: it is never given to another one
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    key: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)  # its page (services/drop_items.py key_of)
+    key: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)  # its page, or the page and its name (services/drop_items.py)
+    page: Mapped[str] = mapped_column(String(64), default="", index=True, nullable=False)  # its product page; "" for a shop's list, which is no one's own
     source: Mapped[str] = mapped_column(String(16), default="", nullable=False)  # label / shop / limited / unsold
     lane: Mapped[str] = mapped_column(String(16), default="", nullable=False)
     title: Mapped[str] = mapped_column(String(300), default="", nullable=False)

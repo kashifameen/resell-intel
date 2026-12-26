@@ -14,7 +14,7 @@ from app.services.link_checker import classify_buy_link
 from app.services.shop_list import SHOPS, known_shop, product_data_allowed
 from app.services.shop_watch import USER_AGENT, LabelPages, ShopWatch, parse_shopify_products
 from app.services.sources import KEYS
-from app.services.vinyl_drops import VinylDrops, limited_pressing, pressing_title, record_page
+from app.services.vinyl_drops import VinylDrops, is_record, is_signed, limited_pressing, pressing_title, record_page
 from app.services.watchlist import hit_alert
 
 BLOOD, WORLD = "https://blood-records.co.uk", "https://bad-world.co.uk"
@@ -428,3 +428,15 @@ def test_an_update_from_the_old_version_lists_what_is_on_sale(app, web, labels):
     assert set(rows(app)) == {"r1", "r2"} and after.told == []
     asyncio.run(after.poll())
     assert not blood(after).unlisted
+
+
+@pytest.mark.parametrize("title,yes", [('Signed, Sealed & Delivered: Exclusive Red Vinyl LP', False), ('Signed Sealed Delivered LP', False), ('Blue Vinyl LP + Signed Print', True), ('Album (Signed)', True)])
+def test_signed_as_a_fact_and_not_as_a_song(title, yes):
+    assert bool(is_signed({"title": title})) is yes
+
+
+@pytest.mark.parametrize("title,yes", [
+    ('The Used - In Love And Death', True), ('Used To This LP', True), ('Artist - Album (Used)', False), ('Artist - Album LP used', False),
+    ('Used vinyl: Artist - Album', False), ('We Used To Wait 12"', True), ('Artist - Album - Used copy', False), ('Artist - Album (damaged)', False)])
+def test_used_as_a_condition_and_not_as_a_name(title, yes):
+    assert is_record(title, "", "pressed to vinyl", label=True) is yes

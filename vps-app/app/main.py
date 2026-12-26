@@ -179,7 +179,7 @@ def create_app(
             also_admin_channels=is_admin,
         )
         if sent and hit.url and hit.source not in ("limited", "unsold", "drop"):  # (those note it themselves)
-            drop_items.told_page(session_factory, [hit.url], hit.user_id)
+            drop_items.told_page(session_factory, [(hit.url, hit.title)], hit.user_id)
         return sent
 
     async def _holding_alert(user_id: int, title: str, body: str, sure: bool, number: int = 0) -> bool:
@@ -192,7 +192,7 @@ def create_app(
                                   items=[(hit.title + (f": £{hit.price_gbp:.2f}" if hit.price_gbp is not None else ""), hit.url) for hit in hits])
         sent = await _own_alert(user_id, title, body, "/holds" if retiring else "/watchlist", "Long-term holds" if retiring else "My watchlist", "watchlist", about=about)
         if sent and not retiring:
-            drop_items.told_page(session_factory, [hit.url for hit in hits if hit.url], user_id)
+            drop_items.told_page(session_factory, [(hit.url, hit.title) for hit in hits if hit.url], user_id)
         return sent
 
     async def _drop_alert(user_id: int, title: str, body: str, drops: list[int]) -> bool:

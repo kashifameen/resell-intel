@@ -17,6 +17,7 @@ An alert about any of them opens it here, or on /raffles where its estimate is. 
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable
@@ -31,7 +32,7 @@ from app.services.drop_calendar import LANE_NAMES as CALENDAR_NAMES, full_name, 
 from app.services.drop_items import MOST_SHOWN, aware, was_told
 from app.services.normalizer import _CARDS_RE, _LEGO_WORD_RE
 from app.services.raffles import is_invite_text, preorder_label
-from app.services.scarcity import CAPPED, LONDON, UNSTATED, VAULT, artist_in, is_long_wait, is_numbered, last_day, on_list, wait_days
+from app.services.scarcity import CAPPED, LONDON, UNSTATED, VAULT, artist_in, is_long_wait, last_day, on_list, wait_days
 from app.services.vinyl_drops import is_signed, wait_words, when_out
 
 GONE_DAYS = 14  # how long something sold out, closed or opened stays at the end of the page
@@ -45,6 +46,9 @@ CAPPED_ONLY, COMING, VAULTS, GONE = "capped", "coming", "vault", "gone"
 KINDS = {CAPPED_ONLY: "Numbered / Capped", COMING: "Coming up", VAULTS: "Open vaults"}  # how scarce or how soon, never what it is
 LANE_NAMES = {**CALENDAR_NAMES, "cards": "Trading cards", "film": "Films"}
 NO_ALERT, RELEASE = "Listed only, no alert", "Upcoming release"
+
+
+_CARD_WORDS_RE = re.compile(r"\b(?:tcg|trading\s+cards?|booster|elite\s+trainer|hobby\s+box|blaster\s+box)\b", re.IGNORECASE)
 
 
 @dataclass
@@ -90,12 +94,22 @@ def is_told(drop: Drop, artists: list[str]) -> bool:
 
 
 def _is_capped(drop: Drop) -> bool:
-    return bool(drop.run_size or drop.numbered) or is_numbered(full_name(drop))
+    return bool(drop.run_size or drop.numbered)
 
 
 def is_lego_or_cards(title: str, url: str = "") -> bool:
-    """What the app has always followed: it has its own pages, and is not mixed into this one."""
-    return bool(_LEGO_WORD_RE.search(title or "") or "lego.com" in (url or "").lower() or _CARDS_RE.search(title or "") or is_card_product(title))
+    """What the app has always followed: it has its own pages, and is not mixed into this one. A console, a video game, a book or a record
+    that only has such a name ("LEGO Party! Nintendo Switch 2", "Brat, Holo Vinyl") is none of it."""
+    title = title or ""
+    if _CARD_WORDS_RE.search(title) or lanes._CARD_GAME_RE.search(title) and not lanes._NO_CARDS_RE.search(title):
+        return True
+    if lanes._CONSOLE_RE.search(title):
+        return False
+    if _LEGO_WORD_RE.search(title) or "lego.com" in (url or "").lower():
+        return True
+    if lanes._NO_CARDS_RE.search(title) or lanes.lane_of(title, url) in (lanes.VINYL, lanes.BOOK, lanes.GAME):
+        return False
+    return bool(_CARDS_RE.search(title) or is_card_product(title))
 
 
 def _why_silent(tone: str, vinyl: bool) -> str:
@@ -193,7 +207,7 @@ def _ids(show: str) -> list[str]:
 def named(db: Session, show: str, user_id: int, artists: list[str], now: datetime | None = None) -> list[Card]:
     """The ones an alert is about, whatever has become of them since."""
     now, ids = now or datetime.now(timezone.utc), _ids(show)
-    numbers = {kind: [int(i[1:]) for i in ids if i[0] == kind and i[1:].isdigit() and len(i) < 12] for kind in "id"}
+    numbers = {kind: [int(i[1:]) for i in ids if i[0] == kind and i[1:].isascii() and i[1:].isdigit() and len(i) < 12] for kind in "id"}
     found: dict[str, Card] = {}
     if numbers["i"]:
         found |= {f"i{r.id}": _of_item(r, user_id, artists, now) for r in db.execute(select(DropItem).where(DropItem.id.in_(numbers["i"]))).scalars()}
@@ -213,7 +227,7 @@ def everything(db: Session, user_id: int, artists: list[str], now: datetime | No
     rows = db.execute(select(DropItem).where(or_(DropItem.in_stock.is_(True), DropItem.changed_at >= since))).scalars()
     for row in rows:
         card = _of_item(row, user_id, artists, now)
-        if card.gone and (aware(row.closes_at) or now) < since:
+        if card.gone and ((aware(row.closes_at) or now) < since or row.in_stock and aware(row.seen_at) < since - timedelta(days=STALE_DAYS)):
             continue
         (past if card.gone else here).append(card)
     upcoming = select(Drop).where(Drop.opens_at_uk >= (today - timedelta(days=GONE_DAYS)).isoformat(), Drop.opens_at_uk < (today + timedelta(days=AHEAD_DAYS)).isoformat())
@@ -227,7 +241,7 @@ def everything(db: Session, user_id: int, artists: list[str], now: datetime | No
         if is_lego_or_cards(row.title, row.entry_url) or row.recommendation == "skip" and not told:
             continue
         card = _of_raffle(row, user_id, now)
-        if card.gone and row.source == "radar" and not told:  # it is out: nothing closed
+        if card.gone and not told and (row.source == "radar" or row.closes_at is None):  # it is out, or another monitor's post of a draw that is listed
             continue
         (past if card.gone else here).append(card)
     oldest = datetime.min.replace(tzinfo=timezone.utc)

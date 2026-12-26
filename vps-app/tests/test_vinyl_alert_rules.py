@@ -511,3 +511,52 @@ def test_the_shops_own_page_and_a_channels_link_to_a_colour_are_one_record(app, 
     row = rows(app)["poppy"]
     found = drop_items.put(app.state.session_factory, [{"source": "limited", "lane": "vinyl", "title": "Poppy vinyl", "url": f"{WORLD}/products/poppy?variant=123", "shop": "Bad World", "price_gbp": 45.0}])
     assert list(found.values()) == [row.id] and drop_items.key_of("https://x.co.uk/products/a?variant=1", "cards") != drop_items.key_of("https://x.co.uk/products/a", "cards")
+
+
+# ---- the second review, 26 Dec 2026 ----
+def test_a_record_back_after_weeks_reaches_the_phone_that_failed(app, web, shops):
+    second, notify, down = another_user(app), shops.drops.notify, [False]
+
+    async def half(hit):
+        return False if down[0] and hit.user_id == second else await notify(hit)
+
+    shops.drops.notify = half
+    after_first_read(web, shops, world("poppy"))
+    assert len(shops.told) == 2
+    web.world[-1] = world("poppy", available=False)
+    poll(shops)
+    with app.state.session_factory() as db:
+        for row in db.execute(select(DropItem).where(DropItem.told_at.is_not(None))).scalars():
+            row.told_at -= timedelta(days=20)
+        db.commit()
+    shops.told_drops = {u: [when - 20 * 86400, users] for u, (when, users) in shops.told_drops.items()}
+    web.world[-1], down[0] = world("poppy"), True
+    poll(shops)
+    assert len(shops.told) == 3
+    down[0] = False
+    for _ in range(3):
+        poll(shops)
+    assert len(shops.told) == 4 and shops.told[3].user_id == second
+
+
+def test_a_message_that_may_have_got_through_is_not_sent_twice_in_one_read(app, web, shops):
+    a_list(app, "FLO")
+    tries = []
+
+    async def no_answer(hit):
+        tries.append(hit.term)
+        return False
+
+    shops.drops.notify = no_answer
+    web.vaults["flo"] = vault_page()
+    after_first_read(web, shops, FLO())
+    assert len(tries) == 1
+    poll(shops)
+    assert len(tries) == 2
+
+
+def test_a_numbered_vault_is_known_from_its_page_before_anybody_is_told(app, web, shops):
+    """Bad World numbers some of its vaults "out of the total number sold": the description may leave out that it is one."""
+    web.vaults["espresso"] = vault_page()
+    after_first_read(web, shops, world("espresso", "Sabrina Carpenter - Espresso", about="Pressed to coffee splatter LP via Bad World. Each copy is hand-numbered."))
+    assert shops.told == [] and rows(app)["espresso"].edition == "vault"

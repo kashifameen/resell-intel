@@ -189,3 +189,84 @@ def test_who_is_on_the_list(names, artist, title, about, found):
     ("The Last Dinner Party's debut", 'The Last Dinner Party')])
 def test_whose_record_a_description_says_it_is(text, artist):
     assert whose(text) == artist
+
+
+# ---- the second review, 26 Dec 2026: wordings that were read wrongly ----
+@pytest.mark.parametrize("text,copies", [
+    ('Remastered from the original analogue tapes and limited to 1,000 copies.', '1,000'), ('Original soundtrack on red vinyl limited to 500 copies', '500'),
+    ('Initial pressing of 1,000 copies on clear vinyl', '1,000'), ('Available on vinyl for the first time since 1998 in a limited edition of 750', '750'),
+    ('This edition was limited to 500 copies', '500'), ('Cut from the original master tapes and limited to 500 copies worldwide', '500'),
+    ('Reissued with its original artwork and limited to 500 copies', '500'), ('Housed in a replica of the original sleeve and limited to 500 copies', '500'),
+    ('Returns to vinyl after 20 years in a limited edition of 750', '750'), ('Previously unreleased recordings on clear vinyl limited to 500 copies', '500'),
+    ('The Dinked edition was limited to 700 copies', '700'), ('Limited to 500 copies (sold out at source)', '500'), ('The original pressing was limited to 300 copies', ''),
+    ('The previous edition of 500 sold out in a day', ''), ('An earlier run of 200 copies', ''), ('It was limited to 500 in 2011', ''),
+    ('After a sold-out run of 500 copies the band return', ''), ('Originally pressed in an edition of 250', ''), ('With a total of 14 Grammy Awards to her name', ''),
+    ('a total of 18 previously unreleased recordings', ''), ('a total of 17 Grammy nominations', ''), ('a total of 22 UK Top 40 hits', ''), ('a total of 11 Number Ones', ''),
+    ('a total of 16 demos and outtakes', ''), ('a batch of 12 demos', ''), ('sold a total of 40,000 records', ''), ('Album sales of 40,000 copies in the UK', ''),
+    ('a run of 12 consecutive Top 10 hits', ''), ('expanded edition of 27 recordings', ''), ('a run of 14 sold-out nights at Brixton', ''), ('has won a total of 14.', ''),
+    ('a total of 500 copies', '500'), ('Limited to a total of 500', '500'), ('a total run of 500', '500'), ('500 copies on pink vinyl.', '500'),
+    ('Banquet Records exclusive: 200 copies on yellow vinyl', '200'), ('Exclusive to Recordstore: 300 copies with signed print', '300'),
+    ('1000 copies for the UK. Pink vinyl.', '1000'), ('Third pressing. 500 copies on oxblood.', '500'),
+    ('300 clear vinyl & exclusive signed print bundles available now', '300'), ('20 copies in stock', ''), ('Stock: 12 copies', ''), ('Stock: 120', ''),
+    ('500 copies in stores now', ''), ('LTD ED of 500', '500'), ('Limited Ed. of 500', '500'), ('Ltd Ed 500 copies', '500'), ('LTD 500', '500'), ('LTD. 500 ONLY', '500'),
+    ('1 of 500 on red vinyl', '500'), ('Limited to 300pcs', '300'), ('RSD exclusive. Quantity: 1500', '1500'), ('Limited quantity: 250', '250'),
+    ('Limited edition pink vinyl of 500 copies', '500'), ('Yellow Vinyl 2LP #/500', '500'), ('Limited edition of 500 red vinyl', '500'),
+    ('Limited edition of 500 on 180g vinyl', '500'), ('a run of 500 hand-numbered records', '500'), ('A pressing of 1000 across two colours', '1000'),
+    ('one of 12 in the series', ''), ('Limited edition of 500 for fans of the band', '500'), ('Limited to 500 worldwide for fans', '500'), ('Ltd 180 gram vinyl', ''),
+    ('Limited 2025 repress', ''), ('limited to 500 sold-out club shows', '')])
+def test_runs_and_other_numbers(text, copies):
+    assert stated_copies(text) == copies
+
+
+@pytest.mark.parametrize("text,yes", [
+    ('Numbered blue vinyl', True), ('Numbered transparent vinyl', True), ('Numbered translucent orange LP', True), ('numbered double LP', True), ('Numbered boxset', True),
+    ('Numbered hardback slipcase', True), ('Includes a numbered booklet', True), ('Numbered lyric sheet', True), ('numbered lithograph', True),
+    ('Numbered indie exclusive', True), ('Numbered Dinked edition', True), ("Numbered collector's edition", True), ('Eels - Numbered Days LP', False),
+    ('Numbered Days on blue vinyl', False), ('numbered among the greats', False), ('the crowd numbered 500', False), ('They numbered thousands', False)])
+def test_what_is_numbered(text, yes):
+    assert is_numbered(text) is yes
+
+
+@pytest.mark.parametrize("text,yes", [
+    ('Available for 48 hours only. Every copy hand-numbered.', True), ('Pre-orders close Sunday 3 January at 6pm.', True), ('Vault open until Sunday 6pm', True),
+    ('Available for one week only', True), ('This variant is only available until midnight on Sunday', True), ('Pre-order closes 10 January', True),
+    ('We will press as many as are ordered', True), ('We press exactly the number ordered', True), ('Limited to the number of pre-orders received', True),
+    ('Limited-time pressing', True), ('Pressed on demand', True), ('Pre-orders close when they are sold out', False), ('Not made on demand', False),
+    ('Songs from the open road', False), ('available for 20 years', False), ("in clubs for the first time limited edition vinyl", False)])
+def test_what_is_made_as_long_as_it_is_ordered(text, yes):
+    assert is_timed(text) is yes
+
+
+@pytest.mark.parametrize("text,day,listed", [
+    ('released on April 16, 1999', '', ''), ('Released on 29 August 1994 on Creation Records', '', '2026-06-01'),
+    ('Live at The Paris Theatre, 13 January 1972. Out now', '', '2024-12-01'), ('Released on May 16, 1966', '', '2026-03-01'), ('Released on 12 March 1997', '', ''),
+    ('Ships end of March 2027', '2027-03', ''), ('Shipping by the end of March 2027', '2027-03', ''), ('Expected end of March 2027', '2027-03', ''),
+    ('Due end of March 2027', '2027-03', ''), ('Will ship on or before 12 March 2027', '2027-03-12', ''), ('Release date is now 12 March 2027', '2027-03-12', ''),
+    ('Shipping week ending 12 March 2027', '2027-03-12', ''), ('Dispatch of pre-orders: 12 March 2027', '2027-03-12', ''),
+    ('The 7" single is released on 12 March 2027', '2027-03-12', ''), ('Released 12 March 2027. Ships end of May 2027', '2027-05', ''),
+    ('Out now. Pre-orders close 12 March 2027', '', ''), ('The first single is released on 12 January 2027', '', ''), ('Release window ends 12 March 2027', '', '')])
+def test_days_to_come_and_days_long_past(text, day, listed):
+    assert out_date(text, TODAY, date.fromisoformat(listed) if listed else None) == day
+
+
+@pytest.mark.parametrize("names,artist,title,about,found", [
+    (['Gorillaz'], '', 'The Mountain', 'Gorillaz 9th studio album The Mountain comes exclusively pressed', 'Gorillaz'),
+    (['Noah Kahan'], '', 'The Great Divide', 'The new album from 2x Grammy Nominee Noah Kahan', 'Noah Kahan'),
+    (['Olivia Dean'], '', 'x', 'BRIT Award Winner Olivia Dean returns', 'Olivia Dean'),
+    (['Charli XCX'], '', "brat and it's completely different", 'Charli xcx delivers the remix album', 'Charli XCX'),
+    (['Blossoms'], '', 'Gary', 'Blossoms 5th album', 'Blossoms'), (['The Marías'], '', 'Submarine', 'The Marías breakthrough album', 'The Marías'),
+    (['Aerosmith'], '', 'One More Time', 'Rock legends Aerosmith unite with YUNGBLUD', 'Aerosmith'),
+    (['Sparks'], '', 'MAD!', 'Sparks, brothers Ron and Russell Mael, are back', 'Sparks'),
+    (['Drake'], '', '$ome $exy $ongs 4 U', 'The joint album from PartyNextDoor and Drake', 'Drake'),
+    (['Twenty One Pilots'], '', 'Breach', 'The eighth album by twenty one pilots', 'Twenty One Pilots'), (['Drake'], '', 'x', 'Drake Bell returns', ''),
+    (['Pink'], '', 'x', 'Pink vinyl for the first time', ''), (['Dave'], '', 'x', 'Produced by Dave and others', ''), (['Dave'], '', 'x', 'for fans of Raye and Dave', ''),
+    (['Sleep Token'], '', 'x', 'a band you may like if you like sleep token', ''), (['Blur'], '', 'x', 'Blur and noise on every side', ''),
+    (['Hope'], '', 'x', 'Hope Sandoval sings', '')])
+def test_whose_record_a_shops_words_say_it_is(names, artist, title, about, found):
+    assert on_list(names, artist, title, about) == found
+
+
+def test_numbered_and_as_many_as_are_ordered_is_a_vault():
+    for words in ("Available for 48 hours only. Every copy hand-numbered.", "Pre-orders close Sunday 3 January at 6pm. We press exactly the number ordered and each copy is hand-numbered."):
+        assert is_numbered(words) and edition_kind(numbered=True, timed=is_timed(words), today=TODAY) == VAULT
+        assert edition_kind(copies=500, numbered=True, timed=True, today=TODAY) == CAPPED  # a number is a number
