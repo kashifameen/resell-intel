@@ -3,6 +3,7 @@ Until 27 Dec "Status: Sold Out" was priced and told as a deal, and the real rest
 
 import asyncio
 import random
+import re
 import time
 from dataclasses import replace
 from datetime import date, datetime, timezone
@@ -345,15 +346,36 @@ def test_a_field_that_says_when(name, value):
     assert comes_back(words_of(said(name, value))) == f"{name}: {value}"
 
 
+def reading_time(text):
+    """Processor time, not the clock: a busy machine must not make a test fail."""
+    started = time.process_time()
+    says_on_sale(text), none_left(text), comes_back(text)
+    return time.process_time() - started
+
+
+def assert_read_quickly(text):
+    """No long post holds the app up, and twice the text takes about twice the time (a runaway pattern takes four times)."""
+    whole = half = float("inf")
+    for _ in range(5):  # the best of a few, only where the first look is in doubt
+        whole, half = min(whole, reading_time(text)), min(half, reading_time(text[:len(text) // 2]))
+        if whole < 0.1 or whole < 3 and whole < 3 * half:
+            return
+    raise AssertionError(f"{text[:30]!r}: {whole:.2f} s, half of it {half:.2f} s")
+
+
 def test_long_posts_are_read_quickly():
-    started = time.perf_counter()
     for text in ("sold out " * 6000, "sold out\n" * 6000, "sold out, " * 5000, "Status: " * 7000, "Status: sold out → " * 3000, "→" * 50000, "Stock:" + " " * 50000 + "x", "~~a" * 15000, "<:a:" * 12000, "£1 sold out " * 4000,
                  "£1 sold out £2\n" * 3000, "back in stock Friday " * 2500, "£" + "1," * 25000, "[Embed 2]\nTitle: a\nsold out\n" * 1500, "Title: " + "sold out a " * 4000, "sold out at " + "https://a.co/ " * 4000,
                  "_*" * 25000 + "Status: OOS", "coming soon " * 4000, "Status: " + "❌" * 23900 + "x", "Status: " + "→" * 23900 + "x", "Status: " + " \t" * 11900 + "x",
                  "Stock by size: " + "S: 0 | " * 3000, "UK 7: ❌\n" * 2500, "EDIT 2: sold out\n" * 1400, "changed from a to b " * 1200):
-        text = text[:24000]  # the most that a post comes in with
-        says_on_sale(text), none_left(text), comes_back(text)
-    assert time.perf_counter() - started < 4
+        assert_read_quickly(text[:24000])  # the most that a post comes in with
+
+
+def test_a_runaway_pattern_would_be_noticed(monkeypatch):
+    slow = re.compile(r"[a-z ]+x")  # tried again from every letter: four times the time for twice the text
+    monkeypatch.setitem(globals(), "none_left", lambda text: slow.search(text))
+    with pytest.raises(AssertionError, match="half of it"):
+        assert_read_quickly("sold out " * 1300)
 
 
 # ---- through the whole app
