@@ -4,6 +4,7 @@ Until 27 Dec "Status: Sold Out" was priced and told as a deal, and the real rest
 import asyncio
 import random
 import time
+from dataclasses import replace
 from datetime import datetime, timezone
 
 import pytest
@@ -104,6 +105,113 @@ def test_an_announced_edition_is_a_notice_of_its_own(feed, spent, name, price, t
     assert (feed.answer.get("reason") != "sold_out") == told == bool(spent)
 
 
+# ---- what the independent review of 27 Dec found: every one of these was thrown away, under an offer that could be bought
+
+BASKET = "[ATC](https://www.smythstoys.com/basket/add/246813)"
+REVIEWED = [said(about=line) for line in (
+    "This won't be in stock for long!", "It's not in stock very often", "Not in stock at Amazon", "Out of stock since Black Friday, just restocked", "Sold out for weeks, finally restocked", "Out of stock for months, now back",
+    "Sold out - now restocked", "Sold out and back again", "Sold out, limited stock back", "Not available", "Update coming soon", "Unavailable online, found at my local Smyths", "Says out of stock until you add your postcode",
+    "Showing sold out on the website, works in the app", "Pre-orders are now closed. Out today", "Our pre-orders are now closed. On general release from today", "EDIT: sold out\nEDIT 2: 20 more left",
+    "EDIT: sold out\nEDIT 2: loads back at 11:40", "EDIT: sold out\nEDIT 2: still there", "EDIT: sold out\nEDIT 2: not sold out after all", "EDIT: sold out\nEDIT 2: No longer sold out", "EDIT: sold out\nEDIT 2: it's back!",
+    "EDIT: sold out\nEDIT 2: Argos has it for £82", "EDIT: sold out\nBack in stock now")] + [said(name, value) for name, value in (
+        ("Sizes", f"S: OOS | M: OOS | L: {BASKET}"), ("UK 7", f"OOS\nUK 8: OOS\nUK 9: {BASKET}"), ("128GB", "Sold out\n256GB: Sold out\n512GB: £79.99"), ("Sizes", "S - sold out, M - sold out, L, XL"), ("UK 6", "OOS\nUK 7: OOS\nUK 8: Restocked"),
+        ("Update", "Sold out\nStatus: In stock\nStock: 12"), ("Size", "O/S"), ("Retail Price", "Not available"), ("Label", "Coming soon"), ("Sold Out", "❌"), ("Sold out", "N"), ("Amazon", "[sold out](https://www.amazon.co.uk/dp/B0F2J7QK9M)"),
+        ("Online", "❌\nIn stock at: 14 stores"), ("Stock", "0 (online), 14 (in store)"), ("Website", "Sold out\nApp: Live"), ("Online", "❌\nStores: Leeds 5, Hull 2"), ("Stock", "No, only in store"),
+        ("Stock", "0\nAvailability: Available to back order"), ("Status", f"Sold Out\nPre-order: {BASKET}"))] + [
+    said(about="Digital is sold out", title="PS5 Slim Console Disc / Digital"), said(about="ETB sold out", title="Pokemon Prismatic Evolutions ETB & Booster Bundle"), said(title="Carhartt Watch Beanie O/S"),
+    said(title="Nothing Left To Lose (Vinyl)"), said(title="Status Quo - Sold Out (Vinyl LP)"), said(title="It's All Gone (Hardback)"), said(title=f"{BOX} - sold out online")]
+
+
+@pytest.mark.parametrize("payload", REVIEWED, ids=lambda p: " ".join([p.embeds[0].title[-14:], p.embeds[0].description, *(f"{f.name}: {f.value}" for f in p.embeds[0].fields if f.name != "Price")])[:70])
+def test_what_the_review_found_can_be_bought(payload):
+    assert not none_left(words_of(payload))
+
+
+@pytest.mark.parametrize("text, gone", [
+    (f"{BOX} £79.99\nAmazon https://www.amazon.co.uk/dp/B0F2J7QK9M - sold out\nArgos {ARGOS}", False), (f"{BOX} £79.99 at Argos, ETB sold out {ARGOS}", False), (f"{BOX} £79.99 in Argos stores, sold out online {ARGOS}", False),
+    (f"PS5 Slim £389 at Argos, Pro is sold out {ARGOS}", False), (f"Sony XM5 Black £199, Silver sold out {ARGOS}", False), (f"Won't be in stock long\n{BOX} £79.99\n{ARGOS}", False),
+    (f"{BOX} sold out £79.99 {ARGOS}", True), (f"{BOX} £79.99 sold out {ARGOS}", True), (f"Restocked at 9, sold out now\n{BOX} £79.99\n{ARGOS}", True)])
+def test_somebody_typed_it(text, gone):
+    assert says_none_left(text) == gone
+
+
+@pytest.mark.parametrize("name, value", [
+    ("Status", "O/S"), ("Sold Out", "✅"), ("Status", "Sold Out\nPre-order: Closed"), ("Stock", "0\nRelease Date: 14 March 2019"), ("Stock", "0 (last seen 3 January)"), ("Stock", "0 (next delivery: 250 units, due 11 January)"),
+    ("Status", "Sold Out\nLast restocked: 3 days ago"), ("Stores", "Leeds 🔴 none\nAll other stores 🔴 none\nOnline: 🔴 none"), ("Website", "Sold out")])
+def test_and_these_are_still_gone(name, value):
+    assert none_left(words_of(said(name, value))) and not says_on_sale(words_of(said(name, value)))
+
+
+def test_a_day_of_release_to_come_is_a_pre_order():
+    year = datetime.now(timezone.utc).year
+    assert not none_left(words_of(said("Stock", f"0\nRelease Date: 14 March {year + 1}"))) and none_left(words_of(said("Stock", f"0\nRelease Date: 14 March {year - 1}")))
+
+
+@pytest.mark.parametrize("payload, there", [
+    (said(about="In stock - over 100 left"), True), (said(about="In stock over at John Lewis"), True), (said("In stock at", "14 stores"), True), (said("Last chance", "in stock now"), True), (said(about="In stock - yesterday's price"), True),
+    (said("In stock at", "09:02"), False), (said("Last seen in stock", "2 days ago"), False), (said(about="In stock yesterday"), False), (said(about="Add to basket disabled"), False)])
+def test_in_stock_beside_other_words(payload, there):
+    assert says_on_sale(words_of(payload)) == there
+
+
+@pytest.mark.parametrize("fields", [{"Status": "Coming soon"}, {"Status": "Coming soon", "Stock": "0"}, {"Stock": "0", "Status": "Coming soon"}])
+def test_an_announced_edition_does_not_hide_the_day_it_is_there(feed, monkeypatch, fields):  # noqa: F811
+    told = []
+
+    async def notify(hit):
+        told.append(hit.title)
+        return True
+
+    monkeypatch.setattr(feed.pool.new_release, "notify", notify)
+    edition = "Dune: Part Two (hmv Exclusive) Collector's Edition 4K Ultra HD Steelbook", "https://hmv.com/store/film/dune-2"
+    feed(post(*edition, channel="hmv-monitor", Price="£59.99", **fields), sold=())
+    assert len(told) == 1
+    feed(post(*edition, channel="other-monitor", Price="£59.99", **fields), sold=())
+    assert len(told) == 1 and feed.answer["reason"] == "duplicate_24h"
+    feed.later(3)
+    for _ in range(2):
+        feed(post(*edition, channel="hmv-monitor", Price="£59.99", Status="In stock", Stock="12"), sold=())
+        assert len(told) == 2  # and once
+
+
+def test_who_had_the_restock_on_the_watch_list_hears_it_once(feed, monkeypatch):  # noqa: F811
+    """The announcement does not count, an alert since then does."""
+    from app.models import SentAlert
+
+    told, url = [], "https://hmv.com/store/film/dune-2"
+
+    async def notify(hit):
+        told.append(hit.title)
+        return True
+
+    monkeypatch.setattr(feed.pool.new_release, "notify", notify)
+    edition = "Dune: Part Two (hmv Exclusive) Collector's Edition 4K Ultra HD Steelbook", url
+    feed(post(*edition, channel="hmv-monitor", Price="£59.99", Status="Coming soon"), sold=())
+    with feed.sessions() as db:
+        db.add(SentAlert(user_id=1, shelf="watchlist", title="WATCHLIST HIT", body="", links_json="[]", items_json="[]", product_title=edition[0], product_url=url, reached=True, sent_at=datetime.now(timezone.utc)))
+        db.commit()
+    feed(post(*edition, channel="hmv-monitor", Price="£59.99", Status="In stock"), sold=())
+    assert len(told) == 1
+
+
+@pytest.mark.parametrize("over", ["Raffle now closed", "The ballot has ended", "Register your interest to be told when it is back"])
+def test_a_draw_that_is_over_is_no_offer(feed, spent, watched, over):  # noqa: F811
+    watched.entry()
+    gone = post(BOX, ARGOS, about=over, channel="uk-restocks", Price="£79.99", Status="Sold Out")
+    assert not feed(gone, sold=BOX_WINS) and feed.answer["reason"] == "sold_out" and not spent and not watched(gone)
+    assert kinds(feed(stock(), sold=BOX_WINS)) == ["deal"]
+
+
+def test_our_own_shop_watchers_are_not_asked(feed):  # noqa: F811
+    """They know what a shop has: words in a listing ("Sold out" in the name of a tour) are not about its stock."""
+    from app.services.shop_list import SHOP_GUILD, SHOPS, shop_channel
+
+    listing = post(BOX, ARGOS, about="Sold out", channel=shop_channel(SHOPS[0].name, "restock"), Price="£79.99")
+    assert says_none_left(words_of(listing))
+    feed(listing.model_copy(update={"guild_name": SHOP_GUILD}), sold=BOX_WINS)
+    assert feed.answer.get("reason") != "sold_out"
+
+
 def test_a_word_about_before_is_no_word_about_now():
     assert none_left(words_of(said("Old status", "In stock\nNew status: Out of stock"))) and none_left(words_of(said("In stock at", "09:02\nOut of stock at: 09:19\nCurrent: Out of stock")))
     assert none_left(words_of(said("Stock yesterday", "40\nStock today: 0"))) and not none_left(words_of(said("Previous status", "Out of stock")))
@@ -126,9 +234,16 @@ def test_a_post_of_several_things():
 
 @pytest.mark.parametrize("line, when", [
     ("Back in stock Friday 10am", "Back in stock Friday 10am"), ("Sold out. Back in stock on 4 January at 10:00!", "Back in stock on 4 January at 10:00"), ("Out of stock, expected within 7 days", "Out of stock, expected within 7 days"),
+    ("Expected back in stock 4 January", "Expected back in stock 4 January"), ("Restocking tomorrow at 9am", "Restocking tomorrow at 9am"), ("Next delivery due 4 January", "Next delivery due 4 January"), ("Going live again at 10am tomorrow", "Going live again at 10am tomorrow"),
+    ("Went live at 9am", ""), ("Released 12 March 2025", ""), ("Release date: 12 March 2025", ""), ("Free returns within 30 days", ""), ("Restock detected at 14:32", ""), ("Delivery expected in 3 days", ""), ("Sold out Friday, not coming back", ""),
     ("Sold out", ""), ("Back in stock soon", ""), ("Sold out in 10 minutes on Friday", ""), ("Coming soon for £12.50", "")])
 def test_when_it_comes_back(line, when):
     assert comes_back(words_of(said(about=line))) == when
+
+
+@pytest.mark.parametrize("name, value", [("Back in stock", "Friday 10am"), ("Restock date", "4 January"), ("Expected", "4 January 10am")])
+def test_a_field_that_says_when(name, value):
+    assert comes_back(words_of(said(name, value))) == f"{name}: {value}"
 
 
 def test_long_posts_are_read_quickly():
@@ -275,6 +390,53 @@ def test_a_watched_product_that_comes_back_at_a_stated_time_is_told_so(watched):
     hit, = watched(stock())  # and the real one as loud as ever
     assert not hit.quiet and hit_alert(hit)[0].startswith("WATCHLIST HIT")
     assert not watched(soon, stock())
+
+
+def test_what_is_not_there_yet_has_no_basket_link(watched):
+    watched.entry()
+    hit, = watched(stock(VAULT, Status="Restock", Links=CART))
+    assert hit.cart_url  # the link is one that is used
+    hit, = watched(stock(VAULT, Status="Sold Out", Note="Back in stock Friday 10am", Links=CART))
+    assert hit.later and not hit.cart_url
+
+
+def test_what_is_not_there_yet_is_no_hit_on_the_page(feed, watched):  # noqa: F811
+    """/watchlist offers the latest hit with a Buy button."""
+    watched.entry()
+    assert len(watched(stock(Status="Sold Out", Note="Back in stock Friday 10am"))) == 1
+    with feed.sessions() as db:
+        row, = db.execute(select(WatchItem)).scalars()
+        assert not row.hits and not row.last_hit_url
+
+
+def test_what_is_not_there_yet_is_told_every_third_day_at_most(feed, watched, monkeypatch):  # noqa: F811
+    from app.services import watchlist
+
+    watched.entry()
+    soon, now = stock(Status="Sold Out", Note="Back in stock Friday 10am"), time.time()
+    heard = []
+    for hours in (0, 13, 26, 60, 73):
+        monkeypatch.setattr(watchlist.time, "time", lambda: now + hours * 3600)
+        heard.append(len(watched(soon)))
+    assert heard == [1, 0, 0, 0, 1]
+
+
+def test_what_is_not_there_yet_is_not_noted_as_told(feed, monkeypatch):  # noqa: F811
+    from app.services import drop_items
+    from app.services.watchlist import WatchHit
+
+    noted, links = [], []
+
+    async def send(*a, **k):
+        links.append([name for name, url in k["links"] if url == ARGOS])
+        return True
+
+    monkeypatch.setattr("app.main.send_user_alert", send)
+    monkeypatch.setattr(drop_items, "told_page", lambda sessions, about, user_id: noted.append(about))
+    hit = WatchHit(1, 1, "prismatic", None, BOX, 79.99, None, ARGOS, "Argos", "uk-restocks", later="Back in stock Friday 10am")
+    assert asyncio.run(feed.app.state.watchlist.notify(hit)) and not noted
+    assert asyncio.run(feed.app.state.watchlist.notify(replace(hit, later=""))) and len(noted) == 1
+    assert links == [["Open shop page"], ["Buy"]]
 
 
 def test_the_apps_own_entries_only_hear_of_what_is_there(watched):

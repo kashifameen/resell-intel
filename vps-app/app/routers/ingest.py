@@ -29,7 +29,7 @@ from app.services.normalizer import (
     normalize_ingest_payload,
     why_excluded,
 )
-from app.services.raffles import _shop_page, invitation_told, invite_lead, is_invite_text, raffle_lead
+from app.services.raffles import _shop_page, draw_is_over, invitation_told, invite_lead, is_invite_text, raffle_lead
 from app.services.worker import get_or_create_runtime_settings
 
 logger = logging.getLogger("resell-intel.ingest")
@@ -41,7 +41,7 @@ from app.services.fast_price import read_plain_post
 from app.services.lanes import why_not_worth
 from app.services.lego import post_is_accessory
 from app.services.monitor_embed import read_monitor_post
-from app.services.new_release import is_limited_release
+from app.services.new_release import is_announced_edition
 from app.services.prefilter import is_bulky, is_hyped_offer, no_margin_at_rrp, old_price
 from app.services.product_memory import post_title
 from app.services.said_elsewhere import full_title
@@ -161,6 +161,10 @@ def split_products(payload: IngestPayload) -> list[IngestPayload]:
     return [payload.model_copy(update={"embeds": [e], "attachments": []}) for e in products]
 
 
+def _announced(key: str) -> str:
+    return hashlib.sha256(f"announced|{key}".encode()).hexdigest()
+
+
 def _price_in_hash(payload: IngestPayload, lead, post) -> None:
     """A shop's page seen again today is news when its price is a different one."""
     if post is not None and post.price and not payload.channel_name.endswith("-new"):
@@ -203,7 +207,7 @@ async def _handle_one(app, payload: IngestPayload) -> dict:
 
 def nothing_left(text: str) -> str:
     """The words by which a post says that nobody can buy it now, or "". An invitation can be asked for all the same."""
-    return "OOS" if is_sold_out(text) else "" if is_invite_text(text) else none_left(text)
+    return "OOS" if is_sold_out(text) else "" if is_invite_text(text) and not draw_is_over(text) else none_left(text)
 
 
 def _check_watchlist(app, payload: IngestPayload, *, draw: bool = False) -> None:
@@ -328,6 +332,8 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
     # Raffles/ballots have no buy price yet: route them before the price/chatter/channel filters.
     # Shoes/tickets are excluded inside raffle_lead; channels skipped by name (shoes, chat...) or by the admin stay out.
     raffle = None if shop_post else raffle_lead(payload) or invite_lead(payload)
+    if raffle is not None and draw_is_over(raffle.unified_text) and none_left(raffle.unified_text):
+        raffle = None  # "The ballot has ended", "register your interest to hear when it is back", and nothing to buy: neither a draw nor an offer
     if not shop_post:  # they check the watchlist themselves
         _check_watchlist(app, payload, draw=raffle is not None)
     with session_factory() as db:
@@ -381,10 +387,11 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
 
         # before the claim: the post that says it is in stock must not count as a repeat. (Our own shop watchers know what a shop has)
         post = read_monitor_post(lead.unified_text, list(lead.urls or []))
-        gone = "OOS" if is_sold_out(lead.unified_text) else "" if shop_post else nothing_left(lead.unified_text)
-        if gone and not (gone.lower() == "coming soon" and post is not None and is_limited_release(post, lead.unified_text, checked=True)):  # an edition announced: a notice of its own
-            worker_pool.stats["ingest_sold_out"] += 1
-            return {"status": "ignored", "reason": "sold_out"}
+        if is_sold_out(lead.unified_text) or not shop_post and nothing_left(lead.unified_text):
+            if shop_post or not is_announced_edition(post, lead.unified_text):
+                worker_pool.stats["ingest_sold_out"] += 1
+                return {"status": "ignored", "reason": "sold_out"}
+            lead.dedup_hash, lead.extra_hashes = _announced(lead.dedup_hash), [_announced(h) for h in lead.extra_hashes]  # a notice of its own, and no repeat when it is there
 
         if shop_post:
             _price_in_hash(payload, lead, post)

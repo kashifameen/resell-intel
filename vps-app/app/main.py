@@ -173,7 +173,7 @@ def create_app(
             about=sent_alerts.About(title="" if several else name, url=hit.url, price=hit.price_gbp, shelf=shelf, open_here=not hit.page, items=list(hit.items)),
             kind="limited" if hit.source in ("limited", "cut") or hit.quiet else "watchlist",  # nobody knows what it is worth: not as loud as a hit
             codes=list(hit.codes),
-            links=[("Checkout", hit.cart_url), ("Buy", hit.url), *([("Why hold it", why)] if why else []), ("eBay now", ebay_on_sale_url(hit.term)) if hit.source in ("limited", "unsold", "drop")  # nothing sold yet
+            links=[("Checkout", hit.cart_url), ("Open shop page" if hit.later else "Buy", hit.url), *([("Why hold it", why)] if why else []), ("eBay now", ebay_on_sale_url(hit.term)) if hit.source in ("limited", "unsold", "drop")  # nothing sold yet
                    else ("eBay sold", _sold_query_url(hit.term if not hit.term.lower().startswith("http") else hit.title)),
                    ("Long-term holds", home + "/holds") if hit.source == "retiring" else ("Past alerts", home + "/alerts/sent?shelf=deal") if hit.source == "cut" else ("My watchlist", home + "/watchlist")],
             also_admin_channels=is_admin,

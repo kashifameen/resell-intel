@@ -114,6 +114,9 @@ class WatchHit:
     mark: tuple = field(default=(), compare=False, repr=False)  # how ``check`` noted that it alerts: (entry and page, the note, the note before it)
 
 
+LATER_REPEAT_HOURS = 72  # "back in stock Friday", posted again and again until then
+
+
 def _repeat_hours(source: str) -> int:
     return RETIRING_REPEAT_HOURS if source == "retiring" else AUTO_REPEAT_HOURS if source else REPEAT_HOURS
 
@@ -397,7 +400,7 @@ class Watchlist:
             noted = self._recent.get(key)
             when, before = noted or (0.0, None)
             cheaper = bool(item.source and before and price and price <= before * CHEAPER)
-            if now - when < _repeat_hours(item.source) * 3600 and not cheaper:
+            if now - when < (LATER_REPEAT_HOURS if later else _repeat_hours(item.source)) * 3600 and not cheaper:
                 continue
             if item.source and item.source != "retiring" and page and page == item.last_page and item.last_at is not None \
                     and today - item.last_at < timedelta(hours=_repeat_hours(item.source)) \
@@ -419,7 +422,7 @@ class Watchlist:
             self._save_recent()
         if hits:
             self.stats["hits"] += len(hits)
-            self._record([h for h in hits if h.source != "retiring"])
+            self._record([h for h in hits if h.source != "retiring" and not h.later])  # (the page would offer it with a Buy button)
         return hits
 
     @staticmethod

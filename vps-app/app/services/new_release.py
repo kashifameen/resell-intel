@@ -49,6 +49,7 @@ from app.services.same_item import is_same_item
 from app.services.scarcity import CAPPED, VAULT, artist_in, artist_list, on_list
 from app.services.search_guard import DEAD_END, OVER_CAP, RESERVED
 from app.services.shop_list import is_known_name
+from app.services.stock_words import announced
 from app.services.vinyl_drops import edition_line, edition_of, facts_of, today_uk, wait_line
 from app.services.watchlist import WatchHit
 
@@ -162,6 +163,11 @@ def is_limited_release(post: MonitorPost, text: str, *, checked: bool) -> bool:
     return bool(ours and _LIMITED_RE.search(title))
 
 
+def is_announced_edition(post: MonitorPost | None, text: str) -> bool:
+    """A limited edition that is still to come out ("Coming soon"): worth a notice although nobody can buy it yet."""
+    return post is not None and announced(text) and is_limited_release(post, text, checked=True)
+
+
 def value_unknown(lead: NormalizedLead) -> str:
     """Why there is no value to name, or "" when something is known against it."""
     if lead.too_few_sales:
@@ -266,21 +272,25 @@ class NewReleaseAlert:
         if not said or not is_known_name(post.retailer.split(" (via ")[0]) or not is_limited_release(post, lead.unified_text, checked=lead.too_few_sales):
             return ""
         title, today = plain_title(post.title), datetime.now(LONDON).date().isoformat()
-        key = key_of(title, post.product_url)
+        early = announced(lead.unified_text)
+        key = key_of(title, post.product_url) + ("|soon" if early else "")
         lane = lane_of(title, post.product_url) or ("film" if _FILM_RE.search(title) and not _GAME_RE.search(title) else GAME)
         facts = facts_of(title, without_stock(lead.unified_text), sort="pre-order" if _PRE_ORDER_RE.search(lead.unified_text) else "")
         number = self._list(lead, post, drop_items.LIMITED, lane, title, said, facts)
         capped_record = lane == VINYL and edition_of(facts) == CAPPED  # "alert immediately": outside the day's six, and it takes no place among them
-        who = self._who_wants(title, post.product_url, number, any_record=lane != VINYL or capped_record or bool(_SIGNED_RE.search(title)) and edition_of(facts) != VAULT)
+        same = lambda v: is_same_item(title, SoldCompItem(price_gbp=1.0, title=v["title"]))  # noqa: E731
+        announced_at = 0.0 if early else max((v["at"] for k, v in self._limited.items() if v.get("soon") and (k == key + "|soon" or same(v))), default=0.0)
+        who = self._who_wants(title, post.product_url, number, since=announced_at, any_record=lane != VINYL or capped_record or bool(_SIGNED_RE.search(title)) and edition_of(facts) != VAULT)
         if not who:
             return ""
         self._limited = {k: v for k, v in self._limited.items() if time.time() - v["at"] < REMEMBERED_DAYS * 86400}
         told = [v["title"] for v in self._limited.values() if v["day"] == today and not v.get("capped")]
         others = sum(not _COLLECTORS_RE.search(t.replace("’", "'")) for t in told)
         full = len(told) >= LIMITED_A_DAY or not _COLLECTORS_RE.search(title.replace("’", "'")) and others >= LIMITED_A_DAY - KEPT_FOR_COLLECTORS
-        if full and not capped_record or key in self._limited or any(is_same_item(title, SoldCompItem(price_gbp=1.0, title=v["title"])) for v in self._limited.values()):
+        before = self._limited.values() if early else [v for v in self._limited.values() if not v.get("soon")]  # "Coming soon" keeps nothing quiet once it is there
+        if full and not capped_record or key in self._limited or any(map(same, before)):
             return ""
-        self._limited[key] = {"title": title, "at": time.time(), "day": today, "capped": capped_record}  # before the first await: the next worker may have the same post
+        self._limited[key] = {"title": title, "at": time.time(), "day": today, "capped": capped_record, "soon": early}  # before the first await: the next worker may have the same post
         sent = False
         try:
             known = [line for line in (edition_line(facts) if edition_of(facts) == CAPPED else "", wait_line(facts["out_on"], today_uk())) if line]
@@ -297,12 +307,15 @@ class NewReleaseAlert:
             self._save()
         return said if sent else ""
 
-    def _who_wants(self, title: str, url: str, number: int, *, any_record: bool) -> list[int]:
+    def _who_wants(self, title: str, url: str, number: int, *, any_record: bool, since: float = 0.0) -> list[int]:
         """Everybody who takes more than the HIGH PRIORITY alerts, has not muted this product and was not told about it yet. Without
-        ``any_record`` (a record whose run nobody gives) only those who have its artist on their A-List."""
+        ``any_record`` (a record whose run nobody gives) only those who have its artist on their A-List. ``since``: when it was announced
+        ("Coming soon"). Whoever heard only that has not heard that it is there."""
         from app.services.worker import get_or_create_runtime_settings
 
         out, told = [], drop_items.told_users(self.session_factory, number)
+        if since:
+            told &= drop_items.alerted_since(self.session_factory, url, since)
         with self.session_factory() as db:
             for user in db.execute(select(User).order_by(User.id.asc())).scalars().all():
                 rt = get_or_create_runtime_settings(db, self.settings, user.id)

@@ -266,6 +266,17 @@ def told_users(session_factory: sessionmaker[Session], number: int) -> set[int]:
         return set()
 
 
+def alerted_since(session_factory: sessionmaker[Session], url: str, since: float) -> set[int]:
+    """Whose phones had an alert about this page after ``since`` (a time in seconds), other than the notices of what is listed here."""
+    try:
+        with session_factory() as db:
+            return set(db.execute(select(SentAlert.user_id).where(SentAlert.product_url == web_link(url), SentAlert.reached.is_(True), SentAlert.shelf != "release",
+                                                                  SentAlert.sent_at > datetime.fromtimestamp(since, timezone.utc))).scalars()) if web_link(url) else set()
+    except Exception as exc:
+        logger.warning("Could not look up who was alerted: %s", exc.__class__.__name__)
+        return set()
+
+
 def was_told(row: DropItem | Drop | Raffle, user_id: int) -> bool:
     return f",{user_id}," in (row.told_to or "")
 

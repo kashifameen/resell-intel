@@ -233,6 +233,17 @@ def is_invite_text(text: str) -> bool:
     return False
 
 
+_OVER_RE = re.compile(
+    r"\b(?:raffles?|ballots?|draws?|lottery|entries|entry|registrations?|sign[\s-]?ups?|invit(?:e|ation)s?(?: requests?)?)\b(?:\s+(?:is|are|has|have|now|been|already|for\s+this))*[\s:–—-]+(?:closed|ended|over|finished|expired)\b"
+    r"|\bwinners?\s+(?:have\s+been\s+|has\s+been\s+)?(?:drawn|announced|notified|picked|contacted)\b"
+    r"|\bregister\s+(?:your\s+|my\s+)?interest\b[^.!?\n]{0,40}\b(?:back|restock\w*|notified|told|hear|in\s+stock|returns?)\b", re.IGNORECASE)
+
+
+def draw_is_over(text: str) -> bool:
+    """"Raffle now closed", or "register your interest to hear when it is back": nothing to enter. (Only asked when the post also has nothing to buy.)"""
+    return bool(_OVER_RE.search(text or ""))
+
+
 INVITE_REPEAT_DAYS = 7  # as long as an entry without a closing time stays on the Raffles page
 _PRODUCT_PARAMS = {"id", "pid", "productid", "product_id", "product", "sku", "item", "itemid", "code", "p"}  # not "utm_source", "ref" or "tag": those change daily
 _ASIN_RE = re.compile(r"/(?:dp|gp/product|gp/aw/d)/([A-Z0-9]{10})(?![A-Z0-9])", re.IGNORECASE)
