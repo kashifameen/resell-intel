@@ -65,7 +65,7 @@ def _lines(text: str) -> list[str]:
 # Also a field "Stock: 12" and an option of a list with its basket link, but not a field "Add to Basket: <links>"
 _ON_SALE_RE = re.compile(r"\bin[ -]?stock\b|\badd to (?:basket|cart|bag)\b(?![^\[\]\n]{0,40}\]\()(?!\W{0,3}[:\[])|\bavailable to (?:all|everyone|everybody)\b|"
                          r"\b(?:available now|now available|on general sale now|now on general sale)\b|^\W*stock(?: level)?\W{0,3}:\W*(?=[1-9])(?!\d+\+?\s?(?:ml|gb|tb|cm|mm|kg|oz|sold)\b)|" + r'^"[^\n]*" \[\d+\]: *\[', re.IGNORECASE)
-_NOT_YET_RE = re.compile(r"\b(?:not|no longer|never|none|nothing|cannot|can'?t|isn'?t|won'?t|when|once|if|until|will|expected|due|should|might|may|could|waiting|who|anyone|anybody)\b|\b(?:was|were|had)\s+(?:back\s+)?(?:\d+\+?\s+)?$", re.IGNORECASE)
+_NOT_YET_RE = re.compile(r"\b(?:not|no longer|never|none|nothing|cannot|can'?t|isn'?t|won'?t|when|once|if|until|will|expected|due|should|might|may|could|waiting|who|anyone|anybody)\b|(?:^|[^\d.,])0\s+$|\b(?:was|were|had)\s+(?:back\s+)?(?:\d+\+?\s+)?$", re.IGNORECASE)
 _NO = r"no(?!\s+(?!longer|more|stock)\w)"  # "In stock: No", but not "In stock - no limit"
 _MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may(?=\W*(?:$|\||\d))|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
 _WEEKDAY = r"(?:mon|tues|wednes|thurs|fri|satur|sun)day"
@@ -98,8 +98,8 @@ def says_on_sale(text: str) -> bool:
 _FIELD_RE = re.compile(r"^\W{0,12}([^\W\d_][^:\n]{0,40}?)[\s*_?]{0,6}:[\s*_]{0,6}(.*)$")
 # What a monitor calls it. "Confirmed Stock: 0" is not here: one shop's new pages all say it, pre-orders perhaps among them
 _STATUS_RE = re.compile(r"(?:(?:current|new|latest|total|product|item|online|web|website|shop|stock|variants?|sizes?)\s+){0,2}(?:status|stock(?: (?:level|count|check|today|now|state|by size))?|availability|available(?: sizes)?|"
-                        r"state|inventory|in[ -]?stock|type|sizes?|online|website|event|change|current|update|(?:quantity|qty)(?: available)?|remaining|badge)", re.IGNORECASE)
-_COUNTS_RE = re.compile(r"stock|inventory|availab|quantity|qty|remaining", re.IGNORECASE)  # of those, the ones that count what is there
+                        r"state|inventory|in[ -]?stock|type|sizes?|online|website|event|change|current|update|(?:quantity|qty)(?: available)?|remaining|badge|(?:units?|copies|items?|pieces|stock|qty|quantity) (?:left|remaining|available))", re.IGNORECASE)
+_COUNTS_RE = re.compile(r"stock|inventory|availab|quantity|qty|remaining|left", re.IGNORECASE)  # of those, the ones that count what is there
 _CAN_RE = re.compile(r"purchasable|buyable|orderable|add to (?:cart|basket|bag|trolley)", re.IGNORECASE)
 _NOBODY_CAN_RE = re.compile(r"(?:(?:is|item|product|currently)\s+){0,2}(?:sold[ -]?out|out[ -]?of[ -]?stock|oos)", re.IGNORECASE)  # as the name of a field: "out_of_stock: true"
 _ONLINE_RE = re.compile(r"(?:online|website|web|site|app|(?:home )?delivery)(?: (?:stock|status|availability))?", re.IGNORECASE)
@@ -108,14 +108,14 @@ _SHOPS_RE = re.compile(r"(?:in[ -]?|(?:(?!online|web)[\w-]+ ){1,2})?(?:stores?|s
 _PLACE_RE = re.compile(r"(?:store )?location|found(?: (?:at|in))?|where|spotted(?: (?:at|in))?|branch|address|seen (?:at|in)", re.IGNORECASE)  # somebody stood in front of it
 _OTHER_SELLERS_RE = re.compile(r"buy ?box|marketplace|(?:[\w-]+ )?(?:sellers?|(?:3rd|third)[ -]party(?: sellers?)?)|resellers?|used|new from|fba|fbm", re.IGNORECASE)
 _RED, _GREEN = "❌🔴✖✗🚫⛔🟥", "✅🟢✔🟩"
-_GONE = (r"(?:out[ -]?of[ -]?stock|outta stock|sold[ -]?out|oos|no longer (?:in stock|available(?: (?:to (?:order|buy|purchase)|for (?:pre-?order|sale|purchase)))?)|(?:(?:currently|temporarily) )?unavailable|not (?:currently )?available(?: to (?:order|buy))?|not stocked|zero stock|stock (?:depleted|exhausted)|nothing left|all (?:sold(?! out)|gone)|"
+_GONE = (r"(?:out[ -]?of[ -]?stock|outta stock|sold[ -]?out|oos|no longer (?:in stock|sold|stocked|available(?: (?:to (?:order|buy|purchase)|for (?:pre-?order|sale|purchase)))?)|(?:(?:currently|temporarily) )?unavailable|not (?:currently )?available(?: to (?:order|buy))?|not stocked|zero stock|stock (?:depleted|exhausted)|nothing left|all (?:sold(?! out)|gone)|"
          r"no stock(?: (?:left|available|found|remaining|online))?|no (?:sizes?|options?|variants?|units?|copies) (?:left|available|in stock)|(?:all )?(?:the |our )?stock (?:has |is )?(?:now )?(?:all )?gone|none (?:left|available|in stock)|r[au]n out|can no longer be (?:ordered|bought)|(?:been )?(?:withdrawn|removed) from sale|pre-?orders (?:are |have )?(?:now )?closed)")
 _NOUGHT = r"(?:(?:0|zero|nil)(?:\s*(?:units?|items?|pcs|left|available|remaining|in stock)|\s*(?:of|/)\s*\d+)?|no|none|false|empty)"
 _NONE_VALUE_RE = re.compile(rf"\W*(?:{_NOUGHT}|{_GONE})?\W*$", re.IGNORECASE)
-_ZERO_RE = re.compile(rf"\W*{_NOUGHT}(?:\W*$|\s*[-–—|,(]\s*[a-z])", re.IGNORECASE)  # not "0 - 3 Months - 4"
+_ZERO_RE = re.compile(rf"\W*{_NOUGHT}(?:\W*$|(?=\s*[-–—|,(]\s*[a-z]))", re.IGNORECASE)  # not "0 - 3 Months - 4"
 # What only a monitor's status field says so shortly
 _ENDED_RE = re.compile(r"\W*(?:(?:deal|offer|listing|now|has)\s+)*(?:expired|ended|gone|finished|discontinued|out)\W*", re.IGNORECASE)
-_AWAITED_RE = re.compile(r"\W*(?:not (?:yet )?(?:available|released|live)(?: yet)?|awaiting (?:stock|restock|delivery)|(?:notify|email|e-mail) me\b[\w ]{0,40}|(?:notify|email|e-mail|alert) (?:me )?when\b[\w ]{0,40}|join (?:the )?wait(?:ing )?list)\W*", re.IGNORECASE)
+_AWAITED_RE = re.compile(r"\W*(?:not (?:yet )?(?:available|released|live)(?: yet)?|awaiting (?:stock|restock|delivery)(?:, (?:cannot|can't) be ordered\b[\w ]{0,20})?|(?:notify|email|e-mail) me\b[\w ]{0,40}|(?:notify|email|e-mail|alert) (?:me )?when\b[\w ]{0,40}|join (?:the )?wait(?:ing )?list)\W*", re.IGNORECASE)
 _THERE_RE = re.compile(rf"[\s:*_-]*(?:restocked\b(?!\s+(?:soon|on|at|then|but|and)\b)|available(?!\s+(?:soon|from|on|in|to|later)\b)|available\s+(?:to|for|on)\s+(?:back\s?-?\s?|pre\s?-?\s?)?(?:orders?|buy|purchase|collect\w*|delivery)\b|(?:very\s+)?(?:low|limited|medium|high|few|live|buyable)\b|last\s+few|only\s+\d+\s+left|(?:yes|true|now)\b|[1-9]\d*\s*(?:of|/)\s*\d+|[{_GREEN}])", re.IGNORECASE)
 _SIZE = r"(?:(?:uk|eu|us|size)\s*)?\d{1,2}(?:\.5|½)?|(?:\d?x{0,3})[sl]|m|\d+(?:\.\d+)?\s?(?:ml|gb|tb|cm|mm|kg|g|oz|l)|small|medium|large"
 _OF_ONE_RE = re.compile(rf"\W*({_SIZE}|[^\W\d][^:|,\n]{{0,30}}?)(?:\s*[:–—]\s*|\s+-\s+|\s+)(\S[^:|,\n]{{0,40}})$", re.IGNORECASE)  # "UK 7 - sold out", "Leeds 🔴 none"
@@ -128,10 +128,17 @@ _NO_ORDER_RE = re.compile(rf"\W*(?:$|(?:not?|n|none|false|0|closed|ended|over|un
 _RELEASE_RE = re.compile(r"(?:(?:release|launch|street|dispatch|shipping|publication|on[ -]sale|drop|sale)(?: date| day| time)?|releas(?:es|ed|ing)|published|ships|out(?: on)?)", re.IGNORECASE)
 
 
+# A shop that sells on without stock: Shopify's "Inventory policy: continue selling when out of stock", "Checkout: open"
+_SELLS_ON_RE = re.compile(r"\b(?:continues?|keeps?|allows?)\s+(?:selling|over-?\s?selling|(?:back-?\s?)?orders?)\b|^\W*(?:checkout|ordering|orders?)\W{0,4}:\W*(?:open|live|enabled|working|yes)\b", re.IGNORECASE)
+_ITS_SIZES_RE = re.compile(r"(?:still |now |also )?(?:available|in[ -]stock|left)(?: (?:sizes?|in|options?))?|sizes? (?:still )?(?:available|in[ -]stock|left)", re.IGNORECASE)  # "Still available: S, L, XL"
+_ANYWHERE_RE = re.compile(r"\(?\b(?:(?:online|web)\s+)?(?:(?:and|or|nor|&)\s+)?(?:no\s+stock\s+)?(?:in|at)?\s*(?:all|any|every)\s+(?:\w+\s+)?(?:stores?|shops?|branch(?:es)?|sizes?|colou?rs?)\b\)?", re.IGNORECASE)  # "(all branches)", "in all sizes"
+_NO_SHOP_RE = re.compile(r"\W*(?:no|zero|0)\s+(?:stores?|shops?|branch(?:es)?)\s+(?:hold|have|has|with|in)\s+(?:any\s+)?stock\W*", re.IGNORECASE)
+
+
 def _is_nought(value: str) -> bool:
     """"0", "0 - notify me", but not "0 (online), 14 (in store)" or "No, only in store"."""
     m = _ZERO_RE.match(value)
-    rest = _WHEN_RE.sub(" ", re.split(r"\b(?:next|due|expected|eta|restock\w*)\b", value[m.end() - 1:], maxsplit=1, flags=re.IGNORECASE)[0]) if m else ""
+    rest = _WHEN_RE.sub(" ", re.split(r"\b(?:next|due|expected|eta|restock\w*)\b", value[m.end():], maxsplit=1, flags=re.IGNORECASE)[0]) if m else ""
     return bool(m) and not re.search(r"[1-9]", rest) and not _MAYBE_RE.search(rest)
 
 
@@ -157,7 +164,7 @@ def _sizes(lines: list[str]) -> tuple[str, bool]:
             in_list = bool(_LISTS_RE.fullmatch(name))
             parts = re.split(r"[|,]", field[2][:2000]) if in_list else []
         else:
-            of_one = not in_list and bool(_SIZE_LINE_RE.match(line))
+            of_one = not in_list and (bool(_SIZE_LINE_RE.match(line)) or bool(_SIZE_RE.fullmatch(line.strip(" \t()[]*•-"))))
             parts = re.split(r"[|,]", line[:2000]) if in_list or of_one else []
         for part in map(str.strip, parts):
             if not re.search(rf"\w|[{_RED}{_GREEN}]", part) or _is_none(part):
@@ -177,7 +184,7 @@ def _sizes(lines: list[str]) -> tuple[str, bool]:
 
 # ---- nothing to buy: what a sentence says
 
-_SAYS_IT = {"title", "description", "note", "notes", "info", "message", "reason", "button", "details", "comment", "price", "current price", "retail price", "important", "ps", "nb", "heads up", "badge", "deal expired"}
+_SAYS_IT = {"title", "description", "note", "notes", "info", "message", "reason", "button", "details", "comment", "price", "current price", "retail price", "important", "ps", "nb", "heads up", "badge", "deal expired", "notice", "stock message", "stock note", "button text", "site message", "buy box", "buybox"}
 _EDIT_RE = re.compile(r"^\W{0,6}(?:Description:\s*)?(?:edit(?:ed)?|update)(?:\s*\d{1,2}(?![:.]?\d))?(?:\s*\([^()\n]{1,20}\))?(?:\s*\d{1,2}(?:[:.]\d\d)?\s?(?:am|pm)?)?\s*[:–—-]", re.IGNORECASE)
 _AGAIN_RE = re.compile(r"\b(?:available again|back (?:in|on|up|again|now)|more (?:added|stock)|restocked|(?:in|live) again|working again|added more)\b", re.IGNORECASE)
 _GONE_RE = re.compile(rf"\b{_GONE}(?!\w)", re.IGNORECASE)
@@ -190,12 +197,13 @@ _MONEY_RE = re.compile(r"£\s*\d+(?:[,.]\d+)*")
 _ABOUT_IT = set("this it it's its these they they're they've item items product products listing page is are has have now all both everything currently temporarily already just completely totally "
                 "fully officially properly sadly unfortunately sorry showing shown shows show as says saying looks like seems appears marked listed status stock online website site the a went gone "
                 "update edit edited again and confirmed oh to be back restock restocks new pre preorder preorders order orders today morning afternoon evening our of edition allocation deal offer expired ended "
-                "join waitlist we've set retired we we're dead".split())
+                "join waitlist we've set retired we we're dead restocked discontinued".split())
 _EVERY_ONE_RE = re.compile(r"\b(?:every|all|both|any)\s+(?:the\s+)?(?:single\s+)?(?:sizes?|colou?rs?|options?|variants?|versions?|styles?)\b", re.IGNORECASE)
 _LATER_TOO = {"will", "should", "expected", "due", "coming", "restocking"}  # "Expected back in stock Friday"
 # And behind it. "Everywhere" is praise: "Sold out everywhere, grab it here"
 _AS_IT_IS = set("now already again online today tonight atm currently sadly unfortunately sorry here completely fully right the moment at present this time temporarily guys folks "
                 "all sizes and oos unavailable none left lads everyone everybody peeps people mate chaps".split())
+_THANKS = {"thanks", "thank", "for", "votes", "according", "checked"}
 _COLOURS = {"black", "white", "blue", "red", "green", "pink", "grey", "gray", "silver", "gold", "purple", "yellow", "orange", "cream", "brown", "navy", "beige", "rose", "clear"}
 _AT_THAT_PRICE = {"was", "now", "rrp", "price", "retail", "at", "for", "from", "only", "online"}
 _UNTIL = {"since", "as", "will", "won't", "back", "due", "expected", "restock", "restocking", "eta"}
@@ -224,7 +232,7 @@ _SENTENCE_RE = re.compile(r"[.!?](?=\s|$)|[;|•\n]")
 _PART_RE = re.compile(r"[,()\[\]{}–—\u2600-\u27bf\U0001f300-\U0001faff]|\s-+\s|:\s")
 _PRE_ORDER_RE = re.compile(r"\bpre-?\s?(?:orders?|ordered|sale)\b(?!\W{0,6}:\W*(?:no|false|0|❌|🔴))", re.IGNORECASE)
 _ANY_RE = re.compile(rf"stock|sold|\boos\b|\bo/s\b|availab|coming soon|none (?:left|in)|\b(?:status|state|inventory|online|quantity|qty|remaining|gone|r[au]n out|purchasable|buyable|orderable|from sale|nothing left|no longer be|"
-                     rf"pre-?orders|current|change|badge|event|sizes?|expired|ended|finished|awaiting|notify|e-?mail|waitlist|waiting list|dead)\b|[{_RED}]", re.IGNORECASE)
+                     rf"pre-?orders|current|change|badge|event|sizes?|expired|ended|finished|awaiting|notify|e-?mail|waitlist|waiting list|dead|(?:units?|copies|items?|pieces) left)\b|[{_RED}]", re.IGNORECASE)
 
 
 def _shops_of(text: str) -> list[str]:
@@ -240,6 +248,12 @@ def _of_this_shop(name: str, hosts: list[str]) -> bool:
 def _is_back(said: str) -> bool:
     """"... just restocked", "... and back again", but not "back in stock soon" or "not coming back"."""
     return any(not _NOT_BACK_RE.search(said[max(0, m.start() - 40):m.start()]) and not _BACK_LATER_RE.match(said, m.end()) for m in _BACK_RE.finditer(said))
+
+
+def _is_there_again(line: str) -> bool:
+    """"10:41 live again" under "10:03 sold out", but not "email me when it is available again"."""
+    return _FIELD_RE.match(line) is None and any(m[0].lower().endswith("again") and not _NOT_BACK_RE.search(line[max(0, m.start() - 40):m.start()]) and not _BACK_LATER_RE.match(line, m.end())
+                                                 for m in _AGAIN_RE.finditer(line))
 
 
 def _part_of_the_name(words: set[str], sides: list[set[str]]) -> bool:
@@ -264,14 +278,19 @@ def _means_it(line: str, start: int, end: int, *, ours: set[str], hosts: list[st
     whole = line[max(0, start - 400):start]
     before = _EVERY_ONE_RE.sub("all", _SENTENCE_RE.split(whole)[-1])
     behind = _SENTENCE_RE.split(line[end:end + 160])
+    behind[0] = _ANYWHERE_RE.sub(" ", behind[0], count=1) if _ANYWHERE_RE.match(behind[0].lstrip()) else behind[0]
     first, *others = _PART_RE.split(behind[0], maxsplit=1)
+    if re.match(r"[\s*_]*:", line[end:end + 6]) and not all(w in ours and not _SIZE_RE.fullmatch(w) or w in _ABOUT_IT for w in _WORD_RE.findall(behind[0].lower())):
+        return False  # "Just sold out: M"
+    if title and line[max(0, start - 1):start] in ('"', "“", "'", "‘"):
+        return False  # a shirt that says "Out of Stock"
     words = _WORD_RE.findall(_NUMBERS_RE.sub(" ", first).lower())
     if re.match(r"[^.!;|\n,\u2600-\u27bf\U0001f300-\U0001faff]{0,30}\?", line[end:end + 40]) or any(w.endswith("n't") for w in _WORD_RE.findall((before if names_it else _PART_RE.split(before)[-1]).lower())):
         return False  # "Is it OOS already?", "still hasn't sold out"
     if (title or names_it) and not _named_before(whole, first=start <= 400):
         return False
     both = words[:3] in (["online", "and", "in"], ["online", "or", "in"]) and words[-1] in ("store", "stores", "shops", "branches")  # "out of stock online and in all stores"
-    if names_it and not all(w in _ABOUT_IT or w in _AS_IT_IS for w in _WORD_RE.findall(" ".join((*others, *behind[1:])).lower())):
+    if names_it and not all(w in _ABOUT_IT or w in _AS_IT_IS or w in _TIMES or w in _THANKS or w[0].isdigit() or re.fullmatch(rf"{_WEEKDAY}|{_MONTH}|tomorrow", w) for w in _WORD_RE.findall(" ".join((*others, *behind[1:])).lower())):
         return False  # "shows OOS, add it anyway"
     if in_shops and not both and "online" in _WORD_RE.findall(f"{_PART_RE.split(before)[-1]} {line[start:end]} {' '.join(words[:3])}".lower()):
         return False
@@ -303,7 +322,7 @@ def _means_it(line: str, start: int, end: int, *, ours: set[str], hosts: list[st
         if words[:1] in (["at"], ["on"], ["from"], ["to"]) and len(words) <= 4 and words[1:2] and not (words[1][0].isdigit() or words[1] in {"the", "present", "this"}) and not _WHEN_RE.search(first):
             return words[-1] in {"website", "site", "app", "web"} or _of_this_shop(" ".join(words[1:]), hosts)
         return all(w in _AS_IT_IS or w in _TIMES or w in ("yet", "cannot", "be", "ordered", "bought") or w[0].isdigit() or re.fullmatch(rf"{_WEEKDAY}|{_MONTH}|tomorrow", w) for w in words)
-    if _AFTER_A_WHILE_RE.fullmatch(behind[0]) and not {"now", "has", "gone", "went", "edit", "update"}.isdisjoint(_WORD_RE.findall(before.lower())):
+    if _AFTER_A_WHILE_RE.fullmatch(behind[0]) and not {"now", "has", "gone", "went", "edit", "update", "restocked"}.isdisjoint(_WORD_RE.findall(before.lower())):
         return True  # "Went out of stock at 14:32"
     if both:
         words = [w for w in words if w not in ("and", "or", "in", "all", "any", "store", "stores", "shops", "branches")]
@@ -347,7 +366,7 @@ def _name_words(text: str, lines: list[str], hosts: list[str]) -> tuple[set[str]
     titles = [line for line in lines if line.startswith("Title:")]
     written = [line for line in lines if _WORD_RE.search(line.lower())]
     beside = {line for line in _lines("\n".join(line for line in text.splitlines() if _LINK_RE.search(line))) if _WORD_RE.search(line.lower())}
-    named = titles or [line for line in written if _MONEY_RE.search(line) or line in beside][:1] or written[:1]  # "sold out already lads" above it is chatter
+    named = titles or [line for line in written if (_MONEY_RE.search(line) or line in beside) and re.search(r"[a-z]{2}", _MONEY_RE.sub(" ", line.lower()))][:1] or written[:1]  # "sold out already lads" above it is chatter
     words = {w for line in named for w in _WORD_RE.findall(_MONEY_RE.sub(" ", line.lower()))} - _NOT_IT
     sides = [set(_WORD_RE.findall(side)) for side in re.split(rf"[/&+|,]|\band\b|\bor\b|{_MONEY_RE.pattern}", _GONE_RE.sub(" ", named[0].lower()))] if named else []
     sides = [side for side in sides if side - _ABOUT_IT - _SHOPS - _NOT_IT - {"title", "at", "in", "from", "for", "with", "on"}]
@@ -371,7 +390,7 @@ def _field_there(line: str) -> bool:
 _SPEAKS_RE = re.compile(r"\b(?:back|left|there|has|have|got|still|again|available|stock|found|live|more|works?|working|can|longer|not|sold|gone|loads|some)\b|n't\b|£", re.IGNORECASE)
 
 
-_BARELY_RE = re.compile(r"\W*(?:(?:it's|its|it|is|has|all|now|this|deal|offer|sadly|and|they're|been)\s+){0,4}(?:gone|expired|ended|finished|dead|over)(?:\s+(?:now|already|folks|guys|lads|all|sorry)){0,2}\W*", re.IGNORECASE)  # "EDIT: gone"
+_BARELY_RE = re.compile(r"\W*(?:(?:it's|its|it|is|has|all|now|this|deal|offer|sadly|a{1,9}nd|they're|been)\s+){0,4}(?:gone|expired|ended|finished|dead|over)(?:\s+(?:now|already|again|folks|guys|lads|all|sorry)){0,2}\W*", re.IGNORECASE)  # "EDIT: gone"
 _EXPIRED_RE = re.compile(r"\W*[\[(](?:expired|ended)[\])]|.*[\[(](?:expired|ended)[\])]\W*$", re.IGNORECASE)
 
 
@@ -386,8 +405,11 @@ def _last_edit(lines: list[str], text: str) -> str | None:
         said = lines[n][start:]
         if _says_there(said) or (_AGAIN_RE.search(said) or _is_back(said)) and not _NOT_YET_THERE_RE.search(said):
             return ""
-        for m in _BARELY_RE.finditer(said) if _BARELY_RE.fullmatch(said) else _GONE_RE.finditer(said):
-            if _BARELY_RE.fullmatch(said) or _means_it(said, m.start(), m.end(), ours=ours, hosts=hosts, sides=sides):
+        shortly = _PART_RE.split(_SENTENCE_RE.split(said.strip())[0])[0]  # "and it's gone. Thanks for the votes"
+        rest = said.strip()[len(shortly):]
+        barely = _BARELY_RE.fullmatch(shortly) if not _MAYBE_RE.search(rest) and not _is_back(rest) and not _MONEY_RE.search(rest) else None
+        for m in [barely] if barely else _GONE_RE.finditer(said):
+            if barely or _means_it(said, m.start(), m.end(), ours=ours, hosts=hosts, sides=sides):
                 since = any(_is_back(line) or _FIELD_RE.match(line) is None and _AGAIN_RE.search(line) for line in lines[n + 1:])  # "Back in stock now" below it
                 return "" if since or any(map(_field_there, lines)) else m[0]  # a field says how it is, whatever the edit says
         if _SPEAKS_RE.search(said):
@@ -406,6 +428,8 @@ def _verdict(text: str) -> tuple[str, str, bool]:
     if any(map(_says_there, lines)):
         return nothing
     typed, text = "[Embed 1]" not in text, _first_product(text)
+    if any(map(_SELLS_ON_RE.search, lines)):
+        return nothing
     options, lines = _OPTION_RE.findall(text), [line for line in _lines(text) if not _EDIT_RE.match(line)]
     if options:
         return ("OOS" if all(_GONE_RE.fullmatch(o.strip()) for o in options) else ""), "", False
@@ -427,12 +451,14 @@ def _verdict(text: str) -> tuple[str, str, bool]:
             if re.match(rf"\W*(?:no?|false|0|none)\b|\W*[{_RED}]", value, re.IGNORECASE):
                 return nothing
             gone = gone or (f"{name}: {value.strip()}"[:80] if re.match(rf"\W*(?:y|yes|true|1)\b|\W*[{_GREEN}]", value, re.IGNORECASE) else "")
+        if _ITS_SIZES_RE.fullmatch(name) and any(_SIZE_RE.fullmatch(part.strip()) and part.strip() != "0" for part in re.split(r"[,|/]", value[:300])):
+            return nothing
         if _ORDER_RE.fullmatch(name) and not _NO_ORDER_RE.match(value):
             return nothing
         pre_order = pre_order or bool(_PRE_ORDER_RE.search(line)) or bool(_RELEASE_RE.fullmatch(name)) and bool(_WHEN_RE.search(value) or re.search(rf"\b{_MONTH}\b", value, re.IGNORECASE)) and not _is_past(value)
         for way in (_ONLINE_RE, _SHOPS_RE):
             if way.fullmatch(name):
-                there = False if _is_none(value) or _sizes([f"stores: {value}"])[0] or re.fullmatch(rf"\W*[^\W\d][\w ]{{0,30}}\s\W*none\W*|\W*{_GONE}\s+(?:in|at)\s+(?:all|every|any)\s+(?:stores?|shops?|branch(?:es)?)\W*", value, re.IGNORECASE) else True if _THERE_RE.match(value) or re.search(r"[1-9]", value) and not re.match(rf"\W*{_NOUGHT}\b", value, re.IGNORECASE) else None
+                there = False if _is_none(_ANYWHERE_RE.sub(" ", value[:200])) or _NO_SHOP_RE.fullmatch(value) or _sizes([f"stores: {value}"])[0] or re.fullmatch(r"\W*[^\W\d][\w ]{0,30}\s\W*none\W*", value, re.IGNORECASE) else True if _THERE_RE.match(value) or re.search(r"[1-9]", value) and not re.match(rf"\W*{_NOUGHT}\b", value, re.IGNORECASE) else None
                 if there is None and "stores" in name and re.search(r"[a-z]{3}", value, re.IGNORECASE) and not _GONE_RE.search(value):
                     there = True  # "Stores: Leeds, York"
                 ways[way.pattern] = ways.get(way.pattern) or there
@@ -465,7 +491,7 @@ def _verdict(text: str) -> tuple[str, str, bool]:
             if (not not_yet or not soon) and _means_it(value, m.start(), m.end(), later=True, **about):
                 not_yet, soon = not_yet or m[0], soon or m[0].lower() == "coming soon"
     sizes, one_there = _sizes(lines)
-    if any(ways.values()) or one_there or any(map(_is_back, lines[said + 1:])):
+    if any(ways.values()) or one_there or any(_is_back(line) or _is_there_again(line) for line in lines[said + 1:]):
         return nothing
     if not gone and ways and not any(map(_elsewhere, lines)) and None not in ways.values() and (len(ways) == 2 or _ONLINE_RE.pattern in ways and any(re.match(r"\W*(?:online|website)\b", line, re.IGNORECASE) for line in lines)):
         gone = "nowhere: " + " or ".join(["online"] * (_ONLINE_RE.pattern in ways) + ["in the shops"] * (_SHOPS_RE.pattern in ways))

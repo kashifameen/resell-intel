@@ -254,6 +254,26 @@ def test_and_what_the_second_reader_missed_is_gone(text):
     assert none_left(text)
 
 
+@pytest.mark.parametrize("text", [
+    words_of(said("ATC", "\n[UK 5](https://www.smythstoys.com/basket/add/5)\n[UK 6](https://www.smythstoys.com/basket/add/6)\nUK 7 - OOS\nUK 8 - OOS")), words_of(said("Inventory", "0\nInventory policy: continue selling when out of stock")),
+    words_of(said("Stock", "0\nCheckout: open, ships 9 Feb")), words_of(said(title='"Out of Stock" Slogan Tee - Washed Black')), words_of(said(about="10:00 live\n10:03 sold out\n10:41 live again, whole boxes only")),
+    words_of(said("Just sold out", "M\nStill available: S, L, XL")), words_of(said("Status", "Sold out\nStill available: S, L, XL")), f"{BOX} £79.99 {ARGOS}\nedit: gone\nedit: back!", f"{BOX} £79.99 {ARGOS}\nedit: gone, but Smyths has it"])
+def test_what_the_third_exam_found_can_be_bought(text):
+    assert not none_left(text)
+
+
+@pytest.mark.parametrize("text", [words_of(said(*f)) for f in (
+    ("Copies left", "0"), ("Units left", "0"), ("In stock", "0 of 3"), ("Online", "❌\nIn store: ❌ (all branches)"), ("Status", "Sold Out Online\nStores: no stores hold stock"), ("Product state", "Discontinued, no longer available to buy"),
+    ("Buy box", "Currently unavailable. We don't know when or if this item will be back in stock."), ("Button text", '"Add to cart" → "Sold out"'), ("Stock status", "Awaiting stock, cannot be ordered at present"), ("Availability", "This product is no longer sold online or in store"))] + [
+    f"{BOX} was £85, now completely sold out in all sizes {ARGOS}", f"{BOX} £79.99 {ARGOS}\nedit: gone\nedit: back!\nedit: and gone again", words_of(said(about="Live at £79.99!\nEDIT: aaand it's gone. Can't be added at any price."))])
+def test_and_what_it_found_gone(text):
+    assert none_left(text) and not says_on_sale(text)
+
+
+def test_nothing_in_stock_is_not_in_stock():
+    assert not says_on_sale(words_of(said("Availability", "0 in stock for delivery, 0 in stock for collection"))) and says_on_sale(words_of(said("Availability", "10 in stock")))
+
+
 @pytest.mark.parametrize("line, over", [
     ("Raffle now closed", True), ("The ballot has ended", True), ("Entries closed", True), ("Winners have been drawn", True), ("Register your interest to be told when it is back in stock", True),
     ("Enter the ballot. Winners announced Friday 2 January", False), ("Enter the raffle by 5pm. Winners picked at random.", False), ("Raffle open. Winner drawn at 8pm live.", False), ("Enter the ballot. Winners notified by email", False), ("Raffle entry: over 18s only", False),
