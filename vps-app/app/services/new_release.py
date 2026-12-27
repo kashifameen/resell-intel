@@ -328,7 +328,7 @@ class NewReleaseAlert:
     def _load(self) -> dict[str, dict[str, Any]]:
         try:
             kept = json.loads(self.path.read_text(encoding="utf-8")) if self.path is not None else {}
-            return {str(k): {"title": str(v["title"]), "at": float(v["at"]), "day": str(v["day"]), "capped": bool(v.get("capped"))} for k, v in kept.items()}
+            return {str(k): {"title": str(v["title"]), "at": float(v["at"]), "day": str(v["day"]), "capped": bool(v.get("capped")), "soon": bool(v.get("soon"))} for k, v in kept.items()}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return {}
 

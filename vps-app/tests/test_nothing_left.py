@@ -5,7 +5,7 @@ import asyncio
 import random
 import time
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import pytest
 from sqlalchemy import select
@@ -14,8 +14,9 @@ from app.main import create_app
 from app.models import SeenLead, WatchItem
 from app.routers.ingest import handle_payload
 from app.schemas import EmbedFieldPayload
-from app.services import fast_price
+from app.services import fast_price, stock_words
 from app.services.normalizer import flatten_payload
+from app.services.raffles import draw_is_over
 from app.services.stock_words import comes_back, none_left, says_none_left, says_on_sale
 from app.services.watchlist import hit_alert
 from test_draws_told_once import (ARGOS, BOX_LOSES, BOX_WINS, CART, CURRYS, JOHN_LEWIS, LEGO, LEGO_NEARLY, LEGO_WINS, SMYTHS, SONY, SONY_WINS, VAULT, ballot, feed, feeding, invite, kinds,  # noqa: F401
@@ -59,6 +60,12 @@ STILL_THERE_IN_WORDS = [
     "EDIT: gone out of stock\nEDIT 2: they've added more, available again", "Edit: Pink sold out", "Sold out at noon. Edit: back in stock", "Argos, sold out now", "Plenty in store. Not available online.", "If this is ever sold out again, tell me"]
 
 
+@pytest.fixture(autouse=True)
+def just_after_christmas(monkeypatch):
+    """"4 January" is next week, whenever these tests run."""
+    monkeypatch.setattr(stock_words, "date", type("Day", (date,), {"today": classmethod(lambda cls: date(2026, 12, 27))}))
+
+
 def said(name="", value="", *, about="", title=BOX, **fields):
     """A monitor's post at Smyths that says nothing else of its stock."""
     out = post(title, SMYTHS, about=about, channel="uk-restocks", Price="£79.99", **fields)
@@ -99,10 +106,23 @@ def test_what_a_title_says(title, gone):
     assert says_none_left(words_of(said(title=title))) == gone
 
 
+def editions(feed, monkeypatch):
+    """The notices of limited editions that go out."""
+    told = []
+
+    async def notify(hit):
+        told.append(hit.title)
+        return True
+
+    monkeypatch.setattr(feed.pool.new_release, "notify", notify)
+    return told
+
+
 @pytest.mark.parametrize("name, price, told", [("Dune: Part Two (hmv Exclusive) Collector's Edition 4K Ultra HD Steelbook", "£59.99", True), (BOX, "£79.99", False)])
-def test_an_announced_edition_is_a_notice_of_its_own(feed, spent, name, price, told):  # noqa: F811
+def test_an_announced_edition_is_a_notice_of_its_own(feed, spent, monkeypatch, name, price, told):  # noqa: F811
+    heard = editions(feed, monkeypatch)
     feed(post(name, "https://hmv.com/store/film/dune-2", about="Coming soon", channel="hmv-monitor", Price=price), sold=())
-    assert (feed.answer.get("reason") != "sold_out") == told == bool(spent)
+    assert feed.answer["reason"] == ("announced" if told else "sold_out") and bool(heard) == told and not spent  # and without a search
 
 
 # ---- what the independent review of 27 Dec found: every one of these was thrown away, under an offer that could be bought
@@ -143,8 +163,9 @@ def test_and_these_are_still_gone(name, value):
 
 
 def test_a_day_of_release_to_come_is_a_pre_order():
-    year = datetime.now(timezone.utc).year
-    assert not none_left(words_of(said("Stock", f"0\nRelease Date: 14 March {year + 1}"))) and none_left(words_of(said("Stock", f"0\nRelease Date: 14 March {year - 1}")))
+    for day, gone in {"14 March 2027": False, "14 March 2026": True, "14 March": False, "2027-01-04": False, "2026-11-03": True, "04/01/2027": False, "03/11/2026": True, "3 November": True, "26 December": True}.items():
+        assert says_none_left(words_of(said("Stock", f"0\nRelease Date: {day}"))) == gone, day
+    assert not none_left(words_of(said("Status", "Coming soon\nDrop time: Friday 10am")))
 
 
 @pytest.mark.parametrize("payload, there", [
@@ -156,13 +177,7 @@ def test_in_stock_beside_other_words(payload, there):
 
 @pytest.mark.parametrize("fields", [{"Status": "Coming soon"}, {"Status": "Coming soon", "Stock": "0"}, {"Stock": "0", "Status": "Coming soon"}])
 def test_an_announced_edition_does_not_hide_the_day_it_is_there(feed, monkeypatch, fields):  # noqa: F811
-    told = []
-
-    async def notify(hit):
-        told.append(hit.title)
-        return True
-
-    monkeypatch.setattr(feed.pool.new_release, "notify", notify)
+    told = editions(feed, monkeypatch)
     edition = "Dune: Part Two (hmv Exclusive) Collector's Edition 4K Ultra HD Steelbook", "https://hmv.com/store/film/dune-2"
     feed(post(*edition, channel="hmv-monitor", Price="£59.99", **fields), sold=())
     assert len(told) == 1
@@ -178,13 +193,7 @@ def test_who_had_the_restock_on_the_watch_list_hears_it_once(feed, monkeypatch):
     """The announcement does not count, an alert since then does."""
     from app.models import SentAlert
 
-    told, url = [], "https://hmv.com/store/film/dune-2"
-
-    async def notify(hit):
-        told.append(hit.title)
-        return True
-
-    monkeypatch.setattr(feed.pool.new_release, "notify", notify)
+    told, url = editions(feed, monkeypatch), "https://hmv.com/store/film/dune-2"
     edition = "Dune: Part Two (hmv Exclusive) Collector's Edition 4K Ultra HD Steelbook", url
     feed(post(*edition, channel="hmv-monitor", Price="£59.99", Status="Coming soon"), sold=())
     with feed.sessions() as db:
@@ -212,6 +221,73 @@ def test_our_own_shop_watchers_are_not_asked(feed):  # noqa: F811
     assert feed.answer.get("reason") != "sold_out"
 
 
+# ---- and what the second reader found, after the first list was mended
+
+TITLES = [f"{BOX} £45 @ Smyths (Argos OOS)", f"{BOX} £45 @ Smyths (Argos.co.uk sold out)", f"{BOX} £45 @ Smyths - Argos out of stock", f"{BOX} £45 @ Smyths | Argos & Currys sold out", "Nintendo Switch OLED £259 (white sold out)", "Adidas Samba £45 (UK 9 sold out)",
+          "Barbour jacket £89, size M sold out", "PS5 Pro £599 @ Smyths (bundle sold out)", f"{BOX} £45 (delivery out of stock, C&C ok)", f"{BOX} £45 instore (online OOS)", f"{BOX} £45 instore (website out of stock)", f"{BOX} no longer out of stock",
+          f"{BOX} £45 hasn't sold out", f"{BOX} £45 isn't sold out", f"{BOX} - about to be sold out", f"{BOX} £45 was sold out for weeks", f"{BOX} £45, first batch sold out, more added", f"{BOX} £45 @ Amazon.de (UK sold out)", f"{BOX} £45 Used (new sold out)",
+          f"Sold out in UK, ships from Amazon.de: {BOX}"]
+TYPED = [f"{BOX} £79.99 {line}" for line in (
+    f"no longer sold out {ARGOS}", f"still hasn't sold out {ARGOS}", f"{ARGOS} thought these sold out", f"at Smyths, Leeds has 6 left, Hull sold out {SMYTHS}", f"in Argos Leeds, 3 left. York sold out {ARGOS}", f"instore at Smyths. No stock online {SMYTHS}",
+    f"in Smyths Leeds. No stock online {SMYTHS}", f"and Booster Bundle £24.99 {ARGOS}\nEdit: Booster Bundle sold out", f"C&C only, delivery OOS {ARGOS}", f"{ARGOS} surely about to be sold out")] + [
+    f"I can't believe this hasn't sold out {ARGOS} £45", f"No longer out of stock {ARGOS}", f"Be quick, gonna be sold out {ARGOS}", f"Is it OOS already? {ARGOS} £45", f"US sold out, UK live {ARGOS}", f"Digital sold out, disc live {ARGOS}", f"shows OOS, add it anyway {ARGOS}",
+    "Tesco Leeds 6 left, Tesco Hull sold out. LEGO castle £30", f"Nike hoodie £20 sizes S M L XL {ARGOS}\nEdit: XL sold out", f"Adidas Samba £45 UK 7, 8, 9 {ARGOS}\nUK 7 sold out", f"Prismatic ETB, bundle and tin all live {ARGOS}\nTin sold out"]
+FIELDS = [("Online", f"❌\n{name}: ✅") for name in ("Instore", "Reserve & Collect", "Click+Collect", "Collect in store", "Local stores", "Store pickup", "Same Day Collection", "Fast Track Collection", "Nearby stores")] + [
+    ("Online", f"❌\n{rest}") for rest in ("Store availability: 34 stores", "Stores available: 34", "Local stock: 34 stores", "Click & Collect stores: 34", "Location: Tesco Extra Slough", "Found at: Tesco Extra Slough", "Note: In store only")] + [
+    ("Online Status", "Out of stock\nIn-Store Status: Available"), ("Online stock", "0\nIn-store stock: 34"), ("Status", "Out of stock\nInstore: ✅"), ("Status", "OOS online\nStores: Leeds, York"), ("Status", "Restocked\nOut of stock since: 12 Dec 2026"),
+    ("Type", "RESTOCK\nWent OOS: 2 hours ago"), ("Availability", "In stock from 3 sellers\nAmazon: Currently unavailable"), ("Smyths", "OOS\nBuy Box: £49.99 (FBA)"), ("Is sold out", "false"), ("Item sold out?", "No"), ("Currently sold out", "No")]
+LINES = [("No stock online.", "Tefal pan £10 instore @ Smyths"), ("Found in Tesco Extra. Out of stock online.", BOX), ("L sold out", "Nike Hoodie (S, M, L, XL)"), ("Tin sold out.", "Pokemon ETB, Booster Bundle, Tin from £20"), ("LEGO City 60401 sold out", "LEGO City 60400 £12, LEGO City 60401 £15")]
+
+
+@pytest.mark.parametrize("text", [words_of(said(title=t)) for t in TITLES] + TYPED + [words_of(said(*f)) for f in FIELDS] + [words_of(said(about=line, title=title)) for line, title in LINES],
+                         ids=[*TITLES, *(t[:60] for t in TYPED), *(f"{n}: {v}" for n, v in FIELDS), *(line for line, _ in LINES)])
+def test_what_the_second_reader_found_can_be_bought(text):
+    assert not none_left(text)
+
+
+@pytest.mark.parametrize("text", [words_of(said("Status", s)) for s in ("Expired", "Ended", "Gone", "Not yet available", "Awaiting stock", "Notify me", "Email when in stock")] + [
+    words_of(said(*f)) for f in (("Availability", "Discontinued"), ("Stock level", "Out"), ("Availability", "Out of stock online and in store"), ("Sizes", "No sizes available"), ("Sizes", "UK 6: 0\nUK 7: 0\nUK 8: 0"), ("Online", "0\nIn store: 0"), ("Online", "Out of stock\nShops: Out of stock in all shops"))] + [
+    words_of(said(about=line)) for line in ("Sorry, we're out of stock.", "This item is out of stock online and in all stores.", "We have sold out of this item.", "All stock has now gone.", "Went out of stock at 14:32", "Product has gone out of stock after 12 minutes",
+                                            "edit: gone", "Update: gone", "EDIT: Expired", "Not in stock yet", "all sold out lads")] + [
+    words_of(said(title=f"[EXPIRED] {BOX}")), f"{BOX} £79.99 {ARGOS} sold out", f"{BOX} £79.99 {ARGOS} OOS", f"all sold out lads\n{BOX} £79.99 {ARGOS}", f"Expired {ARGOS}"])
+def test_and_what_the_second_reader_missed_is_gone(text):
+    assert none_left(text)
+
+
+@pytest.mark.parametrize("line, over", [
+    ("Raffle now closed", True), ("The ballot has ended", True), ("Entries closed", True), ("Winners have been drawn", True), ("Register your interest to be told when it is back in stock", True),
+    ("Enter the ballot. Winners announced Friday 2 January", False), ("Enter the raffle by 5pm. Winners picked at random.", False), ("Raffle open. Winner drawn at 8pm live.", False), ("Enter the ballot. Winners notified by email", False), ("Raffle entry: over 18s only", False),
+    ("Enter the ballot, entries over 5000 so far", False), ("Previous ballot now closed. New ballot open until 5pm, enter now", False), ("Register your interest by 5pm and you'll be told by email if you've won", False), ("Register your interest to be notified if you are selected", False)])
+def test_whether_a_draw_is_over(line, over):
+    assert draw_is_over(line) == over
+
+
+@pytest.mark.parametrize("fields", [{"Stock": "0"}, {"Status": "Coming soon"}, {"Status": "Out of stock"}])
+@pytest.mark.parametrize("line", ["Enter the ballot. Winners announced Friday 2 January", "Enter the raffle by 5pm. Winners picked at random."])
+def test_an_open_draw_without_stock_is_told(feed, line, fields):  # noqa: F811
+    assert kinds(feed(ballot(about=line, **fields), sold=LEGO_NEARLY)) == ["raffle"]
+
+
+def test_a_restart_does_not_forget_that_it_was_only_announced(feed, monkeypatch, tmp_path):  # noqa: F811
+    told, release = editions(feed, monkeypatch), feed.pool.new_release
+    monkeypatch.setattr(release, "path", tmp_path / "limited_notices.json")
+    edition = "Dune: Part Two (hmv Exclusive) Collector's Edition 4K Ultra HD Steelbook", "https://hmv.com/store/film/dune-2"
+    feed(post(*edition, channel="hmv-monitor", Price="£59.99", Status="Coming soon"), sold=())
+    release._limited = release._load()
+    feed(post(*edition, channel="hmv-monitor", Price="£59.99", Status="In stock"), sold=())
+    assert len(told) == 2
+
+
+def test_an_announced_edition_costs_one_search_and_only_when_it_is_there(feed, spent, monkeypatch):  # noqa: F811
+    editions(feed, monkeypatch)
+    edition = "Dune: Part Two (hmv Exclusive) Collector's Edition 4K Ultra HD Steelbook", "https://hmv.com/store/film/dune-2"
+    feed(post(*edition, channel="hmv-monitor", Price="£59.99", Status="Coming soon"), sold=())
+    assert not spent
+    feed(post(*edition, channel="hmv-monitor", Price="£59.99", Status="In stock"), sold=())
+    feed(post(*edition, channel="hmv-monitor", Price="£59.99", Status="In stock"), sold=())
+    assert len(spent) == 1
+
+
 def test_a_word_about_before_is_no_word_about_now():
     assert none_left(words_of(said("Old status", "In stock\nNew status: Out of stock"))) and none_left(words_of(said("In stock at", "09:02\nOut of stock at: 09:19\nCurrent: Out of stock")))
     assert none_left(words_of(said("Stock yesterday", "40\nStock today: 0"))) and not none_left(words_of(said("Previous status", "Out of stock")))
@@ -236,6 +312,9 @@ def test_a_post_of_several_things():
     ("Back in stock Friday 10am", "Back in stock Friday 10am"), ("Sold out. Back in stock on 4 January at 10:00!", "Back in stock on 4 January at 10:00"), ("Out of stock, expected within 7 days", "Out of stock, expected within 7 days"),
     ("Expected back in stock 4 January", "Expected back in stock 4 January"), ("Restocking tomorrow at 9am", "Restocking tomorrow at 9am"), ("Next delivery due 4 January", "Next delivery due 4 January"), ("Going live again at 10am tomorrow", "Going live again at 10am tomorrow"),
     ("Went live at 9am", ""), ("Released 12 March 2025", ""), ("Release date: 12 March 2025", ""), ("Free returns within 30 days", ""), ("Restock detected at 14:32", ""), ("Delivery expected in 3 days", ""), ("Sold out Friday, not coming back", ""),
+    ("Next drop Friday 10am", "Next drop Friday 10am"), ("ETA: 5 January", "ETA: 5 January"), ("More stock on 5 January", "More stock on 5 January"), ("Expected back 5 January", "Expected back 5 January"),
+    ("Customer service available 9am to 5pm", ""), ("Support available 24/7", ""), ("Collection available within 2 hours", ""), ("Trade in available from 1 January", ""), ("Black version releases 5 January", ""), ("Film release 5 January", ""),
+    ("Price drop Friday 10am", ""), ("Back in stock 26 December", ""), ("Restock date: 2026-12-26", ""), ("Release date: 3 November", ""), ("Release date: 03/11/2026", ""), ("Date first available: 12 December", ""),
     ("Sold out", ""), ("Back in stock soon", ""), ("Sold out in 10 minutes on Friday", ""), ("Coming soon for £12.50", "")])
 def test_when_it_comes_back(line, when):
     assert comes_back(words_of(said(about=line))) == when

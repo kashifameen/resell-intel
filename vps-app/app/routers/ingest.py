@@ -250,6 +250,12 @@ async def _tell_price_cut(worker_pool, lead) -> None:
         worker_pool.blocked.add(lead.channel_name, "told_price_cut", post_title(lead.unified_text), lead.unified_text, f"told the user, {told}")  # for the daily check
 
 
+async def _tell_edition(worker_pool, lead) -> None:
+    if told := await worker_pool.new_release.consider(lead):
+        worker_pool.stats["new_release_told"] += 1
+        worker_pool.blocked.add(lead.channel_name, "told_new_release", post_title(lead.unified_text), lead.unified_text, f"told the user, {told}")
+
+
 def _too_weak(app, channel: str, lead, post, lane_room: bool) -> str:
     """Why a channel that has not proven itself gets no price check for this post on arrival, or "". The same for an ordinary post
     and for one with raffle words."""
@@ -386,11 +392,12 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             return {"status": "ignored", "reason": ignore_reason or "filtered"}
 
         # before the claim: the post that says it is in stock must not count as a repeat. (Our own shop watchers know what a shop has)
-        post = read_monitor_post(lead.unified_text, list(lead.urls or []))
+        post, early = read_monitor_post(lead.unified_text, list(lead.urls or [])), False
         if is_sold_out(lead.unified_text) or not shop_post and nothing_left(lead.unified_text):
             if shop_post or not is_announced_edition(post, lead.unified_text):
                 worker_pool.stats["ingest_sold_out"] += 1
                 return {"status": "ignored", "reason": "sold_out"}
+            early = True
             lead.dedup_hash, lead.extra_hashes = _announced(lead.dedup_hash), [_announced(h) for h in lead.extra_hashes]  # a notice of its own, and no repeat when it is there
 
         if shop_post:
@@ -416,6 +423,12 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
         if post_is_accessory(lead.unified_text):
             worker_pool.stats["ingest_lego_accessory"] += 1  # a light kit or display case for a set, not the set
             return {"status": "ignored", "reason": "lego_accessory"}
+
+        if early:  # told without an eBay search: nobody can buy it yet, and the day it is there it gets one
+            worker_pool.stats["ingest_announced"] += 1
+            if getattr(worker_pool, "new_release", None) is not None:
+                _in_background(_tell_edition(worker_pool, lead))
+            return {"status": "ignored", "reason": "announced"}
 
         price_drop = False
         history = getattr(app.state, "price_history", None)
