@@ -27,7 +27,7 @@ _Last updated: 27 Dec 2026, evening (a post that says nothing is left to buy is 
 
 **Known and left**
 - Free chatter is often not recognised ("nowt left lads", "sold out in seconds", "OOS everywhere"): told as before.
-- `Confirmed Stock: 0` (one shop's field, seen on brand-new products, perhaps pre-orders) is told as before. **A question for the user.**
+- `Confirmed Stock: 0` (one shop's field, seen on brand-new products, perhaps pre-orders) is told as before. **The user decided on 27 Dec: keep telling them.** Do not ask again.
 - A post that names a day is told, and then keeps the restock of the next 24 hours quiet, as before.
 
 ## Limited Drops: live since 26 Dec, 19:41 UTC (pull request 14, `1804d9f`; the version before it is `60603bb`)
