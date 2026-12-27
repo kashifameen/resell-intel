@@ -363,8 +363,14 @@ class SearchGuard:
             row = db.get(SearchMiss, self._key(product))
             return None if row is None or row.few_json is None else [SoldCompItem(**sale) for sale in json.loads(row.few_json)]
 
+    def seen_sales(self, product: str) -> list[SoldCompItem]:
+        """The clean sales of any dead end: at £20 they leave nothing, at £8 they may."""
+        with self.session_factory() as db:
+            row = db.get(SearchMiss, self._key(product))
+            return [SoldCompItem(**sale) for sale in json.loads(row.seen_json or "[]")] if row is not None else []
+
     def remember_dead_end(self, product: str, channel: str, title: str, *, thorough: bool = True,
-                          best: float | None = None, few: list[SoldCompItem] | None = None) -> None:
+                          best: float | None = None, few: list[SoldCompItem] | None = None, seen: list[SoldCompItem] | None = None) -> None:
         """``thorough``: every search was tried. If one was held back, the product gets another go tomorrow. So does a hyped
         one, whoever looked: a shop that saw it on release day must not close it to every other channel for a week."""
         # An ordinary product from a proven channel: three days. (On 26 Dec nine of #frasers-discount's first twelve searches were repeats
@@ -375,7 +381,8 @@ class SearchGuard:
         with self.session_factory() as db:
             db.execute(delete(SearchMiss).where(SearchMiss.until < now))
             db.merge(SearchMiss(key=self._key(product), title=title[:200], until=now + timedelta(days=days),
-                                best_gbp=best, few_json=None if few is None else json.dumps([sale.model_dump() for sale in few])))
+                                best_gbp=best, few_json=None if few is None else json.dumps([sale.model_dump() for sale in few]),
+                                seen_json=json.dumps([sale.model_dump() for sale in seen]) if seen else None))
             db.commit()
         self.stats["dead_ends_noted"] += 1
 

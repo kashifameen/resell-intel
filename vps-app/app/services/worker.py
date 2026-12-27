@@ -50,6 +50,7 @@ from app.services.payouts import FeeConfig as _FeeConfig, compute_payout_matrix 
 from app.services.research import MarketResearchEngine, calculate_uk_roi
 
 from app.services.prefilter import is_bulky
+from app.services.sales_speed import Known
 
 logger = logging.getLogger("resell-intel.worker")
 
@@ -471,6 +472,8 @@ def _safe_error(exc: Exception) -> str:
 
 
 RETRY_SECONDS = 30.0  # a failed eBay lookup gets one more go this soon, not at the hourly check
+# No eBay price, for a reason that says nothing against the offer: a very deep cut is told without one (services/price_cuts.py)
+UNPRICED = {OVER_CAP, RESERVED, "not_priced_too_cheap", "not_priced_no_ebay", "not_priced_odd_prices", "not_priced_unclear_post"}
 
 
 class ChannelActivity:
@@ -678,6 +681,8 @@ class DealWorkerPool:
             self.stats[f"memory_{known.action}"] += 1
             if known.deal is None:
                 lead.no_profit = True
+                if known.known is not None:
+                    await self._tell_price_cut(lead, known.known)
                 return None
             with self.session_factory() as db:
                 self._settle(db, lead)
@@ -695,7 +700,8 @@ class DealWorkerPool:
                 self.stats["lookup_retried"] += 1
             elif not lead.no_profit:
                 ours = is_strict(lead.channel_name)  # a shop watcher's listing: nobody needs to look at it by hand
-                if ours and (lead.lookup_failed or lead.not_priced in (OVER_CAP, RESERVED)):
+                again_later = ours and (lead.lookup_failed or lead.not_priced in (OVER_CAP, RESERVED))
+                if again_later:
                     self._put_back(lead)
                 elif lead.not_priced in (OVER_CAP, RESERVED, NO_EDGE, UNSAID):
                     with self.session_factory() as db:
@@ -704,12 +710,16 @@ class DealWorkerPool:
                 if heads_up is not None and not ours and lead.kind == "deal" and lead.not_priced in NO_ANSWER:
                     told = await heads_up.consider(lead)
                     self.stats["new_release_told"] += bool(told)
-                if lead.not_priced and lead.not_priced != "not_priced_too_cheap" and not ours:
+                if not told and not again_later and (lead.not_priced in UNPRICED or lead.too_few_sales or lead.seen_sales):
+                    told = await self._tell_price_cut(lead)  # "too cheap": nothing under £10 gets a search, and the YETI mug was £8
+                if lead.not_priced and (told or lead.not_priced != "not_priced_too_cheap" and not ours):
                     self.blocked.add(lead.channel_name, lead.not_priced, post_title(lead.unified_text), lead.unified_text,
                                      f"told the user, {told}" if told else
                                      f"searched: {lead.sold_query or lead.searched}" if lead.sold_query or lead.searched else "")
                 if (lead.not_priced != DEAD_END or lead.far_below) and not ours:  # the hourly check had it the first time, at another price
                     self._leave_for_claude(lead)  # no AI: Claude's hourly check gets the few eBay can't settle
+            elif lead.seen_sales:
+                await self._tell_price_cut(lead)  # what it sold for leaves less than the bar: £9 each may still do
             return None
         if analysis is None:
             started = time.monotonic()
@@ -767,7 +777,19 @@ class DealWorkerPool:
             deal.qualified,
         )
 
-        return await self._announce(deal)
+        deal = await self._announce(deal)
+        if not deal.qualified and not deal.notified_at:
+            await self._tell_price_cut(lead, Known.of(deal))
+        return deal
+
+    async def _tell_price_cut(self, lead: NormalizedLead, known: Known | None = None) -> str:
+        """£9 on an £8 mug is under the profit bar, and still wanted: one can buy ten of them (services/price_cuts.py)."""
+        cuts = getattr(self, "price_cuts", None)
+        if cuts is None or lead.kind != "deal" or known is not None and known.sold_for <= 0:
+            return ""
+        told = await cuts.consider(lead, known)
+        self.stats["price_cut_told"] += bool(told)
+        return told
 
     @staticmethod
     def _settle(db: Session, lead: NormalizedLead) -> None:
@@ -870,6 +892,8 @@ class DealWorkerPool:
         self.stats["raffle_ok" if found else "raffle_skipped"] += 1
         if found is None and lead.twin is not None and not lead.twin.no_profit and lead.twin.not_priced != DEAD_END:
             self._leave_for_claude(lead.twin.model_copy(update={"kind": "deal", "price_signal": ""}))  # no raffle after all: an ordinary offer
+        if found is None:
+            await self._tell_price_cut((lead.twin or lead).model_copy(update={"kind": "deal", "price_signal": ""}))
         if found is None or not found.notified_at:  # nobody was told: keep it for the daily check of what was left out
             title = found.title if found else post_title(lead.unified_text)
             self.blocked.add(lead.channel_name, "raffle_no_alert" if found else "raffle_unclear", title, lead.unified_text,

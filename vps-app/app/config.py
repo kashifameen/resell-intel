@@ -248,6 +248,10 @@ class Settings(BaseSettings):
     drop_superrare_enabled: bool = True  # Super Rare Games' numbered games: one small list an hour, and the pages of new ones
     drop_mattel_enabled: bool = True  # Mattel Creations UK: RLC, Skullector, Elite 64 and what is rationed per customer
     drop_research_enabled: bool = True  # the "drops" list in the release radar's research JSON (needs radar_feed_enabled)
+    # A well-known make far under its old price is told without an eBay check when no search is left for it, and so is
+    # what makes less than the profit bar when nothing limits it to one each (services/price_cuts.py)
+    price_cut_alerts_per_day: int = 6  # 0 = off
+    price_cut_min_off_pct: float = 70.0
     deal_feeds_enabled: bool = True
     deal_feed_trending: bool = True  # also read the site-wide "trending" feed (community-voted deals)
     deal_feed_tags: str = (

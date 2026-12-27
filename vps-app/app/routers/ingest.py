@@ -220,6 +220,21 @@ def _check_watchlist(app, payload: IngestPayload) -> None:
         logger.debug("Watchlist check failed: %s", exc)
 
 
+_running: set[asyncio.Task] = set()
+
+
+def _in_background(work) -> None:
+    task = asyncio.get_running_loop().create_task(work)
+    _running.add(task)  # asyncio itself does not hold on to it
+    task.add_done_callback(_running.discard)
+
+
+async def _tell_price_cut(worker_pool, lead) -> None:
+    if told := await worker_pool.price_cuts.consider(lead):
+        worker_pool.stats["price_cut_told"] += 1
+        worker_pool.blocked.add(lead.channel_name, "told_price_cut", post_title(lead.unified_text), lead.unified_text, f"told the user, {told}")  # for the daily check
+
+
 def _too_weak(app, channel: str, lead, post, lane_room: bool) -> str:
     """Why a channel that has not proven itself gets no price check for this post on arrival, or "". The same for an ordinary post
     and for one with raffle words."""
@@ -424,6 +439,8 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             leave_for_others(db, lead)  # no real price check here: a proven channel's post of the same offer still gets one
         screener = app.state.free_screener
         started = settings.free_screen_per_hour > 0 and screener.submit(lead)
+        if getattr(worker_pool, "price_cuts", None) is not None:
+            _in_background(_tell_price_cut(worker_pool, lead))  # it gets no eBay search: a very deep cut is told without one
         worker_pool.stats[f"ingest_free_screen_{free_only}" if started else f"ingest_skipped_{free_only}"] += 1
         return {"status": "screening" if started else "ignored", "reason": free_only}
 

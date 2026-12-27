@@ -184,6 +184,7 @@ class FastPrice:
             if refused:
                 lead.not_priced = refused
                 self.stats[refused] += 1
+                lead.seen_sales = guard.seen_sales(ended) if refused == DEAD_END else []
                 if refused == DEAD_END and (few := guard.few_sales(ended)) is not None:
                     lead.too_few_sales, lead.few_sales = True, few
                     lead.far_below = bool(few) and min(c.price_gbp for c in few) > post.price * MAX_MARKUP
@@ -247,6 +248,7 @@ class FastPrice:
                 comps, usable, matches, query = more, wider, found, shorter
                 lead.sold_query = query
         same = [c.price_gbp for c in usable if is_same_item(post.title, c)]
+        lead.seen_sales = matches
 
         def unsettled(reason: str) -> None:
             if same and not self._could_profit(post, max(same), runtime):
@@ -261,7 +263,7 @@ class FastPrice:
                 if thorough or lead.no_profit or end != product:  # a second look that had to wait is no answer yet
                     guard.remember_dead_end(end, lead.channel_name, post.title, thorough=thorough or end != product,
                                             best=max(same) if lead.no_profit else min(same) if same and not self._could_profit(post, min(same), runtime) else None,
-                                            few=lead.few_sales if lead.too_few_sales and not lead.no_profit else None)
+                                            few=lead.few_sales if lead.too_few_sales and not lead.no_profit else None, seen=matches)
 
         two_agree = len(matches) == 2 and max(c.price_gbp for c in matches) <= min(c.price_gbp for c in matches) * 1.25
         if len(matches) < MIN_MATCHES and not two_agree and of_several_kinds(post.title, usable):
@@ -286,6 +288,7 @@ class FastPrice:
             unsettled("not_priced_odd_prices")
             return None
         if number and value > post.price * DOUBT_MARKUP and may_be_accessory(post.title, shop):
+            lead.seen_sales = []  # they are the set's
             unsettled("lego_maybe_accessory")  # "LEGO 10497 Galaxy Explorer Stand" at a third of the set's price: Claude looks at it
             return None
         runtime = with_postage(runtime, post.title, post.price)

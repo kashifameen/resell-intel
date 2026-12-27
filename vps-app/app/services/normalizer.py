@@ -422,10 +422,10 @@ def is_unsealed_lego(text: str) -> bool:
 
 SECOND_HAND_HOSTS = ("vinted.", "depop.com", "preloved.co.uk", "gumtree.com", "facebook.com/marketplace",
                      "shpock.com", "musicmagpie", "cex.uk", "webuy.com", "backmarket", "mercari")
-_SECOND_HAND_RE = re.compile(  # (a new one "can be used as a mouse")
-    r"\b(?:(?<!\bbe\s)used(?!\s+(?:code|codes|voucher|discount|promo|with|at|on|to|for|in|the|by)\b)|pre[-\s]?owned|"
+_SECOND_HAND_RE = re.compile(  # (a new one "can be used as a mouse", a game "can be played with three others", and "Which one gets used...")
+    r"\b(?:(?<!\bbe\s)(?<!\bwhich\sone\sgets\s)used(?!\s+(?:code|codes|voucher|discount|promo|with|at|on|to|for|in|the|by)\b)|pre[-\s]?owned|"
     r"pre[-\s]?loved|second[-\s]?hand|worn(?:\s+(?:once|twice|a\s+few))?|refurb(?:ished)?|ex[-\s]?display|"
-    r"box\s+opened|opened\s+(?:box|set|bags?|but)|open(?:ed)?[-\s]+box|re-?certified|unsealed|played\s+with|"
+    r"box\s+opened|opened\s+(?:box|set|bags?|but)|open(?:ed)?[-\s]+box|re-?certified|unsealed|(?:(?<!\bcan\sbe\s)(?<!\bcan\salso\sbe\s)played\s+with|played\s+with(?!\s+(?:(?:up\s+to|other|two|three|four|five|six|\d{1,2})\s+){0,3}(?:others|players?|people|persons|friends|family)\b))|"
     r"spares\s+(?:or|and|&)\s+repairs?|re-?conditioned|(?:amazon|certified)\s+renewed)\b",
     re.IGNORECASE,
 )
@@ -542,6 +542,9 @@ _SINGLE_WORD_RE = re.compile(
     r"hyper\s+rare|holo\s+rare|reverse\s+holo|gold\s+star|card\s+lots?|(?<!\btcg[\s+-])(?<!\btcg%20)binder|(?:ex|gx|vmax|vstar|v)\s+card)\b",
     re.IGNORECASE,
 )
+# "Family Card Game, 2-5 Players: it all starts with a single tree" is no card. "A single near mint card" is one, whatever game it is from
+_FAMILY_GAME_RE = re.compile(r"\b(?:family|board|party|strategy)\s+(?:card\s+)?games?\b|\b\d\s?-\s?\d{1,2}\s+players\b", re.IGNORECASE)
+_A_SINGLE_THING_RE = re.compile(r"\ba\s+single\s+(?!(?:[^\s.!?\n]+\s+){0,5}?\W?(?:[\w-]+/)?(?:cards?|[a-z]{2,4}\d{2}-\d{2,3}|scr|foils?|holos?|rares?|copy|mint|rookie|promo|refractor|parallel|slab)\b)(?=[a-z])", re.IGNORECASE)
 _SEALED_TCG_RE = re.compile(
     r"\b(?:etbs?|elite\s+trainer|booster\s+(?:box|boxes|bundles?|packs?|display|case)|display\s+box|tins?|"
     r"collections?|upc|blister|build\s*(?:&|and)\s*battle|premium|starter\s+decks?|deck\s+box|sealed|"
@@ -588,6 +591,8 @@ def is_single_card(text: str, urls: list[str] | None = None) -> bool:
         return True
     if _numbered_thing(text or ""):
         return False
+    if _FAMILY_GAME_RE.search(t) and not _NAMES_CARDS_RE.search(t):
+        t = _A_SINGLE_THING_RE.sub(" ", t)
     has_number = bool(_CARD_NUMBER_RE.search(t))
     if _SEALED_TCG_RE.search(t) and not has_number:
         return False
@@ -746,9 +751,28 @@ _CARD_PRODUCT_RE = re.compile(
 _CARD_CHANNEL_RE = re.compile(r"\b(?:tcg|pokemon|panini|topps|mtg|one-piece|lorcana|riftbound|dragonball|yugioh|gundam|pbandai|pkc)\b", re.IGNORECASE)
 
 
+# "Lorcana - Into the Inkdark Prerelease Monday 8th February 2027 6pm", £30: a seat at a shop's table. Only these words: a "Champions League"
+# box, a "Bowman Draft" and an "event exclusive" have their hour in the title too, the one they come out at
+_EVENT_RE = re.compile(r"\b(?:pre-?\s?release|tournament)\b", re.IGNORECASE)
+_WEEKDAY_RE = re.compile(r"(?<!black )\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b", re.IGNORECASE)
+_CLOCK_RE = re.compile(r"\b(?:1[0-2]|0?[1-9])(?:[:.][0-5]\d)?\s?[ap]\.?m\b|\b(?:1\d|2[0-3]):[0-5]\d\b", re.IGNORECASE)
+_NO_SEAT_RE = re.compile(
+    r"\b(?:box(?:es)?|packs?|boosters?|bundles?|tins?|decks?|kits?|cases?|displays?|sets?|collections?|trove|etbs?|elite|sleeves|playmats?|binders?|promos?|figures?|plush|lego|"
+    r"hobby|jumbo|blaster|raffles?|ballot|draw|pre-?\s?orders?|restocks?|drops?|live|launch(?:es)?|exclusives?|steelbook|vinyl|lp|ps[45]|switch|xbox|"
+    r"battle|funko|pop|warhammer|albums?|stickers?|blisters?|multipacks?|editions?|companion|replica|book|martial\s+arts)\b", re.IGNORECASE)
+
+
+def _is_an_event(text: str) -> bool:
+    """An evening at a card shop, by its day and its hour: a ticket, whatever the monitor calls it. Only a post with a title says so clearly."""
+    title = m.group(1) if (m := re.search(r"^[^\S\n]*Title:\s*(.+)$", text or "", re.IGNORECASE | re.MULTILINE)) else ""
+    return all(rx.search(title) for rx in (_EVENT_RE, _WEEKDAY_RE, _CLOCK_RE)) and not _NO_SEAT_RE.search(title)
+
+
 def why_excluded(unified_text: str, urls: list[str], channel: str = "") -> str:
     """What marks this post as a ticket or footwear, or "" when nothing does."""
     title = _title_line(unified_text)
+    if _is_an_event(unified_text):
+        return "a seat at an event"
     toy = _is_toy(title)
     if _CARD_PRODUCT_RE.search(title) or _CARD_CHANNEL_RE.search(channel or ""):
         m = None if _LEGO_SET_RE.search(title[:300]) else EXCLUDED_TEXT_REGEX.search(title)

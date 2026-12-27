@@ -143,6 +143,10 @@ _DIGITAL_RE = _rx(
 # A membership comes as a code as well: "Xbox Game Pass Essentials - 3 Months". Only where the title begins with it: "PlayStation Portal - 3 Months PlayStation Plus"
 _MEMBERSHIP = r"(?:game\s?pass|switch\s+online|(?:ps|playstation)\s?plus)"
 _MEMBERSHIP_RE = re.compile(rf"\W*(?:\d{{1,2}}[\s-]?(?:months?|days?|years?)\s+(?:of\s+)?)?(?:(?:microsoft|sony|xbox|nintendo)\s+){{0,2}}{_MEMBERSHIP}(?!\w)", re.IGNORECASE)
+_VPN_RE = re.compile(r"\W*(?:\d{1,2}[\s-]?(?:months?|years?)\s+(?:of\s+)?)?(?:proton|nord|express|surfshark|cyber\s?ghost|pure|hotspot\s+shield|private\s+internet\s+access|ip\s?vanish|mullvad)\s?-?\s?vpn\b(?!.*\b(?:routers?|aircove|wi-?fi|mesh)\b)", re.IGNORECASE)
+_A_STAY_RE = re.compile(  # "4 Night Rockley Park Stay | Poole"; not "12 Nights of Christmas ...", "5 Nights at Freddy's", "3 Night Lights"
+    r"^\W*\d{1,2}\s?-?\s?nights?\s+(?!(?:of|to|at|in|before|until|lights?|trial|cream)\b)(?:[\w'’&,.-]+\s+){0,6}?(?:stay|break|getaway)\b(?![\w-])"
+    r"(?!.*\b(?:calendar|vinyl|lp|puzzle|game|ps[45]|switch|xbox|funko|lego|playset|plush|book|dvd|blu-?ray)\b)", re.IGNORECASE)
 _PLAYS_WITH_RE = _rx(r"portal|(?:ps\s?)?vr\s?2?|dualsense|dualshock|joy-?\s?cons?|(?:game)?pads?|wallet|holder|case")
 _FOR_HOW_LONG_RE = _rx(r"\d{1,3}[\s-]?(?:months?|days?|years?)|(?:membership|subscription)s?(?!\s+(?:needed|required))")
 
@@ -260,6 +264,8 @@ def never_worth(title: str, price: float | None = None, url: str = "") -> str:
     if (price or 0) < NO_DOWNLOAD_FROM and _only_a_membership(text):
         return DIGITAL
     if _CD_RE.search(text) and not _RECORD_RE.search(text) and not _SIGNED_RE.search(text):
+        return NEVER
+    if _A_STAY_RE.search(text) or _VPN_RE.match(text) and _FOR_HOW_LONG_RE.search(text):  # nothing to post
         return NEVER
     if not lane:
         return ""

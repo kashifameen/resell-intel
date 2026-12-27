@@ -17,7 +17,8 @@ from app.services.shop_list import is_known_name, known_shop
 
 # Never a place to buy: resale marketplaces, Discord, link shorteners/monitor redirects, add-to-cart/checkout links.
 _NOT_A_SHOP = ("ebay.", "vinted.", "depop.", "discord", "bit.ly", "tinyurl.", "neptun-monitors", "stockx.", "cdn.",
-               "twitter.com", "x.com", "instagram.", "tiktok.", "youtube.", "keepa.", "camelcamelcamel", "pricespy")
+               "twitter.com", "instagram.", "tiktok.", "youtube.", "keepa.", "camelcamelcamel", "pricespy")
+_IS_X_RE = re.compile(r"(?:^|\.)(?:x|fix\w*x|dropbox|netflix)\.com$")  # X itself, a copy of it (fixupx.com, fixvx.com), or no shop at all. Screwfix, Xbox and TK Maxx end in x too
 _URL_RE = re.compile(r"https?://[^\s)\]>|\"']+", re.IGNORECASE)
 _EMBED_URL_RE = re.compile(r"^\s*URL:\s*(https?://\S+)", re.IGNORECASE | re.MULTILINE)
 _TITLE_RE = re.compile(r"^[^\S\n]*Title:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
@@ -80,7 +81,7 @@ def is_shop_url(url: str) -> bool:
     if not low.startswith(("https://", "http://")):
         return False
     host = host_of(low)
-    if not public_name(host) or any(n in host for n in _NOT_A_SHOP):  # nor this server's own network
+    if not public_name(host) or any(n in host for n in _NOT_A_SHOP) or _IS_X_RE.search(host.rstrip(".")):  # nor this server's own network
         return False
     return not _CART_RE.search(low)
 

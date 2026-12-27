@@ -225,7 +225,7 @@ def test_every_reduced_machine_of_a_sale_day_is_priced(shop):  # noqa: F811
 
 
 def test_a_reduced_machine_gets_its_second_search(shop):  # noqa: F811
-    title = "Dyson Airwrap i.d. Multi-Styler and Dryer Straight+Wavy"
+    title = "Dyson Supersonic Nural Hair Dryer and Styler"  # ("dyson airwrap straight wavy" is short enough to need no second one)
     _send(shop, lead_of(title, 269.99, was=479.99), lead_of("Dyson Airwrap Origin Multi-Styler and Dryer Straight+Wavy", 269.99, n=1))
     assert len(shop.asked) == 3 and shop.day.guard.status()["lanes_today"] == {"beauty_tech": 1}
 

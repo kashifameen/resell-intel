@@ -200,5 +200,5 @@ def plain(title: str) -> str:
     """A shop's title without counts that do not say which product it is. "(Pack or Box)" at one price is the pack."""
     if not is_card_game(title):
         return title
-    t = _PACK_OR_BOX_RE.sub(" Pack ", title)
+    t = _PACK_OR_BOX_RE.sub(" Pack ", re.sub(r"\bTin(?=[A-Z][a-z]{2})", "Tin ", title))  # "Mega Moonlit TinMega Clefable ex"
     return " ".join(_CARDS_IN_PACK_RE.sub(" ", _COUNT_OF_ONE_RE.sub(" ", t)).split())

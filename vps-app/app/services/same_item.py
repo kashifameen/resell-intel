@@ -15,7 +15,7 @@ from typing import Sequence
 from app.schemas import SoldCompItem
 from app.services.card_box import KIND_WORDS, box_search, is_card_product, kind_of_box, one_spelling, other_box, without_box_count, years
 from app.services import card_games, edition_guard
-from app.services.lego import is_accessory
+from app.services.lego import is_accessory, number_in
 from app.services.model_check import is_watch, mentions, model_numbers
 from app.services.monitor_embed import fold
 from app.services.lanes import BEAUTY_TECH
@@ -169,9 +169,14 @@ _SET_NUMBER_RE = re.compile(r"\b\d{4,6}\b")
 _LEGO_DESCRIBES = {"display", "mini", "half", "jumbo", "pro", "max", "plus", "ultra", "lite", "digital"}
 
 
+_NOT_ITS_NUMBER_RE = re.compile(r"[(\[][^)\]]*\b(?:free|gwp|gift|item|sku|code)\b[^)\]]*[)\]]", re.IGNORECASE)  # "(Free 40755 GWP)", "(Item 244502)"
+
+
 def _set_number(title: str) -> str:
-    """The LEGO set's number: five digits, before a shop's own six-digit code ("LEGO Marvel 76294 X-Men - 244502")."""
-    numbers = _SET_NUMBER_RE.findall(title)
+    """The LEGO set's number: five digits, before a shop's own six-digit code ("LEGO Marvel 76294 X-Men - 244502").
+
+    Never a year: "Star Wars Advent Calendar 2026" and "City Advent Calendar 2026" were one set to us."""
+    numbers = [n for n in _SET_NUMBER_RE.findall(title) if not re.fullmatch(r"(?:19|20)\d\d", n)]
     return next((n for n in numbers if len(n) == 5), max(numbers, key=len, default=""))
 
 
@@ -229,13 +234,17 @@ def _big_disk(text: str) -> str:
     return f"{'Seagate' if 'seagate' in m[0].lower() else 'WD'} {' '.join(_DISK_LINE_RE.search(text)[0].split())} {min(size)}TB"
 
 
+# "PlayStation 5 Digital Edition Console 825 GB - ... Bundle - PSD001-PSDE01916_79-PS5DIGITAL2TALIE-E000UWCNA": the shop's own, never a model number
+_SHOP_CODE_RE = re.compile(r"(?<=\w)\s+[-–|]\s+(?=[A-Z0-9_-]{20,}\s*$)(?=\S*_)(?=\S*\d)[A-Z0-9]+(?:[-_][A-Z0-9]+){2,}\s*$")
+
+
 def core(title: str) -> str:
     """A shop's title without what sellers leave out: "with 2 cars & storage", lists of platforms, "2-in-1", part codes.
 
     Leaving out an extra that comes with it can only make our price lower, never higher."""
     if disk := _big_disk(title or ""):
         return disk
-    title = deck_by_name(title or "")
+    title = deck_by_name(_SHOP_CODE_RE.sub("", title or ""))
     clean = tidy_ends(_SHOP_TALK_RE.sub(" ", title))
     title = clean if name_length(clean) >= 3 else title
     t = re.sub(r"[®™©]", " ", title)
@@ -249,8 +258,8 @@ def core(title: str) -> str:
         t = re.sub(r"[-–,|]?\s*\b(?:(?:standard|disc|physical)\s+(?:edition|version|copy)|physical)\b", " ", t, flags=re.IGNORECASE)  # a game's plain version
     if "lego" not in t.lower():
         t = re.sub(r"\(\s*\)", " ", re.sub(r"\b(?=\w*\d{5})\w{6,}\b", " ", t))
-    elif (number := _set_number(title)) and number not in t:
-        t = f"{t} {number}"  # "Orchid Plant Building Set with Flowers 10311": the number stood in the part left out
+    elif (number := _set_number(title) or next(iter(re.findall(r"(?<![\w.,£$€/])20[12]\d(?![\w/])", title)), "")) and number not in t:
+        t = f"{t} {number}"  # "Orchid Plant Building Set with Flowers 10311": the number stood in the part left out. So did "2026" in "Calendar with 24 Gifts 2026"
     if card_games.is_card_game(t):  # "Booster Box - 36 Packs": as every one has (not "3 Packs from a Booster Box")
         t = re.sub(r"(?<=\bbooster box)\W+(?:of\s+|contains\s+)?[23]\d\s*x?\s*(?:booster\s+)?packs?\b\)?", " ", t, flags=re.IGNORECASE)
     t = card_games.without_set_code(t, _needed_in_a_sale)
@@ -338,7 +347,7 @@ def _name_words(title: str, limit: int, by_name: bool) -> str:
     text = re.sub(r"^\W*100\s?percent\b", "100", text)  # the cycling brand: sellers write "100%"
     if _ONLY_A_CONSOLE_RE.fullmatch(text.strip()):  # its name alone finds every game for it
         text += " console"
-    elif re.search(r"\bdualsense\b", text):
+    elif re.search(r"\bdualsense\b", text) and not re.search(r"^(?!.*\bfor\b.*\bconsole).*\bconsole\b", text):  # (a console with two of them stays a PS5)
         text = re.sub(r"\b(?:ps5|play\s?station)\b", " ", text)
     elif re.search(r"^\W*ring\b.*\b(?:doorbell|camera)\b", text):  # "Ring Outdoor Cam Plus": what else it is, each seller says in other words
         text = re.sub(r"\b(?:camera|security|video|2k|4k)\b", " ", text)
@@ -348,8 +357,14 @@ def _name_words(title: str, limit: int, by_name: bool) -> str:
         drop -= {"scarlet", "violet"}
     words = [w for w in re.findall(r"[a-z0-9]+(?:'[a-z]+)?", text) if w not in drop and _stem(w) not in drop]
     if "lego" in words:
-        if number := _set_number(" ".join(words)):
+        told = number_in(_NOT_ITS_NUMBER_RE.sub(" ", title))  # "F1 Race Week Calendar 2027 (43057)"
+        if number := _set_number(" ".join(words)) or (told if len(told) == 5 else ""):
             return f"lego {number}"
+    if words[:1] == ["dyson"] and _without_dyson_colour(title) != title:
+        gold = re.search(r"(?<!rose )\bgold\b", text)  # a version of its own to edition_guard.py: every sale has to say it
+        words = [w for w in words if not _DYSON_COLOURS_RE.fullmatch(w) or gold and w == "gold"]
+    if "airwrap" in words and {"straight", "curly", "wavy", "coily"} & set(words):  # half the sellers write "i.d.", and only that one comes as "Straight+Wavy"
+        words = [w for w in words if w not in ("id", "multi", "styler", "dryer")]
     if m := re.search(r"\bblack\s+(ops|myth|flag)\b", text):  # a game's name, no colour
         words = [part for w in words for part in (("black", w) if w == m[1] else (w,))]
     if re.search(r"\b(?:galaxy\s+tab|ipad)\b", text):  # "11in" is written in five ways, and most leave "Wi-Fi" out. An iPad Air comes in two sizes
@@ -667,6 +682,48 @@ def _needed(want: frozenset[str] | set[str], got: frozenset[str], a: str, b: str
     return want
 
 
+# Dyson gives its colours names of their own. Hardly a seller writes "Plum & Copper", and to us every sale without the two words was another product
+_DYSON_COLOURS = frozenset("plum copper jasper patina topaz vinca prussian nickel fuchsia strawberry bronze blush amber apricot onyx rose champagne".split())
+_WITH_THE_COLOUR = frozenset("ceramic bright rich silk velvet".split())  # "Ceramic Pink", "Red Velvet": alone they name none
+_DYSON_COLOURS_RE = re.compile(rf"(?<![\w-])(?:{'|'.join(sorted(_DYSON_COLOURS | _WITH_THE_COLOUR))})(?![\w-])|{_COLOURS_RE.pattern}", re.IGNORECASE)
+
+
+_DYSON_HAIR_RE = re.compile(r"\b(?:airwrap|supersonic|airstrait|corrale)\b", re.IGNORECASE)
+
+
+def _without_dyson_colour(title: str) -> str:
+    """A hair tool's title without its colour, where enough of a name is left: in "Dyson Airwrap - Nickel/Copper" the colour is all that tells which one it is.
+
+    Not a purifier, a vacuum or a light: there the colour is what tells the TP07 in White/Silver from the dearer TP09."""
+    bare = _DYSON_COLOURS_RE.sub(" ", title) if _DYSON_HAIR_RE.search(title) else title
+    return bare if names_product(bare) else title
+
+
+# The dearer machines under an old name. A sale of one was only refused because it did not name our colour
+_COANDA_RE = re.compile(r"\bco\W?\s?anda", re.IGNORECASE)
+_SUPERSONIC_R_RE = re.compile(r"\bsupersonic\W{0,3}(?:(?:professional|hair\s?dryer)\W{1,3})?r\b|\bhair\s?dryer\W{1,3}r\b|\br\W{1,3}supersonic\b", re.IGNORECASE)
+_TRADE_MARK_RE = re.compile(r"(?<=\w)\(r\)|(?<=dyson )\(r\)", re.IGNORECASE)  # "Dyson Supersonic(R)"
+_BOX_ALONE_RE = re.compile(  # "Dyson Airwrap Storage Box New", not "... with Presentation Case"
+    r"^(?!.*(?:\b(?:with|and|plus|incl?\w*|comes|in|w)\b|[&+]).*\b(?:box|case|bag|pouch)\b).*\b(?:storage|presentation|travel|carry(?:ing)?)\s+(?:box|case|bag|pouch)\b", re.IGNORECASE)
+_NEW_DYSON_CODE_RE = re.compile(r"\b(?:hd(?:1[6-9]|[2-9]\d)|hs(?:0[89]|[1-9]\d))\b", re.IGNORECASE)
+_SAYS_WHICH_DYSON_RE = re.compile(r"\b(?:nural|i\.?\s?d\b|h[ds]\d\d)|\bco\W?\s?anda", re.IGNORECASE)
+_WITHOUT_ITS_PARTS_RE = re.compile(r"\b(?:main|hand-?held)\s+(?:unit|body)\b|\b(?:unit|body|machine|handle|dryer)\s+only\b|\bno\s+(?:attachments?|accessories)\b", re.IGNORECASE)
+
+
+def _another_dyson(ours: str, theirs: str) -> bool:
+    """The Airwrap Co-anda 2x, the Supersonic r and the Nural by its number (HD16) are not the plain one, nor is a machine without its attachments, nor its empty box."""
+    ours, theirs = _TRADE_MARK_RE.sub(" ", ours), _TRADE_MARK_RE.sub(" ", theirs)
+    if any(bool(rx.search(ours)) != bool(rx.search(theirs)) for rx in (_COANDA_RE, _SUPERSONIC_R_RE, _WITHOUT_ITS_PARTS_RE, _BOX_ALONE_RE)):
+        return True
+    return bool(_NEW_DYSON_CODE_RE.search(theirs)) and not _SAYS_WHICH_DYSON_RE.search(ours) and not _SUPERSONIC_R_RE.search(ours)
+
+
+def _another_dyson_colour(a: str, b: str) -> bool:
+    """Each names a colour that the other does not have: "Nickel/Copper" and "Prussian Blue/Copper". One that names none may be any."""
+    mine, theirs = ({w for w in re.findall(r"[a-z]+", text) if w in _DYSON_COLOURS or _COLOURS_RE.fullmatch(w)} for text in (a, b))
+    return bool(mine - theirs and theirs - mine)
+
+
 # In a long title one word may be missing from the sale, but none of these: they are what makes it dearer
 _TELLS_EDITIONS = frozenset("""signed autographed numbered limited special exclusive deluxe collector collectors anniversary ultimate premium complete definitive gold steelbook
     refurbished refurb pro max plus ultra mini xl se edge elite lite slim bundle set gift kit duo twin case refill tester zoetrope hardback hardcover paperback""".split())
@@ -826,6 +883,12 @@ def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None)
     if machine and _another_machine(whole, b) and not (_models(full) and _same_model(full, sold)):
         return False
     sold = without_chatter(sold[:400])  # "collect only", "never used"
+    if machine and first_word(whole) == "dyson":
+        if _another_dyson_colour(whole, b) or _another_dyson(full, comp.title):
+            return False
+        if (bare := _without_dyson_colour(title)) != title:
+            title, full, sold = bare, _DYSON_COLOURS_RE.sub(" ", full), _DYSON_COLOURS_RE.sub(" ", sold)
+            a, whole = norm(title), norm(full)
     if machine and re.search(r"\bcase\b", full, re.IGNORECASE):
         title, sold = _WITH_ITS_CASE_RE.sub(" ", title), _WITH_ITS_CASE_RE.sub(" ", sold)
         a = norm(title)

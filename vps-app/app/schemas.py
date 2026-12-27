@@ -107,6 +107,7 @@ class NormalizedLead(BaseModel):
     retried: bool = False  # the eBay lookup failed once and this is the second go
     too_few_sales: bool = False  # eBay was asked, now or lately, and has too few clean sales to price it: the other shops may (ask_estimate.py)
     few_sales: list["SoldCompItem"] = Field(default_factory=list)  # those one or two sales
+    seen_sales: list["SoldCompItem"] = Field(default_factory=list)  # every clean sale eBay showed, also when they settled no price or no profit (price_cuts.py)
     far_below: bool = False  # its few sales, or the other shops, are at over four times its price: a price error or another product
     lookup_failed: bool = False  # set by the fast lane: eBay could not be reached
     no_profit: bool = False  # set when it cannot make money even at the best matching sale: nothing left to check
