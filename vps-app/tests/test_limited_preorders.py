@@ -78,9 +78,13 @@ def test_a_collectors_edition_reaches_the_price_check(app, launch, monkeypatch, 
     assert why is None and not no_margin_at_rrp(lead.unified_text, list(lead.urls), runtime, payload.channel_name)
     told = heard(app, monkeypatch)
     launch([], payload)
-    assert launch.answer["status"] == "queued"
     hit, = told
-    assert launch.queries and hit.note.split("\n")[0] == "No sales yet, value unknown"  # eBay was asked and has nothing
+    if payload.embeds[0].description == "Coming soon":  # nobody can buy it yet: the notice goes out, and the search is kept for the day it is there
+        assert launch.answer == {"status": "ignored", "reason": "announced"} and not launch.queries
+        assert hit.note.split("\n")[0] == "eBay UK not checked, value unknown"
+    else:
+        assert launch.answer["status"] == "queued"
+        assert launch.queries and hit.note.split("\n")[0] == "No sales yet, value unknown"  # eBay was asked and has nothing
     assert all(line in hit_alert(hit)[1] for line in hit.note.split("\n")) and hit.url == payload.embeds[0].url
 
 

@@ -11,13 +11,13 @@ from app.services.card_games import form, is_card_game
 from app.services.fast_price import plain_title, search_words
 from app.services.monitor_embed import read_monitor_post
 from app.services.normalizer import flatten_payload, normalize_ingest_payload
-from app.services.prefilter import is_sold_out
 from app.services.price_history import PriceHistory
 from app.services.product_key import product_key
 from app.services.product_memory import title_tokens
 from app.services.reprice import rekey_products
 from app.services.same_item import is_same_item
 from app.services.search_guard import SearchGuard
+from app.services.stock_words import is_sold_out
 from app.services.watchlist import Watchlist
 
 
@@ -153,7 +153,7 @@ def test_a_sold_out_post_does_not_hide_the_restock(app, client, monkeypatch):
     """The page is added in the morning and goes on sale at noon: the noon post used to be a repeat."""
     seen, watched = [], []
     monkeypatch.setattr(app.state.worker_pool, "enqueue_nowait", lambda lead: seen.append(lead) or True)
-    monkeypatch.setattr(app.state.watchlist, "check", lambda *args: watched.append(args) or [])
+    monkeypatch.setattr(app.state.watchlist, "check", lambda *args, **more: watched.append(args) or [])
     send = lambda option: client.post("/api/ingest", headers={"X-API-Key": app.state.settings.ingest_secret},  # noqa: E731
                                       json=card_vault(option=option).model_dump(mode="json")).json()
     assert send("OOS").get("reason") == "sold_out" and not seen and not watched

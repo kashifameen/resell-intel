@@ -233,6 +233,20 @@ def is_invite_text(text: str) -> bool:
     return False
 
 
+_OVER_RE = re.compile(
+    r"\b(?:raffles?|ballots?|draws?|lottery|entries|entry|registrations?|sign[\s-]?ups?|invit(?:e|ation)s?(?: requests?)?)\b(?:\s+(?:is|are|has|have|now|been|already|for\s+this))*[\s:–—-]+(?:closed|ended|over(?!\s*\d|\s+\w)|finished|expired)\b"
+    r"|\bwinners?\s+(?:have|has)\s+(?:now\s+|already\s+|all\s+)?been\s+(?:drawn|announced|notified|picked|contacted|chosen|selected)\b"
+    r"|\bregister\s+(?:your\s+|my\s+)?interest\b[^.!?\n]{0,60}\b(?:back|restock\w*|in\s+stock|returns?|available\s+again)\b", re.IGNORECASE)
+_STILL_OPEN_RE = re.compile(
+    r"\b(?:enter|sign\s?up|register|apply)\s+(?:now|here|by|before|until|today|below|via)\b|\b(?:open|opens|opening|closes|closing|ends|ending)\s+(?:now|until|till|at|on|in|today|tomorrow|tonight|soon|\w+day|\d)|\bnow\s+open\b|\bnew\s+(?:ballot|raffle|draw)\b"
+    r"|\bwinners?\s+(?:will|to)\s+be\b|\bif\s+you(?:'ve|\s+have|\s+are|'re)\s+(?:won|selected|chosen|successful)\b", re.IGNORECASE)
+
+
+def draw_is_over(text: str) -> bool:
+    """"Raffle now closed", or "register your interest to hear when it is back": nothing to enter. (Only asked when the post also has nothing to buy.)"""
+    return bool(_OVER_RE.search(text or "")) and not _STILL_OPEN_RE.search((text or "").replace("’", "'"))
+
+
 INVITE_REPEAT_DAYS = 7  # as long as an entry without a closing time stays on the Raffles page
 _PRODUCT_PARAMS = {"id", "pid", "productid", "product_id", "product", "sku", "item", "itemid", "code", "p"}  # not "utm_source", "ref" or "tag": those change daily
 _ASIN_RE = re.compile(r"/(?:dp|gp/product|gp/aw/d)/([A-Z0-9]{10})(?![A-Z0-9])", re.IGNORECASE)

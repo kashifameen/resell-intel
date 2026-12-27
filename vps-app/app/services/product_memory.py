@@ -33,7 +33,6 @@ from app.services.monitor_embed import (branded_title, first_shop_url, names_bra
                                         without_brand)
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
-from app.services.prefilter import says_none_left, says_on_sale
 from app.services.price_basis import ASK_ESTIMATE, VERIFIED
 from app.services.product_key import plain_title
 from app.services.research import calculate_uk_roi
@@ -42,6 +41,7 @@ from app.services.sales_speed import Known
 from app.services.said_elsewhere import other_height, told_height, told_title
 from app.services.same_item import (_FUNKO_SPECIAL_RE, _SHOP_TALK_RE, adds_something, is_same_item, kind_conflict, name_length, other_version, tidy_ends,
                                     title_tokens)
+from app.services.stock_words import says_none_left, says_on_sale
 
 WINNER_DAYS = 7  # a stored sold value is reused for this long
 LOSER_HOURS = 48

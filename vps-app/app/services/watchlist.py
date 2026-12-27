@@ -110,7 +110,11 @@ class WatchHit:
     page: str = ""  # our own page about it, "/drops?show=i12#drop-i12": where a tap on the alert goes
     quiet: bool = False  # not as loud as a hit
     items: tuple[tuple[str, str], ...] = ()  # (words, link) of each, when it is about several
+    later: str = ""  # nobody can buy it yet: when it comes back, in the words of the post
     mark: tuple = field(default=(), compare=False, repr=False)  # how ``check`` noted that it alerts: (entry and page, the note, the note before it)
+
+
+LATER_REPEAT_HOURS = 72  # "back in stock Friday", posted again and again until then
 
 
 def _repeat_hours(source: str) -> int:
@@ -342,9 +346,10 @@ class Watchlist:
         return next((i.term for i in self._active() if i.user_id == user_id and not i.source and not i.product_key and term_matches(i.kind, i.term, title, title, [url])
                      and (i.target is None or price is not None and price <= i.target + 0.005) and (i.expires_at is None or i.expires_at > today)), "")
 
-    def check(self, text: str, urls: list[str], channel_name: str = "", *, only_targets: bool = False, not_for: Collection[int] = ()) -> list[WatchHit]:
+    def check(self, text: str, urls: list[str], channel_name: str = "", *, only_targets: bool = False, not_for: Collection[int] = (), later: str = "") -> list[WatchHit]:
         """Hits for one post. Records each on its watch row (sets to hold: ``send`` does); the caller sends the alerts. ``only_targets``: "tell me about anything
-        LEGO" says nothing about this one, and does not keep the app's own entry for it quiet either. ``not_for``: users who know already."""
+        LEGO" says nothing about this one, and does not keep the app's own entry for it quiet either. ``not_for``: users who know already. ``later``: when it comes back, for a post that has nothing to
+        sell yet. Only an entry the user typed in tells that, and it is noted apart: the post that says it is in stock is told all the same."""
         items = self._active()
         if not items:
             return []
@@ -370,7 +375,7 @@ class Watchlist:
         seen = title, price, was, url, shop
         for item in sorted(items, key=lambda i: bool(i.source)):  # the user's own first
             title, price, was, url, shop = seen
-            if only_targets and item.target is None or item.user_id in not_for:
+            if only_targets and item.target is None or item.user_id in not_for or later and item.source:
                 continue
             if item.product_key:
                 if not product or item.product_key != product or not comparable(name, item.title):
@@ -391,11 +396,11 @@ class Watchlist:
                 self.stats["over_target"] += 1
                 continue
             page = _page(url)
-            key = (item.id, page or title.lower()[:80])
+            key = (item.id, (page or title.lower()[:80]) + ("|later" if later else ""))
             noted = self._recent.get(key)
             when, before = noted or (0.0, None)
             cheaper = bool(item.source and before and price and price <= before * CHEAPER)
-            if now - when < _repeat_hours(item.source) * 3600 and not cheaper:
+            if now - when < (LATER_REPEAT_HOURS if later else _repeat_hours(item.source)) * 3600 and not cheaper:
                 continue
             if item.source and item.source != "retiring" and page and page == item.last_page and item.last_at is not None \
                     and today - item.last_at < timedelta(hours=_repeat_hours(item.source)) \
@@ -411,13 +416,13 @@ class Watchlist:
                 self._told[(item.user_id, page, product)] = (time.monotonic(), price)
                 self._told = {k: v for k, v in self._told.items() if time.monotonic() - v[0] < TOLD_MINUTES * 60}
             hits.append(WatchHit(item.id, item.user_id, item.term, item.target, title[:300], price, was, url, shop[:160], channel_name,
-                                 item.source, profit, product if profit is not None else "", cart_link_in(text, unwrap_affiliate(url)), tuple(voucher_codes(text)), item.rrp,
-                                 mark=(key, (now, price), noted)))
+                                 item.source, profit, product if profit is not None else "", "" if later else cart_link_in(text, unwrap_affiliate(url)), tuple(voucher_codes(text)), item.rrp,
+                                 quiet=bool(later), later=later, mark=(key, (now, price), noted)))
         if any(h.source for h in hits):
             self._save_recent()
         if hits:
             self.stats["hits"] += len(hits)
-            self._record([h for h in hits if h.source != "retiring"])
+            self._record([h for h in hits if h.source != "retiring" and not h.later])  # (the page would offer it with a Buy button)
         return hits
 
     @staticmethod
@@ -463,8 +468,10 @@ def hit_alert(hit: WatchHit) -> tuple[str, str]:
         lines = [hit.term, f"{hit.title[:1].upper()}{hit.title[1:]}", hit.note, price if hit.price_gbp is not None else "", f"Seen in #{hit.channel_name}"]
         return f"{hit.tag or 'LIMITED VINYL'}: {hit.term[:70]}" + (f" - {price}" if hit.price_gbp is not None else ""), "\n".join(line for line in lines if line)
     kind = {"": "WATCHLIST HIT", "release": "NEW RELEASE WATCHLIST HIT", "retiring": "LONG-TERM HOLD"}.get(hit.source, "AUTO WATCHLIST HIT")
+    if hit.later:
+        kind = "NOT IN STOCK YET"
     title = f"{kind}: {hit.term[:40]} - {price}" + (f" at {hit.shop}" if hit.shop else "")
-    lines = [hit.title]
+    lines = [hit.title, *([f"Nobody can buy it yet. The post says: {hit.later}"] if hit.later else [])]
     if hit.profit_gbp is not None:
         lines.append(f"About £{hit.profit_gbp:.2f} profit at its last checked eBay price")
     if hit.channel_name == "topps-uk-launches":  # services/topps_launches.py

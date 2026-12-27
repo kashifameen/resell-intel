@@ -29,7 +29,7 @@ from app.services.normalizer import (
     normalize_ingest_payload,
     why_excluded,
 )
-from app.services.raffles import _shop_page, invitation_told, invite_lead, raffle_lead
+from app.services.raffles import _shop_page, draw_is_over, invitation_told, invite_lead, is_invite_text, raffle_lead
 from app.services.worker import get_or_create_runtime_settings
 
 logger = logging.getLogger("resell-intel.ingest")
@@ -41,9 +41,11 @@ from app.services.fast_price import read_plain_post
 from app.services.lanes import why_not_worth
 from app.services.lego import post_is_accessory
 from app.services.monitor_embed import read_monitor_post
-from app.services.prefilter import is_bulky, is_hyped_offer, is_sold_out, no_margin_at_rrp, old_price, says_on_sale
+from app.services.new_release import is_announced_edition
+from app.services.prefilter import is_bulky, is_hyped_offer, no_margin_at_rrp, old_price
 from app.services.product_memory import post_title
 from app.services.said_elsewhere import full_title
+from app.services.stock_words import comes_back, is_sold_out, none_left, says_on_sale
 
 router = APIRouter(prefix="/api", tags=["ingest"])
 
@@ -159,6 +161,10 @@ def split_products(payload: IngestPayload) -> list[IngestPayload]:
     return [payload.model_copy(update={"embeds": [e], "attachments": []}) for e in products]
 
 
+def _announced(key: str) -> str:
+    return hashlib.sha256(f"announced|{key}".encode()).hexdigest()
+
+
 def _price_in_hash(payload: IngestPayload, lead, post) -> None:
     """A shop's page seen again today is news when its price is a different one."""
     if post is not None and post.price and not payload.channel_name.endswith("-new"):
@@ -192,14 +198,21 @@ async def _handle_one(app, payload: IngestPayload) -> dict:
     if result.get("status") == "ignored" and result.get("reason"):
         app.state.worker_pool.channels.record(payload.channel_id, payload.channel_name, f"skip:{result['reason']}")
         title = next((e.title for e in payload.embeds if e.title), "") or (payload.content or "")
-        why = why_excluded(*flatten_payload(payload), payload.channel_name) if result["reason"] == "excluded_category" else ""
+        why = why_excluded(*flatten_payload(payload), payload.channel_name) if result["reason"] == "excluded_category" else \
+            f'it says "{nothing_left(flatten_payload(payload)[0])}"' if result["reason"] == "sold_out" else ""
         app.state.worker_pool.channels.note_left_out(payload.channel_id, payload.channel_name, result["reason"], title, why)
         app.state.worker_pool.blocked.add(payload.channel_name, result["reason"], title, flatten_payload(payload)[0], why)
     return result
 
 
-def _check_watchlist(app, payload: IngestPayload) -> None:
-    """Alert users whose watchlist this post matches. No AI, no lookups; brand-new retail posts only."""
+def nothing_left(text: str) -> str:
+    """The words by which a post says that nobody can buy it now, or "". An invitation can be asked for all the same."""
+    return "OOS" if is_sold_out(text) else "" if is_invite_text(text) and not draw_is_over(text) else none_left(text)
+
+
+def _check_watchlist(app, payload: IngestPayload, *, draw: bool = False) -> None:
+    """Alert users whose watchlist this post matches. No AI, no lookups; brand-new retail posts only. ``draw``: a raffle or an invitation,
+    which can be entered whatever its stock."""
     watch = getattr(app.state, "watchlist", None)
     if watch is None or not getattr(app.state.settings, "watchlist_enabled", True):
         return
@@ -211,9 +224,11 @@ def _check_watchlist(app, payload: IngestPayload) -> None:
             text, urls = flatten_payload(payload)
         else:
             return  # second-hand, single cards, footwear, chatter
-        if is_sold_out(text):
+        gone = is_sold_out(text) if draw else bool(nothing_left(text))
+        later = comes_back(text) if gone and not draw else ""  # worth knowing for who waits for it, as long as it does not read as "buy it now"
+        if gone and not later:
             return  # nothing to buy yet, and a hit now would hide the one that says it is in stock
-        for hit in watch.check(text, urls, payload.channel_name):
+        for hit in watch.check(text, urls, payload.channel_name, later=later):
             app.state.worker_pool.stats["watchlist_hit"] += 1
             asyncio.get_running_loop().create_task(watch.send(hit))
     except Exception as exc:  # a watchlist problem must never stop a post being analysed
@@ -233,6 +248,12 @@ async def _tell_price_cut(worker_pool, lead) -> None:
     if told := await worker_pool.price_cuts.consider(lead):
         worker_pool.stats["price_cut_told"] += 1
         worker_pool.blocked.add(lead.channel_name, "told_price_cut", post_title(lead.unified_text), lead.unified_text, f"told the user, {told}")  # for the daily check
+
+
+async def _tell_edition(worker_pool, lead) -> None:
+    if told := await worker_pool.new_release.consider(lead):
+        worker_pool.stats["new_release_told"] += 1
+        worker_pool.blocked.add(lead.channel_name, "told_new_release", post_title(lead.unified_text), lead.unified_text, f"told the user, {told}")
 
 
 def _too_weak(app, channel: str, lead, post, lane_room: bool) -> str:
@@ -314,14 +335,16 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             return {"status": "ignored", "reason": "ignored_channel"}
         picker, budget = app.state.channel_picker, getattr(app.state, "ai_budget", None)
     shop_post = payload.guild_name == SHOP_GUILD and bool(shop_bucket(payload.channel_name))  # from our own shop watchers
+    # Raffles/ballots have no buy price yet: route them before the price/chatter/channel filters.
+    # Shoes/tickets are excluded inside raffle_lead; channels skipped by name (shoes, chat...) or by the admin stay out.
+    raffle = None if shop_post else raffle_lead(payload) or invite_lead(payload)
+    if raffle is not None and draw_is_over(raffle.unified_text) and none_left(raffle.unified_text):
+        raffle = None  # "The ballot has ended", "register your interest to hear when it is back", and nothing to buy: neither a draw nor an offer
     if not shop_post:  # they check the watchlist themselves
-        _check_watchlist(app, payload)
+        _check_watchlist(app, payload, draw=raffle is not None)
     with session_factory() as db:
         runtime_settings = get_or_create_runtime_settings(db, settings)
 
-        # Raffles/ballots have no buy price yet: route them before the price/chatter/channel filters.
-        # Shoes/tickets are excluded inside raffle_lead; channels skipped by name (shoes, chat...) or by the admin stay out.
-        raffle = None if shop_post else raffle_lead(payload) or invite_lead(payload)
         if raffle is not None:
             _, why = picker.decide(payload.channel_id, payload.channel_name, payload.category_name)
             if why.startswith("skip") or why == "skipped by admin":
@@ -368,11 +391,15 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             worker_pool.stats[f"ingest_{ignore_reason or 'filtered'}"] += 1
             return {"status": "ignored", "reason": ignore_reason or "filtered"}
 
-        if is_sold_out(lead.unified_text):  # before the claim: the post that says it is in stock must not count as a repeat
-            worker_pool.stats["ingest_sold_out"] += 1
-            return {"status": "ignored", "reason": "sold_out"}
+        # before the claim: the post that says it is in stock must not count as a repeat. (Our own shop watchers know what a shop has)
+        post, early = read_monitor_post(lead.unified_text, list(lead.urls or [])), False
+        if is_sold_out(lead.unified_text) or not shop_post and nothing_left(lead.unified_text):
+            if shop_post or not is_announced_edition(post, lead.unified_text):
+                worker_pool.stats["ingest_sold_out"] += 1
+                return {"status": "ignored", "reason": "sold_out"}
+            early = True
+            lead.dedup_hash, lead.extra_hashes = _announced(lead.dedup_hash), [_announced(h) for h in lead.extra_hashes]  # a notice of its own, and no repeat when it is there
 
-        post = read_monitor_post(lead.unified_text, list(lead.urls or []))
         if shop_post:
             _price_in_hash(payload, lead, post)
         page_prices = getattr(app.state, "page_prices", None)
@@ -396,6 +423,12 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
         if post_is_accessory(lead.unified_text):
             worker_pool.stats["ingest_lego_accessory"] += 1  # a light kit or display case for a set, not the set
             return {"status": "ignored", "reason": "lego_accessory"}
+
+        if early:  # told without an eBay search: nobody can buy it yet, and the day it is there it gets one
+            worker_pool.stats["ingest_announced"] += 1
+            if getattr(worker_pool, "new_release", None) is not None:
+                _in_background(_tell_edition(worker_pool, lead))
+            return {"status": "ignored", "reason": "announced"}
 
         price_drop = False
         history = getattr(app.state, "price_history", None)
