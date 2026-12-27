@@ -178,7 +178,7 @@ def create_app(
                    ("Long-term holds", home + "/holds") if hit.source == "retiring" else ("Past alerts", home + "/alerts/sent?shelf=deal") if hit.source == "cut" else ("My watchlist", home + "/watchlist")],
             also_admin_channels=is_admin,
         )
-        if sent and hit.url and hit.source not in ("limited", "unsold", "drop"):  # (those note it themselves)
+        if sent and hit.url and not hit.later and hit.source not in ("limited", "unsold", "drop"):  # (those note it themselves)
             drop_items.told_page(session_factory, [(hit.url, hit.title)], hit.user_id)
         return sent
 

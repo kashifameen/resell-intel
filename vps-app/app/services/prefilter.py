@@ -53,10 +53,6 @@ def best_case_profit(price: float, was_price: float | None, *, fee_pct: float, s
     return top - top * fee_pct / 100 - shipping - price
 
 
-# One monitor lists every option of a listing, each with its basket links or "OOS"
-_OPTION_RE = re.compile(r'^"[^\n]*?" \[\d+\]: *(.*)$', re.MULTILINE)
-
-
 def old_price(post, text: str = "") -> float | None:
     """What the shop asked before, given as such or worked out from the discount in the post, else what its words say (``text``)."""
     if post.was_price or not post.price:
@@ -95,51 +91,6 @@ def told_old_price(text: str, title: str, price: float) -> float | None:
                 if value > price and all(word.lower() in ours for word in _NAME_RE.findall(re.sub(r"£\s?[\d.,]+|\d+\s?%", " ", between))):
                     return value
     return None
-
-
-def is_sold_out(text: str) -> bool:
-    """The post itself says that every option is out of stock: a page just added, or a shop's old listing."""
-    options = _OPTION_RE.findall(text or "")
-    return bool(options) and all(o.strip().upper() == "OOS" for o in options)
-
-
-# Also a field "Stock: 12" and an option of a list with its basket link, but not a field "Add to Basket: <links>"
-_ON_SALE_RE = re.compile(r"\bin[ -]stock\b|\badd to (?:basket|cart|bag)\b(?![^\[\]\n]{0,40}\]\()(?!\W{0,3}[:\[])|\bavailable to (?:all|everyone|everybody)\b|"
-                         r"\b(?:available now|now available|on general sale now|now on general sale)\b|^\W*stock(?: level)?\W{0,3}:\W*(?=[1-9])|" + r'^"[^\n]*" \[\d+\]: *\[', re.IGNORECASE)
-
-
-_NOT_THE_POST_RE = re.compile(r"^(?:Footer|Author|URL):", re.IGNORECASE)  # "UK In Stock Monitor" is who posts it
-_LINK_RE = re.compile(r"https?://\S+")
-_NOT_YET_RE = re.compile(r"\b(?:not|no longer|never|cannot|can'?t|isn'?t|won'?t|when|once|if|until|will|expected|due)\b", re.IGNORECASE)
-_NO = r"no(?!\s+(?!longer|more|stock)\w)"  # "In stock: No", but not "In stock - no limit"
-_MONTH = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may(?=\W*(?:$|\||\d))|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
-_LATER = r"[\s:]*(?:tomorrow|next\s+(?:week|month|year)|within\s+\d+\s+(?:working\s+)?(?:days?|weeks?)|(?:(?:on|this|next)\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b"  # not "next day delivery"
-_NOT_NOW_RE = re.compile(rf"^{_LATER}|^\W*(?:out of stock|soon|{_NO}|none|false|0|from\s+(?!£)|on\s+\d|(?:\d{{1,2}}(?:st|nd|rd|th)?\s+)?{_MONTH}|monitor|alerts?)\b|^[\s:=*_-]*[❌🔴✖✗]", re.IGNORECASE)
-
-
-def says_on_sale(text: str) -> bool:
-    """The post says that anybody can buy it now. "Restock" alone does not: monitors say so of invitations too, and put a link
-    "[Add to Basket](...)" under every post."""
-    for line in (text or "").replace("’", "'").splitlines():
-        if not _NOT_THE_POST_RE.match(line.strip()):
-            line = _LINK_RE.sub(" ", line)
-            for m in _ON_SALE_RE.finditer(line):
-                before = re.split(r"[.,;:!?|]|\s[-–—]\s", line[max(0, m.start() - 40):m.start()])[-1]
-                if not _NOT_YET_RE.search(before) and not _NOT_NOW_RE.search(line[m.end():m.end() + 30]):
-                    return True
-    return False
-
-
-# "Sold out everywhere else", "sold out in minutes last time", "out of stock at Argos, live at Currys": said of others, or of another time
-_PRAISE = r"\W{1,3}(?:everywhere|elsewhere|yet|last\s+time|in\s+(?:\w+\s+){0,2}(?:seconds|min(?:ute)?s|hours?|days?)|at\s[^\n.]{1,60},)"
-_NONE_RE = re.compile(rf"\b(?:(?<!not )(?<!previously )(?:out[ -]?of[ -]?stock|sold[ -]out)(?!{_PRAISE})|(?:\w+n't|not|no longer)\s+(?:\w+\s+)?in[ -]stock|(?:coming|back in stock)\s+soon(?!\s+in\s+stores?\b)|"
-                      rf"in[ -]stock(?:\W{{1,4}}(?:{_NO}|false|0)\b|{_LATER})|(?:went|now) oos\b|no stock[^\w\n]{{0,6}}$)"
-                      r"|:\s*(?:oos|(?:currently\s+)?unavailable|not available)\W*$|^[ \t*_-]{0,6}stock(?: level)?[*_ ]{0,3}:[*_ ]{0,3}0\b", re.IGNORECASE | re.MULTILINE)
-
-
-def says_none_left(text: str) -> bool:
-    """The post itself says that there is nothing to buy just now."""
-    return bool(_NONE_RE.search((text or "").replace("’", "'"))) and not says_on_sale(text)
 
 
 _RESTOCK_CHANNEL_RE = re.compile(r"restock|in-?stock|monitor|oos", re.IGNORECASE)

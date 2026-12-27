@@ -16,9 +16,9 @@ from app.services import alert_speed, fast_price, worker
 from app.services.fast_price import FastPrice
 from app.services.link_checker import LinkCheck
 from app.services.mutes import mute
-from app.services.prefilter import says_none_left, says_on_sale
 from app.services.price_basis import ASK_ESTIMATE
 from app.services.raffles import RaffleScanner, is_raffle_post, raffle_alert_text, users_to_alert
+from app.services.stock_words import says_none_left, says_on_sale
 from test_hobby_boxes import sale
 from test_invites import BOX, post
 
@@ -59,6 +59,10 @@ class Estimator:
 
 @pytest.fixture()
 def feed(app, test_settings, monkeypatch):
+    return feeding(app, test_settings, monkeypatch)
+
+
+def feeding(app, test_settings, monkeypatch):
     """Posts go in, the messages that would reach the phone come out: ("deal", the card) or ("raffle", title, text)."""
     test_settings.default_min_net_profit_gbp = 30.0
     pool, sessions, cfg = app.state.worker_pool, app.state.session_factory, app.state.settings

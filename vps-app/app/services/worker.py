@@ -51,6 +51,7 @@ from app.services.research import MarketResearchEngine, calculate_uk_roi
 
 from app.services.prefilter import is_bulky
 from app.services.sales_speed import Known
+from app.services.stock_words import says_none_left
 
 logger = logging.getLogger("resell-intel.worker")
 
@@ -890,9 +891,9 @@ class DealWorkerPool:
         if deal is not None:
             await scanner.tell_priced(found, deal)
         self.stats["raffle_ok" if found else "raffle_skipped"] += 1
-        if found is None and lead.twin is not None and not lead.twin.no_profit and lead.twin.not_priced != DEAD_END:
-            self._leave_for_claude(lead.twin.model_copy(update={"kind": "deal", "price_signal": ""}))  # no raffle after all: an ordinary offer
-        if found is None:
+        if found is None and not says_none_left(lead.unified_text):  # no raffle after all: an ordinary offer
+            if lead.twin is not None and not lead.twin.no_profit and lead.twin.not_priced != DEAD_END:
+                self._leave_for_claude(lead.twin.model_copy(update={"kind": "deal", "price_signal": ""}))
             await self._tell_price_cut((lead.twin or lead).model_copy(update={"kind": "deal", "price_signal": ""}))
         if found is None or not found.notified_at:  # nobody was told: keep it for the daily check of what was left out
             title = found.title if found else post_title(lead.unified_text)
