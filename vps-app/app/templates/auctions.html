@@ -42,10 +42,11 @@
   <p class="text-xs text-slate-400" data-apify>Apify check: {{ apify.today_used }} of {{ apify.today_cap }} results used today, {{ apify.month_used }} this month.{% if apify.last_problem %} <span class="text-amber-200">{{ apify.last_problem }}.</span>{% endif %}</p>
   {% endif %}
 
+  {% if show_gone %}<p class="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200" data-show-gone>The auction in your alert is over, or its bids have gone past your max. These are the ones still under it.</p>{% endif %}
   <section aria-label="Auctions under your max bid" class="space-y-3">
     {% for x in looks %}
     {% set a = x.row %}
-    <article id="auction-{{ a.id }}" data-auction class="glass-card rounded-2xl border p-4 {% if x.sleeper %}border-emerald-500/60{% else %}border-slate-800/90{% endif %}">
+    <article id="auction-{{ a.id }}" data-auction class="glass-card scroll-mt-20 rounded-2xl border p-4 {% if show == a.id|string %}ring-2 ring-emerald-400 {% endif %}{% if x.sleeper %}border-emerald-500/60{% else %}border-slate-800/90{% endif %}">
       <div class="flex items-start justify-between gap-3">
         <div class="min-w-0">
           <h2 class="break-words text-sm font-bold leading-snug text-white sm:text-base"><a href="{{ a.url }}" target="_blank" rel="noopener noreferrer" class="hover:text-emerald-300">{{ a.title }}{% if a.title_cut %}…{% endif %}</a></h2>

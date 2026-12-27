@@ -75,7 +75,7 @@ SHOPS: tuple[Shop, ...] = (
     Shop("The Game Collection", "https://www.thegamecollection.net", "shop_watch_gamecollection", GAMES,
          (("clearance", 1), ("new-releases", 1), ("lego", 1), ("pokemon", 1)), "Video games, consoles and collector's editions"),
     Shop("Funstock", "https://funstock.co.uk", "shop_watch_funstock", GAMES, (("pre-order-1", 1),), "Retro games and handhelds"),
-    Shop("Recordstore", "https://recordstore.co.uk", "shop_watch_recordstore", VINYL, (("signed-pre-orders", 1), ("exclusive", 1)),
+    Shop("Recordstore", "https://recordstore.co.uk", "shop_watch_recordstore", VINYL, (("signed-pre-orders", 1), ("exclusive", 4)),
          "Signed and exclusive vinyl"),
     Shop("Assai Records", "https://assai.co.uk", "shop_watch_assai", VINYL, (("assai-exclusives", 1),), "Signed and exclusive vinyl"),
     Shop("Crash Records", "https://www.crashrecords.co.uk", "shop_watch_crashrecords", VINYL, (("dinked-exclusive-editions", 1),),

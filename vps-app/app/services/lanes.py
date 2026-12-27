@@ -46,6 +46,7 @@ _NOT_A_LANE_RE = _rx(r"lego|ninjago|pok[eé]mon|tcg|funko|topps|panini|playmobil
 _CARD_GAME_RE = _rx(r"magic\s*:?\s*the\s+gathering|mtg|lorcana|riftbound|star\s+wars\s*:?\s+unlimited|yu[\s-]?gi[\s-]?oh|card\s+game|commander\s+decks?|"
                     r"booster\s+(?:box(?:es)?|packs?|bundles?|displays?|cases?)")
 _NO_CARDS_RE = _rx(r"hard\s?(?:back|cover)|paper\s?back|manga|graphic\s+novel|steel\s?book|ps\s?[1-5]|xbox|(?:nintendo\s+)?switch(?:\s?2)?")  # a book or a video game of one
+_PLAYED_ON_RE = _rx(r"ps\s?[45]|play\s?station|xbox|(?:nintendo\s+)?switch(?:\s?2)?|video\s?games?")  # a console, or something for one (_CONSOLE_RE below: only which of them)
 _GAME_TOO_RE = _rx(r"ps\s?[45]|play\s?station|xbox|nintendo|switch(?:\s?2)?|pc")
 _APPLIANCE_RE = _rx(r"dyson|oral[\s-]?b|ghd|(?:shark|ninja)\b(?=.*\b(?:vacuum|hoover|hair|dryer|styler|flexstyle|speedstyle|cryoglow|mask|fan|"
                     r"mop|cordless|blender|creami|slushi|swirl|fryer|grill|coffee|luxe|pan|pot|cooker|processor|bbq|oven|chillpill|"

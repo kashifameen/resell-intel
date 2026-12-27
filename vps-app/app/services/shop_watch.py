@@ -46,9 +46,10 @@ from app.services.checkout import SAME_PRICE, cart_url, clear_variant
 from app.services.lego import names_lego_set
 from app.services.price_history import page_key
 from app.services.product_key import product_key
+from app.services.scarcity import CAPPED
 from app.services.shop_filter import score, weekly_target, why_skip
-from app.services.shop_list import SHOP_GUILD, SHOPS, TCG, shop_channel
-from app.services.vinyl_drops import is_new_record, limited_pressing, pressing_title, record_page
+from app.services.shop_list import SHOP_GUILD, SHOPS, TCG, VINYL, shop_channel
+from app.services.vinyl_drops import add_page_facts, edition_of, facts_of, is_record, limited_pressing, pressing_title, record_page
 from app.services.watchlist import WatchHit
 
 logger = logging.getLogger("resell-intel.shop-watch")
@@ -69,8 +70,13 @@ PAGE_SIZE = 250
 MAX_TRIES = 3  # searches that failed or were refused for one listing before it is given up
 DROP_AGAIN_DAYS = 14  # a limited record is announced once: not again when it comes and goes
 UNTOLD_DAYS, MAX_UNTOLD = 2, 40  # how long, and for how many records, an announcement that reached no phone is tried again
-MAX_RECORD_PAGES = 5  # product pages read a round at a label whose list may not be read
+MAX_RECORD_PAGES = 5  # product pages read a round at a label's shop
+FIRST_PAGES = 20  # of a sitemap that is new to us: the newest pages, read a handful a round, so that /drops shows what is on sale there
+AGAIN_HOURS = 6  # a record on sale has its page read again after so long at the earliest: that it has sold out is said nowhere else
+ROBOTS_HOURS = 24  # how long a shop's robots.txt is gone by, where pages are read beside its list
+FACTS_DAYS = 45  # how long what a record's page said is kept after it was last on the list
 COMING_DAYS, COMING_TRIES = 30, 5  # a record's page is up before its sale: how long it is looked at again, and how many errors it may give
+PAGES = ": record pages"  # behind a shop's name: the pause of its product pages, not of its list
 KEEP_STATE_HOURS = 48  # what was read longer ago than this is not compared with any more
 # Never bought, whatever the app knows about the product, and nothing to tell a watchlist about
 _NEVER = {"not a product we flip", "single or graded card", "used or damaged"}
@@ -103,9 +109,9 @@ def shop_of(payload: IngestPayload) -> str:
     return next((f.value for f in payload.embeds[0].fields if f.name == "Retailer"), "")
 
 
-def parse_shopify_products(data: Any, base_url: str, label: str = "") -> list[dict[str, Any]]:
-    """[{id, title, url, price, was, available, cart, image, type, published}] from a Shopify product list, and for a record
-    label's own shop also what makes the pressing a limited one."""
+def parse_shopify_products(data: Any, base_url: str, label: str = "", records: str = "") -> list[dict[str, Any]]:
+    """[{id, title, url, price, was, available, cart, image, type, published}] from a Shopify product list. For a record shop
+    (``records``: its name) also how many copies there are and when they come out, and for a label's own what makes the pressing a limited one."""
     out = []
     for p in (data.get("products") if isinstance(data, dict) else None) or []:
         variants = [v for v in (p.get("variants") or []) if isinstance(v, dict)]
@@ -135,9 +141,12 @@ def parse_shopify_products(data: Any, base_url: str, label: str = "") -> list[di
             "type": f"{p.get('product_type') or ''} {' '.join(p.get('tags') or []) if isinstance(p.get('tags'), list) else ''}",
             "published": str(p.get("published_at") or p.get("created_at") or ""),
         })
-        if label:
-            out[-1]["pressing"] = limited_pressing(out[-1]["title"], str(p.get("body_html") or ""), label)
-            out[-1]["title"] = pressing_title(out[-1]["title"], label)[:250]
+        if label or records:
+            title, about = out[-1]["title"], str(p.get("body_html") or "")
+            out[-1] |= {"pressing": limited_pressing(title, about, label), "label": label, "record": is_record(title, out[-1]["type"], about, label=bool(label)),
+                        **facts_of(title, about, shop=records or label, vendor=str(p.get("vendor") or ""), sort=out[-1]["type"], listed=out[-1]["published"])}
+            if label:
+                out[-1]["title"] = pressing_title(title, label)[:250]
     return out
 
 
@@ -172,6 +181,7 @@ class ShopifyProducts:
         self.state: OrderedDict[str, tuple[bool, float | None]] = OrderedDict()  # id -> (available, price)
         self.read_before: set[str] = set()  # which lists have been read: the first read only learns what is there
         self.members: dict[str, list[str]] = {}  # list -> the ids on it, for lists that are read to their end
+        self.cut: set[str] = set()  # lists longer than what was read of them last time
         self.missing: set[str] = set()  # not on a list of several pages at the last read: gone if the next read agrees
         self.read_at = 0.0
 
@@ -182,6 +192,7 @@ class ShopifyProducts:
             self.read_before.clear()
             self.members.clear()
             self.missing.clear()
+            self.cut.clear()
 
     def page_url(self, collection: str, page: int = 1) -> str:
         path = f"collections/{collection}/products.json" if collection else "products.json"
@@ -191,7 +202,7 @@ class ShopifyProducts:
         """(products, how many the page listed), or None when it is not a product list at all. An empty list is a valid one."""
         try:
             data = json.loads(body)
-            return parse_shopify_products(data, self.base_url, self.label), len(data["products"])
+            return parse_shopify_products(data, self.base_url, self.label, self.name if self.kind == VINYL else ""), len(data["products"])
         except (ValueError, AttributeError, TypeError, KeyError):
             return None
 
@@ -211,7 +222,7 @@ class ShopifyProducts:
                 continue  # sold out or unpriced: nothing to buy
             if before is None:
                 back = _came_back(p["published"])
-                if listed in self.read_before and (whole or not back):
+                if listed in self.read_before and (whole and listed not in self.cut or not back):  # an old one below last time's end is no news
                     out.append(Change("restock" if back else "new", p, "Back in stock" if back else "New on the shop", p["was"]))
             elif not before[0]:
                 out.append(Change("restock", p, "Back in stock", p["was"]))
@@ -224,6 +235,7 @@ class ShopifyProducts:
             self.state.popitem(last=False)
         if complete:
             self.read_before.add(listed)
+            (self.cut.discard if whole else self.cut.add)(listed)
         return out
 
     def note_missing(self, lists: dict[str, list[str]], present: set[str], paged: set[str] = frozenset()) -> None:
@@ -255,12 +267,13 @@ class ShopifyProducts:
 
     def dump(self) -> dict[str, Any]:
         return {"state": [[k, *v] for k, v in self.state.items()], "read": sorted(self.read_before), "members": dict(self.members),
-                "missing": sorted(self.missing), "at": self.read_at}
+                "missing": sorted(self.missing), "cut": sorted(self.cut), "at": self.read_at}
 
     def load(self, data: dict[str, Any]) -> None:
         self.state = OrderedDict((k, (bool(available), price)) for k, available, price in data["state"])
         self.read_before, self.missing, self.read_at = set(data["read"]), set(data["missing"]), data["at"]
         self.members = {listed: ids for listed, ids in data["members"].items() if listed in dict(self.lists)}
+        self.cut = set(data.get("cut", self.read_before & dict(self.lists).keys() - self.members.keys()))
 
 
 class LabelPages(ShopifyProducts):
@@ -269,28 +282,49 @@ class LabelPages(ShopifyProducts):
     def __init__(self, *args, **kw) -> None:
         super().__init__(*args, **kw)
         self.seen: set[str] = set()  # every page the sitemap has named
-        self.coming: dict[str, list] = {}  # page -> [first seen, errors, last read, was there at the first look]: to be read until its record is on sale
+        # page -> [first seen, errors, last read, was there at the first look, can wait its turn]: to be read until its record is on sale
+        self.coming: dict[str, list] = {}
+        self.on_sale: dict[str, float] = {}  # page -> last read: records in stock
+        self.unlisted = False  # known from before /drops was there: what is on sale has still to be looked at once
+        self.left: set[str] = set()  # were on sale, and their pages are gone
 
     def forget_if_old(self) -> None:
         if time.time() - self.read_at > KEEP_STATE_HOURS * 3600:
             self.seen.clear()
             self.coming.clear()
+            self.on_sale.clear()
         super().forget_if_old()
 
     def to_read(self, sitemap: str) -> list[str]:
-        """The pages to read this round: new records first, then those that wait for their sale, in turn. The first time, only the
-        last few on the sitemap."""
+        """The pages to read this round, a handful: new records first, then those that wait for their sale, in turn. One at least is for the
+        others: records on sale, which may have sold out, and old pages without a sale. The first time, only the last ones on the sitemap."""
         pages = [u for u in sitemap_locs(sitemap) if u.startswith(f"{self.base_url}/products/")]
-        now, fresh = time.time(), [u for u in pages if u not in self.seen]
-        for url in (fresh if self.seen else pages[-MAX_RECORD_PAGES:]):
-            self.coming[url] = [now, 0, 0.0, not self.seen]
+        if not pages:
+            return []
+        now, known = time.time(), bool(self.seen)
+        for url in [u for u in pages if u not in self.seen] if known else []:
+            self.coming[url] = [now, 0, 0.0, False, False]
+        for url in reversed(pages[-FIRST_PAGES:]) if not known or self.unlisted else []:
+            if url not in self.coming:
+                self.coming[url] = [now, 0, 0.0, True, True]
+        self.unlisted = False
         self.seen.update(pages)
-        self.coming = {u: v for u, v in self.coming.items() if now - v[0] < COMING_DAYS * 86400 and v[1] < COMING_TRIES and (not pages or u in pages)}
-        return sorted(self.coming, key=lambda u: (self.coming[u][2], -self.coming[u][0]))[:MAX_RECORD_PAGES] if pages else []
+        self.left = self.on_sale.keys() - set(pages)
+        self.on_sale = {u: at for u, at in self.on_sale.items() if u not in self.left}
+        self.coming = {u: v for u, v in self.coming.items() if now - v[0] < COMING_DAYS * 86400 and v[1] < COMING_TRIES and u in pages}
+        first = sorted((u for u, v in self.coming.items() if not v[4]), key=lambda u: (self.coming[u][2], -self.coming[u][0]))
+        others = {u: v[2] for u, v in self.coming.items() if v[4]} | {u: at for u, at in self.on_sale.items() if now - at > AGAIN_HOURS * 3600}
+        first = first[:MAX_RECORD_PAGES - bool(others)]
+        return first + sorted(others, key=others.get)[:MAX_RECORD_PAGES - len(first)]
 
     def read_record(self, url: str, page: str) -> dict[str, Any] | None:
         product = record_page(url, page, self.label) if page else None
-        mine = self.coming[url]
+        mine = self.coming.get(url)
+        if mine is None:
+            self.on_sale[url] = time.time()
+            if product is not None and not product["available"]:
+                del self.on_sale[url]
+            return product
         mine[2] = time.time()
         if product is None:
             mine[1] += bool(page)  # an error of the shop's says nothing about this page
@@ -298,16 +332,21 @@ class LabelPages(ShopifyProducts):
         if mine[3]:
             self.state.setdefault(product["id"], (product["available"], product["price"]))  # it was there before we were: no news
             mine[3] = False
-        if product["available"] or not product["pressing"]:
-            del self.coming[url]  # on sale now, or an open edition: seen to
+        else:
+            mine[4] = not product["pressing"] or mine[4]  # an open edition, sold out: the limited ones first
+        if product["available"] or not product["record"]:
+            del self.coming[url]  # on sale now, or no record: seen to
+        if product["available"] and product["record"]:
+            self.on_sale[url] = mine[2]
         return product
 
     def dump(self) -> dict[str, Any]:
-        return {**super().dump(), "seen": sorted(self.seen), "coming": self.coming}
+        return {**super().dump(), "seen": sorted(self.seen), "coming": {u: list(v) for u, v in self.coming.items()}, "on_sale": dict(self.on_sale), "unlisted": self.unlisted}
 
     def load(self, data: dict[str, Any]) -> None:
         super().load(data)
-        self.seen, self.coming = set(data["seen"]), {u: [*v, 0.0, False][:4] for u, v in data["coming"].items()}
+        self.seen, self.coming = set(data["seen"]), {u: [*v, *[0.0, False, False][len(v) - 2:]] for u, v in data["coming"].items()}
+        self.on_sale, self.unlisted = dict(data.get("on_sale", {})), data.get("unlisted", "on_sale" not in data)
 
 
 @dataclass
@@ -415,8 +454,12 @@ class ShopWatch:
         self.http_client = http_client
         self.shopify = [(LabelPages if s.pages_only else ShopifyProducts)(s.name, s.base_url, s.setting, s.lists, s.kind, s.label) for s in SHOPS]
         self.drops = None  # VinylDrops: tells the users about a label's new records (set in main.py)
-        self.told_drops: dict[str, float] = {}  # record's page -> when it was announced
-        self.untold: dict[str, dict[str, Any]] = {}  # record's page -> {shop, since, record}: its announcement reached no phone
+        self.told_drops: dict[str, list] = {}  # record's page -> [when it was announced, the users who were told, or None for all of them]
+        self.untold: dict[str, dict[str, Any]] = {}  # record's page -> {shop, since, record, users}: its announcement did not reach these users' phones
+        self.hushed: dict[str, float] = {}  # record's page -> when it was new, of those that not everybody was told about: looked at again when more is known
+        self.facts: dict[str, dict[str, Any]] = {}  # record's page -> what only that page says (vinyl_drops.add_page_facts), and "seen": when it was last listed
+        self._tried: set[str] = set()  # records whose message failed at this read: not again before the next
+        self._robots: dict[str, tuple[str, float]] = {}  # shop -> its robots.txt and when it was read. Not kept: a restart reads it again
         self.sitemaps = [SitemapTail("Magic Madhouse", "https://magicmadhouse.co.uk/xmlsitemap.php", "shop_watch_magicmadhouse")]
         self.stats: Counter = Counter()
         self.waiting: dict[str, Waiting] = {}  # product page -> a listing worth a search, for when one is free
@@ -445,7 +488,8 @@ class ShopWatch:
             self.waiting = {u: Waiting(**{**w, "payload": IngestPayload.model_validate(w["payload"])}) for u, w in data["waiting"].items()}
             self.sent = OrderedDict((u, (price, when)) for u, (price, when) in data["sent"].items())
             self.refused_until, self.slow_downs = data["refused_until"], data.get("slow_downs", {})
-            self.told_drops, self.untold = data.get("told_drops", {}), data.get("untold", {})
+            self.told_drops = {u: v if isinstance(v, list) else [v, None] for u, v in data.get("told_drops", {}).items()}
+            self.untold, self.facts, self.hushed = data.get("untold", {}), data.get("facts", {}), data.get("hushed", {})
             if "slow_downs" not in data:  # from before 23 Dec 2026, when 429 also meant a day
                 self.refused_until = {n: until - REFUSED_PAUSE_SECONDS + SLOW_DOWN_SECONDS for n, until in self.refused_until.items()}
         except FileNotFoundError:
@@ -458,7 +502,7 @@ class ShopWatch:
         return {"shops": {s.name: s.dump() for s in self.shopify if s.read_before},
                 "waiting": {u: {**vars(w), "payload": w.payload.model_dump(mode="json")} for u, w in {**unfinished, **self.waiting}.items()},
                 "sent": {u: v for u, v in self.sent.items() if u not in unfinished}, "refused_until": dict(self.refused_until),
-                "slow_downs": dict(self.slow_downs), "told_drops": dict(self.told_drops), "untold": dict(self.untold)}
+                "slow_downs": dict(self.slow_downs), "told_drops": dict(self.told_drops), "untold": dict(self.untold), "facts": dict(self.facts), "hushed": dict(self.hushed)}
 
     def _save(self, data: dict[str, Any]) -> None:
         try:
@@ -472,20 +516,24 @@ class ShopWatch:
     def _on(self, adapter) -> bool:
         return bool(getattr(self.settings, adapter.setting, False)) and time.time() >= self.refused_until.get(adapter.name, 0.0)
 
-    async def _get(self, client: httpx.AsyncClient, adapter, url: str, accept: str = "application/json, application/xml, text/xml") -> str:
+    async def _get(self, client: httpx.AsyncClient, adapter, url: str, accept: str = "application/json, application/xml, text/xml", *, beside_list: bool = False) -> str:
+        """``beside_list``: a product's page, at a shop whose list is read as well. Refused, its pages are left alone for longer and longer; the
+        list, which it still answers, is not given up for them."""
         resp = await client.get(url, headers={"User-Agent": USER_AGENT, "Accept": accept},
                                 follow_redirects=True)
+        name = f"{adapter.name}{PAGES}" if beside_list else adapter.name
         if resp.status_code == 429:
-            times = self.slow_downs[adapter.name] = self.slow_downs.get(adapter.name, 0) + 1
+            times = self.slow_downs[name] = self.slow_downs.get(name, 0) + 1
             asked = resp.headers.get("retry-after", "")
-            wait = min(SLOW_DOWN_SECONDS * 2 ** min(times - 1, 5), REFUSED_PAUSE_SECONDS)
-            self.refused_until[adapter.name] = time.time() + max(wait, int(asked) if asked.isdigit() else 0)
+            wait, least = min(SLOW_DOWN_SECONDS * 2 ** min(times - 1, 5), REFUSED_PAUSE_SECONDS), int(asked) if asked.isdigit() else 0
+            self.refused_until[name] = time.time() + max(wait, least)
+            self.refused_until[adapter.name] = time.time() + max(SLOW_DOWN_SECONDS if beside_list else wait, least)
             self.stats[f"{adapter.name}: asked us to slow down" + (f" (for {asked[:20]} s)" if asked else "")] += 1
             self.last_429 = {"shop": adapter.name, "list": "one category" if "/collections/" in url else "whole shop", "said": _plain(resp.text)}
             return ""
         if resp.status_code in REFUSED_STATUSES:
-            self.refused_until[adapter.name] = time.time() + REFUSED_PAUSE_SECONDS
-            self.stats[f"{adapter.name}: refused (HTTP {resp.status_code}), left alone for a day"] += 1
+            self.refused_until[name] = time.time() + REFUSED_PAUSE_SECONDS
+            self.stats[f"{name}: refused (HTTP {resp.status_code}), left alone for a day"] += 1
             return ""
         if resp.status_code != 200:
             self.stats[f"{adapter.name}: http_{resp.status_code}"] += 1
@@ -500,7 +548,7 @@ class ShopWatch:
 
     def _spread(self) -> float:
         """Seconds between two reads, so that a round takes most of the hour instead of asking everybody at once."""
-        reads = sum(sum(pages for _, pages in shop.lists) or 4 for shop in self.shopify if self._on(shop)) + 2 * len(self.sitemaps)
+        reads = sum(sum(pages for _, pages in shop.lists) + (4 if shop.label else 0) for shop in self.shopify if self._on(shop)) + 2 * len(self.sitemaps)
         low, high = READ_PAUSE_SECONDS
         return min(high, max(low, self._interval() * 0.85 / max(reads, 1)))
 
@@ -575,6 +623,9 @@ class ShopWatch:
     async def _read_shop(self, client: httpx.AsyncClient, shop: ShopifyProducts, counts: Counter) -> None:
         shop.forget_if_old()
         before = shop.dump()
+        if self.drops is not None:
+            self.drops.told_now = set()
+        self._tried.clear()
         try:
             await (self._read_label if isinstance(shop, LabelPages) else self._read_lists)(client, shop, counts)
         except BaseException:  # an update or a fault in the middle: what was noticed so far must be noticed again
@@ -603,7 +654,112 @@ class ShopWatch:
             shop.read_at = time.time()
             counts[f"{shop.name}: read"] += 1
         if products or everything:
+            if shop.kind == VINYL:
+                known = [self._with_facts(p) for p in products.values()]
+                await self._announce(shop, [p for p in known if p["id"] in changes and changes[p["id"]].kind != "price-drop" and p["record"] and edition_of(p) == CAPPED
+                                            and (p["copies"] or not shop.label)], known, counts, early=True)  # (only numbered: its page may say that it is a vault)
+                shown = await self._read_records(client, shop, list(products.values()), changes, counts)
+                products = {p["id"]: p for p in shown}
+                changes = {i: replace(c, product=products[i]) for i, c in changes.items()}
             await self._take_in(shop, list(products.values()), changes, first, everything, counts)
+            if shop.kind == VINYL:
+                await self._list_records(shop, list(products.values()), first, everything)
+
+    async def _read_records(self, client: httpx.AsyncClient, shop: ShopifyProducts, products: list[dict[str, Any]], changes: dict[str, Change],
+                            counts: Counter) -> list[dict[str, Any]]:
+        """At a label's own shop the pages of a few records in stock are read, once each: when its vault closes and when it comes out are
+        said nowhere else. What is new or back comes first, and its page again, for a record can be back without a vault; so can one whose vault
+        should have closed. One whose number of copies is known is left for last: that its description says, and everybody has been told."""
+        now = time.time()
+        self.facts = {u: f for u, f in self.facts.items() if now - f["seen"] < FACTS_DAYS * 86400}
+        here = {p["url"] for p in products}
+        for url in here & self.facts.keys():
+            self.facts[url]["seen"] = now
+        if shop.label:
+            fresh = {c.product["url"] for c in changes.values() if c.kind != "price-drop"}
+            to_read = [p for p in products if p["available"] and p["price"] and p["record"]
+                       and (p["url"] in fresh and not p["copies"] or p["url"] not in self.facts or self._vault_should_be_closed(self.facts[p["url"]], now))]
+            to_read.sort(key=lambda p: (p["url"] not in fresh, bool(p["copies"]), not p["pre_order"]))
+            for p in to_read[:MAX_RECORD_PAGES] if time.time() >= self.refused_until.get(f"{shop.name}{PAGES}", 0.0) else []:
+                if not await self._may_read(client, shop, p["url"], counts):
+                    break
+                await self._pause()
+                try:
+                    page = await self._get(client, shop, p["url"], accept="text/html", beside_list=True)
+                except httpx.HTTPError as exc:
+                    counts[f"{shop.name}: {exc.__class__.__name__}"] += 1
+                    break
+                if not self._on(shop) or time.time() < self.refused_until.get(f"{shop.name}{PAGES}", 0.0):
+                    break  # refused: they are left alone, and the rest are read when it answers again
+                self.slow_downs.pop(f"{shop.name}{PAGES}", None)
+                if page:
+                    read = await asyncio.to_thread(add_page_facts, {}, page)
+                    self.facts[p["url"]] = {**{k: read[k] for k in ("copies", "numbered", "timed", "closes_at", "out_on", "pre_order")}, "seen": now, "read": now}
+                    counts[f"{shop.name}: record page read"] += 1
+        return [self._with_facts(p) for p in products]
+
+    @staticmethod
+    def _vault_should_be_closed(facts: dict[str, Any], now: float) -> bool:
+        """Its clock has run out and it is still for sale: it was made longer, or is no vault any more. Its page is read once a day then."""
+        closes = datetime.fromisoformat(facts["closes_at"]).timestamp() if facts.get("closes_at") else now + 1
+        return closes <= now and (facts.get("read", 0.0) < closes or now - facts["read"] > 86400)
+
+    def _with_facts(self, product: dict[str, Any]) -> dict[str, Any]:
+        facts = self.facts.get(product["url"])
+        if facts is None:
+            return product
+        return {**product, "copies": product["copies"] or facts["copies"], "numbered": product["numbered"] or facts["numbered"], "timed": product["timed"] or facts["timed"],
+                "closes_at": facts["closes_at"], "out_on": facts["out_on"] or product["out_on"], "pre_order": product["pre_order"] or facts["pre_order"], "page_read": True}
+
+    async def _may_read(self, client: httpx.AsyncClient, shop: ShopifyProducts, url: str, counts: Counter) -> bool:
+        """Whether the shop's robots.txt, read once a day, lets us open this page. A shop that has none (404) closes nothing; one whose
+        file cannot be read just now is not asked for pages this round."""
+        from app.services.drop_calendar import is_robots_file, robots_allow
+
+        text, read_at = self._robots.get(shop.name, ("", 0.0))
+        if time.time() - read_at > ROBOTS_HOURS * 3600:
+            await self._pause()
+            try:
+                resp = await client.get(f"{shop.base_url}/robots.txt", headers={"User-Agent": USER_AGENT, "Accept": "text/plain"}, follow_redirects=True)
+            except httpx.HTTPError as exc:
+                counts[f"{shop.name}: {exc.__class__.__name__}"] += 1
+                return False
+            if resp.status_code not in (200, 404, 410) or resp.status_code == 200 and not is_robots_file(resp.text):
+                counts[f"{shop.name}: no robots.txt to go by"] += 1
+                return False
+            text = resp.text if resp.status_code == 200 else ""
+            self._robots[shop.name] = (text, time.time())
+        return not text or robots_allow(text, url)
+
+    async def _list_records(self, shop: ShopifyProducts, products: list[dict[str, Any]], first: bool, everything: bool) -> None:
+        """What is in stock goes on /drops, and what no longer is says so there. Of a record shop with hundreds of exclusives only what turns
+        up from now on, and what is numbered or capped."""
+        if self.drops is None:
+            return
+        in_stock = [p for p in products if p["record"] and p["available"] and p["price"]]
+        listed = {p["url"] for p in products if p["available"]}
+        gone = {p["url"] for p in products if not p["available"]} | (shop.left if isinstance(shop, LabelPages) else set())
+        shown = [p for p in in_stock if shop.label or edition_of(p) == CAPPED]
+        await self.drops.keep(shop.name, shown, gone, shop_url=shop.base_url if everything and products else "", listed=listed, if_known=[p for p in in_stock if p not in shown])
+        now = time.time()
+        self.hushed = {u: at for u, at in self.hushed.items() if now - at < DROP_AGAIN_DAYS * 86400}
+        if not first:
+            for url, users in (await self.drops.look_again(shop.name, shop.base_url, shop_channel(shop.name, "new"), in_stock, hushed=self.hushed,
+                                                                heard=lambda url, user_id: self._heard(url, user_id) or self._waits(url, user_id))).items():
+                self._note_told(url, users)
+
+    def _heard(self, url: str, user_id: int) -> bool:
+        when, users = self.told_drops.get(url, (0.0, []))
+        return bool(when) and (users is None or user_id in users)
+
+    def _waits(self, url: str, user_id: int) -> bool:
+        """This user's message about it failed: _announce sends it again at the next read. (Without names: everybody's did.)"""
+        late = self.untold.get(url)
+        return late is not None and (not late["users"] or user_id in late["users"])
+
+    def _note_told(self, url: str, users: set[int]) -> None:
+        _, before = self.told_drops.get(url, (0.0, []))
+        self.told_drops[url] = [time.time(), None if before is None else sorted({*before, *users})]
 
     async def _read_label(self, client: httpx.AsyncClient, shop: LabelPages, counts: Counter) -> None:
         """The sitemap, then the pages of the few records that are new on it or not on sale yet."""
@@ -633,9 +789,11 @@ class ShopWatch:
         if not sitemap:
             return
         shop.read_at = time.time()
-        self.slow_downs.pop(shop.name, None)
+        if self._on(shop):  # not when it refused one of the pages
+            self.slow_downs.pop(shop.name, None)
         counts[f"{shop.name}: read"] += 1
         await self._take_in(shop, products, changes, first, False, counts)
+        await self._list_records(shop, products, first, False)
 
     def _tidy_waiting(self, shop: ShopifyProducts, products: list[dict[str, Any]], everything: bool) -> None:
         """No search for what has sold out, gone or got dearer since; today's price for what got cheaper."""
@@ -658,7 +816,7 @@ class ShopWatch:
         out, reasons = [], Counter()
         for product in in_stock:
             why = why_skip(product, shop.kind)
-            drop = bool(shop.label and product["pressing"] and is_new_record(product["title"], product["type"]))
+            drop = bool(shop.label and product["pressing"] and product["record"])
             reasons[why] += bool(why)
             if why in _NEVER and not drop:  # a record may well be called "Damaged" or "Talking Book"
                 continue
@@ -698,13 +856,14 @@ class ShopWatch:
         self._tidy_waiting(shop, products, everything)
         listings, reasons = await asyncio.to_thread(self._look_through, shop, in_stock, changes, signals, usual)
         known = await asyncio.to_thread(self.known_which, [x.text for x in listings])
-        if shop.label:
-            await self._announce(shop, [x.product for x in listings if x.change is not None and x.change.kind != "price-drop" and x.drop],
-                                 {p["url"] for p in products if not p["available"]}, counts)
+        if shop.kind == VINYL:
+            await self._announce(shop, [c.product for c in changes.values() if c.kind != "price-drop" and c.product["record"]], products, counts)
         hits = []
         for x, is_known in zip(listings, known):
             if x.change is not None or x.signal is not None or x.wanted or (x.product["url"] not in self.waiting and not is_known):
                 hits += self._watch_text(x.text, x.product["url"], x.payload.channel_name)
+        if shop.kind == VINYL and self.drops is not None:  # that message was about the same record
+            hits = [h for h in hits if (h.user_id, h.url) not in self.drops.told_now]
         await self._tell_hits(hits, shop.name, counts)
         looked_at = 0
         for x, is_known in zip(listings, known):
@@ -724,21 +883,30 @@ class ShopWatch:
                                       "worth_a_search": looked_at, "left_out": dict(reasons.most_common(4)),
                                       **({"first_read": True} if first else {})}
 
-    async def _announce(self, shop: ShopifyProducts, records: list[dict[str, Any]], gone: set[str], counts: Counter) -> None:
-        """New records, and those of the last two days that no phone could be told about. ``gone``: sold out at this read."""
-        now = time.time()
+    async def _announce(self, shop: ShopifyProducts, records: list[dict[str, Any]], products: list[dict[str, Any]], counts: Counter, *, early: bool = False) -> None:
+        """New records, and those of the last two days that a phone could not be told about. ``products``: what the shop has at this read.
+        ``early``: those whose number of copies is known already, before the pages of others are read."""
+        now, today = time.time(), {p["url"]: p for p in products}
         self.untold = {u: late for u, late in self.untold.items() if now - late["since"] < UNTOLD_DAYS * 86400}
-        late = [late["record"] for late in self.untold.values() if late["shop"] == shop.name and late["record"]["url"] not in gone]
-        records = list({p["url"]: p for p in [*late, *records]}.values())
-        self.told_drops = {u: when for u, when in self.told_drops.items() if now - when < DROP_AGAIN_DAYS * 86400}
-        records = [p for p in records if p["url"] not in self.told_drops]
-        if records and self.drops is not None and (told := await self.drops(shop.name, shop.base_url, shop_channel(shop.name, "new"), records)):
-            self.told_drops.update((url, now) for url in told)
-            counts[f"{shop.name}: announced"] += len(told)
-            records = [p for p in records if p["url"] not in told]
+        self.told_drops = {u: v for u, v in self.told_drops.items() if now - v[0] < DROP_AGAIN_DAYS * 86400}
+        waiting = {} if early else {u: late for u, late in self.untold.items() if late["shop"] == shop.name and u not in self._tried and today.get(u, late["record"]).get("available", True)}
+        to_tell = {u: today.get(u) or {**facts_of(late["record"]["title"], late["record"].get("pressing") or ""), **late["record"]} for u, late in waiting.items()}
+        to_tell |= {p["url"]: p for p in records if p["url"] not in self.told_drops and p["url"] not in self._tried}
+        left: dict[str, list[int]] = {u: [] for u in to_tell}
+        if self.drops is not None and to_tell:
+            only = {u: set(late["users"]) for u, late in waiting.items() if late.get("users")}
+            done = await self.drops(shop.name, shop.base_url, shop_channel(shop.name, "new"), list(to_tell.values()), only)
+            for url, users in done.told.items():
+                self._note_told(url, users)
+            self.hushed |= {u: now for u, p in to_tell.items() if edition_of(p) != CAPPED}
+            counts[f"{shop.name}: announced"] += len(done.told)
+            counts[f"{shop.name}: listed without an alert"] += len(done.silent)
+            left = {u: sorted(done.missed.get(u, ())) for u in to_tell if u in done.missed or u not in done.told and u not in done.silent}
         since = {u: late["since"] for u, late in self.untold.items()}
-        self.untold = {u: late for u, late in self.untold.items() if late["shop"] != shop.name}
-        self.untold |= {p["url"]: {"shop": shop.name, "since": since.get(p["url"], now), "record": p} for p in records[:MAX_UNTOLD]}
+        if not early:
+            self.untold = {u: late for u, late in self.untold.items() if late["shop"] != shop.name or u in self._tried}
+        self._tried |= left.keys()
+        self.untold |= {u: {"shop": shop.name, "since": since.get(u, now), "record": to_tell[u], "users": users} for u, users in list(left.items())[:MAX_UNTOLD]}
 
     def _sent_lately(self, product: dict[str, Any]) -> bool:
         price, when = self.sent.get(product["url"], (0.0, 0.0))

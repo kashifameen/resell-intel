@@ -23,7 +23,7 @@ FIRST_HUNTS = 20  # shown at once; the rest are one tap away
 
 
 @router.get("/auctions", response_class=HTMLResponse)
-async def auctions_page(request: Request):
+async def auctions_page(request: Request, show: str = ""):
     user = get_current_user(request)
     if user is None:
         return login_redirect(request)
@@ -38,7 +38,7 @@ async def auctions_page(request: Request):
     page = await asyncio.to_thread(read)  # the price book is read from every deal of two months: other pages must not wait for it
     return app.state.templates.TemplateResponse(
         request=request, name="auctions.html",
-        context={**page, "first_hunts": FIRST_HUNTS, "apify": hunter.poll.status() if user.is_admin else None, "now": datetime.now(timezone.utc),
+        context={**page, "show": show, "show_gone": bool(show) and not any(str(x.row.id) == show for x in page["looks"]), "first_hunts": FIRST_HUNTS, "apify": hunter.poll.status() if user.is_admin else None, "now": datetime.now(timezone.utc),
                  "by_email": app.state.settings.auctions_enabled, "by_apify": hunter.poll.enabled, "current_user": user, "active_nav": "auctions"})
 
 

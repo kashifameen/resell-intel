@@ -127,7 +127,7 @@ def test_two_editions_on_one_page_are_two_when_one_list_names_both(world):  # no
 def test_a_long_name_keeps_its_edition_in_the_message():
     book = Drop(id=1, lane="book", title="The Strength of the Few by James Islington", edition="Goldsboro Signed Numbered Edition", shop="Goldsboro Books", url=BOOK_PAGE,
                 opens_at_uk="2026-12-31T10:00", time_stated=True, price_gbp=30.0, run_size=1000)
-    title, body, _ = message([book], XMAS, soon=False)
+    title, body = message([book], XMAS, soon=False)
     assert title == "OPENS THU 31 DEC 10:00: The Strength of the Few by James… (Goldsboro Signed Numbered Edition) - £30.00"
     assert "The Strength of the Few by James Islington (Goldsboro Signed Numbered Edition)" in body
     assert "James Islington (Goldsboro Signed Numbered Edition), £30.00, 1,000 copies" in message([book, book], XMAS, soon=False)[1]

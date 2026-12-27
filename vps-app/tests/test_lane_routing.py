@@ -620,7 +620,7 @@ def test_hidden_and_deleted_channels_are_counted_apart(app, client):
 # --------------------------------------------------------------------------------------------------- 6. free feeds
 def test_the_new_tags_are_read(app):
     tags = DealFeeds(app.state.settings, None).tags
-    assert {"shark", "ninja", "oral-b", "fragrance", "warhammer", "vinyl", "lego", "dyson"} <= set(tags)
+    assert {"shark", "ninja", "oral-b", "perfume", "warhammer", "vinyl", "lego", "dyson"} <= set(tags)
 
 
 def test_a_tag_that_does_not_exist_is_left_alone_for_a_day(app, monkeypatch):

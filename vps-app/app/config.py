@@ -253,7 +253,7 @@ class Settings(BaseSettings):
     deal_feed_tags: str = (
         "lego,lego-star-wars,lego-technic,pokemon,magic-the-gathering,nintendo-switch,nintendo-switch-2,ps5,playstation,"
         "xbox-series-x,console,controller,steam-deck,vr-headset,gaming,funko-pop,toy,hot-wheels,barbie,playmobil,disney,"
-        "star-wars,board-games,dyson,apple,apple-airpods,headphones,sonos,shark,ninja,oral-b,fragrance,warhammer,vinyl"
+        "star-wars,board-games,dyson,apple,apple-airpods,headphones,sonos,shark,ninja,oral-b,perfume,warhammer,vinyl"
     )
     deal_feed_interval_minutes: int = 60
     deal_feed_trending_minutes: int = 15  # the trending feed alone is read this often (minimum 10)

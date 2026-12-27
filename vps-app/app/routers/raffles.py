@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Body, Header, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.auth import get_current_user, login_redirect
 from app.models import Raffle
@@ -48,13 +48,14 @@ async def raffles_page(request: Request, radar: str = "", show: str = ""):
     user = get_current_user(request)
     now = datetime.now(timezone.utc)
     with request.app.state.session_factory() as db:
-        rows = db.execute(select(Raffle).where(Raffle.status == "open")).scalars().all()
-        items = []
+        rows = db.execute(select(Raffle).where(or_(Raffle.status == "open", Raffle.id == show))).scalars().all()
+        items, over = [], []  # over: the one in the alert, when it has closed since
         for raffle in rows:
             closes = _aware(raffle.closes_at)
-            if closes is not None and closes <= now:
-                continue  # the scanner's close sweep will mark it closed
-            items.append(
+            closed = raffle.status != "open" or closes is not None and closes <= now  # the scanner's close sweep will mark it closed
+            if closed and raffle.id != show:
+                continue
+            (over if closed else items).append(
                 {
                     "r": raffle,
                     "sources": [
@@ -84,8 +85,9 @@ async def raffles_page(request: Request, radar: str = "", show: str = ""):
         request=request,
         name="raffles.html",
         context={
-            "show": show if any(i["r"].id == show for i in items) else "",
+            "show": show if any(i["r"].id == show for i in items + over) else "",
             "show_gone": bool(show) and not any(i["r"].id == show for i in items),
+            "over": over,
             "items": [i for i in items if (i["r"].source or "discord") != "radar"],
             "upcoming": [i for i in items if i["r"].source == "radar"],
             "drops": calendar.coming() if calendar is not None else [],

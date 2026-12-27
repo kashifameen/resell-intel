@@ -328,6 +328,19 @@
   </section>
   {% endif %}
 
+  <section id="artists" class="glass-card scroll-mt-20 space-y-3 rounded-2xl border border-slate-800/90 p-5 sm:p-6">
+    <div>
+      <h2 class="text-[15px] font-bold text-white">Vinyl A-List</h2>
+      <p class="mt-1 text-xs text-slate-400">Numbered and capped records always go to your phone. An open vault, where as many are pressed as are ordered, does not, unless its artist is named here, your own <a href="/watchlist" class="text-emerald-300 underline">Watchlist</a> names it, or eBay sales already show your profit. Every one of them is on <a href="/drops" class="text-emerald-300 underline">Limited Drops</a>.</p>
+    </div>
+    {% if artists_saved %}<p class="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200" role="status">Saved.</p>{% endif %}
+    <form method="post" action="/settings/artists" class="space-y-3">
+      <label class="block text-xs font-semibold text-slate-300" for="vinyl_artists">A-List artists, one a line</label>
+      <textarea id="vinyl_artists" name="vinyl_artists" rows="6" maxlength="6000" placeholder="Taylor Swift&#10;Fontaines D.C.&#10;Sleep Token" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white">{{ runtime_settings.vinyl_artists }}</textarea>
+      <button type="submit" class="btn btn-go">Save artists</button>
+    </form>
+  </section>
+
   <section id="auctions" class="glass-card scroll-mt-20 space-y-4 rounded-2xl border border-slate-800/90 p-5 sm:p-6">
     <div>
       <h2 class="text-[15px] font-bold text-white">eBay auctions</h2>

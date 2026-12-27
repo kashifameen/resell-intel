@@ -806,8 +806,8 @@ def test_postage_not_said_is_guessed_and_marked(rt):
 def hunt(app, client, poll, rt):
     told, sends = [], SimpleNamespace(ok=True)
 
-    async def alert(user_id, title, body, urgent):
-        told.append(SimpleNamespace(user=user_id, title=title, body=body, urgent=urgent))
+    async def alert(user_id, title, body, urgent, number=0):
+        told.append(SimpleNamespace(user=user_id, title=title, body=body, urgent=urgent, number=number))
         return sends.ok
 
     factory = app.state.session_factory

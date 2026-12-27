@@ -121,15 +121,16 @@ def guest_user() -> User:
     return User(id=GUEST_USER_ID, email="", display_name="Guest", is_admin=False, password_hash="")
 
 
-def login_redirect(request: Request, *, signup: bool = False) -> Response:
-    """Send anonymous visitors to sign in (or sign up). HTMX calls get HX-Redirect so the whole page navigates."""
+def login_redirect(request: Request, *, signup: bool = False, back: str = "") -> Response:
+    """Send anonymous visitors to sign in (or sign up). HTMX calls get HX-Redirect so the whole page navigates.
+    ``back``: the page to come back to when this address only takes a form."""
     if request.headers.get("hx-request"):
         next_path = request.headers.get("hx-current-url", "") or "/"
         parsed = urlsplit(next_path)
         next_path = parsed.path + (f"?{parsed.query}" if parsed.query else "")
     else:
         next_path = request.url.path + (f"?{request.url.query}" if request.url.query else "")
-    safe_next = quote(next_path or "/", safe="/?=&")
+    safe_next = quote(back or next_path or "/", safe="/?=&")
     target = f"/{'register' if signup else 'login'}?next={safe_next}"
     if request.headers.get("hx-request"):
         return Response(status_code=200, headers={"HX-Redirect": target})

@@ -106,6 +106,10 @@ class WatchHit:
     codes: tuple[str, ...] = ()  # voucher codes the post names
     rrp_gbp: float | None = None  # LEGO's own UK price, on a set that retires soon
     note: str = ""  # what is known about its value, on a limited edition (services/new_release.py)
+    tag: str = ""  # how its alert begins, "LIMITED VINYL /500" (services/vinyl_drops.py)
+    page: str = ""  # our own page about it, "/drops?show=i12#drop-i12": where a tap on the alert goes
+    quiet: bool = False  # not as loud as a hit
+    items: tuple[tuple[str, str], ...] = ()  # (words, link) of each, when it is about several
     mark: tuple = field(default=(), compare=False, repr=False)  # how ``check`` noted that it alerts: (entry and page, the note, the note before it)
 
 
@@ -332,6 +336,12 @@ class Watchlist:
                 return True
         return bool(self._by_key) and price <= self._by_key.get(product_key(full_title(title, "", url), url), 0.0) + 0.005
 
+    def own_entry(self, user_id: int, title: str, url: str, price: float | None) -> str:
+        """The entry this user typed in themselves that names this product at this price, or "". Changes nothing."""
+        today = datetime.now(timezone.utc)
+        return next((i.term for i in self._active() if i.user_id == user_id and not i.source and not i.product_key and term_matches(i.kind, i.term, title, title, [url])
+                     and (i.target is None or price is not None and price <= i.target + 0.005) and (i.expires_at is None or i.expires_at > today)), "")
+
     def check(self, text: str, urls: list[str], channel_name: str = "", *, only_targets: bool = False, not_for: Collection[int] = ()) -> list[WatchHit]:
         """Hits for one post. Records each on its watch row (sets to hold: ``send`` does); the caller sends the alerts. ``only_targets``: "tell me about anything
         LEGO" says nothing about this one, and does not keep the app's own entry for it quiet either. ``not_for``: users who know already."""
@@ -440,13 +450,13 @@ def hit_alert(hit: WatchHit) -> tuple[str, str]:
                 "\n".join(line for line in (hit.term, f"{hit.title}. These are asking prices, not sales: check before you buy", price,
                                             codes_line(list(hit.codes)), f"Seen in #{hit.channel_name}") if line))
     if hit.source == "limited":  # services/new_release.py: no profit is named, because nobody knows it
+        value, _, known = hit.note.partition("\n")  # then how many there are and when it is sent out, a line each
         return (f"LIMITED EDITION: {hit.term[:70]} - {price}" + (f" at {hit.shop}" if hit.shop else ""),
-                "\n".join(line for line in (hit.term, f"{hit.note}. A limited edition by its title: check what other sellers ask for it before you buy", price, hit_line(hit),
+                "\n".join(line for line in (hit.term, known, f"{value}. A limited edition by its title: check what other sellers ask for it before you buy", price, hit_line(hit),
                                             codes_line(list(hit.codes)), f"Seen in #{hit.channel_name}") if line))
     if hit.source == "drop":  # services/vinyl_drops.py
-        lines = [hit.term, f"{hit.title[:1].upper()}{hit.title[1:]}", "Made once and sold until it is gone. New, so there are no eBay sales to go by yet and "
-                 "no profit is promised", price if hit.price_gbp is not None else "", f"Seen in #{hit.channel_name}"]
-        return f"LIMITED VINYL: {hit.term[:70]}" + (f" - {price}" if hit.price_gbp is not None else ""), "\n".join(line for line in lines if line)
+        lines = [hit.term, f"{hit.title[:1].upper()}{hit.title[1:]}", hit.note, price if hit.price_gbp is not None else "", f"Seen in #{hit.channel_name}"]
+        return f"{hit.tag or 'LIMITED VINYL'}: {hit.term[:70]}" + (f" - {price}" if hit.price_gbp is not None else ""), "\n".join(line for line in lines if line)
     kind = {"": "WATCHLIST HIT", "release": "NEW RELEASE WATCHLIST HIT", "retiring": "LONG-TERM HOLD"}.get(hit.source, "AUTO WATCHLIST HIT")
     title = f"{kind}: {hit.term[:40]} - {price}" + (f" at {hit.shop}" if hit.shop else "")
     lines = [hit.title]

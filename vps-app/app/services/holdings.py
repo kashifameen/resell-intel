@@ -474,7 +474,7 @@ class HoldingsCheck:
                     logger.exception("Holdings of user %s cannot be worked out", user_id)
         for entry_id, user_id, title, body, sure in texts:
             try:
-                told = await self.alert(user_id, title, body, sure)
+                told = await self.alert(user_id, title, body, sure, entry_id)
             except Exception:  # one person's settings must not cost the others the alert
                 logger.exception("Holdings alert failed for user %s", user_id)
                 told = False

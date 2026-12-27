@@ -56,7 +56,9 @@ from app.services import lanes
 from app.services.normalizer import is_excluded_category, is_second_hand, is_single_card, is_unsealed_lego
 from app.services.price_history import page_key
 from app.services.raffles import LONDON
+from app.services.drop_items import note_told
 from app.services.safe_web import Page, host_of, is_safe_public_url, read_page, refuse_unsafe_request
+from app.services.scarcity import is_numbered, is_timed, stated_copies
 from app.services.shop_list import known_shop
 from app.services.shop_watch import REFUSED_PAUSE_SECONDS, REFUSED_STATUSES, SLOW_DOWN_SECONDS, parse_shopify_products
 from app.services.stacking import shop_key
@@ -80,6 +82,8 @@ TOO_CLOSE = timedelta(hours=2)  # nearer than this, the message just before it o
 FRESH = timedelta(hours=24)  # so long "when it is first known" lasts, when no phone could be reached
 RETELL = timedelta(hours=12)  # a research list that says one day in the morning and another in the evening is no two messages a day
 TRY_AGAIN = timedelta(minutes=5)  # after a message that reached no phone
+MOST_TRIES = 6  # for one user whose phone did not answer while another's did
+LEAST_RUN, MOST_RUN = 50, 10_000  # copies the words of a research entry must name for a message, where nothing else says that it is limited ("only 10 copies per store")
 EVENING, MORNING, NOON = 18, 8, 12  # the evening before; a day without an hour is told at 08:00, and no more from 12:00
 LISTED = 8  # drops named in one message
 
@@ -435,6 +439,10 @@ def read_entry(item: Any, now: datetime) -> dict[str, Any]:
         raise _Unfit("not what we buy")
     opens, stated = _opens(item, now), _yes(item, "time_stated", True)
     shop, is_known = known_shop(url) or host_of(url).removeprefix("www."), not url or bool(known_shop(url))
+    members, said = _yes(item, "members_only", False), f"{whole}. {scarce}"  # "limited to 750 copies" may stand in the words alone
+    given = _number(item, "run_size", 1_000_000, whole=True)
+    copies = given or int(stated_copies(said).replace(",", "") or 0) or None
+    uncapped = not copies and is_timed(said)  # "hand-numbered, made to order": as many as are ordered
     if lane == lanes.WARHAMMER or (lane != lanes.GAME and lanes.lane_of(whole, url) == lanes.WARHAMMER):
         lane = lanes.WARHAMMER
         wanted = wanted_warhammer(f"{whole} {scarce}", kind)
@@ -445,12 +453,13 @@ def read_entry(item: Any, now: datetime) -> dict[str, Any]:
         if not url or host_of(url).endswith("warhammer-community.com"):  # their news page: no shop, but theirs
             url, shop, is_known = url or GAMES_WORKSHOP, "Warhammer", True
     else:
-        wanted = ALERT if _LIMITED_RE.search(f"{whole} {scarce}") else SHOW
-    members = _yes(item, "members_only", False)
+        # A number in the title alone is often a series ("Porsche 911 #123/250"), and 30,000 copies of a hardback are no limit
+        few = given <= MOST_RUN if given else LEAST_RUN <= int(stated_copies(f"{edition}. {scarce}").replace(",", "") or 0) <= MOST_RUN
+        wanted = ALERT if few or lane == lanes.VINYL or _LIMITED_RE.search(f"{whole} {scarce}") else SHOW  # (who hears of a record: drop_board.is_told)
     return {"key": drop_key(lane, title, f"{edition} members only" if members else edition), "lane": lane, "title": title,
             "edition": edition if edition.lower() not in title.lower() else "", "url": url,
             "shop": shop or named or "UK shops", "opens_at_uk": opens, "time_stated": stated and "T" in opens, "price_gbp": _number(item, "price_gbp", 5000),
-            "run_size": _number(item, "run_size", 1_000_000, whole=True), "per_customer": _number(item, "per_customer", 100, whole=True),
+            "run_size": copies, "numbered": is_numbered(said) and not uncapped, "uncapped": uncapped, "per_customer": _number(item, "per_customer", 100, whole=True),
             "members_only": members, "source": RESEARCH,
             # a message that says "be quick" must not lead to a shop the app has never heard of: that one is only shown, by its address
             "alerts": wanted == ALERT and is_known}
@@ -534,8 +543,8 @@ def _hour_note(drop: Drop) -> str:
 NO_PROMISE = "Resale value not checked. New, so there may be no eBay sales yet"
 
 
-def message(drops: list[Drop], now: datetime, *, soon: bool, before: dict[int, str] | None = None) -> tuple[str, str, str]:
-    """(title, body, page to open) for one drop, or for all that are due at once. ``before``: the time a user was told earlier, by drop."""
+def message(drops: list[Drop], now: datetime, *, soon: bool, before: dict[int, str] | None = None) -> tuple[str, str]:
+    """(title, body) for one drop, or for all that are due at once. ``before``: the time a user was told earlier, by drop."""
     first = drops[0]
     if len(drops) == 1:
         opens, name = first.opens_at_uk, full_name(first)
@@ -549,7 +558,7 @@ def message(drops: list[Drop], now: datetime, *, soon: bool, before: dict[int, s
         lines = [name, f"{'On sale' if soon and now >= moment(opens) and 'T' in opens else 'Goes on sale'} {when_label(opens)} UK time at {first.shop}"
                  + (f" (it was {when_label(was)})" if was and not soon else ""),
                  _hour_note(first), " · ".join([_price(first) or "Price not given", *terms(first)]), NO_PROMISE]
-        return f"{head}: {short_name(first, 70)}" + (f" - {_price(first)}" if first.price_gbp else ""), "\n".join(line for line in lines if line), first.url
+        return f"{head}: {short_name(first, 70)}" + (f" - {_price(first)}" if first.price_gbp else ""), "\n".join(line for line in lines if line)
     times = {d.opens_at_uk for d in drops}
     if soon:
         title = f"{len(drops)} DROPS " + (f"OPEN AT {first.opens_at_uk[11:]}" if len(times) == 1 and "T" in first.opens_at_uk else "OPEN NOW OR SOON")
@@ -559,21 +568,33 @@ def message(drops: list[Drop], now: datetime, *, soon: bool, before: dict[int, s
              + ("" if d.time_stated or "T" not in d.opens_at_uk else " (usual hour)") + ": "
              + ", ".join([short_name(d, 110), *([_price(d)] if d.price_gbp else []), *terms(d)]) for d in drops[:LISTED]]
     more = [f"and {len(drops) - LISTED} more"] if len(drops) > LISTED else []
-    return title, "\n".join([*lines, *more, NO_PROMISE]), ""
+    return title, "\n".join([*lines, *more, NO_PROMISE])
 
 
 # ---- the calendar ---------------------------------------------------------------------------------------------
+@dataclass
+class _Late:
+    user_id: int
+    opens: dict[int, str]  # drop -> when it was to open as the message was written
+    soon: bool
+    after: datetime  # not before this
+    was: dict[int, str]  # drop -> the time its last message had named, before the one that failed
+    tries: int = 1
+
+
 class DropCalendar:
-    def __init__(self, settings: Settings, session_factory: sessionmaker[Session], notify: Callable[[int, str, str, str], Awaitable[Any]],
+    def __init__(self, settings: Settings, session_factory: sessionmaker[Session], notify: Callable[[int, str, str, list[int]], Awaitable[Any]],
                  http_client: httpx.AsyncClient | None = None, now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> None:
         self.settings, self.session_factory, self.http_client, self._now = settings, session_factory, http_client, now
-        self.notify = notify  # (user, title, body, page) -> False when it reached no phone
+        self.notify = notify  # (user, title, body, the drops it is about) -> False when it reached no phone
+        self.wants: Callable[[int, Drop], bool] = lambda user_id, drop: True  # a record without a stated run is only listed (set in main.py)
         self.muted: Callable[[int, str, str], bool] = lambda user_id, title, url: False
         self.stats: Counter = Counter()
         self.research: dict[str, Any] = {"read_at": "", "listed": 0, "left_out": {}}
         self._robots: dict[str, tuple[str, float]] = {}  # shop -> its robots.txt and when it was read. Not kept: a restart reads it again
         self._next: dict[str, float] = {}  # shop -> not before this, as its robots.txt could not be read
         self._quiet_until: datetime | None = None  # a message reached no phone: wait a little
+        self._late: list[_Late] = []  # messages that reached others and not this user: theirs is tried again. A restart forgets them
         self._taking_in = False  # half a research list is stored: its drops are told in one message, not in two
         self._tasks: list[asyncio.Task] = []
         self.path = Path(settings.version_file_path).with_name("drop_calendar.json")
@@ -605,7 +626,7 @@ class DropCalendar:
         except OSError as exc:
             logger.warning("Could not save what the drop calendar knows: %s", exc)
 
-    def _on(self, source: str) -> bool:
+    def is_on(self, source: str) -> bool:
         return bool(getattr(self.settings, SETTINGS.get(source, ""), False))
 
     # ---- reading the shops ------------------------------------------------------------------------------------
@@ -614,7 +635,7 @@ class DropCalendar:
         now = self._now()
         for shop in DROP_SHOPS:
             state = self.state[shop.key]
-            if not self._on(shop.key) or now.timestamp() < max(state["paused_until"], state["asked_at"] + GAP_SECONDS, self._next.get(shop.key, 0.0)):
+            if not self.is_on(shop.key) or now.timestamp() < max(state["paused_until"], state["asked_at"] + GAP_SECONDS, self._next.get(shop.key, 0.0)):
                 continue
             if (turn := self._turn(shop, now)) is None:
                 continue
@@ -651,7 +672,7 @@ class DropCalendar:
         """The pages of what opens tomorrow or later today and has not been looked at since the day before began: dates move."""
         today = now.astimezone(LONDON).date()
         with self.session_factory() as db:
-            rows = db.execute(select(Drop).where(Drop.source == shop.key, Drop.opens_at_uk >= today.isoformat(),
+            rows = db.execute(select(Drop).where(Drop.source == shop.key, Drop.taken_off.is_(False), Drop.opens_at_uk >= today.isoformat(),
                                                  Drop.opens_at_uk < (today + timedelta(days=2)).isoformat())).scalars().all()
         waiting = self.state[shop.key]["waiting"]
         return [r.url for r in rows if moment(r.opens_at_uk) > now and waiting.get(r.url, {}).get("after", 0.0) <= now.timestamp()
@@ -729,7 +750,17 @@ class DropCalendar:
             if shop.wants(product) and _PAGE_RE.fullmatch(product["url"][len(shop.base_url):]) and self._just_listed(product["published"], now):
                 state["waiting"][product["url"]] = {**entry, "tries": 0, "looks": 0, "after": 0.0}
         state["seen"] = state["seen"][-KEEP_SEEN:]
+        back = self._listed_again(shop, now)
+        for product in listed:  # its page could not be found, and here it is again
+            if product["url"] in back and product["url"] not in state["waiting"]:
+                state["waiting"][product["url"]] = {**{k: product[k] for k in ("title", "url", "price", "image", "type", "published")}, "tries": 0, "looks": 0, "after": 0.0}
         self._update_prices(shop, {p["url"]: p for p in listed}, now)
+
+    def _listed_again(self, shop: DropShop, now: datetime) -> set[str]:
+        """The pages of drops marked as taken off that have still to open, each to be asked for once a day at most."""
+        with self.session_factory() as db:
+            rows = db.execute(select(Drop).where(Drop.source == shop.key, Drop.taken_off.is_(True), Drop.opens_at_uk >= now.astimezone(LONDON).date().isoformat())).scalars().all()
+        return {r.url for r in rows if moment(r.opens_at_uk) > now and now - _aware(r.checked_at) >= timedelta(hours=20)}
 
     @staticmethod
     def _just_listed(published: str, now: datetime) -> bool:
@@ -790,9 +821,13 @@ class DropCalendar:
                 db.commit()
 
     def _forget(self, drop_id: int) -> None:
+        """One somebody was told about stays, marked: a tap on that message must not find nothing, nor the next drop under the same number."""
         with self.session_factory() as db:
             if (row := db.get(Drop, drop_id)) is not None:
-                db.delete(row)
+                if row.told_to or row.told_at or row.told_for:
+                    row.taken_off, row.checked_at = True, self._now()
+                else:
+                    db.delete(row)
                 db.commit()
         self.stats["taken off by the shop"] += 1
 
@@ -805,8 +840,8 @@ class DropCalendar:
             if row is None:
                 row, outcome = Drop(key=found["key"], first_seen=now, dated_at=now), "new"
                 db.add(row)
-            elif found["source"] == RESEARCH and row.source != RESEARCH:
-                return "same"  # the shop's own page knows better
+            elif found["source"] == RESEARCH and row.source != RESEARCH and (not row.taken_off or self.is_on(row.source) and page_key(found["url"]) in ("", page_key(row.url))):
+                return "same"  # the shop's own page knows better. One it took down is asked for again every day (_listed_again): another shop's may take its place
             if row.key != found["key"] and row.source == found["source"] == RESEARCH:  # under another name: the shorter one stays
                 if len(found["title"]) < len(row.title):
                     row.key = found["key"]
@@ -821,11 +856,16 @@ class DropCalendar:
                     if moment(row.opens_at_uk) < now:  # that sale is over: this is another one, not a new time for it
                         row.told_for = row.soon_for = ""
             row.opens_at_uk, row.time_stated, row.checked_at = opens, stated, now
+            if row.alerts and (row.run_size or row.numbered) and found["source"] == row.source == RESEARCH and (not found["url"] or known_shop(found["url"])):
+                found = {**found, "alerts": True}  # today's list leaves out the words that said so yesterday
             for name in ("lane", "title", "edition", "shop", "members_only", "alerts", "source"):
                 setattr(row, name, found[name])
             for name in ("url", "image", "price_gbp", "run_size", "per_customer"):
                 if found.get(name):
                     setattr(row, name, found[name])
+            numbered = found["numbered"] if "numbered" in found else is_numbered(full_name(row))
+            row.numbered, row.taken_off = bool(numbered or row.numbered and not found.get("uncapped")), False
+            row.uncapped = bool(found.get("uncapped") or row.uncapped and not (row.run_size or row.numbered))
             db.commit()
         self.stats[outcome] += 1
         return outcome
@@ -886,9 +926,9 @@ class DropCalendar:
         """(first messages, "it opens soon" messages) that are due."""
         since = (now.astimezone(LONDON).date() - timedelta(days=1)).isoformat()
         with self.session_factory() as db:
-            rows = [r for r in db.execute(select(Drop).where(Drop.alerts.is_(True), Drop.opens_at_uk >= since,
+            rows = [r for r in db.execute(select(Drop).where(Drop.alerts.is_(True), Drop.taken_off.is_(False), Drop.opens_at_uk >= since,
                                                              or_(Drop.told_for != Drop.opens_at_uk, Drop.soon_for != Drop.opens_at_uk))
-                                          .order_by(Drop.opens_at_uk, Drop.title)).scalars() if self._on(r.source)]
+                                          .order_by(Drop.opens_at_uk, Drop.title)).scalars() if self.is_on(r.source)]
         return [r for r in rows if first_due(r, now) and not self._more_to_come(r, now)], [r for r in rows if soon_due(r, now)]
 
     def _more_to_come(self, drop: Drop, now: datetime) -> bool:
@@ -904,30 +944,61 @@ class DropCalendar:
             return 0
         self._quiet_until = None
         first, soon = self._due(now)
-        if not (first or soon) or not (who := self._who()):
+        again, self._late = [late for late in self._late if late.after <= now], [late for late in self._late if late.after > now]
+        if not (first or soon or again) or not (who := self._who()):
             return 0
-        return await self._send(soon, who, now, soon=True) + await self._send(first, who, now, soon=False)
+        told = await self._send(soon, who, now, soon=True) + await self._send(first, who, now, soon=False)
+        for late in again:
+            if late.user_id in who and (drops := self._still_due(late, now)):
+                await self._send(drops, [late.user_id], now, soon=late.soon, again=late)
+        return told
 
-    async def _send(self, drops: list[Drop], who: list[int], now: datetime, *, soon: bool) -> int:
-        """Written down before it is sent, and taken back when it reached nobody: a restart in between must not send it twice."""
-        if not drops:
+    def _still_due(self, late: _Late, now: datetime) -> list[Drop]:
+        """What a late message is still about: on the same day and hour, and with time left."""
+        with self.session_factory() as db:
+            rows = db.execute(select(Drop).where(Drop.id.in_(late.opens), Drop.taken_off.is_(False)).order_by(Drop.opens_at_uk, Drop.title)).scalars().all()
+        rows = [r for r in rows if r.opens_at_uk == late.opens[r.id]]
+        if not late.soon:
+            return [r for r in rows if moment(r.opens_at_uk) - now > TOO_CLOSE]
+        return [r for r in rows if now <= moment(r.opens_at_uk) + (TOO_LATE if "T" in r.opens_at_uk else timedelta(hours=NOON - MORNING))]
+
+    async def _send(self, drops: list[Drop], who: list[int], now: datetime, *, soon: bool, again: _Late | None = None) -> int:
+        """Written down before it is sent, and taken back when it reached nobody: a restart in between must not send it twice.
+        What nobody wants is not written down: whoever puts the artist on their A-List tomorrow is still told in time. Where it reached some
+        and not others, theirs alone is sent ``again`` a few minutes later, a few times: a phone that is not set up never answers."""
+        lists: dict[int, list[Drop]] = {}
+        for user_id in who:
+            try:
+                lists[user_id] = [d for d in drops if not self.muted(user_id, full_name(d), d.url) and self.wants(user_id, d)]
+            except Exception as exc:  # one person's settings must not cost the others the message
+                logger.warning("What user %s wants to hear of is not known: %s", user_id, exc)
+        wanted = {d.id for mine in lists.values() for d in mine}
+        if not wanted:
             return 0
         before = {d.id: (d.told_for, d.told_at, d.soon_for) for d in drops}
-        was = {d.id: d.told_for for d in drops}
-        self._note([d.id for d in drops], lambda row: (row.told_for, row.told_at, row.opens_at_uk) if soon else (row.opens_at_uk, now, row.soon_for))
+        was = again.was if again else {d.id: d.told_for for d in drops}
+        if not again:  # else it is written down already, and another "told now" would hold up the news of a new time for everybody
+            self._note(sorted(wanted), lambda row: (row.told_for, row.told_at, row.opens_at_uk) if soon else (row.opens_at_uk, now, row.soon_for))
         told: set[int] = set()
-        wanted: set[int] = set()
-        for user_id in who:
-            mine = [d for d in drops if not self.muted(user_id, full_name(d), d.url)]
+        failed: dict[int, list[Drop]] = {}
+        for user_id, mine in lists.items():
             if not mine:
                 continue
-            wanted |= {d.id for d in mine}
+            sent = False
             try:
-                if await self.notify(user_id, *message(mine, now, soon=soon, before=was)) is not False:
-                    told |= {d.id for d in mine}
-            except Exception as exc:  # one person's settings must not cost the others the message
+                sent = await self.notify(user_id, *message(mine, now, soon=soon, before=was), [d.id for d in mine]) is not False
+            except Exception as exc:
                 logger.warning("A drop message failed for user %s: %s", user_id, exc)
-        if missed := sorted(wanted - told):
+            if sent:
+                told |= {d.id for d in mine}
+                self._note_told([d.id for d in mine], user_id)
+            else:
+                failed[user_id] = mine
+        for user_id, mine in failed.items():
+            tries = again.tries + 1 if again else 1
+            if tries <= MOST_TRIES and (theirs := {d.id: d.opens_at_uk for d in mine if again or d.id in told}):
+                self._late.append(_Late(user_id, theirs, soon, now + TRY_AGAIN, was, tries))
+        if not again and (missed := sorted(wanted - told)):
             self._note(missed, lambda row: before[row.id])
             self._quiet_until = now + TRY_AGAIN
             self.stats["reached no phone"] += len(missed)
@@ -938,6 +1009,13 @@ class DropCalendar:
         with self.session_factory() as db:
             for row in db.execute(select(Drop).where(Drop.id.in_(ids))).scalars():
                 row.told_for, row.told_at, row.soon_for = values(row)
+            db.commit()
+
+    def _note_told(self, ids: list[int], user_id: int) -> None:
+        """For the page, which says to each what their own phone was told."""
+        with self.session_factory() as db:
+            for row in db.execute(select(Drop).where(Drop.id.in_(ids))).scalars():
+                note_told(row, user_id)
             db.commit()
 
     def _who(self) -> list[int]:
@@ -953,9 +1031,9 @@ class DropCalendar:
         now = self._now()
         today = now.astimezone(LONDON).date()
         with self.session_factory() as db:
-            rows = [r for r in db.execute(select(Drop).where(Drop.opens_at_uk >= today.isoformat(),
+            rows = [r for r in db.execute(select(Drop).where(Drop.taken_off.is_(False), Drop.opens_at_uk >= today.isoformat(),
                                                              Drop.opens_at_uk < (today + timedelta(days=days + 1)).isoformat())
-                                          .order_by(Drop.opens_at_uk, Drop.title)).scalars() if self._on(r.source)]
+                                          .order_by(Drop.opens_at_uk, Drop.title)).scalars() if self.is_on(r.source)]
         return [{"d": r, "name": full_name(r), "lane": LANE_NAMES.get(r.lane, r.lane), "when": when_label(r.opens_at_uk), "terms": terms(r),
                  "usual": "T" in r.opens_at_uk and not r.time_stated, "no_hour": "T" not in r.opens_at_uk,
                  "open": "T" in r.opens_at_uk and moment(r.opens_at_uk) <= now} for r in rows]
@@ -996,12 +1074,12 @@ class DropCalendar:
 
         with self.session_factory() as db:
             times = [t for t, source in db.execute(select(Drop.opens_at_uk, Drop.source).where(Drop.opens_at_uk >= now.astimezone(LONDON).date().isoformat())
-                                                   .order_by(Drop.opens_at_uk)) if self._on(source) and ("T" not in t or moment(t) > now)]
+                                                   .order_by(Drop.opens_at_uk)) if self.is_on(source) and ("T" not in t or moment(t) > now)]
         shops = {}
         for shop in DROP_SHOPS:
             state = self.state[shop.key]
-            shops[shop.name] = {"enabled": self._on(shop.key), "last_read": state["read_at"] or None,
+            shops[shop.name] = {"enabled": self.is_on(shop.key), "last_read": state["read_at"] or None,
                                 "next": at(max(state["list_at"] + LIST_SECONDS if state["list_at"] else 0.0, state["paused_until"], self._next.get(shop.key, 0.0))),
                                 "last_error": state["error"] or None, "pages_waiting": len(state["waiting"])}
         return {"upcoming": len(times), "next_opening": times[0] if times else None, "shops": shops,
-                "research": {"enabled": self._on(RESEARCH), **self.research}, **dict(self.stats)}
+                "research": {"enabled": self.is_on(RESEARCH), **self.research}, **dict(self.stats)}
