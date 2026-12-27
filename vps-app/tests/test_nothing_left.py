@@ -149,7 +149,7 @@ def test_a_day_of_release_to_come_is_a_pre_order():
 
 @pytest.mark.parametrize("payload, there", [
     (said(about="In stock - over 100 left"), True), (said(about="In stock over at John Lewis"), True), (said("In stock at", "14 stores"), True), (said("Last chance", "in stock now"), True), (said(about="In stock - yesterday's price"), True),
-    (said("In stock at", "09:02"), False), (said("Last seen in stock", "2 days ago"), False), (said(about="In stock yesterday"), False), (said(about="Add to basket disabled"), False)])
+    (said(about="Edit 17:30 - went back for more and the shelf has been cleared"), False), (said(about="Edit 17:30 - it went back in stock"), True), (said("In stock at", "09:02"), False), (said("Last seen in stock", "2 days ago"), False), (said(about="In stock yesterday"), False), (said(about="Add to basket disabled"), False)])
 def test_in_stock_beside_other_words(payload, there):
     assert says_on_sale(words_of(payload)) == there
 
