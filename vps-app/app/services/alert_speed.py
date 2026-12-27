@@ -117,6 +117,23 @@ async def still_buyable(deal: Deal, settings, session_factory: sessionmaker[Sess
     return not dead
 
 
+async def page_says_gone(url: str, text: str, price: float | None, posted: datetime | None, settings, client: httpx.AsyncClient | None = None, timeout: float = 4.0) -> bool:
+    """The same quick look for an alert that has no card of its own (services/price_cuts.py)."""
+    if not getattr(settings, "alert_stock_check_enabled", True):
+        return False
+    owns, client = client is None, client or safe_client(3.0)
+    try:
+        result = await asyncio.wait_for(classify_buy_link(url, client, price, user_agent=USER_AGENT), timeout=timeout)
+        result = for_deal(Deal(raw_text=text, buy_url=url), result)
+    except Exception:  # a failed check must never cost an alert
+        return False
+    finally:
+        if owns:
+            await client.aclose()
+    fresh = posted is not None and datetime.now(timezone.utc) - _utc(posted) < FRESH
+    return result.status in DEAD_STATUSES and (result.certain or not fresh)
+
+
 def _summary(seconds) -> dict | None:
     values = sorted(seconds)
     if not values:

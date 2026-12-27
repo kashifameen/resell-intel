@@ -165,17 +165,17 @@ def create_app(
                 why = f"{home}/holds/{hold.number}"
             name, _, rest = body.partition("\n")
             body = "\n".join(part for part in (name, hold.in_short() if hold else "", now, rest) if part)
-        shelf = "retiring" if hit.source == "retiring" else "release" if hit.source in ("limited", "unsold", "drop") else "watchlist"
+        shelf = "retiring" if hit.source == "retiring" else "deal" if hit.source == "cut" else "release" if hit.source in ("limited", "unsold", "drop") else "watchlist"
         several = hit.source == "drop" and hit.price_gbp is None  # a whole list of records (services/vinyl_drops.py)
         sent = await send_user_alert(
             app_settings, session_factory, user_id=hit.user_id, topic=topic, title=title, body=body,
             click_url=home + (hit.page or "/watchlist") if hit.page or not hit.url else hit.url,  # (kept, a tap opens it under Past alerts)
             about=sent_alerts.About(title="" if several else name, url=hit.url, price=hit.price_gbp, shelf=shelf, open_here=not hit.page, items=list(hit.items)),
-            kind="limited" if hit.source == "limited" or hit.quiet else "watchlist",  # nobody knows what it is worth: not as loud as a hit
+            kind="limited" if hit.source in ("limited", "cut") or hit.quiet else "watchlist",  # nobody knows what it is worth: not as loud as a hit
             codes=list(hit.codes),
             links=[("Checkout", hit.cart_url), ("Buy", hit.url), *([("Why hold it", why)] if why else []), ("eBay now", ebay_on_sale_url(hit.term)) if hit.source in ("limited", "unsold", "drop")  # nothing sold yet
                    else ("eBay sold", _sold_query_url(hit.term if not hit.term.lower().startswith("http") else hit.title)),
-                   ("Long-term holds", home + "/holds") if hit.source == "retiring" else ("My watchlist", home + "/watchlist")],
+                   ("Long-term holds", home + "/holds") if hit.source == "retiring" else ("Past alerts", home + "/alerts/sent?shelf=deal") if hit.source == "cut" else ("My watchlist", home + "/watchlist")],
             also_admin_channels=is_admin,
         )
         if sent and hit.url and hit.source not in ("limited", "unsold", "drop"):  # (those note it themselves)
@@ -318,6 +318,9 @@ def create_app(
     from app.services.new_release import NewReleaseAlert
 
     worker_pool.new_release = NewReleaseAlert(app_settings, session_factory, price_history, _watch_alert)
+    from app.services.price_cuts import PriceCuts
+
+    worker_pool.price_cuts = PriceCuts(app_settings, session_factory, price_history, _watch_alert)
     from app.services.ask_estimate import AskEstimator
 
     worker_pool.ask_estimator = worker_pool.fast_price.asks = AskEstimator(app_settings, price_history)

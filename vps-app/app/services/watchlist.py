@@ -99,7 +99,7 @@ class WatchHit:
     url: str
     shop: str
     channel_name: str
-    source: str = ""  # "" added by hand, else "auto" / "radar" / "release", or "unsold" for a new release that is on nobody's list
+    source: str = ""  # "" added by hand, else "auto" / "radar" / "release", "unsold" for a new release that is on nobody's list, "cut" for a big price cut
     profit_gbp: float | None = None  # expected at this price, on entries the app priced itself
     product_key: str = ""
     cart_url: str = ""  # services/checkout.py: straight to the shop's checkout
@@ -453,6 +453,11 @@ def hit_alert(hit: WatchHit) -> tuple[str, str]:
         value, _, known = hit.note.partition("\n")  # then how many there are and when it is sent out, a line each
         return (f"LIMITED EDITION: {hit.term[:70]} - {price}" + (f" at {hit.shop}" if hit.shop else ""),
                 "\n".join(line for line in (hit.term, known, f"{value}. A limited edition by its title: check what other sellers ask for it before you buy", price, hit_line(hit),
+                                            codes_line(list(hit.codes)), f"Seen in #{hit.channel_name}") if line))
+    if hit.source == "cut":  # services/price_cuts.py: nobody asked eBay, and it says so
+        off = f"{(1 - hit.price_gbp / hit.was_price_gbp) * 100:.0f}% off" if hit.was_price_gbp and hit.was_price_gbp > hit.price_gbp else ""
+        return (f"{hit.tag or 'BIG PRICE CUT'}: {hit.term[:60]} - {price}" + (f", {off}" if off else "") + (f" at {hit.shop}" if hit.shop else ""),
+                "\n".join(line for line in (f"{price}, was £{hit.was_price_gbp:.2f} ({off})" if off else price, hit.note, hit.term if len(hit.term) > 60 else "",  # a phone shows 240 letters
                                             codes_line(list(hit.codes)), f"Seen in #{hit.channel_name}") if line))
     if hit.source == "drop":  # services/vinyl_drops.py
         lines = [hit.term, f"{hit.title[:1].upper()}{hit.title[1:]}", hit.note, price if hit.price_gbp is not None else "", f"Seen in #{hit.channel_name}"]

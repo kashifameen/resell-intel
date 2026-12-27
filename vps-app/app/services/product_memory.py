@@ -38,6 +38,7 @@ from app.services.price_basis import ASK_ESTIMATE, VERIFIED
 from app.services.product_key import plain_title
 from app.services.research import calculate_uk_roi
 from app.services.safe_web import host_of
+from app.services.sales_speed import Known
 from app.services.said_elsewhere import other_height, told_height, told_title
 from app.services.same_item import (_FUNKO_SPECIAL_RE, _SHOP_TALK_RE, adds_something, is_same_item, kind_conflict, name_length, other_version, tidy_ends,
                                     title_tokens)
@@ -180,6 +181,7 @@ class MemoryResult:
     action: str  # "skip" | "deal" | "also_at"
     deal: Deal | None = None
     why: str = ""
+    known: Known | None = None  # what it sells for, when that is too little for the user's bar
 
 
 class ProductMemory:
@@ -445,7 +447,7 @@ class ProductMemory:
                         title=known.title, retailer=shop_name or known.retailer, buy_url=shop or "", buy_price_gbp=roi.buy_price_gbp, avg_sold_price_gbp=roi.avg_sold_price_gbp,
                         net_profit_gbp=roi.net_profit_gbp, qualified=False, notified_at=None, price_basis=known.price_basis, price_basis_note=known.price_basis_note,
                         comps=[SimpleNamespace(price_gbp=c.price_gbp, url=c.url) for c in known.comps])
-                return MemoryResult("skip", why="checked recently: no profit at this price")
+                return MemoryResult("skip", why="checked recently: no profit at this price", known=Known.of(known))
             same_shop = bool(shop) and _host(shop) == _host(known.buy_url)
             known_dead = (known.link_status or "") in ("sold", "expired")  # its link died: this post is a restock
             # A draw is nothing to simply buy, so plain stock is news after it, and a draw is after stock. At the draw's own shop only when the post

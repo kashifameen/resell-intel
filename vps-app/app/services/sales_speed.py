@@ -6,6 +6,7 @@ Unknown (no dated sales to count) is kept apart from slow: it changes nothing an
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from statistics import median
 from typing import Any, Iterable
@@ -45,6 +46,23 @@ def rating(count: int | None) -> str:
     if count is None:
         return ""
     return "fast" if count >= FAST_FROM else "steady" if count >= STEADY_FROM else "slow"
+
+
+@dataclass(frozen=True)
+class Known:
+    """What eBay's sales said about a product that makes less than the user's bar."""
+    sold_for: float
+    in_30_days: int | None = None  # sales, where they could be counted
+    sure: str = ""  # "high", "medium" or "low": how sure that price is
+    real: bool = True  # False: worked out from what shops ask, or by an AI, in part or in full: the app has not seen people pay it
+
+    @classmethod
+    def of(cls, deal: Any) -> "Known":
+        return cls(deal.avg_sold_price_gbp or 0.0, deal.sold_30d_count, deal.price_confidence or "", deal.price_basis == "verified")
+
+    @property
+    def sells(self) -> bool:
+        return self.real and self.sure in ("high", "medium") and self.in_30_days is not None and rating(self.in_30_days) != "slow"
 
 
 def count_text(count: int) -> str:
