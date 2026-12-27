@@ -443,9 +443,9 @@ Six phases, asked for on 23 Dec. The user said yes to the merge on 24 Dec; the v
 - **The repo is public.** Never commit, paste or print secrets.
   - The user puts keys straight into the VPS `.env`: `APIFY_TOKEN`, `EBAY_CLIENT_ID`, `EBAY_CLIENT_SECRET`, `BRICKLINK_*`, `INGEST_SECRET`, and so on.
   - Never ask for keys in chat. Never put them in code, scheduled-task prompts or environment variables.
-- **Claude may merge its own pull requests** (user, 27 Dec: "Auto merge it and I give you full authorisation over everything all pre approved pull merging etc"). This replaces the rule of 24 Dec that the merge was left to the user. How:
+- **Claude may merge its own pull requests** (user, 27 Dec: "Auto merge it and I give you full authorisation over everything all pre approved pull merging etc"). Said again the same evening: "i auto approve merging dont ask me again". **So merge without asking**, under the conditions below. This replaces the rule of 24 Dec that the merge was left to the user. How:
   - Still never push to `main` directly: a push there deploys to the live server at once, untested. Work on a branch, push it, open a pull request.
-  - Merge only when GitHub's tests are green on the newest commit, there is no conflict and no open comment, and what changed had its independent review. Then watch `/health` until the new version runs, and tell the user what went live.
+  - Merge only when GitHub's tests are green on the newest commit, there is no conflict and no open comment, and what changed had its independent review. Then watch `/health` until the new version runs, look at the test run on `main`, and tell the user what went live. A merge restarts the app, so put a note for the handover into the next change instead of a pull request of its own.
   - Only pull requests Claude opened for work the user asked for. Somebody else's go to the user.
   - It lifts none of the rules below: no second-hand, no single cards, no getting round bot protection, the budgets and caps, no secrets in the repo. Spending money, deleting the user's data, and changing accounts or keys are still asked first.
 - Commits end with the Co-Authored-By and Claude-Session trailers. No model IDs in commits.
