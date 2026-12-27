@@ -31,19 +31,22 @@ GONE = [("Status", s) for s in ("Out of stock", "Out-of-Stock", "OutOfStock", "S
     ("Change", "In Stock ➡️ Out of Stock"), ("Stock", "Low stock ➜ Sold out"), ("Button", 'changed from "Add to basket" to "Sold out"'), ("Remaining", "0"), ("New status", "Out of stock"), ("Available sizes", "None"),
     # every size or shop
     ("Stock by size", "S: 0 | M: 0 | L: 0"), ("Sizes", "UK 6 - sold out\nUK 7 - sold out"), ("Stores", "Leeds 🔴 none\nBristol 🔴 none"), ("Stock", "50ml: Out of stock\n100ml: Out of stock"), ("Stock", "Croydon nil, Reading nil"),
-    ("UK 7", "❌\nUK 8: ❌\nUK 9: ❌"), ("Home delivery", "❌\nClick & Collect: ❌")]
+    ("UK 7", "❌\nUK 8: ❌\nUK 9: ❌"), ("Status", "Sold Out (was: In Stock)"), ("Total available", "0"), ("Links", "Shop\n- Add to basket\n+ Sold out"), ("Home delivery", "❌\nClick & Collect: ❌")]
 GONE_IN_WORDS = [
     "Sold out", "This item is now sold out.", "This product is currently out of stock.", "Sorry, sold out!", "Out of stock at the moment, sadly", "It's sold out", "Item is no longer available", "None left", "No stock left",
     "Gone OOS already", "EDIT: Now OOS", "Edit: sold out", "Sold out until further notice", "Out of stock, expected Friday", "Sold out at Smyths", "Out of stock on the Smyths website", f"{BOX} is sold out", "Coming soon",
     "Back in stock soon", "Will be back in stock tomorrow at 9am", "Great price. Sold out now",
     "Was £25 at Smyths, sold out now", "Our pre-order allocation of this edition has now sold out.", "Not available to order", "Now showing \"Out of stock\" for both colours", "Sold out about 10 mins ago", "They've run out",
-    "EDIT: OOS\nEDIT 2: back in stock\nEDIT 3: sold out again", "Back in stock at last!\nEdit: and it's sold out again", "Update 14:20 - they've run out, none left", "EDIT (mod): Item is no longer in stock"]
+    "EDIT: OOS\nEDIT 2: back in stock\nEDIT 3: sold out again", "Back in stock at last!\nEdit: and it's sold out again", "Update 14:20 - they've run out, none left", "EDIT (mod): Item is no longer in stock",
+    "Sorry, we've sold out of this one!", "Every size out of stock as of 9.40", "Out of stock - email me when available", "Sorry, this edition has now sold out and will not be reprinted.", "This set has retired and is no longer available to buy.",
+    "No longer available for pre-order.", "Temporarily out of stock. Add to cart disabled.", "Instock ended. Currently OOS.", "Stock depleted.", "Don't bother clicking, all sold out now", "Nothing left", "It's been removed from sale",
+    "EDIT 11am: back in stock!\nEDIT 11:25am: and it's out of stock again"]
 # The same words about another thing, another shop or another time: each under a deal that anybody can buy
-STILL_THERE = [("Stock", s) for s in ("1+", "🟢", "✅", "Low", "Limited", "0 - 3 Months - 4", "0-3 Months", "0.5 kg - 4", "0 → 12", "0 -> 12", "0 --> 5")] + [
+STILL_THERE = [("Stock", s) for s in ("1+", "🟢", "✅", "Low", "Very low", "Limited", "0 - 3 Months - 4", "0-3 Months", "0.5 kg - 4", "0 → 12", "0 -> 12", "0 --> 5")] + [
     ("Status", s) for s in ("Out of stock → In stock", "Sold Out -> Available", "~~Out of stock~~ In stock", "🟢", "Live")] + [
     ("Availability", "In stock at **2** stores"), ("Availability", "Limited stock"), ("Type", "Stock Change (30-->33)"), ("Variants in stock", "1.5-2 Yrs"), ("Sold", "0"), ("Discount", "0%"), ("Confirmed Stock", "0"),
     ("Click & Collect", "Out of stock"), ("Home delivery", "Not available"), ("Trade-in", "Unavailable"), ("Argos", "sold out"), ("Links", "[Sold out?](https://x.co.uk)"), ("Footer", "Out of stock alerts"),
-    ("sold_out", "false"), ("Stock by size", "S: 0 | M: 3 | L: 0"), ("Sizes", "UK 6 - sold out\nUK 7 - 2 left"), ("Online", "❌\nStores with stock: 9 of 187"), ("Home delivery", "❌\nClick & Collect: ✅"), ("Reviews", "0\nQuestions: 0")]
+    ("sold_out", "false"), ("Stock by size", "S: 0 | M: 3 | L: 0"), ("Sizes", "UK 6 - sold out\nUK 7 - 2 left"), ("Online", "❌\nStores with stock: 9 of 187"), ("Online", "❌\nStores with stock: 3 (Leeds, York, Hull)"), ("Update", "RESTOCK: OOS ➡️ IS"), ("Home delivery", "❌\nClick & Collect: ✅"), ("Reviews", "0\nQuestions: 0")]
 STILL_THERE_IN_WORDS = [
     # the first three are the ones found in real posts, reworded
     "Last week's offer, which quickly sold out, so don't wait", "It goes out of stock quite often", "It's usually either out of stock or no bargain",
@@ -52,7 +55,7 @@ STILL_THERE_IN_WORDS = [
     "Amazon is out of stock", "Everyone else is out of stock", "If out of stock, keep checking", "Once sold out, it will not be restocked", "Buy one before it's sold out", "Sold out? Check the other listing",
     "Temporarily out of stock. Order now and we'll deliver when available.", "Out of stock, available to back-order", "Pre-order now, coming soon", "Pre-order. Not in stock until 4 March", "Notify me when back in stock",
     "Delivery is unavailable to Northern Ireland", "Gift wrap not available", "More colours coming soon", "No stock photos, real pictures", "Back in stock after being sold out", "RRP £59.99, sold out at Argos, £80 on eBay",
-    "EDIT: gone out of stock\nEDIT 2: they've added more, available again", "Edit: Pink sold out", "Sold out at noon. Edit: back in stock", "Argos, sold out now", "If this is ever sold out again, tell me"]
+    "EDIT: gone out of stock\nEDIT 2: they've added more, available again", "Edit: Pink sold out", "Sold out at noon. Edit: back in stock", "Argos, sold out now", "Plenty in store. Not available online.", "If this is ever sold out again, tell me"]
 
 
 def said(name="", value="", *, about="", title=BOX, **fields):
@@ -95,12 +98,22 @@ def test_what_a_title_says(title, gone):
     assert says_none_left(words_of(said(title=title))) == gone
 
 
+@pytest.mark.parametrize("name, price, told", [("Dune: Part Two (hmv Exclusive) Collector's Edition 4K Ultra HD Steelbook", "£59.99", True), (BOX, "£79.99", False)])
+def test_an_announced_edition_is_a_notice_of_its_own(feed, spent, name, price, told):  # noqa: F811
+    feed(post(name, "https://hmv.com/store/film/dune-2", about="Coming soon", channel="hmv-monitor", Price=price), sold=())
+    assert (feed.answer.get("reason") != "sold_out") == told == bool(spent)
+
+
 def test_a_word_about_before_is_no_word_about_now():
     assert none_left(words_of(said("Old status", "In stock\nNew status: Out of stock"))) and none_left(words_of(said("In stock at", "09:02\nOut of stock at: 09:19\nCurrent: Out of stock")))
     assert none_left(words_of(said("Stock yesterday", "40\nStock today: 0"))) and not none_left(words_of(said("Previous status", "Out of stock")))
     assert says_on_sale(words_of(said("Availability", "https://schema.org/InStock")))
     for line in ("Was in stock for five minutes", "Had 30+ in stock yesterday", "None in stock"):
         assert not says_on_sale(words_of(said(about=line)))
+
+
+def test_one_colour_of_several():
+    assert not none_left(words_of(said(about="Black is sold out", title=SONY))) and none_left(words_of(said(about="Sony WH-1000XM6 Black is sold out", title=SONY)))
 
 
 def test_a_post_of_several_things():
@@ -122,7 +135,8 @@ def test_long_posts_are_read_quickly():
     started = time.perf_counter()
     for text in ("sold out " * 6000, "sold out\n" * 6000, "sold out, " * 5000, "Status: " * 7000, "Status: sold out → " * 3000, "→" * 50000, "Stock:" + " " * 50000 + "x", "~~a" * 15000, "<:a:" * 12000, "£1 sold out " * 4000,
                  "£1 sold out £2\n" * 3000, "back in stock Friday " * 2500, "£" + "1," * 25000, "[Embed 2]\nTitle: a\nsold out\n" * 1500, "Title: " + "sold out a " * 4000, "sold out at " + "https://a.co/ " * 4000,
-                 "_*" * 25000 + "Status: OOS", "coming soon " * 4000):
+                 "_*" * 25000 + "Status: OOS", "coming soon " * 4000, "Status: " + "❌" * 23900 + "x", "Status: " + "→" * 23900 + "x", "Status: " + " \t" * 11900 + "x",
+                 "Stock by size: " + "S: 0 | " * 3000, "UK 7: ❌\n" * 2500, "EDIT 2: sold out\n" * 1400, "changed from a to b " * 1200):
         text = text[:24000]  # the most that a post comes in with
         says_on_sale(text), none_left(text), comes_back(text)
     assert time.perf_counter() - started < 4

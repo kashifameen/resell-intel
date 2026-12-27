@@ -41,6 +41,7 @@ from app.services.fast_price import read_plain_post
 from app.services.lanes import why_not_worth
 from app.services.lego import post_is_accessory
 from app.services.monitor_embed import read_monitor_post
+from app.services.new_release import is_limited_release
 from app.services.prefilter import is_bulky, is_hyped_offer, no_margin_at_rrp, old_price
 from app.services.product_memory import post_title
 from app.services.said_elsewhere import full_title
@@ -379,11 +380,12 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             return {"status": "ignored", "reason": ignore_reason or "filtered"}
 
         # before the claim: the post that says it is in stock must not count as a repeat. (Our own shop watchers know what a shop has)
-        if is_sold_out(lead.unified_text) or not shop_post and nothing_left(lead.unified_text):
+        post = read_monitor_post(lead.unified_text, list(lead.urls or []))
+        gone = "OOS" if is_sold_out(lead.unified_text) else "" if shop_post else nothing_left(lead.unified_text)
+        if gone and not (gone.lower() == "coming soon" and post is not None and is_limited_release(post, lead.unified_text, checked=True)):  # an edition announced: a notice of its own
             worker_pool.stats["ingest_sold_out"] += 1
             return {"status": "ignored", "reason": "sold_out"}
 
-        post = read_monitor_post(lead.unified_text, list(lead.urls or []))
         if shop_post:
             _price_in_hash(payload, lead, post)
         page_prices = getattr(app.state, "page_prices", None)
