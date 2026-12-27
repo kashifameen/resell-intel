@@ -1,8 +1,8 @@
 # Handover: Resell Intel
 
-_Last updated: 27 Dec 2026, evening (a post that says nothing is left to buy is no longer told as a deal: on a branch with an open pull request, **not live until that is merged**; the "BIG PRICE CUT" alert and the daily check of the posts blocked on 26 Dec are live: pull request 16, merged at 10:50 UTC on the user's word; "Limited Drops" and the vinyl scarcity filter are live: pull request 14, merged by the user on 26 Dec at 19:38 UTC; pull request 13, "Past alerts" and "Long-term holds", was merged the same day at 16:45 UTC). Update this file at the end of any session that changes things._
+_Last updated: 27 Dec 2026, evening (a post that says nothing is left to buy is no longer told as a deal: live, pull request 18, merged at 20:04 UTC on the user's word; the "BIG PRICE CUT" alert and the daily check of the posts blocked on 26 Dec are live: pull request 16, merged at 10:50 UTC on the user's word; "Limited Drops" and the vinyl scarcity filter are live: pull request 14, merged by the user on 26 Dec at 19:38 UTC; pull request 13, "Past alerts" and "Long-term holds", was merged the same day at 16:45 UTC). Update this file at the end of any session that changes things._
 
-## Nothing left to buy: built 27 Dec, on `claude/amazing-hypatia-rduptz`, not merged yet
+## Nothing left to buy: live since 27 Dec, 20:07 UTC (pull request 18, `14e7abc`; the version before it is `242f83a`)
 
 **The fault:** `ingest` asked only `is_sold_out`, which knows option lists where every option is "OOS". A post with `Status: Out of stock`, `Status: Sold Out` or `Stock: 0` was priced and told as a deal, and its page's "In Stock" within 24 hours was then `duplicate_24h`: the real restock was never told.
 
@@ -22,6 +22,8 @@ _Last updated: 27 Dec 2026, evening (a post that says nothing is left to buy is 
 - 180 random runs of posts with the final version (2,640 posts, 924 of them sold out) through `main` and this version, with the sold-out posts and without them: they told or cost something 362 times on `main`, 7 times here, all of them "NOT IN STOCK YET". Here, taking the sold-out posts out changes nothing at all for the other posts. Posts with stock told only here: 73; only on `main`: 16 (there a sold-out post had already paid for their price, or the page had just been told here). Lookups 585 against 488, AI calls 45 against 42; no cap was touched. The 4,021 real posts: four answers differ, all four rightly.
 - Two independent reviews, 19 and 10 things found, nearly all ordinary offers thrown away. All were reproduced, mended and made tests, except the far-fetched ones. The changes after the second review were checked by the third exam, the runs and the tests, not by a third review.
 - Tests: 10,244 pass, 1 skipped (`tests/test_nothing_left.py` is new). One older test changed its answer: a "Coming soon" edition in `test_limited_preorders.py` is now told without a search. **After any change to these words:** run it, and lay old and new side by side on posts nobody wrote for the change.
+
+**Checked live after the restart (20:08 UTC):** `/health` ok, Discord connected, posts coming in, no error, 37 of the day's 136 paid searches left. No sold-out post had come in yet. **Next, for the daily check of the blocked posts:** read every `sold_out` of 28 Dec in `/api/blocked` with the words that decided it, and look for one that could be bought.
 
 **Known and left**
 - Free chatter is often not recognised ("nowt left lads", "sold out in seconds", "OOS everywhere"): told as before.
