@@ -81,7 +81,7 @@ _ROMAN = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii":
 _NUMBER = r"(\d{1,2}|x{0,1}(?:ix|iv|v?i{1,3}|v)|x(?=\s+(?:10|retro|og|low|high|elite|gs|mens?|uk|size|steel|powder|chicago|seattle|cement)\b))"  # "Jordan x Travis Scott" is no Jordan 10
 # (how it is written, what it is called here, who makes it). Taken out of the title in this order
 _MODELS: list[tuple[re.Pattern, str, str]] = [(_rx(words), name, maker) for words, name, maker in (
-    (r"(?:air\s+)?jordans?\s+(?:11|xi)\s+(?:retro\s+)?hydro", "hydro11", "jordan"), (rf"hydro\s+{_NUMBER}(?=.*\b(?:slides?|space|jordan|retro)\b)", "hydro{}", "jordan"),
+    (rf"hydro\s+{_NUMBER}(?=.*\b(?:slides?|space|jordan|retro)\b)", "hydro{}", "jordan"),
     (rf"(?:nike\s+)?(?:air\s+)?jordans?\s+(?:retro\s+)?#?{_NUMBER}(?!\s?%)", "jordan{}", "jordan"), (r"aj\s?-?(\d{1,2})", "jordan{}", "jordan"), (r"j(\d{1,2})(?=\s+(?:retro|low|mid|high|og))", "jordan{}", "jordan"),
     (r"(?:air\s+)?jordan\s+air\s+ship", "airship", "jordan"), (r"(?:jordan\s+)?jumpman\s+jack", "jumpmanjack", "jordan"), (r"hot\s+step(?:\s+(\d))?(?=\s|$)", "hotstep{}", "nike"),
     (r"(?:nike\s+)?air\s+force\s+(?:1|one)s?(?:'?s)?", "airforce1", "nike"), (r"af\s?-?\s?1s?", "airforce1", "nike"),
@@ -1018,7 +1018,7 @@ _NEARLY_FREE, _KEEPS_LITTLE = 0.85, frozenset({"puma", "reebok", "mizuno", "sauc
 _WARM = frozenset({"puffer", "fleece", "jacket", "coat", "shell"})
 _WARM_NAMES = _KEEPS[0.40] | {"the north face", "carhartt", "barbour", "cp company", "parajumpers", "belstaff"}
 # Shoes whose colours keep a price near the shop's: a third off is already a profit
-_KEEPS_MODELS = _RETROS | _HOT_MODELS | {"jordan2", "jordan6", "jordan7", "jordan8", "jordan9", "jordan10", "jordan12", "jordan13", "jordan14", "jordan17", "nb990v3", "nb990v4", "nb991v1", "nb991v2", "nb992v", "nb993v", "foamposite", "foampositeone", "foampositepro", "jellyfish", "mind001", "uggtasman", "uggtazz", "uggultramini"}
+_KEEPS_MODELS = _RETROS | _HOT_MODELS | {"hydro11", "jordan2", "jordan6", "jordan7", "jordan8", "jordan9", "jordan10", "jordan12", "jordan13", "jordan14", "jordan17", "nb990v3", "nb990v4", "nb991v1", "nb991v2", "nb992v", "nb993v", "foamposite", "foampositeone", "foampositepro", "jellyfish", "mind001", "uggtasman", "uggtazz", "uggultramini"}
 _WORN_ALL_YEAR = frozenset({"airmaxplus", "airmaxplus3", "airmaxplusdrift", "airmax95", "airmaxdn", "airmaxdn8"})  # asked for in Britain in any colour
 _TECH_FLEECE_RE = re.compile(r"\btech\s+fleece\b", re.IGNORECASE)
 _PLAIN_WORTH = frozenset({"hoodie", "ziphood", "jersey", "puffer", "bomber", "tracksuit", "trackjacket"})
@@ -1031,14 +1031,14 @@ bought: Callable[[str], int] = lambda title: 0  # orders of this shoe or garment
 
 _PARTNER_RE = re.compile(r"^\W*(?P<first>[^|:(]{3,40}?)\s+x\s+(?:nike|air\s+jordan|jordan|adidas|new\s+balance|asics|vans|otw|converse|salomon|puma|reebok|saucony|crocs|timberland|birkenstock|clarks|ugg|hoka|mizuno|diadora)\b"
                          r"|\b(?:nike(?:\s+sb)?|jordan|adidas(?:\s+originals)?|new\s+balance|asics|vans|converse|salomon|puma|saucony|crocs|timberland|clarks|ugg|hoka|mizuno)\s+x\s+(?P<second>[a-z][\w.&' ]{2,30}?)(?=\s+(?:air|sb|dunk|gel|old|chuck|era|xt|classic|samba|gazelle|superstar|campus|spezial|sl|moon|shox|foamposite|cortez|blazer|vomero|zoom|p-?6000|sk8|knu|slip|authentic|suede|speedcat|club|ultra|tasman|\d)|\s*[-|'(,]|$)", re.IGNORECASE)
-_NO_PARTNER = re.compile(r"\b(?:\d+|kobe|retro|og|restock|live|new|play|nfl|nba|mlb|f\.?c\.?|psg|paris\s+saint|lego|disney|arsenal|liverpool|chelsea|manchester|man\s+u\w*|juventus|real\s+madrid|barcelona|celtic|inter|ajax|bayern)\b", re.IGNORECASE)  # (their shoes are left over at half price)
+_NO_PARTNER = re.compile(r"\b(?:\d+|retro|og|restock|live|new|play|nfl|nba|mlb|f\.?c\.?|psg|paris\s+saint|lego|disney|arsenal|liverpool|chelsea|manchester|man\s+u\w*|juventus|real\s+madrid|barcelona|celtic|inter|ajax|bayern)\b", re.IGNORECASE)  # (their shoes are left over at half price)
 
 
 def _unknown_partner(title: str, said: Worn) -> str:
     """"LorenzOG x Nike Air Max 95": a partner that is on no list here is a partner all the same."""
     m = _PARTNER_RE.search(_plain(title))
     name = (m["first"] or m["second"] or "").strip(" -'\"") if m else ""
-    return "" if not name or _NO_PARTNER.search(name) or all(w in _BENIGN or w in _DESCRIBES or w in _COLOUR_OF for w in name.lower().split()) or read(name).makers & (_SHOE_MAKERS | _LEAGUES) else name
+    return "" if not name or name.lower() in {"kobe", "kobe bryant"} or _NO_PARTNER.search(name) or all(w in _BENIGN or w in _DESCRIBES or w in _COLOUR_OF for w in name.lower().split()) or read(name).makers & (_SHOE_MAKERS | _LEAGUES) else name
 
 
 _WRITTEN = {"bape": "BAPE", "jjjjound": "JJJJound", "asics": "ASICS", "ugg": "UGG", "kaws": "KAWS", "nocta": "NOCTA", "bmw": "BMW", "crtz": "Corteiz", "sp5der": "Sp5der", "cp company": "CP Company", "kith": "Kith", "ami": "AMI", "cdg": "CDG",
@@ -1134,7 +1134,7 @@ def edge(title: str, price: float | None = None, was: float | None = None, buyer
             return "a named SB Dunk"
         if any(m.startswith("oldskool") for m in said.models) and re.search(r"\b(?:lx|premium|otw)\b.*\b36\b|\b36\b.*\b(?:lx|premium|otw)\b", title, re.IGNORECASE):
             return "Vans' premium line"
-        if said.models & _RETROS and "low" not in said.heights and "mid" not in said.heights and _GOOD_NAMES.search(title):
+        if said.models & _RETROS and "low" not in said.heights and "mid" not in said.heights and _GOOD_NAMES.search(title) and not re.search(r"\bhydro\b", title, re.IGNORECASE):  # (the slides of that number)
             return "one of the old colours"
         return ""
     if _together(said.makers):

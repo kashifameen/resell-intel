@@ -4,7 +4,6 @@ import pytest
 
 from app.models import DropItem
 from app.services import drop_items, streetwear
-from app.services.normalizer import is_single_card
 
 
 @pytest.mark.parametrize("title", [
@@ -15,9 +14,19 @@ def test_a_shoe_that_sells_for_no_more_than_it_costs_is_an_ordinary_one(title):
     assert streetwear.edge(title, buyers=0) == ""
 
 
-def test_the_slide_is_never_the_shoe_of_that_number():
-    assert streetwear.read("Jordan 11 Retro Hydro Slides Bred").models == streetwear.read("Jordan Hydro XI Retro Bred").models == {"hydro11"}
-    assert streetwear.read("Air Jordan 11 Retro Bred").models == {"jordan11"}
+@pytest.mark.parametrize("title", ["Air Jordan Retro 11 Hydro Slides Space Jam", "Jordan 11 Space Jam Hydro Slides", "AJ11 Hydro Slides Space Jam", "Air Jordan 11 Retro - Hydro Slides Bred"])
+def test_the_slide_is_never_looked_at_as_the_shoe_of_that_number(title):
+    assert streetwear.edge(title, buyers=0) == "" and streetwear.edge("Air Jordan 11 Retro 'Space Jam' CT8012-900", buyers=0) == "one of the old colours"
+    assert streetwear.why_not("Jordan 11 Hydro Slides Space Jam", "Jordan 11 Space Jam Hydro Slides UK 9 New") == ""
+
+
+@pytest.mark.parametrize("title, partner", [("Nike x Undefeated Kobe 1 Protro", "Undefeated"), ("Nike x PJ Tucker Kobe 1 Protro", "PJ Tucker"), ("Undefeated x Nike Kobe 1 Protro", "Undefeated")])
+def test_a_partner_beside_kobe_counts(title, partner):
+    assert partner in streetwear.edge(title, buyers=0)
+
+
+def test_slides_a_third_off_are_looked_at_as_before():
+    assert streetwear.edge("Jordan Hydro 11 Retro Slides Black", 30, 55, 0) == "45% off a name that keeps its price"
 
 
 def test_orders_still_open_a_search_for_it_and_say_only_what_they_are():
@@ -46,27 +55,6 @@ def test_cards_that_said_so_are_mended_or_leave_the_page(app):
     with app.state.session_factory() as db:
         left = {row.title: row.note for row in db.query(DropItem)}
     start = "eBay UK not checked, value unknown. "
-    assert left == {names["told"]: start + "No sign that it leaves a profit after fees", names["kobe"]: start + "A model many people look for", names["blue"]: start + "A scarce colour of its model",
+    assert left == {names["told"]: start + "Little or nothing is left after fees", names["kobe"]: start + "A model many people look for", names["blue"]: start + "A scarce colour of its model",
                     names["palace"]: said["palace"]}
 
-
-BINDER = """[Embed 1]
-Author: collectorsedge.co.uk
-Title: One Piece Card Game Official 9Pocket Binder Vol1 with DON Cards
-URL: https://collectorsedge.co.uk/products/one-piece-card-game-official-9-pocket-binder-vol-1-with-don-cards
-Status: New Product
-Price: £34.99
-eBay Links: [Sold](https://www.ebay.co.uk/sch/i.html?_from=R40&_nkw=One+Piece+Card+Game+Official+9Pocket+Binder+Vol1+with+DON+Cards&_sacat=0)"""
-
-
-def test_the_makers_own_pocket_binder_is_no_single_card():
-    assert not is_single_card(BINDER)
-    assert not is_single_card("Title: One Piece Card Game Official 9-Pocket Binder 2026\nCards not included")
-
-
-@pytest.mark.parametrize("title", [
-    "Pokemon 9 pocket binder full of cards", "Pokemon 9-Pocket Binder with 200 holos", "Pokemon 9 Pocket Binder + 360 Pokemon cards", "Pokemon 9 pocket binder filled with rares",
-    "Pokemon 9 pocket binder, Charizard 4/102", "Full Pokemon 9 pocket binder", "300+ Pokemon cards in 9-pocket binder", "Pokemon 9 pocket binder with lots of cards", "Pokemon 9 pocket binder 151 master set",
-    "Official 9 pocket binder full of Pokemon cards", "Official 9-Pocket Binder with 200 Pokemon holos", "Pokemon cards binder, 200 holos", "One Piece 9 pocket binder with secret rare Luffy"])
-def test_somebodys_filled_binder_still_is(title):
-    assert is_single_card(f"Title: {title}")

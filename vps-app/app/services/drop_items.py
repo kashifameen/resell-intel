@@ -370,7 +370,7 @@ def _take_back(db: Session) -> None:
     for row in db.execute(select(DropItem).where(DropItem.note.contains(_ONCE_CLAIMED))).scalars().all():
         why = streetwear.edge(row.title, buyers=0)
         if why or row.told_to:
-            row.note = row.note.replace(_ONCE_CLAIMED, f"{why[:1].upper()}{why[1:]}" if why else "No sign that it leaves a profit after fees")
+            row.note = row.note.replace(_ONCE_CLAIMED, f"{why[:1].upper()}{why[1:]}" if why else "Little or nothing is left after fees")
         else:
             db.delete(row)
 
