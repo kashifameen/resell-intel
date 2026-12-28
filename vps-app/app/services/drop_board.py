@@ -26,7 +26,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.models import Drop, DropItem, Raffle
-from app.services import lanes
+from app.services import lanes, streetwear
 from app.services.card_box import is_card_product
 from app.services.drop_calendar import LANE_NAMES as CALENDAR_NAMES, full_name, moment, terms, when_label
 from app.services.drop_items import MOST_SHOWN, aware, was_told
@@ -82,6 +82,7 @@ class Card:
     more: str = ""
     added: datetime | None = None
     at: datetime | None = None  # when it opens or comes out, for what is coming
+    also: list[str] = field(default_factory=list)  # the ids of other pages of the same shoe, shown as this one card
 
 
 def page_of(ids: Iterable[str]) -> str:
@@ -141,22 +142,32 @@ def _out_line(out_on: str, today: date, pre_order: bool) -> str:
     return "Pre-order, no date given" if pre_order else ""
 
 
+def _drop_opens(row: DropItem) -> datetime | None:
+    """When a shop lets people buy a shoe or garment it has announced (services/drop_day.py). It is no pre-order: before that nothing can be had."""
+    return moment(f"{row.out_on}T{row.out_at}" if row.out_at else row.out_on) if row.lane in lanes.WORN and row.pre_order and len(row.out_on or "") == 10 else None
+
+
 def _of_item(row: DropItem, user_id: int, artists: list[str], now: datetime) -> Card:
     today, closes = now.astimezone(LONDON).date(), aware(row.closes_at)
     closed, vinyl = closes is not None and closes <= now, row.lane == lanes.VINYL
-    badge, tone = _badge(row.edition, clock=closes is not None)
+    opens = _drop_opens(row)
+    badge, tone = _badge(UNSTATED if row.lane in lanes.WORN and row.edition == VAULT else row.edition, clock=closes is not None)  # (a shoe with a far date is no pre-order)
     told, listed = was_told(row, user_id), bool(on_list(artists, row.artist, row.title, row.about))
     waiting = row.pre_order and (wait_days(row.out_on, today) or not row.out_on)
     quiet = vinyl and row.edition != CAPPED and not (told or listed) and (row.edition == VAULT or not is_signed({"title": row.title}))
-    unseen = not wait_days(row.out_on, today) and not (closes and not closed) and aware(row.seen_at) < now - timedelta(days=STALE_DAYS)
+    when = _out_line(row.out_on, today, row.pre_order)
+    if opens is not None:
+        waiting = opens > now if row.out_at else row.out_on >= today.isoformat()  # (without an hour it may be any of that day)
+        when = f"{'On sale' if waiting else 'Opened'} {when_label(f'{row.out_on}T{row.out_at}' if row.out_at else row.out_on)}{', hour not known' if not row.out_at else '' if row.hour_said else ' (usual hour, not confirmed)'}"
+    unseen = not wait_days(row.out_on, today) and not (closes and not closed) and max(aware(row.seen_at), opens or aware(row.seen_at)) < now - timedelta(days=STALE_DAYS)
     return Card(
         id=f"i{row.id}", lane=LANE_NAMES.get(row.lane, row.lane), title=row.title, shop=row.shop, price=row.price_gbp, url=row.url, image=row.image,
         cart_url=row.cart_url, badge=badge, tone=tone, run=f"/{row.run_size:,}" if row.run_size else "", facts=["Numbered"] if row.numbered else [],
-        when=_out_line(row.out_on, today, row.pre_order), long_wait=is_long_wait(row.out_on, today),
+        when=when, long_wait=opens is None and is_long_wait(row.out_on, today),
         closes=f"Vault {'closed' if closed else 'closes'} {_clock(closes)}" if closes else "", note=row.note, artist=row.artist,
         listed=listed, can_list=vinyl and bool(row.artist), told=told, silent=_why_silent(tone, vinyl) if quiet else "",
         gone="Sold out" if not row.in_stock else "Vault closed" if closed else "Not seen for a while, may have gone" if unseen else "",
-        buy="Pre-order" if waiting else "Buy", added=aware(row.changed_at))
+        buy="Buy" if not waiting else "Open shop page" if opens is not None else "Pre-order", added=aware(row.changed_at), at=opens)
 
 
 def _of_drop(row: Drop, user_id: int, artists: list[str], now: datetime) -> Card:
@@ -224,6 +235,23 @@ def named(db: Session, show: str, user_id: int, artists: list[str], now: datetim
     return [found[i] for i in ids if i in found]
 
 
+def _each_once(cards: list[Card]) -> list[Card]:
+    """One announced shoe or garment is one card, though a shop's app and its website each have a page for it. The one that names the style code
+    stays, and takes in at most one page that names none; when in doubt whether it is another colour, both do."""
+    kept: list[Card] = []
+    coded = lambda card: bool(streetwear.read(card.title).codes)  # noqa: E731
+    for card in sorted(cards, key=lambda c: (not coded(c), c.id) if c.at is not None and c.id[0] == "i" else (False, "")):
+        twins = [k for k in kept if card.at is not None and card.id[0] == k.id[0] == "i" and (k.at, k.shop, k.price) == (card.at, card.shop, card.price)
+                 and coded(k) and streetwear.same(streetwear.without_size(k.title), streetwear.without_size(card.title))]
+        if len(twins) != 1 or twins[0].also and not coded(card):
+            kept.append(card)
+        else:
+            twins[0].told = twins[0].told or card.told
+            twins[0].when = min(twins[0].when, card.when, key=len)  # one of its pages names the hour
+            twins[0].also.append(card.id)
+    return kept
+
+
 def everything(db: Session, user_id: int, artists: list[str], now: datetime | None = None, *, calendar_on: Any = None) -> tuple[list[Card], list[Card]]:
     """(what can be had or is coming, what has gone lately), each newest first."""
     now = now or datetime.now(timezone.utc)
@@ -236,6 +264,7 @@ def everything(db: Session, user_id: int, artists: list[str], now: datetime | No
         if card.gone and ((aware(row.closes_at) or now) < since or row.in_stock and aware(row.seen_at) < since - timedelta(days=STALE_DAYS)):
             continue
         (past if card.gone else here).append(card)
+    here = _each_once(here)
     upcoming = select(Drop).where(Drop.opens_at_uk >= (today - timedelta(days=GONE_DAYS)).isoformat(), Drop.opens_at_uk < (today + timedelta(days=AHEAD_DAYS)).isoformat())
     for row in db.execute(upcoming).scalars():
         if calendar_on is None or calendar_on(row.source):
@@ -261,6 +290,6 @@ def of_kind(cards: list[Card], kind: str, now: datetime | None = None) -> list[C
     if kind == COMING:
         now = now or datetime.now(timezone.utc)
         far = datetime.max.replace(tzinfo=timezone.utc)
-        coming = [c for c in cards if c.id[0] == "d" and c.at is not None and c.at > now - timedelta(hours=12) or c.badge == RELEASE]
+        coming = [c for c in cards if c.id[0] in "di" and c.at is not None and c.at > now - timedelta(hours=12) or c.badge == RELEASE]
         return sorted(coming, key=lambda c: (c.at or far, c.title))
     return [c for c in cards if c.tone == kind] if kind in KINDS else cards

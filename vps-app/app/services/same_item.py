@@ -140,6 +140,8 @@ _SHOP_TALK_RE = re.compile(
     r"|\(\s*(?:(?:single|sealed|new|english|standard|uk|factory|brand)\b[\s,&]*)+\)|\([^()]*\w\s+or\s+\w[^()]*\)"
     r"|\|\s*video\s?game\b.*$|\b\d+\s*[-–]\s*\d+\s+players?\b|\bsold\s+by\b.*$|(?:\bw/|\busing\s+|\buse\s+)code\b.*$|\+\s*£\s*\d[\d.]*\s+(?:voucher|gift\s*card|cashback|credit)\b.*$"
     r"|\b(?:in-?\s?store|(?:free\s+)?(?:c\s?&\s?c|click\s*(?:&|and|\+)\s*collect))\b(?:\s+only\b)?"
+    r"|[(\[]\s*(?:discount|voucher|promo)\s+code\b[^()\[\],|]*[)\]]|[-–|,]\s*(?:discount|voucher|promo)\s+code\b(?:\s*:)?(?:\s*(?-i:[A-Z][A-Z0-9-]{2,}\b))?(?:\s+(?:applied\s+)?at\s+checkout\b)?(?:\s*[-–|,]\s*with\b.*$)?|\(\s*online\s+only\s*\)"
+    r"|(?:\b(?:full|game)[\s-]+|(?<=switch 2 )|(?<=switch 2\) )|(?<=switch 2 - ))key[\s-]*card\b(?:\s+game\b)?"
     r"|\(\s*(?:assorted\b[^()]{0,30}|trade\s*/\s*import)\)|(?:(?<=\bbox )|(?<=\bpack )|(?<=\bbundle )|(?<=\btin )|(?<=\bblister )|(?<=\betb )|(?<=\bcollection )|(?<=\bdeck )|(?<=\bpacks )|(?<=\bboxes )|(?<=\btins )|(?<=\bbundles )|(?<=\btrove )|(?<=\bdisplay )|(?<=\bdoorbell plus ))\(\s*\d{1,2}\s*\)\s*$|\bno\s+subscription(?:\s+fees?)?\b"
     r"|\b(?:very\s+)?limited\s+stock\b(?:\s+available\b)?|\bpegi\s+\d+\b"
     r"|\b(?:one|two|max(?:imum)?\s+\d|limit(?:ed\s+to)?\s+\d|\d)\s+per\s+(?:person|customer|household)\b"
@@ -374,6 +376,10 @@ def _name_words(title: str, limit: int, by_name: bool) -> str:
         words = [w for w in (re.sub(r"^(\d\d)in$", size, w) for w in words) if w and w not in ("wi", "fi", "wifi")]
     if re.match(r"\W*off[\s-]white\b", text):  # the maker, no colour
         words = ["off", "white", *(w for w in words if w != "off")]
+    if len(words) > limit and streetwear.read(title).kind:  # "Ted Baker Women's Closed Hem Fleece Joggers" was cut off before "joggers"
+        words = [w for w in words if not re.fullmatch(r"(?:wo)?men'?s|ladies", w)]
+    if len(words) > limit and "ps5" in words and {"825gb", "1tb"} & {*words} and not {"ssd", "nvme", "drive", "hdd", "heatsink"} & {*words}:
+        words = [w for w in [*dict.fromkeys(words)][:limit] if w not in ("825gb", "1tb")]  # of the console with a game's name on it, sellers do not say how much it stores
     if len(words) > limit and "switch" in words:  # "Nintendo Switch 2 Carrying Case The Legend of Zelda ..." was cut off at "legend"
         words = [w for w in words if w != "nintendo"]
     words = card_games.for_search(list(dict.fromkeys(words)), limit)

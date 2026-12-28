@@ -53,7 +53,7 @@ _MAKERS: dict[str, str] = {
     "drake": r"drake", "eminem": r"eminem", "billie eilish": r"billie\s+eilish", "kiko kostadinov": r"kiko(?:\s+kostadinov)?", "cecilie bahnsen": r"cecilie\s+bahnsen", "hal studios": r"hal\s+studios?", "above the clouds": r"above\s+the\s+clouds", "loewe": r"loewe", "levis": r"levi'?s",
     "a few good kids": r"a\s+few\s+good\s+kids|afgk", "lil yachty": r"lil\s+yachty(?:\s+concrete\s+boys)?|concrete\s+boys", "tekken": r"tekken", "one piece": r"one\s+piece", "pokemon": r"pok[eé]mon", "marvel": r"marvel", "star wars": r"star\s+wars", "lord of the rings": r"lord\s+of\s+the\s+rings", "bmw": r"bmw(?:\s+m)?", "hanes": r"hanes",
     "virgil abloh": r"virgil\s+abloh(?:\s+archive)?|v\.?a\.?a\.?", "caitlin clark": r"caitlin\s+clark", "well off forever": r"well\s+off\s+forever", "size": r"size\?", "ovo": r"ovo|october'?s\s+very\s+own", "swarovski": r"swarovski", "beams": r"beams", "rockstar": r"rockstar(?:\s+games)?|gta(?:\s+(?:6|vi))?", "central cee": r"central\s+cee",
-    "wasted youth": r"wasted\s+youth", "verdy": r"verdy(?:\s+holidays?)?", "martine rose": r"martine\s+rose", "solefly": r"sole\s?fly", "lorenzog": r"lorenz\s?og", "ducks of a feather": r"ducks\s+of\s+a\s+feather",
+    "wasted youth": r"wasted\s+youth", "verdy": r"verdy(?:\s+holidays?)?", "martine rose": r"martine\s+rose", "solefly": r"sole\s?fly", "lorenzog": r"lorenz\s?og", "ducks of a feather": r"ducks\s+of\s+a\s+feather", "free the youth": r"free\s+the\s+youth",
     "nigel sylvester": r"nigel(?:\s+sylvester)?", "costco": r"costco(?:\s+kirkland)?|kirkland(?:\s+signature)?", "jarritos": r"jarritos", "powerpuff girls": r"(?:the\s+)?power\s?puff\s+girls", "oasis": r"oasis", "young thug": r"young\s+thug", "liam gallagher": r"liam\s+gallagher", "satoshi nakamoto": r"satoshi(?:\s+nakamoto)?",
     "syna world": r"syna(?:\s*world)?", "minus two": r"minus\s+two(?:\s+cargo)?", "unknown": r"unknown\s+(?:london|uk)", "drama call": r"drama\s*call", "always do what you should do": r"always\s+do\s+what\s+you\s+should\s+do", "carsicko": r"carsicko", "eric emanuel": r"eric\s+emanuel", "bbc": r"billionaire\s+boys\s+club", "rhude": r"rhude", "amiri": r"amiri",
     "madhappy": r"madhappy", "market": r"chinatown\s+market", "pleasures": r"pleasures(?=\s)", "huf": r"huf", "thrasher": r"thrasher", "dime": r"dime(?:\s+mtl)?(?=\s)", "polar": r"polar\s+skate(?:\s+co)?", "wtw": r"where\s+the\s+wood",
@@ -128,6 +128,7 @@ _KINDS: list[tuple[str, re.Pattern]] = [(name, _rx(words)) for name, words in (
     ("bomber", r"bombers?|ma-?1|varsity\s+jackets?|letterman|baseball\s+jackets?"), ("coat", r"coats?|parkas?|trench"), ("jacket", r"jackets?|jkt|blouson|harrington|blazers?"), ("longsleeve", r"long\s?-?sleeved?(?:\s+(?:t-?\s?shirts?|tees?|tops?))?|l/s(?:\s+(?:t-?\s?shirts?|tees?|tops?))?|ls(?:\s+tees?)?"),
     ("tee", r"t-?\s?shirts?|tees?|t\s+shirts?"), ("jersey", r"(?:football\s+)?(?:football|home|away|third|fourth|3rd|4th|match|goalkeeper|soccer|basketball|hockey|baseball)\s+(?:football\s+)?(?:shirts?|jerseys?|kits?)|jerseys?"), ("polo", r"polos?(?:\s+shirts?)?|rugby(?:\s+(?:shirts?|tops?))?"), ("crew", r"crew\s?-?necks?(?:\s+(?:sweat\s?shirts?|jumpers?|sweaters?))?|sweat\s?shirts?|crews?"),
     ("knit", r"jumpers?|sweaters?|knits?|knit\s?wear|cardigans?|pull\s?overs?|(?:half|quarter|1/4|1/2)\s?-?\s?zips?"), ("shirt", r"shirts?|blouses?"), ("top", r"(?<!set[\s-])(?<!lap\s)(?<!table\s)(?<!work\s)tops?(?!\s+(?:box|loader|up|trumps?|gun|of|quality|secret|class|rated|coat))|bras?|bodysuits?|tanks?"), ("dress", r"dress(?:es)?|skirts?|skorts?"), ("scrubs", r"onesies?|jumpsuits?|pyjamas?|robes?|dungarees?|overalls?"),
+    ("smock", r"smocks?"),  # (after "smock dress" and "smock top". No jacket: the two of one line are two garments)
 )]
 _LOW_ONLY_RE = re.compile(r"nb|airmax|samba|gazelle|spezial|campus|xt|gel|ugg|yeezy(?:350|380|450|700|slide|foam)|total90|p6000|v2k|vomero|cortez")
 _PLAIN_HEIGHTS = {"airforce1": "low", "jordan11": "high"}  # nobody writes it for the usual one, but everybody for the other
@@ -154,9 +155,9 @@ _WORN_WITH_LEGO_RE = _rx(r"(?:adidas|nike|levi'?s|crocs|converse)\s*(?:x|×|&)?\
 
 # ---- who it is for -----------------------------------------------------------------------------------------------
 _AGES = {
-    "gs": _rx(r"gs|grade[\s-]+school|big\s+kids?'?|older\s+kids?'?|juniors?|jr|jnr|youths?|(?:uk\s?|us\s?|size\s?)?\d(?:\.5)?\s?y(?:outh)?|\d{1,2}\s?-\s?\d{1,2}\s?(?:years?|yrs?)|(?:age|aged)\s+\d{1,2}(?:\s?-\s?\d{1,2})?"),
-    "ps": _rx(r"ps|pre-?\s?school|little\s+kids?'?|younger\s+kids?'?|(?:uk\s?|us\s?|size\s?)?1?\d(?:\.5)?\s?[ck](?:\s?-\s?\d+[cky])?"),
-    "td": _rx(r"td|toddlers?'?|infants?'?|bab(?:y|ies)|cribs?|bt|i(?=\s*\))|(?:\d{1,2}\s?-\s?)?\d{1,2}\s?(?:months?|mths?|m)(?=\s+old|\s*$)"),
+    "gs": _rx(r"gs|bgs|ggs|grade[\s-]+school|big\s+kids?'?|older\s+kids?'?|juniors?|jr|jnr|youths?|(?:uk\s?|us\s?|size\s?)?\d(?:\.5)?\s?y(?:outh)?|\d{1,2}\s?-\s?\d{1,2}\s?(?:years?|yrs?)|(?:age|aged)\s+\d{1,2}(?:\s?-\s?\d{1,2})?"),
+    "ps": _rx(r"ps|bps|gps|pre-?\s?school|little\s+kids?'?|younger\s+kids?'?|(?:uk\s?|us\s?|size\s?)?1?\d(?:\.5)?\s?[ck](?:\s?-\s?\d+[cky])?"),
+    "td": _rx(r"td|inf|binf|ginf|toddlers?'?|infants?'?|bab(?:y|ies)|cribs?|bt|i(?=\s*\))|(?:\d{1,2}\s?-\s?)?\d{1,2}\s?(?:months?|mths?|m)(?=\s+old|\s*$)"),
     "kids": _rx(r"kids?'?s?|child(?:ren)?'?s?|boys?'?|girls?'?"),
     "women": _rx(r"wom[ea]n'?s?|wmns?|wms|ladies|w'?s|w(?=\s*\)|\s*$)|girls\s+fit"), "men": _rx(r"men'?s?|mens|male|m'?s")}
 _YOUNG = frozenset({"gs", "ps", "td", "kids"})
@@ -212,7 +213,7 @@ _CLOTHS = frozenset("velour leather suede denim corduroy cord canvas nylon mesh 
 # What a shop says about it and a seller may leave out, or the other way round
 _DESCRIBES = _CUTS | frozenset("""ready performance-ready fit print graphic classic heritage stretch padded technical packable hooded hoodie hood hoody sweatshirt pullover full half quarter zip zipped zipper front back chest pocket pockets sleeve short long lined brushed material fabric panelled soft
 jacket coat top tops shirt tee sneaker low-top high-top lace lace-up up ankle comfort cushioned foam sole toe hat cap beanie bag pant trouser jogger bottom cargo jersey brief boxer pack 2l 3l dri dry crew neck neckline funnel
-performance training gym outdoor hiking winter summer everyday sweat adjustable curved peak brim fitted snapback ski snow skiing snowboard snowboarding tour live 25 26 pro pregame game signature basketball gum outsole bluetooth wireless rucksack detachable medium med l/s logo dyed strapback heel moulded gat dearborn reimagined polished nubuck big bubble handball""".split())
+performance training gym outdoor hiking winter summer everyday sweat adjustable curved peak brim fitted snapback ski snow skiing snowboard snowboarding tour live 25 26 pro pregame game signature basketball gum outsole bluetooth wireless rucksack detachable medium med l/s logo dyed strapback heel moulded gat dearborn reimagined polished nubuck big bubble handball licensed hem closed relax""".split())
 _USED_RE = _rx(r"used|pre-?\s?(?:owned|loved|worn)|second\s?hand|worn(?!\s+(?:look|effect|in\s+look))|vnds|vgc|euc|guc|(?:very\s+)?good\s+(?:used\s+)?cond\w*|(?:great|excellent|fair|decent|used)\s+cond\w*|\d{1,2}(?:\.\d)?\s?/\s?10|tried\s+on|wore\s+(?:once|twice)|try\s+on\s+only|refurb\w*|restored|reglued|cleaned|sole\s*swap|"
                 r"b-?\s?grades?|seconds|defect\w*|faulty|damaged?|stain\w*|flaws?|marks?|scuff\w*|creas\w*|beaters?|no\s+(?:box|lid)|without\s+(?:the\s+)?(?:box|lid)|missing\s+(?:box|lid)|replacement\s+box|wrong\s+box|damaged\s+box|box\s+damage")
 _COPY_RE = _rx(r"(?<!margiela\s)replicas?|reps?|fakes?|ua\s+(?:quality|batch|pair)|1:1|inspired(?:\s+by)?|(?:style|type)\s+(?:hoodie|tee|trainers)|bootleg|custom(?:s|ised|ized|\s+made)?|hand\s?-?painted|unbranded|dupe|lookalike|parody|unofficial|fan\s?made|aftermarket")
@@ -277,7 +278,7 @@ _CHATTER_RE = re.compile(r"\(\s*was\b[^)]*\)|\bwas\s+£\s?\d[\d.,]*|\s@\s*[\w .&
 
 _OUTER_RE = _rx(r"jackets?|coats?|puffers?|puffas?|parkas?|gilets?|vests?|anoraks?|down")
 _SPELLINGS = [(_rx(words), f" {one} ") for words, one in (
-    (r"stone[\s-]+wash(?:ed)?", "stonewashed"), (r"wax", "waxed"), (r"p\*nk", "pnk"), (r"fourth", "4th"), (r"third", "3rd"), (r"man(?:chester)?\s+(?:utd|united)(?:\s+f\.?c\.?)?|mufc", "manchester united"),
+    (r"jordan\s+air(?=\s+\d{1,2}\b)", "air jordan"), (r"stone[\s-]+wash(?:ed)?", "stonewashed"), (r"wax", "waxed"), (r"p\*nk", "pnk"), (r"fourth", "4th"), (r"third", "3rd"), (r"man(?:chester)?\s+(?:utd|united)(?:\s+f\.?c\.?)?|mufc", "manchester united"),
     (r"man(?:chester)?\s+city(?:\s+f\.?c\.?)?|mcfc", "manchester city"), (r"f\.?c\.?(?=\s+(?:barcelona|bayern|porto|inter))|(?<=\w\s)f\.?c\.?(?=\s+(?:home|away|3rd|4th|third|fourth|shirt|kit|jersey))", " "), (r"spzl", "spezial"), (r"rain\s+cloud", "raincloud"), (r"fold\s+over", "foldover"),
     (r"blk", "black"), (r"wht", "white"), (r"gry", "grey"), (r"brn", "brown"), (r"nvy", "navy"), (r"travis\s+scot", "travis scott"), (r"jaritos", "jarritos"), (r"doc\s+mart[ie]ns?", "dr martens"), (r"slip\s+on(?=.*\bmule)", " "), (r"\d+\s*-?\s*eye(?:let)?s?(?=\s)", " "), (r"for\s+all\s+time", " "), (r"kill\s+bill", " "), (r"\d{7}\s?-\s?[a-z]{3,4}(?=\s)", " "), (r"tech\s+fleece\s+windrunner", "tech fleece"), (r"fleece(?=\s+(?:crew|sweat\s?shirt))", " "),
     (r"\d{2,3}(?:\s?-\s?\d{2,3})?\s?cm|(?:chest\s+)?(?<!club\s)c\s?\d{2}(?:\s?/\s?\d{2,3})?|v00\d\d|m[a-z]{2}\d{4}[a-z]{2}\d\d", " "))]
@@ -288,7 +289,7 @@ _ADDRESS_RE = re.compile(r"https?://\S+|\b[\w-]+\.(?:com|co\.uk)\b\S*", re.IGNOR
 
 # Models that nothing else is called; every other name needs its maker, a word for shoes or a size beside it
 _UNMISTAKABLE_RE = re.compile(r"jordan|airforce1|airmax|yeezy|foamposite|hydro|nb|spezial|stansmith|oldskool|sk8hi|knuskool|chuck|shox|vomero|gel|kayano|moonshoe|speedcross|uggtasman|uggtazz|uggultramini|wallabee|total90|cryoshot|airdt|ultraboost")
-_SHOE_SIGN_RE = re.compile(rf"{_SHOE_WORD_RE.pattern}|\b(?:og|protro|qs|sb|gs)\b|\b(?:uk|eu)\s?\d{{1,2}}(?:\.5)?\b|\bdunks?\s+(?:low|high|mid)\b|\bair\s+rift\b|\bbape\s*sta\b", re.IGNORECASE)
+_SHOE_SIGN_RE = re.compile(rf"{_SHOE_WORD_RE.pattern}|\b(?:og|protro|qs|sb|gs)\b|\b(?:uk|eu)\s?\d{{1,2}}(?:\.5)?\b|\bdunks?\s+(?:low|high|mid)\b|\bair\s+rift\b|\bbape\s*sta\b|\badistar\b", re.IGNORECASE)
 # What else carries such a name, or a maker's among many: electronics, bottles, cards, lamps in the shape of a shoe
 _GADGET_RE = _rx(r"head\s?(?:sets?|phones?)|ear\s?buds?|laptops?|mac\s?book\w*|ipads?|kindle|tablets?|galaxy\s+(?:tab|s\d+|watch|book)|quadro|geforce|graphics\s+card|soundbar|speakers?|tv|oled|qled|set[\s-]top|top\s+box|sleeping\s+bags?|tents?|"
                  r"(?:night\s+|desk\s+|lava\s+|table\s+)?lamps?|night\s?lights?|wall\s+art|ornaments?|baubles?|clocks?|whisk(?:y|ey)|single\s+malt|\d+\s?cl|squishmallows?|vintage\s+collection|marvel\s+legends|elite\s+trainer|etbs?|paradox\s+rift|manga|"
@@ -936,11 +937,16 @@ def _model_words(model: str) -> list[str]:
 _KIND_WORDS = {"tee": "", "ziphood": "zip", "longsleeve": "long sleeve", "trackjacket": "track jacket", "trackpants": "track", "snowpants": "snow", "glasses": "", "crew": "", "knit": "", "shell": "jacket", "coat": "", "trousers": "", "hoodie": "", "puffer": "", "top": "", "scrubs": "", "swim": "", "dress": ""}
 
 
+def _told_apart(number: str, title: str) -> bool:
+    """Is this the 6 of "Puma Ultra 6 Pro"? Not the one of "Sizes 6 to 12", "3 Pairs", "3/4 sleeve" or "VL Court 3.0"."""
+    return number.isdigit() and re.search(rf"(?<!\bsize)(?<!\bsizes)(?<!\bof)(?<!\buk)(?<!\beu)(?<=[a-z])\s{number}\s+(?!to\b|x\b|pairs?\b|packs?\b|pcs\b|pieces?\b|colou?rs?\b|years?\b|for\b)[a-z]", title, re.IGNORECASE) is not None
+
+
 def search_words(title: str, limit: int = 7, by_name: bool = False) -> str:
     """What to look for on eBay, where every word has to be in the listing's title. A name of its own ("Coals", "Travis Scott") finds the most,
     since only about half the sellers write the style code; that code comes first where the title has no such name. ``by_name``: the other of the two."""
     said = read(title)
-    own = [w for w in said.names if (w not in _DESCRIBES or w == "neck" and said.kind == "bag") and w not in _CUTS and len(w) > 1]
+    own = [w for w in said.names if (w not in _DESCRIBES or w == "neck" and said.kind == "bag") and w not in _CUTS and (len(w) > 1 or _told_apart(w, title))]
     if by_name and not said.codes:
         own = own[:2]  # the wider of the two: every seller writes the first words of a name
     if said.codes and by_name == bool(said.models and own or len(said.makers - _SHOE_MAKERS) > (not said.shoes)):
@@ -978,9 +984,9 @@ def key(title: str) -> str:
 # price, so an ordinary shoe or garment gets no search: only a name whose goods usually sell above it, or a price far enough below.
 _ARTISTS = frozenset({"travis scott", "virgil abloh", "off white", "corteiz", "palace", "supreme", "patta", "jjjjound", "joe freshgoods", "aime leon dore", "fragment", "union", "concepts", "sacai", "nigel sylvester", "a few good kids", "tekken", "one piece", "costco", "jarritos",
                       "powerpuff girls", "caitlin clark", "drake", "nocta", "bape", "stussy", "denim tears", "awake", "kith", "cactus plant flea market", "satoshi nakamoto", "undefeated", "clot", "ambush", "slam jam", "salehe bembury", "action bronson", "cecilie bahnsen", "kiko kostadinov",
-                      "bad bunny", "pharrell", "stone island", "marvel", "star wars", "pokemon", "rockstar", "well off forever", "lil yachty", "tiffany", "wasted youth", "verdy", "martine rose", "solefly", "lorenzog", "ducks of a feather", "doernbecher", "social status", "a ma maniere", "bodega", "atmos", "parra", "born x raised", "feature", "syna world"})
+                      "bad bunny", "pharrell", "stone island", "marvel", "star wars", "pokemon", "rockstar", "well off forever", "lil yachty", "tiffany", "wasted youth", "free the youth", "verdy", "martine rose", "solefly", "lorenzog", "ducks of a feather", "doernbecher", "social status", "a ma maniere", "bodega", "atmos", "parra", "born x raised", "feature", "syna world"})
 # Models that sell above the shop's price more often than not, in any colour
-_HOT_MODELS = frozenset({"kobe4", "kobe5", "kobe6", "kobe8", "mind001", "mind002", "cryoshot", "hydro11", "shoxr419", "jellyfish"})
+_HOT_MODELS = frozenset({"kobe4", "kobe5", "kobe6", "kobe8", "mind002", "cryoshot", "hydro11", "shoxr419", "jellyfish"})
 # These do in the old colours only: black, cement, bred. The names are what a title can say of that
 _RETROS = frozenset({"jordan1", "jordan3", "jordan4", "jordan5", "jordan11"})
 _GOOD_NAMES = re.compile(r"\b(?:black\s+cat|white\s+cement|black\s+cement|bred|wolf\s+grey|space\s+jam|concord|gamma\s+blue|lost\s*(?:&|and|\+)?\s*found|chicago|shattered\s+backboard|metallic|military\s+(?:black|blue)|fire\s+red|cool\s+grey|royal|shadow|infrared|legend\s+blue|cherry|jubilee|gratitude|playoffs?|bin\s+23)\b", re.IGNORECASE)
@@ -1001,11 +1007,13 @@ _KEEPS = {
                      "palm angels", "casablanca", "golden goose", "alexander mcqueen", "our legacy", "belstaff", "parajumpers", "gentle monster", "oakley", "ralph lauren", "lululemon", "maison mihara", "miu miu", "fendi", "hermes", "loro piana", "valentino", "christian louboutin", "jimmy choo"}),
     0.65: frozenset({"nike", "jordan", "new balance", "asics", "salomon", "adidas", "yeezy", "represent", "trapstar", "fear of god", "syna world", "dr martens", "timberland", "on", "hoka", "clarks", "vans", "converse"}),
 }
+# Whose shoes keep little, and are worth a look all the same when they are nearly given away: "Puma Ultra 6 Pro football boots £12, was £130"
+_NEARLY_FREE, _KEEPS_LITTLE = 0.85, frozenset({"puma", "reebok", "mizuno", "saucony", "under armour"})
 # Their winter coats keep the most of all: a North Face Nuptse at £170 instead of £315 sells for £265
 _WARM = frozenset({"puffer", "fleece", "jacket", "coat", "shell"})
 _WARM_NAMES = _KEEPS[0.40] | {"the north face", "carhartt", "barbour", "cp company", "parajumpers", "belstaff"}
 # Shoes whose colours keep a price near the shop's: a third off is already a profit
-_KEEPS_MODELS = _RETROS | _HOT_MODELS | {"jordan2", "jordan6", "jordan7", "jordan8", "jordan9", "jordan10", "jordan12", "jordan13", "jordan14", "jordan17", "nb990v3", "nb990v4", "nb991v1", "nb991v2", "nb992v", "nb993v", "foamposite", "foampositeone", "foampositepro", "jellyfish", "uggtasman", "uggtazz", "uggultramini"}
+_KEEPS_MODELS = _RETROS | _HOT_MODELS | {"jordan2", "jordan6", "jordan7", "jordan8", "jordan9", "jordan10", "jordan12", "jordan13", "jordan14", "jordan17", "nb990v3", "nb990v4", "nb991v1", "nb991v2", "nb992v", "nb993v", "foamposite", "foampositeone", "foampositepro", "jellyfish", "mind001", "uggtasman", "uggtazz", "uggultramini"}
 _WORN_ALL_YEAR = frozenset({"airmaxplus", "airmaxplus3", "airmaxplusdrift", "airmax95", "airmaxdn", "airmaxdn8"})  # asked for in Britain in any colour
 _TECH_FLEECE_RE = re.compile(r"\btech\s+fleece\b", re.IGNORECASE)
 _PLAIN_WORTH = frozenset({"hoodie", "ziphood", "jersey", "puffer", "bomber", "tracksuit", "trackjacket"})
@@ -1052,8 +1060,12 @@ _SIZE_BEHIND_RE = re.compile(r"\s*[-/|,(]\s*(?:(?:size|sz)\s*)?(?:uk|us|eu)?\s*(
 
 
 def without_size(title: str) -> str:
-    """"Travis Scott x Air Jordan 1 Low - UK 6": a post for each size is one shoe."""
-    return _SIZE_BEHIND_RE.sub("", title or "").strip() or (title or "")
+    """"Travis Scott x Air Jordan 1 Low - UK 6": a post for each size is one shoe. And a name said twice is said once: SNKRS writes
+    "Shox R4 x Corteiz | Nike Shox R4 x Corteiz | Men's Shoes"."""
+    parts = [p.strip() for p in (title or "").split(" | ")]
+    parts = [p for i, p in enumerate(parts) if not any(j != i and f" {p.lower()} " in f" {other.lower()} " and (p.lower() != other.lower() or j < i) for j, other in enumerate(parts))]
+    said = " | ".join(parts)
+    return _SIZE_BEHIND_RE.sub("", said).strip() or (title or "")
 
 
 def described(title: str) -> str:
@@ -1097,6 +1109,8 @@ def edge(title: str, price: float | None = None, was: float | None = None, buyer
         cut = 1 - price / was
         if any(cut >= (least if least < 0.6 or kind == SNEAKERS else ORDINARY_CLOTHES) and said.makers & makers for least, makers in _KEEPS.items() if not (young and least > 0.6)) or (not young and (cut >= 0.33 and said.models & _KEEPS_MODELS or cut >= 0.35 and said.kind in _WARM and said.makers & _WARM_NAMES or cut >= 0.40 and said.models & _WORN_ALL_YEAR or cut >= 0.5 and _TECH_FLEECE_RE.search(title))):
             return f"{round(cut * 100)}% off a name that keeps its price"
+        if kind == SNEAKERS and not young and cut >= _NEARLY_FREE and said.makers & _KEEPS_LITTLE:
+            return f"{round(cut * 100)}% off the shop's old price"
     if young and not said.models & {"kobe6", "kobe5", "kobe4"}:
         return ""  # children's pairs sell a third lower
     if kind == SNEAKERS:
@@ -1112,7 +1126,7 @@ def edge(title: str, price: float | None = None, was: float | None = None, buyer
             return "a model that sells above the shop's price"
         if "dunk" in said.models and "sb" in said.versions and any(w not in _DESCRIBES for w in said.names):
             return "a named SB Dunk"
-        if said.models & {"oldskool"} and re.search(r"\b(?:lx|premium|otw)\b.*\b36\b|\b36\b.*\b(?:lx|premium|otw)\b", title, re.IGNORECASE):
+        if any(m.startswith("oldskool") for m in said.models) and re.search(r"\b(?:lx|premium|otw)\b.*\b36\b|\b36\b.*\b(?:lx|premium|otw)\b", title, re.IGNORECASE):
             return "Vans' premium line"
         if said.models & _RETROS and "low" not in said.heights and "mid" not in said.heights and _GOOD_NAMES.search(title):
             return "one of the old colours"

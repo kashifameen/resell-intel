@@ -1,6 +1,37 @@
 # Handover: Resell Intel
 
-_Last updated: 28 Dec 2026, night (sneakers and streetwear are read and shown where they resell well: live, pull request 21, merged at 04:26 UTC on 28 Dec under the user's standing go-ahead; a post that says nothing is left to buy is no longer told as a deal: live, pull request 18, merged at 20:04 UTC on the user's word; the "BIG PRICE CUT" alert and the daily check of the posts blocked on 26 Dec are live: pull request 16, merged at 10:50 UTC on the user's word; "Limited Drops" and the vinyl scarcity filter are live: pull request 14, merged by the user on 26 Dec at 19:38 UTC; pull request 13, "Past alerts" and "Long-term holds", was merged the same day at 16:45 UTC). Update this file at the end of any session that changes things._
+_Last updated: 28 Dec 2026, morning (the daily check of the posts blocked on 27 Dec, first section; sneakers and streetwear are read and shown where they resell well: live, pull request 21, merged at 04:26 UTC on 28 Dec under the user's standing go-ahead; a post that says nothing is left to buy is no longer told as a deal: live, pull request 18, merged at 20:04 UTC on the user's word; the "BIG PRICE CUT" alert and the daily check of the posts blocked on 26 Dec are live: pull request 16, merged at 10:50 UTC on the user's word; "Limited Drops" and the vinyl scarcity filter are live: pull request 14, merged by the user on 26 Dec at 19:38 UTC; pull request 13, "Past alerts" and "Long-term holds", was merged the same day at 16:45 UTC). Update this file at the end of any session that changes things._
+
+## Daily check of the posts blocked on 27 Dec, and the first morning of sneakers (28 Dec 2026)
+
+Read: all 652 posts kept for 27 Dec and 385 of the 426 kept for 28 Dec up to 09:00 UTC (without `bulky` and `digital_code`). **The log keeps at most 40 posts a day per channel and reason (15 for `ordinary_shoes`), so there were more.** About 26 of the 652 were held back wrongly, most of them only perhaps worth something; nothing certain was lost.
+
+| Fault | Mended | Where |
+|---|---|---|
+| Five paid searches in one day went to flights, a night train, a cashback offer and a trade-in voucher | Out at the door (`excluded_category`), by the shop the deal site names (`_NO_GOODS_SHOP_RE`) or its own page being a `hotukdeals.com/vouchers/` one, not by words like "flight" that stand in product names too. What a cinema sells to keep (popcorn buckets, tumblers) stays in | `normalizer._what_it_is` |
+| "I have used that was price as the benchmark" made a new Funko 5-pack second-hand; "Game Key Card" and "single-player" made boxed Switch 2 games single trading cards | Both understood | `normalizer.py` |
+| The label **Free The Youth** was read as a children's size, so the only sneaker drop of the morning's research run was refused | A maker of its own | `streetwear.py` |
+| size? writes "Jordan Air 4", SNS leaves "adidas" out of "Adistar Jellyfish", Offspring and Office write maker, model and colour on lines of their own, the line for Vans' LX never fired (the model is called `oldskool36`), a smock of the SPZL line was a shoe | Read as what they are. **Only a colour, or the model behind a bare maker, is joined to a title** (`_whole_title`): any other second line (stock, price, a day) says something about the product. A smock is a kind of its own, no jacket | `streetwear.py`, `normalizer.flatten_payload` |
+| **Nike Mind 001 was called "a model that sells above the shop's price"**: it sells for about £80 to £105 against £79.99 and is always to be had | Off that list; a third off or 12 orders still show it | `streetwear._HOT_MODELS` |
+| Football boots at a tenth of the old price (House of Fraser, Puma £12, was £130) never got a look | Adults' shoes by Puma, Reebok, Mizuno, Saucony and Under Armour from 85% off, inside the few searches for what is only reduced (`WORN_CUTS`) | `streetwear._KEEPS_LITTLE` |
+| Searches cut off before the word that names the thing ("ted baker women's closed hem fleece"), or with words no seller writes ("825gb", "discount", "key", "licensed") | Garments lose "men's" first when it gets long; those words are gone | `same_item._name_words`, `streetwear._DESCRIBES` |
+| The Argos stock checker's help text ("Buying Process") was taken for the product | Left out when the post has a product | `normalizer.flatten_payload` |
+| The Corteiz x Nike Shox R4 stood twice on `/drops`, as "Pre-order, dispatch around 30 Dec" | One card for one shoe; "On sale Wed 30 Dec 08:00", under "Coming up", with "Open shop page" until then. A page without a style code is joined only when exactly one card with a code fits. Where the shop named only the day: "(usual hour, not confirmed)" (new column `drop_items.hour_said`). A later post that says less ("Coming soon", a bare date) takes neither the hour nor the wait back | `drop_board._drop_opens`, `_each_once`, `drop_day.Coming.hour_said`, `_names_hour`, `drop_items._fill` |
+
+Each has a test with the real post: `tests/test_triage_28_dec.py`, `test_drops_page.py`, `test_streetwear.py`.
+
+**How it was checked:** two independent reviews, each finding confirmed by a second checker. The first found 23 things, 15 of them worth mending; the second, on those mends only, 12, of which 9. The worst, all mended with a test: "I have used this once price is £50" passed as new; a double-breasted coat and a smock were priced from other garments; a discount code in a title took the words behind it along, so an RTX 5050 laptop was priced as an RTX 5070; an announced shoe left the page at midnight before its own drop. **Rules that came out of it:** an exception for one real sentence should fit only that sentence; say what belongs to a name rather than list what does not. Of the 1,078 real posts of the two days, 49 are now treated differently, all on purpose. Left alone: "single player rookie card" passes as no single card (nobody writes that of a footballer).
+
+**What the first morning showed**
+- **The first real sneaker alert** came at 08:17 UTC: COMING DROP, Corteiz x Nike Shox R4, SNKRS, 30 Dec 08:00, £174.99, value unknown. Its jacket, bottoms and bag stayed quiet as one collection, as meant.
+- The research run of 06:43 did put a sneaker drop into issue #3 (Free The Youth x Air Jordan 3, 22 January); nine of its ten drops were shown. The Air Jordan 4 "Bin 23" (SNKRS, 30 Dec 08:00, £319.99) stands on `/drops`; last sale about £650 on StockX UK.
+- One notice by 09:00, so 3 a day are not too many so far.
+- New channels since 04:28 UTC: `unfiltered-shopify-uk-eu` (over half in foreign money), `offcuts` (graded stock, refused as second-hand), `ebay-outlet`, `nike-gb-active`, `prodirect` (2 deals), `adidas` (1), `asos`, `nike-snkrs-gb`. All 60 `ordinary_shoes` read: right but for the faults above.
+- All six `sold_out` posts of the two days were really gone.
+
+**Next:** read `ordinary_shoes` and `not_priced_*` of 28 Dec tomorrow; do the shoes from 85% off bring deals or only cost searches; is the Corteiz pair still one card once both pages are live on 30 Dec (a card counts as announced only until a post says it is there).
+
+**Ideas, not built:** a remembered shop price per Argos and Smyths product number, because their in-store posts never name one (a sealed Destined Rivals Elite Trainer Box near Crewe was lost that way); the Argos "No Stock Found" list as a sign that something is scarce; a second, wider search for designer goods.
 
 ## Sneakers and streetwear: live since 28 Dec 2026, 04:28 UTC (pull request 21, `a1c5054`; the version before it is `70f168c`)
 
@@ -40,9 +71,9 @@ The user, 28 Dec, after a Palace drop they missed: **"Don't drop anything from n
 **Good to know**
 - Prices of shoes fall by about 13% in the first five weeks, junior sizes sell for about a third less. Most evidence on what resells is American.
 - **Do not point a reader at palaceskateboards.com** (its robots.txt bars Claude's readers), nor at Selfridges, soleretriever, supremecommunity, thedropdate, drop-list, goat, Grailed or eBay pages (they refuse). peachypings.com's terms bar copying its calendar. Coming drops come from the daily research list instead.
-- Seen live at 04:39 UTC: 59 of the 71 channels of the two hubs are watched (the other 12: logs, chat, FAQs, other countries, 2 hidden ones), the first shoe post (`#adidas`) came in and was left out as an ordinary one. It was night: no good drop had come through yet, so **the first real alert is still to be seen**.
-- The three scheduled tasks were changed at 04:35 UTC, only in the sentences about shoes, and read back letter for letter: the radar (lanes `sneakers` and `streetwear` in "drops", at most 8) and both hourly valuers. **To check on 28 Dec:** did the 06:38 run put sneaker drops into issue #3, and does `/drops` show them? Not changed: the weekly channel review (`trig_01DuvC3NiHdHNR2ryWTwa6KT`) and the daily triage still say that footwear stays out; that is superseded.
-- Next: `/api/blocked?reason=ordinary_shoes` of the first days, to look for something good that was left out; `/api/channels` for what the new channels bring; whether 3 notices a day are too many or too few.
+- Seen live at 04:39 UTC: 59 of the 71 channels of the two hubs are watched (the other 12: logs, chat, FAQs, other countries, 2 hidden ones), the first shoe post (`#adidas`) came in and was left out as an ordinary one. It was night: no good drop had come through yet, so the first real alert came later, at 08:17 UTC.
+- The three scheduled tasks were changed at 04:35 UTC, only in the sentences about shoes, and read back letter for letter: the radar (lanes `sneakers` and `streetwear` in "drops", at most 8) and both hourly valuers. Checked on 28 Dec: they work (see the daily check above). Not changed: the weekly channel review (`trig_01DuvC3NiHdHNR2ryWTwa6KT`) and the daily triage still say that footwear stays out; that is superseded.
+- Next: whether 3 notices a day are too many or too few, once a few days have passed.
 
 ## Nothing left to buy: live since 27 Dec, 20:07 UTC (pull request 18, `14e7abc`; the version before it is `242f83a`)
 
