@@ -349,7 +349,7 @@ _SIGNED_RES = [
 _JOINED_RES = [
     (re.compile(rf"(?im)^([^\w\n]*(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\s+)?\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?{_MONTH}(?:,?\s+20\d\d)?)[^\w\n]*\n[^\w\n]*(?=\d{{1,2}}(?:[:.]\d\d)?\s?[ap]m\b)"), r"\1 "),
     (re.compile(r"(?im)\b(ends|ending|until|closes|expires)[^\w\n]*\n[^\w\n]{0,12}(?=(?:to(?:day|night|morrow)|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b|\d)"), r"\1 "),  # "Sale ends / Tonight 11pm"
-    (re.compile(r"(?im)^([^\w\n]*(?:click\b[^\w\n]{0,3}(?:and\s+)?)?collect(?:ion)?\b[^\n]{0,30})\n[^\w\n]{0,12}(?=to(?:day|night)\b)"), r"\1 "),  # when it can be fetched
+    (re.compile(r"(?im)^([^\w\n]*(?:click\b[^\w\n]{0,3}(?:and\s+)?)?collect(?:ion)?\b(?!\s*:)[^\n]{0,30})\n[^\w\n]{0,12}(?=to(?:day|night)\b)"), r"\1 "),  # when it can be fetched
     (re.compile(r"(?im)^([^\w\n]*(?:release|launch|drop)\s+date\W*)\n"), r"\1: "),
     (re.compile(r"(?im)^([^\w\n]*(?:release|launch|drop)(?:\s+date)?\s*:[^|\d\n]*)\|"), r"\1 "),  # "Launch: END. | 02 Jan 2027 | 00:01"
     (re.compile(r"(?i)(\b(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\s+\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?[a-z]{3,9})\.\s+(?=\d{1,2}(?:[:.]\d\d)?\s?[ap]m)"), r"\1 "),
@@ -433,6 +433,8 @@ def still_to_come(title: str, text: str, now: datetime | None = None, known: str
                 return None  # sizes with what is left of each: its release date is only late
             if gone and not found[2] and len(found[1]) > 10:
                 found = found[0], found[1][:10] + gone.at[10:], True
+                if found[1] <= f"{now:%Y-%m-%dT%H:%M}":
+                    return None  # "Launch Time: 07:00 / Launch Date: 28/12/2026", read at one minute past seven
             words = _STAMP_RE.sub(lambda s: f"{datetime.fromtimestamp(int(s[1]), LONDON):%A %-d %B, %H:%M}" if int(s[1]) < 4_000_000_000 else "", said)
             return Coming(words[:90], found[1])
         if soon is None and _NOT_YET_RE.match(bare):

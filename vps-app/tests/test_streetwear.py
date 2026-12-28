@@ -1198,6 +1198,11 @@ def test_and_what_is_no_shoe_does_not_become_one(title):
     ("Raffle ends tonight\n📅 Thursday 31 December 8am", 9, "2026-12-31T08:00"),
     ("Release Time: 08:00\nAvailable Sizes: UK 7, UK 8, UK 9", 20, None),
     ("Launch Time: 08:00\nTotal Stock: 23", 20, None),
+    ("Launch Time: 00:00\nLaunch Date: 28/12/2026\nSizes: UK 7, UK 8", 0, None),
+    ("Launch Time: 07:00\nLaunch Date: 28/12/2026\nSizes: UK 7, UK 8", 7, None),
+    ("Launch Time: 07:00\nLaunch Date: 28/12/2026\nSizes: UK 7, UK 8", 6, "2026-12-28T07:00"),
+    ("Release Time: 08:00\nRelease Date: Today", 9, None),
+    ("Collection: Winter 26 Week 6\nToday 11am", 9, "2026-12-28T11:00"),
     ("Release Time: 08:00\nUK 7\nUK 8\nUK 9", 20, None),
     ("SNKRS tomorrow 8am\nOnly 3 left at Size?", 9, None),
 ])
