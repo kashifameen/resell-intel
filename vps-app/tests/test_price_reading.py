@@ -65,7 +65,7 @@ def no_ai(app, monkeypatch):
     app.state.settings.backlog_min_priority = 3
     app.state.claude_backlog.settings = app.state.settings
     app.state.worker_pool.settings = app.state.worker_pool.fast_price.settings = app.state.settings
-    monkeypatch.setattr(ebay_uk, "COMPSAPI", SimpleNamespace(has_spare=lambda: True, left_today=lambda: 300, on_pace=lambda: 50, paid_plan=True))
+    monkeypatch.setattr(ebay_uk, "COMPSAPI", SimpleNamespace(has_spare=lambda: True, left_today=lambda: 300, on_pace=lambda: 50, spare=lambda **k: 50, paid_plan=True))
     return app.state.worker_pool
 
 
@@ -239,7 +239,7 @@ def test_unproven_channels_cannot_use_up_the_searches(app, client, no_ai, monkey
     picker = app.state.channel_picker
     monkeypatch.setattr(picker, "should_watch", lambda *a: True)
     monkeypatch.setattr(picker, "is_proven", lambda *a: proven)
-    monkeypatch.setattr(app.state, "comps_api", SimpleNamespace(paid_plan=True, has_spare=lambda: spare, on_pace=lambda: 5 if spare else 0, spare=lambda **k: 5 if spare else 0))
+    monkeypatch.setattr(app.state, "comps_api", SimpleNamespace(paid_plan=True, has_spare=lambda: spare, on_pace=lambda: 5 if spare else 0))
     monkeypatch.setattr(app.state.free_screener, "submit", lambda lead: False)
     monkeypatch.setattr(app.state.worker_pool, "enqueue_nowait", lambda lead: True)
     reply = client.post("/api/ingest", headers={"X-API-Key": app.state.settings.ingest_secret}, json={

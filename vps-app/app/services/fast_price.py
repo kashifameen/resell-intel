@@ -116,7 +116,7 @@ class FastPrice:
         maker = post_brand(text) if post is not None and not is_hype(post.title) and not model_numbers(post.title) else ""
         number = number_in_post(text, urls) if post is not None and names_lego_set(post.title) else ""
         if post is None or not (post.price and post.title and shop) or is_multi(post.title) or names_two_sets(post.title) \
-                or not (number or names_product(without_brand(post.title, maker))):  # "Ribbed Scarf" names nothing, whoever makes it
+                or not (number or names_product(post.title if is_worn(post.title) else without_brand(post.title, maker))):  # "Ribbed Scarf" names nothing, whoever makes it
             lead.not_priced = "not_priced_unclear_post"
             self.stats["not_priced_unclear_post"] += 1
             return None

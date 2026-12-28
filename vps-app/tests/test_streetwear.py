@@ -115,6 +115,25 @@ def test_only_sales_of_this_colour_model_and_age_count(title, sale_title, same):
     assert streetwear.same(title, sale_title, "Brand New", TODAY) is same
 
 
+def test_a_known_shoe_whose_colour_the_shop_leaves_out_is_worth_the_cheaper_half_of_its_plain_colours():
+    """House of Fraser, 24 Dec: Yeezy Quantum £22 (was £220), New Balance 650R £16 (was £155). Neither post says a colour."""
+    title = "New Balance Men's 650R Leather Low-Top Trainers"
+    assert streetwear.colour_unsaid(title) and not streetwear.names_one(title) and streetwear.edge(title, 16, 155) and search_words(title) == "new balance 650"
+    sold = [(50, "White Black"), (54, "Navy"), (58, "Green"), (62, "Black"), (66, "White Grey"), (70, "Red White"), (140, "Aime Leon Dore Green"), (52, "White used")]
+    comps = [SoldCompItem(price_gbp=p, title=f"New Balance 650R {c} UK 9", condition="Pre-owned" if "used" in c else "Brand New") for p, c in sold]
+    assert sorted(c.price_gbp for c in agreeing(title, comps)) == [50, 54, 58]
+    assert streetwear.same("Yeezy Men's Quantum Performance-ready Sneakers", "Adidas Yeezy QNTM Barium UK 9 New") and streetwear.same("Women's UGG Classic Short II", "UGG Classic Short II Boots Chestnut UK 5 New")
+    assert not streetwear.same("Yeezy Men's Quantum Performance-ready Sneakers", "Yeezy Boost 700 UK 9 New") and not streetwear.colour_unsaid("Nike trainers") and not streetwear.colour_unsaid("Palace Hoodie")
+    assert product_key(title) == ""  # no drop is told of it, no order counted
+    deal = SimpleNamespace(title=title, category="clothes", net_profit_gbp=30, qualified=True, buy_price_gbp=16, avg_sold_price_gbp=54, comps=[], raw_text="x", sku="N/A", brand="New Balance", buy_url="", bundle_items=None)
+    assert "doesn't say the colour" in caution(deal)[1]
+
+
+@pytest.mark.parametrize("title", ["Boxing Day Deals - Puma Ultra 5 Ultimate Boots £42 / Adidas Copa Pure 2 Elite £40 + more", "Dr Martens Winter Sale - Extra 10% Off With Code (400+ Items)", "Up to 50% off Nike trainers"])
+def test_a_post_about_a_whole_sale_is_no_pair_of_shoes(title):
+    assert not streetwear.edge(title, 20, 200)
+
+
 def test_the_rest_of_the_app_asks_the_same_rules():
     title = "Palace Oakley Fleece Black Camo"
     comps = [SoldCompItem(price_gbp=p, title=t, condition="Brand New") for p, t in (
