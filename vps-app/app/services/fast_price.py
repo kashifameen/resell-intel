@@ -27,7 +27,7 @@ from app.services.monitor_embed import (MonitorPost, brand_words, first_shop_url
                                         retailer_name, sold_as, without_brand)
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
-from app.services.prefilter import is_hype, old_price
+from app.services.prefilter import is_hype, old_price, told_was
 from app.services.price_basis import ASK_ESTIMATE, ASK_LABEL, VERIFIED, WIDE_SPREAD, classify_single, is_verified_url
 from app.services.product_key import plain_title, product_key
 from app.services.said_elsewhere import full_title, other_height, told_height
@@ -71,6 +71,11 @@ def read_plain_post(text: str, urls: list[str]) -> MonitorPost | None:
     shop = first_shop_url(text, urls)
     lines = (_EXTRAS_RE.sub(" ", line).strip(" -:|*#>") for line in (text or "").splitlines() if not _NOT_A_TITLE_RE.match(line))
     title = next((" ".join(line.split()) for line in lines if len(re.findall(r"[a-zA-Z]{3,}", line)) >= 2), "")
+    if len(found) == 2 and shop and is_worn(title):  # shoes and clothes: the old price is what makes them worth a look
+        was, title = told_was(next((line for line in (text or "").splitlines() if told_was(line)[0]), ""))
+        title = " ".join(_EXTRAS_RE.sub(" ", title).split()).strip(" -:|*#>()")
+        if was == max(found) and is_worn(title) and 3 <= len(title_tokens(title)) <= 16:
+            return MonitorPost(title=title[:300], product_url=shop, retailer=retailer_name(shop), price=min(found), was_price=was)
     if len(found) != 1 or not shop or not 3 <= len(title_tokens(title)) <= 16:
         return None
     return MonitorPost(title=title[:300], product_url=shop, retailer=retailer_name(shop), price=found.pop())

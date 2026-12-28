@@ -75,6 +75,12 @@ _NO_NAME = set("was rrp usually normally free great good best hot huge big massi
                "today back in stock black friday boxing day january clearance reduced offer gw games workshop list this these the it its is and for with code currently".split())
 
 
+def told_was(text: str) -> tuple[float, str]:
+    """(the old price a line gives, the line without it): "New Balance 650R £16 was £155"."""
+    m = _TOLD_WAS_RE.search(text or "")
+    return (float((m[1] or m[2]).replace(",", "")), f"{text[:m.start()]} {text[m.end():]}") if m else (0.0, text or "")
+
+
 def told_old_price(text: str, title: str, price: float) -> float | None:
     """The first price the title, the description or the message above calls the old one, when it is this product's: nothing between it and
     this post's own price (or the start of its sentence) names something else, and the price it goes with is this post's."""

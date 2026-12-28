@@ -815,10 +815,14 @@ def _what_it_is(unified_text: str, urls: list[str], channel: str = "") -> tuple[
 
 def worn_edge(unified_text: str, urls: list[str]) -> str:
     """Why these shoes or clothes may sell for more than they cost, or "" when they are ordinary ones (services/streetwear.py)."""
+    from app.services.fast_price import read_plain_post
+
     title = _title_line(unified_text)
     if not is_worn(title):
         return ""
     post = read_monitor_post(unified_text, urls)
+    if (post is None or not post.title) and (typed := read_plain_post(unified_text, urls)) is not None and is_worn(typed.title):
+        post, title = typed, typed.title  # by a person: "Travis Scott x Air Jordan 1 Low - £139.99", and the link below
     return streetwear.edge(title) if post is None else streetwear.edge(title, post.price, old_price(post, unified_text))
 
 

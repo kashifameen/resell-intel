@@ -9,6 +9,7 @@ import asyncio
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import text as sql
@@ -20,6 +21,7 @@ from app.services import auctions, streetwear
 from app.services.channel_picker import score_channel
 from app.services.demand import KEEP_DAYS, Demand, is_order_log, order_name
 from app.services.drop_calendar import read_entry
+from app.services.drop_day import still_to_come
 from app.services.lanes import NO_EDGE, SNEAKERS, STREETWEAR, lane_of, why_not_worth
 from app.services.model_check import caution
 from app.services.normalizer import classify_deal_category, normalize_ingest_payload, why_excluded
@@ -528,3 +530,95 @@ def test_shoes_and_clothes_together_leave_the_older_lanes_their_searches(app):
     guard = SearchGuard(app.state.settings.model_copy(update={"lane_search_caps": "vinyl:2/3"}), app.state.session_factory)
     assert not guard._lane_full(SNEAKERS)
     assert guard._lane_full(SNEAKERS, Counter({SNEAKERS: 1, STREETWEAR: 2})) and not guard._lane_full("vinyl", Counter({SNEAKERS: 1, STREETWEAR: 2}))
+
+
+# ---- what the second review found (28 Dec 2026) --------------------------------------------------------------------------
+TRAVIS, SIZE = "Travis Scott x Air Jordan 1 Low OG Velvet Brown", "https://www.size.co.uk/product/ts/1/"
+MONDAY = datetime(2026, 12, 28, 9, 0, tzinfo=ZoneInfo("Europe/London"))
+
+
+def said(*lines):
+    return "\n".join(("[Embed 1]", f"Title: {TRAVIS}", f"URL: {SIZE}", "Price: £139.99", *lines))
+
+
+@pytest.mark.parametrize("line,day", [
+    ("Status: Dropping today 11am", "2026-12-28"), ("Release Date: 29 December 2026", "2026-12-29"), ("Launch: 02/01/2027 08:00", "2027-01-02"), ("Status: Dropping Friday 11am", "2027-01-01"), ("Status: Coming Soon", ""),
+    ("Status: Not yet released", ""), ("Status: Upcoming", ""), ("Release: Friday 1 January 11:00", "2027-01-01"), ("Drops tomorrow at 9", "2026-12-29"), ("Live <t:1798797600:F>", "2027-01-01"), ("Launching at 11:00", "2026-12-28"),
+    ("Will be released on 2 January", "2027-01-02"), ("Launch: 28/12/2026 11:00", "2026-12-28"), ("Status: Available Friday 11am", "2027-01-01"), ("Dropping today", "2026-12-28"), ("Status: Out of Stock\nRelease Date: 2 January 2027", "2027-01-02")])
+def test_a_drop_that_is_still_to_come(line, day):
+    coming = still_to_come(TRAVIS, said(line), MONDAY)
+    assert coming is not None and coming.day == day and TRAVIS not in coming.words
+
+
+@pytest.mark.parametrize("lines", [
+    ("Status: In Stock", "Delivery: Next day delivery available Monday to Friday"), ("Release: Friday 26 December 11:00",), ("Info: UK 12 not available",), ("Delivery: Estimated dispatch 4 January 2027",), ("Not available for click & collect",),
+    ("New drops Friday",), ("View upcoming drops",), ("Live chat available Monday - Friday",), ("Order now, get it out Tuesday",), ("New drops every Friday",), ("Free delivery on Monday",), ("Status: In Stock", "Release Date: 2 January 2027"),
+    ("Dropping today 8am",), ("Out now",), ("Out today",), ("Released 26 December 2026",), ("Release Date: 28/12/2026 08:00",), ("Sale ends Friday",), ("Status: Sold out", "Restock Friday"), ("Release Year: 2026",), ()])
+def test_what_says_nothing_of_a_day_to_come(lines):
+    assert still_to_come(TRAVIS, said(*lines), MONDAY) is None
+
+
+@pytest.mark.parametrize("field,line", [("Status", "Dropping {day} 11am"), ("Status", "Coming Soon"), ("Release Date", "{date}")])
+def test_an_announcement_is_no_buy_and_the_opening_is_told_and_priced(app, launch, monkeypatch, field, line):  # noqa: F811
+    """Also when eBay has sales already: nobody can buy it yet, so no search, no deal and no "buy"."""
+    told, soon = heard(app, monkeypatch), datetime.now(ZoneInfo("Europe/London")) + timedelta(days=2)
+    comps = [sale(p, f"Travis Scott x Air Jordan 1 Low OG Velvet Brown UK {s} BNIB", n) for n, (p, s) in enumerate(((430, 8), (445, 9), (450, 10), (440, 7)), 1)]
+    alerts, _, _ = launch(comps, post(TRAVIS, SIZE, "£139.99", "uk-early-info", **{field: line.format(day=f"{soon:%A}", date=f"{soon:%-d %B %Y}")}))
+    assert alerts == [] and launch.queries == [] and [h.tag for h in told] == ["COMING DROP"] and "Nobody can buy it yet" in hit_alert(told[0])[1]
+    assert len(launch(comps, post(TRAVIS, SIZE, "£139.99", "uk-early-info", n=2, Status="In Stock"))[0]) == 1  # the same page, minutes later
+
+
+def test_announcements_and_leftovers_take_no_place_of_the_drop_itself(app, launch, monkeypatch):  # noqa: F811
+    told = heard(app, monkeypatch)
+    day = f"{datetime.now(ZoneInfo('Europe/London')) + timedelta(days=2):%A}"
+    for n, name in enumerate(("Palace x Umbro Track Jacket Navy", "Supreme/The North Face Nuptse Jacket Red", "JJJJound x New Balance 990v3 Brown")):
+        launch([], post(name, f"{DSM}soon-{n}", "£150.00", n=n, Status=f"Dropping {day} 11am"))
+    for n, name in enumerate(("BAPE x adidas Superstar White", "Stussy x Nike Air Max 95 Green")):
+        launch([], post(name, f"https://www.size.co.uk/product/left/{n}/", "£52.00", n=n, was="£130.00"))
+    assert [h.tag for h in told] == ["COMING DROP", "COMING DROP", "COLLABORATION REDUCED"]
+    for n, name in enumerate((TRAVIS, "Supreme/Nike SB Dunk Low White", "Kith x New Balance 1300 Navy", "Union LA x Air Jordan 4 Off Noir")):
+        launch([], post(name, f"https://www.size.co.uk/product/now/{n}/", "£139.99", n=n, Status="In Stock"))
+    assert [h.tag for h in told][3:] == ["LIMITED DROP"] * 3
+    launch([], post("Palace x Umbro Track Jacket Navy", f"{DSM}soon-0", "£150.00", n=50, Status="In Stock"))  # the day's places are gone, but this one was promised
+    assert len(told) == 7 and told[-1].title.startswith("Palace x Umbro")
+
+
+def test_what_leaves_nothing_after_postage_is_a_known_loss(app, launch, monkeypatch):  # noqa: F811
+    told = heard(app, monkeypatch)
+    with app.state.session_factory() as db:
+        db.add(Deal(title=FLEECE, buy_price_gbp=198, avg_sold_price_gbp=229, fee_amount_gbp=29.8, net_profit_gbp=-3.27, net_roi_pct=-1.6, category="clothes", ingested_at=datetime.now(timezone.utc) - timedelta(days=60)))
+        db.commit()
+    launch([], post(FLEECE, DSM + "fleece"))
+    assert told == [] and "Sold for about £229" in drops(app)[0][3]
+
+
+def test_a_pair_typed_by_hand_with_its_price_is_looked_at():
+    typed = lambda words: normalize_ingest_payload(IngestPayload(guild_name="G", channel_name="early-info", channel_id="5", message_id="1", timestamp="", content=words))  # noqa: E731
+    for words in (f"{TRAVIS} - £139.99\n{SIZE}\nLIVE NOW", "Air Jordan 4 Retro White Cement £184.99 https://www.jdsports.co.uk/product/jordan/1/", "New Balance 650R trainers £16 was £155 https://www.houseoffraser.co.uk/brand/x-1"):
+        lead, reason = typed(words)
+        assert lead is not None, (words, reason)
+    for words in ("adidas Samba OG Black £90 https://www.size.co.uk/product/samba/", "Travis Scott x Air Jordan 1 £139 / Nike Dunk Panda £99 / Samba £90 https://www.size.co.uk/sale/"):
+        assert typed(words) == (None, "ordinary_shoes"), words
+
+
+def test_two_orders_of_one_shoe_in_one_post_both_count(app):
+    counter, now = Demand(app.state.session_factory), datetime(2026, 12, 28, 11, tzinfo=timezone.utc)
+    pair = order("Nike Kobe 6 Protro Coals")
+    three = pair.model_copy(update={"embeds": [*pair.embeds * 2, *order("PALACE OAKLEY FLEECE BLACK CAMO").embeds]})
+    assert counter.observe(three, now) and counter.bought("Nike Kobe 6 Protro 'Coals'", now) == 2 and counter.bought(FLEECE, now) == 1
+
+
+def test_nobodys_name_is_shown_kept_or_counted_as_another_shoe(app, client):
+    now = datetime.now(timezone.utc)
+    names = ("Nike Kobe 6 Protro Coals - jd1995", "Nike Kobe 6 Protro Coals (JD1995)", "JD1995 | Nike Kobe 6 Protro Coals", "Nike Kobe 6 Protro Coals - John Smith", "Nike Kobe 6 Protro Coals - Priya Patel", "Nike Kobe 6 Protro Coals - Jordan Brown")
+    for n, name in enumerate(names):
+        assert app.state.demand.observe(order(name, n=n), now), name
+    assert streetwear.bought("Nike Kobe 6 Protro 'Coals' IO6261-001") == len(names)
+    assert streetwear.described("Nike Kobe 6 Protro Coals M145TQ") == "Nike Kobe 6"
+    for channel in ("success", "general"):  # a member's own post, with the link of a shop
+        client.post("/api/ingest", json=post("Priya Patel Nike Kobe 6 Protro Coals", "https://www.nike.com/gb/t/kobe", channel=channel).model_dump() | {"category_name": "MEMBERS"}, headers={"X-API-Key": app.state.settings.ingest_secret})
+    app.state.demand.in_a_shop("kash_reseller secured Nike Kobe 6 Protro Coals")
+    with app.state.session_factory() as db:
+        kept = str([tuple(r) for r in db.execute(sql("SELECT product_key, title FROM wear_orders"))]).lower()
+    shown = str(client.get("/api/wear-orders").json()).lower()
+    assert "nike kobe 6" in shown and not any(word in kept + shown for word in ("jd1995", "john", "smith", "priya", "patel", "brown", "kash"))

@@ -98,12 +98,14 @@ class SneakerLog:
             return False
 
     def report(self, limit: int = 300) -> dict:
-        """Products by total mentions, with the channels that mentioned them (names and counts only)."""
+        """Products by total mentions, with the channels that mentioned them (names and counts only, and nobody's name in a line of a log)."""
+        from app.services.demand import goods_in, order_name
+
         with self.session_factory() as db:
             rows = db.execute(select(SneakerMention)).scalars().all()
         products: dict[str, dict] = {}
         for r in rows:
-            p = products.setdefault(r.product_key, {"title": r.title, "mentions": 0, "checkouts": 0, "channels": {},
+            p = products.setdefault(r.product_key, {"title": goods_in(order_name(r.title)) or r.title, "mentions": 0, "checkouts": 0, "channels": {},
                                                     "shop": "", "price_gbp": None, "first_seen": None, "last_seen": None})
             p["mentions"] += r.count
             if "checkout" in r.channel_name or "success" in r.channel_name:
