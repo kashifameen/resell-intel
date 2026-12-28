@@ -331,7 +331,7 @@ class ClaudeBacklog:
         if other_edition(shop_title, title) or len(same) < needed or undecided(shop_title, [c.title for c in same]):
             logger.info("Claude's valuation of %s left out: it is about another edition (%d of %d sales fit)", shop_title[:80], len(same), len(comps))
             return None
-        comps = same
+        comps, found = same, comps
 
         runtime = with_postage(runtime, title, buy)  # postage sized to the item
         real_median, _ = verified_median(comps)
@@ -339,6 +339,15 @@ class ClaudeBacklog:
             avg = real_median  # sales the user can open beat a stated average
         elif comps:
             avg = min(avg, realistic_of(comps)[0] or avg)  # never above its own sales
+        if worn:
+            from app.services.monitor_embed import read_monitor_post
+            from app.services.prefilter import old_price
+            from app.services.streetwear import of_an_older_release
+
+            post = read_monitor_post(row.raw_text or "", [row.buy_url] if row.buy_url else [])
+            if of_an_older_release(shop_title, avg, max(buy, post and old_price(post, row.raw_text or "") or 0), comps, found):
+                logger.info("Claude's valuation of %s left out: its sales may be of an earlier release", shop_title[:80])
+                return None
         sources = [{"title": str(s.get("title") or s.get("url"))[:200], "url": _url(s.get("url"))}
                    for s in (v.get("sources") or [])[:8] if isinstance(s, dict) and _url(s.get("url"))]
         extracted = ExtractedLead(

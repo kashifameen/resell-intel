@@ -38,7 +38,7 @@ from app.services.sales_speed import LABELS as SPEED_LABELS
 from app.services.sales_speed import count_text, rating, sold_in_30_days
 from app.services.search_guard import DEAD_END, OVER_CAP
 from app.services.shop_list import sold_by_known_shop
-from app.services.streetwear import considered
+from app.services.streetwear import considered, of_an_older_release
 from app.services.valuation import judge, put_on, value_sales
 
 logger = logging.getLogger("resell-intel.fast-price")
@@ -298,6 +298,10 @@ class FastPrice:
             dead_end("not_priced_odd_prices")
             return None
         cut = is_worn(post.title) and sold_by_known_shop(post.product_url, post.retailer, post.seller) and value <= (old_price(post, text) or 0) * 0.8  # House of Fraser: £16, was £155, sold for £62
+        if is_worn(post.title) and of_an_older_release(post.title, value, max(post.price, old_price(post, text) or 0), matches, usable):
+            lead.unsettled = same_ones
+            unsettled("not_priced_odd_prices")
+            return None
         if value > post.price * MAX_MARKUP and not cut:  # depends on this post's price, so the product itself is not a dead end
             unsettled("not_priced_odd_prices")
             return None

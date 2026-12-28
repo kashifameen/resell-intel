@@ -345,7 +345,7 @@ class NewReleaseAlert:
         said = said.replace("No sales yet", "No matching eBay UK sales found")
         sold = sorted(s.price_gbp for s in lead.unsettled)
         if sold:
-            said = f"Sold for £{sold[0]:.0f} to £{sold[-1]:.0f} on eBay UK, but the sales do not say which season or release they are of: value unknown"
+            said = f"Sold for £{sold[0]:.0f} to £{sold[-1]:.0f} on eBay UK, {streetwear.why_unsettled(title, lead.unsettled)}: value unknown"
         maybe = bool(sold) and self._makes(None, title, post.price, sold[0]) >= MAYBE_WORTH  # even the cheapest would pay
         orders = streetwear.bought(title)
         ordered = f"{orders} orders in the group's checkout logs since yesterday" if orders >= streetwear.MANY_BUY else ""

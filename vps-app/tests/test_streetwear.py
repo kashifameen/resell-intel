@@ -782,3 +782,56 @@ def test_the_public_lists_never_show_the_words_of_a_log(app, client):
     logged, worn = client.get("/api/sneaker-log").json(), client.get("/api/wear-orders").json()
     assert not any(word in str([p["title"] for p in logged["products"]] + worn["products"]).lower() for word in ("john", "smith", "kash"))
     assert "Nike Dunk Low" in str(logged) and "Fleece" in str(worn)
+
+
+KOBE, LOGO = "Nike Kobe 6 Protro 'Reverse Grinch'", "Supreme Box Logo Hooded Sweatshirt Black"
+
+
+def pairs(title, *sales, end="BNIB"):
+    return [sale(p, f"{title.replace(chr(39), '')} UK {size} {end}", n) for n, (p, size) in enumerate(sales, 1)]
+
+
+@pytest.mark.parametrize("title,price,sales,alert,note", [
+    # the release of 2020 does not price the one of today, whether or not one of the new ones was sold, and whatever the post says
+    (CAT, "£189.99", [sale(195, "Air Jordan 4 Retro Black Cat FV5029-010 UK 5.5", 1), *(sale(p, "Air Jordan 4 Black Cat CU1110-010 UK 9 new", p) for p in (590, 600, 610))], 0, "of another release"),
+    (CAT, "£189.99", [sale(p, "Air Jordan 4 Black Cat CU1110-010 UK 9 new", p) for p in (590, 600, 610)], 0, "of another release"),
+    (CAT + " FV5029-010", "£189.99", [*(sale(p, "Air Jordan 4 Black Cat CU1110-010 UK 9 new", p) for p in (590, 600, 610)), *(sale(p, "Jordan 4 Retro Black Cat UK 9 new", p) for p in (595, 603, 605))], 0, "of another release"),
+    (CAT, "£189.99", [sale(p, "Air Jordan 4 Black Cat FV5029-010 UK 9 new", p) for p in (290, 300, 310)], 1, ""),
+    # usual sizes decide, and one cheaper pair decides nothing
+    (KOBE, "£179.99", pairs(KOBE, (195, 9), (198, 10), (285, 6), (290, 6.5), (288, 12.5), (292, 13), (300, 14)), 0, ""),
+    (KOBE, "£179.99", [*pairs(KOBE, (285, 8), (288, 8.5), (290, 9), (295, 10), (300, 10.5), (310, 11)), sale(218, "Nike Kobe 6 Protro Reverse Grinch FV4921-600 UK 8 BNIB", 20)], 1, ""),
+    ("Palace - Men's Oakley Fleece - (Black Camo)", "£198.00", [sale(p, "Palace x Oakley Fleece Black Camo Size L BNWT", p) for p in (180, 330, 620)], 0, "too far apart to go by"),
+    # last winter's box logo says nothing of this one
+    (LOGO, "£158.00", [sale(p, f"{LOGO} FW23 Size L BNWT", p) for p in (325, 330, 335)], 0, None),
+    (LOGO, "£158.00", [*(sale(p, f"{LOGO} FW23 Size L BNWT", p) for p in (325, 330, 335)), *(sale(p, f"{LOGO} Size M BNWT", p) for p in (172, 174, 175, 176, 178, 180))], 0, None)])
+def test_only_sales_of_this_very_release_name_a_profit(app, launch, monkeypatch, title, price, sales, alert, note):  # noqa: F811
+    heard(app, monkeypatch)
+    alerts = launch(sales, post(title, DSM + "x" if "Palace" in title else "https://uk.supreme.com/products/x" if "Supreme" in title else "https://www.size.co.uk/product/x/1/", price))[0]
+    assert len(alerts) == alert
+    if note:
+        assert note in drops(app)[0][3]
+
+
+def test_last_winters_season_is_not_this_winters():
+    last, undated = [(p, f"{LOGO} FW25 Size L BNWT") for p in (325, 330, 335)], [(p, f"{LOGO} Size M BNWT") for p in (172, 175, 178, 180)]
+    assert prices(LOGO, *last) == prices(LOGO, *last, *undated) == [] and prices(LOGO + " FW25", *last, *undated) == [325, 330, 335]
+    assert [streetwear._in_the_shops(s, day) for s, day in (("fw26", TODAY), ("ss26", TODAY), ("fw26", date(2027, 1, 20)), ("fw26", date(2027, 3, 1)), ("ss27", date(2027, 3, 1)))] == [True, False, True, False, True]
+
+
+@pytest.mark.parametrize("title", [
+    "Supreme Skateboard Deck Arc Logo Red", "Supreme Backpack Black FW26", "Supreme Smith Rally Moto Goggle Red", "Supreme Everlast Punching Bag", "Supreme Shoei X-Fourteen Helmet Red", "Palace Backpack Black", "Chrome Hearts Leather Wallet",
+    "Nike Elite All Court 8P Basketball DO8258-855", "Nike Kids Academy Shin Guard DX4610-100", "UGG Comforter Set Queen", "UGG Pillow Sheepskin", "Merrell Hydration Pack 12L"])
+def test_a_single_labels_goods_that_nobody_wears_go_by_the_ordinary_rules(title):
+    assert lane_of(title) not in (SNEAKERS, STREETWEAR)
+
+
+@pytest.mark.parametrize("title,lane", [
+    ("Aime Leon Dore x New Balance Cricket Sweater Cream", STREETWEAR), ("Malbon Golf Club x adidas Samba Green", SNEAKERS), ("Nike SB Dunk Low Pro 'Beauty and the Beast' Special Box", SNEAKERS), ("The North Face x Undercover Soukuu Hike Backpack 38L Black", STREETWEAR),
+    ("Nike Kobe 6 Protro Basketball Shoes Reverse Grinch", SNEAKERS)])
+def test_a_drop_with_a_word_that_sounds_like_goods(title, lane):
+    assert lane_of(title) == lane and streetwear.edge(title)
+
+
+@pytest.mark.parametrize("title,price,was", [("The North Face 1996 Retro Nuptse Puffer Black", 170, 315), ("Patagonia Retro-X Fleece Natural", 120, 190), ("Carhartt WIP Nimbus Pullover Black", 60, 145), ("Burberry Check Cashmere Scarf", 180, 420)])
+def test_a_good_winter_coat_well_reduced_is_looked_at(title, price, was):
+    assert streetwear.edge(title, price, was) and not streetwear.edge(title, was, was) and streetwear.names_one(title)
