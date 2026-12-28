@@ -317,6 +317,7 @@ def test_four_times_the_price_needs_an_old_price_that_explains_it(app, launch, m
     ("The North Face 1996 Retro Nuptse Jacket - TNF Black", "The North Face 1996 Retro Nuptse Jacket Summit Gold / TNF Black Medium BNWT"), ("Nike Tech Fleece Joggers - Dark Grey Heather/Black", "Nike Tech Fleece Joggers Black/Black Mens L BNWT"),
     ("Air Jordan 11 Retro 'Legend Blue' 2024", "Nike Air Jordan 11 Retro Low Legend Blue UK 9 New in box"), ("Air Jordan 11 Low Bred", "Air Jordan 11 Bred UK 9 BNIB"), ("Air Jordan 1 Low Chicago", "Air Jordan 1 Chicago UK 9 BNIB"),
     ("Air Force 1 High '07 White", "Nike Air Force 1 07 White UK 9 BNIB"), ("Nike Air Max Plus Hyper Blue", "Nike Air Max Plus III 3 Hyper Blue UK 9 New"), ("adidas Samba OG Black White", "adidas Samba Classic Black White UK 9 BNIB"),
+    ("Air Jordan 1 Retro High OG 'Chicago'", "Air Jordan 1 Retro High Off-White Chicago UK 9"), ("Nike Dunk Low Pine Green", "Nike Dunk Low Off White Pine Green UK 8 BNIB"),
     ("adidas Arsenal 25/26 Home Shirt", "Arsenal 2025/26 Away Shirt Adidas L BNWT"), ("Supreme Nylon Hooded Jacket Black", "Supreme Nylon Hoodie Black L BNWT")])
 def test_these_are_two_products(title, sale):
     assert streetwear.why_not(title, sale)

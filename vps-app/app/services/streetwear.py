@@ -568,6 +568,9 @@ def _same_season(ours: str, theirs: str, today: date) -> bool:
     return ours[-2:] == theirs[-2:]
 
 
+_OFF_WHITE_RE = re.compile(r"\boff[\s-]?white\b", re.IGNORECASE)
+
+
 @lru_cache(16384)
 def why_not(title: str, sale: str, condition: str = "", today: date | None = None) -> str:
     """Why a sale is not one of exactly this shoe or garment, in this colour and for these people, or "". Whatever is in doubt is a no."""
@@ -594,6 +597,8 @@ def why_not(title: str, sale: str, condition: str = "", today: date | None = Non
         return f"another model: {', '.join(sorted(ours.models | ours.heights))}/{', '.join(sorted(theirs.models | theirs.heights))}"
     if ours.makers != theirs.makers:
         return f"another maker: {', '.join(sorted(ours.makers ^ theirs.makers))}"  # "x Travis Scott" on one of them only
+    if bool(_OFF_WHITE_RE.search(title)) != bool(_OFF_WHITE_RE.search(sale)) and (ours.shoes or "off white" in ours.makers | theirs.makers):
+        return "Off-White, the label or the colour, on one of them only"  # "Air Jordan 1 High Off White Chicago": £580, not £160
     gone, extra = _missing(ours.names, theirs.names), _missing(theirs.names, ours.names)
     lost, added = [w for w in gone if w not in _DESCRIBES], [w for w in extra if w not in _DESCRIBES]
     if lost or added and not (colour_unsaid(title) and all(m.startswith("yeezy") for m in ours.models)):  # every colour of a Yeezy has a name: "Barium"
