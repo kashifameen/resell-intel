@@ -557,7 +557,7 @@ def name_length(title: str) -> int:
 def names_product(title: str) -> bool:
     """Enough of a name to look it up: three words, or two when one is a model number ("Sony WH-1000XM5", "RTX 5080 16GB")."""
     if is_worn(title):
-        return streetwear.names_one(title) or streetwear.colour_unsaid(title)
+        return streetwear.names_one(title) or streetwear.loosely(title)
     text, words = norm(title), name_length(title)
     said = _tokens(text)
     if card_games.is_card_game(text) and card_games.form(text) and not any(both <= said for both in _FIRST_SETS) and not {
@@ -1063,13 +1063,9 @@ def of_several_kinds(title: str, comps: Sequence[SoldCompItem]) -> bool:
 def agreeing(title: str, comps: Sequence[SoldCompItem], today: date | None = None) -> list[SoldCompItem]:
     """The matches that also agree with each other: hidden variants, oddities and odd prices left out."""
     if is_worn(title):  # their sizes cost what they cost: only an odd price says that something is wrong
-        kept = same_items(title, comps)
+        kept = streetwear.considered(title, same_items(title, comps), today)
         middle = median(c.price_gbp for c in kept) if len(kept) >= 3 else 0.0
-        kept = [c for c in kept if not middle or middle * 0.6 <= c.price_gbp <= middle * 1.67]
-        if streetwear.colour_unsaid(title):  # "Nike Dunk Low" is a hundred shoes, and the dear ones are not on sale
-            half = sorted(c.price_gbp for c in kept)[: (len(kept) + 1) // 2]
-            return [c for c in kept if c.price_gbp <= half[-1]] if half else []
-        return kept
+        return [c for c in kept if not middle or middle * 0.6 <= c.price_gbp <= middle * 1.67]
     title = edition_guard.without_asides(title)
     kept = same_items(title, of_one_storage(title, list(comps)))
     kept = edition_guard.one_kind(title, kept, comps)

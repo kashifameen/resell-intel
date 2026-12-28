@@ -37,7 +37,8 @@ from app.services.research import LeadAnalysis, SaturationResult, calculate_uk_r
 from app.services.sales_speed import LABELS as SPEED_LABELS
 from app.services.sales_speed import count_text, rating, sold_in_30_days
 from app.services.search_guard import DEAD_END, OVER_CAP
-from app.services.streetwear import colour_unsaid
+from app.services.shop_list import sold_by_known_shop
+from app.services.streetwear import considered
 from app.services.valuation import judge, put_on, value_sales
 
 logger = logging.getLogger("resell-intel.fast-price")
@@ -248,7 +249,8 @@ class FastPrice:
                 self.stats["second_search_helped"] += 1
                 comps, usable, matches, query = more, wider, found, shorter
                 lead.sold_query = query
-        same = [c.price_gbp for c in usable if is_same_item(post.title, c)]
+        same_ones = [c for c in usable if is_same_item(post.title, c)]
+        same = [c.price_gbp for c in same_ones]
         lead.seen_sales = matches
 
         def unsettled(reason: str) -> None:
@@ -274,8 +276,8 @@ class FastPrice:
             lead.too_few_sales, lead.few_sales = True, matches
             dead_end("not_priced_few_matches")
             return None
-        share = AGREE_SHARE / 2 if is_worn(post.title) and colour_unsaid(post.title) else AGREE_SHARE  # there only the cheaper half is counted
-        if len(matches) < share * min(len(same), 30):
+        counted = considered(post.title, same_ones) if is_worn(post.title) else same  # there some are left out on purpose: the dearer half, another year's release
+        if len(matches) < AGREE_SHARE * min(len(counted), 30):
             dead_end("not_priced_odd_prices")  # too many had to be left out for the rest to be trusted
             return None
         prices = [c.price_gbp for c in matches]
@@ -286,7 +288,7 @@ class FastPrice:
         if _too_spread(prices):
             dead_end("not_priced_odd_prices")
             return None
-        cut = is_worn(post.title) and value <= (old_price(post, text) or 0) * 0.8  # House of Fraser: £16, was £155, sold for £62
+        cut = is_worn(post.title) and sold_by_known_shop(post.product_url, post.retailer, post.seller) and value <= (old_price(post, text) or 0) * 0.8  # House of Fraser: £16, was £155, sold for £62
         if value > post.price * MAX_MARKUP and not cut:  # depends on this post's price, so the product itself is not a dead end
             unsettled("not_priced_odd_prices")
             return None

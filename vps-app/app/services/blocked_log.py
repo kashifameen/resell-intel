@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 NOT_KEPT = {"not_watched", "ignored_channel", "duplicate_24h", "raffle", "invitation_told"}
 KEEP_DAYS = 14
 PER_CHANNEL_REASON = 40  # different posts a day; the busiest scraper must not crowd out the rest
+FEWER = {"ordinary_shoes": 15}  # thousands a day in fifty channels: a sample is enough to find what was left out by mistake
 PER_DAY = 3000
 _PEOPLE_RE = re.compile(r"<[@#][^>]*>|(?<![\w/.])@[\w.]{2,}|\b[\w.+-]{1,64}@[\w-]{1,63}\.[\w.-]{1,190}\b")
 
@@ -54,7 +55,7 @@ class BlockedLog:
                 else:
                     today = select(func.count(BlockedPost.id)).where(BlockedPost.day == day)
                     same = today.where(BlockedPost.channel == channel[:120], BlockedPost.reason == reason[:40])
-                    if db.execute(same).scalar_one() >= PER_CHANNEL_REASON or db.execute(today).scalar_one() >= PER_DAY:
+                    if db.execute(same).scalar_one() >= FEWER.get(reason, PER_CHANNEL_REASON) or db.execute(today).scalar_one() >= PER_DAY:
                         self.stats["over_the_limit"] += 1
                     else:
                         db.add(BlockedPost(day=day, fingerprint=mark, channel=channel[:120], reason=reason[:40], why=why[:120],

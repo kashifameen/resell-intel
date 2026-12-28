@@ -452,6 +452,10 @@ class Watchlist:
         return {"active": len(items), "added_by_the_app": sum(1 for i in items if i.source), **self.stats}
 
 
+# What a notice without a price check says of itself, by its heading (services/new_release.py)
+_LIMITED_SAYS = {"LIMITED DROP": "It may sell out", "COMING DROP": "Nobody can buy it yet", "SELLING FAST": "Many bought it, which proves no profit", "COLLABORATION REDUCED": "Left over at a lower price"}
+
+
 def hit_alert(hit: WatchHit) -> tuple[str, str]:
     """(title, body) of the push for one hit: what, how much, against the target, where."""
     price = f"£{hit.price_gbp:.2f}" if hit.price_gbp is not None else "price not shown"
@@ -462,7 +466,7 @@ def hit_alert(hit: WatchHit) -> tuple[str, str]:
     if hit.source == "limited":  # services/new_release.py: no profit is named, because nobody knows it
         value, _, known = hit.note.partition("\n")  # then how many there are and when it is sent out, a line each
         return (f"{hit.tag or 'LIMITED EDITION'}: {hit.term[:70]} - {price}" + (f" at {hit.shop}" if hit.shop else ""),
-                "\n".join(line for line in (hit.term, known, f"{value}. {'A drop that sells out' if hit.tag else 'A limited edition by its title'}: check what other sellers ask for it before you buy", price, hit_line(hit),
+                "\n".join(line for line in (hit.term, known, f"{value}. {_LIMITED_SAYS.get(hit.tag, 'A limited edition by its title')}: check what other sellers ask for it before you buy", price, hit_line(hit),
                                             codes_line(list(hit.codes)), f"Seen in #{hit.channel_name}") if line))
     if hit.source == "cut":  # services/price_cuts.py: nobody asked eBay, and it says so
         off = f"{(1 - hit.price_gbp / hit.was_price_gbp) * 100:.0f}% off" if hit.was_price_gbp and hit.was_price_gbp > hit.price_gbp else ""

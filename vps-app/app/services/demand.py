@@ -4,6 +4,9 @@ The logs of the members' checkout tools name every order that went through. Doze
 resell expect money in it, before eBay has a single sale of it. Free, and nothing else says it as early (user, 28 Dec: "populate all
 sections if they have good resell value"). Only the name of the goods is kept, never who ordered. The count opens a price check
 (streetwear.edge); it never says what the thing is worth.
+
+A log may write a member's name into the product's line. So what is shown (``top``, GET /api/wear-orders, which anybody can read) is either
+the title of a shop's own post of the same thing or only the words this app knows: maker, model, kind, colour. Never the log's text.
 """
 
 from __future__ import annotations
@@ -16,7 +19,7 @@ from threading import Lock
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.models import WearOrder
+from app.models import WearOrder, WearOrderPost
 from app.schemas import IngestPayload
 from app.services import streetwear
 from app.services.sneaker_log import product_of
@@ -27,7 +30,9 @@ DAYS = 2  # today and yesterday
 KEEP_DAYS = 14
 _LOG_RE = re.compile(r"\bcheck-?outs?\b.*\blogs?\b", re.IGNORECASE)
 _SEVERAL_RE = re.compile(r"^\W*(\d{1,2})\s*x\s+|\s+x\s*(\d{1,2})\W*$", re.IGNORECASE)  # "2x Jordan Hydro XI"
-_SIZE_BEHIND_RE = re.compile(r"\s*[-/|]\s*(?:uk|us|eu)?\s*(?:\d{1,2}(?:\.5)?|x{0,3}[sl]|m|small|medium|large)\s*$", re.IGNORECASE)
+# Whose order it was: "kash_reseller bagged Nike ...", "New order for John Smith: Nike ...", "(bought by @kash)", "- kash#1234", an address
+_WHO_RE = re.compile(r"^[^(\[]{0,60}?\b(?:bagged|copped|secured|checked\s+out|bought|ordered|purchased|cooked|got)\b(?!\s+(?:by|for)\b)\s*:?\s+(?=\S)|^[^:]{0,60}\border\s+(?:for|by|from)\s+[^:]{1,60}:\s*|"
+                     r"[(\[]?\s*\b(?:bought|ordered|purchased|copped|secured|bagged|checked\s+out)?\s*\b(?:by|for)\s+[@<][^)\]]*[)\]]?|<[@#!&]+\d+>|(?:[-|·]\s*)?\S+#\d{4}\b|\S+@\S+|(?<!\S)@\S+", re.IGNORECASE)
 
 
 def is_order_log(channel_name: str) -> bool:
@@ -35,8 +40,8 @@ def is_order_log(channel_name: str) -> bool:
 
 
 def order_name(name: str) -> str:
-    """What was ordered, without "2x" before it and the size behind it."""
-    return _SIZE_BEHIND_RE.sub("", _SEVERAL_RE.sub("", name or "")).strip()
+    """What was ordered, without who ordered it, "2x" before it and the size behind it."""
+    return streetwear.without_size(_SEVERAL_RE.sub("", _WHO_RE.sub(" ", name or "").strip(" -|"))).strip()
 
 
 def keys(title: str) -> set[str]:
@@ -58,6 +63,7 @@ class Demand:
         self.session_factory = session_factory
         self.stats = {"orders": 0, "other_goods": 0}
         self._counts: dict[tuple[str, str], int] | None = None  # (day, key) -> orders, of the last DAYS days
+        self._named: set[str] = set()  # keys that carry a shop's title already
         self._lock = Lock()
 
     @staticmethod
@@ -72,36 +78,60 @@ class Demand:
         return self._counts
 
     def observe(self, payload: IngestPayload, now: datetime | None = None) -> bool:
-        """Count one post of a checkout log. Never raises; True when it was an order of a shoe or garment that says which one it is."""
+        """Count one post of a checkout log, with every order in it. Never raises; True when one was of a shoe or garment that says which it is."""
         if not is_order_log(payload.channel_name):
             return False
         now = now or datetime.now(timezone.utc)
         try:
-            name = order_name(product_of(payload)[0])
-            found = keys(name)
-            if not found:
-                self.stats["other_goods"] += 1
+            orders = [name for embed in payload.embeds if (name := order_name(product_of(payload.model_copy(update={"embeds": [embed]}))[0]))]
+            found = [(name, keys(name)) for name in orders]
+            self.stats["other_goods"] += sum(not k for _, k in found)
+            if not (found := [(name, k) for name, k in found if k]):
                 return False
             day = now.strftime("%Y-%m-%d")
             with self._lock, self.session_factory() as db:
                 counts = self._load(now)
+                if payload.message_id:
+                    if db.get(WearOrderPost, payload.message_id[:64]) is not None:
+                        return False  # the forwarder sent it twice
+                    db.add(WearOrderPost(message_id=payload.message_id[:64], day=day))
                 new_day = not any(d == day for d, _ in counts)
-                for key in found:
-                    row = db.get(WearOrder, (day, key))
-                    if row is None:
-                        row = WearOrder(day=day, product_key=key, title=name[:160], count=0)
-                        db.add(row)
-                    row.count += 1
-                    counts[(day, key)] = row.count
+                for name, its_keys in found:
+                    for key in its_keys:
+                        row = db.get(WearOrder, (day, key))
+                        if row is None:
+                            row = WearOrder(day=day, product_key=key, title=streetwear.described(name)[:160], count=0)
+                            db.add(row)
+                        row.count += 1
+                        counts[(day, key)] = row.count
                 if new_day:
                     db.execute(delete(WearOrder).where(WearOrder.day < (now - timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d")))
-                    self._counts = {k: v for k, v in counts.items() if k[0] in self._days(now)}
+                    db.execute(delete(WearOrderPost).where(WearOrderPost.day < (now - timedelta(days=DAYS)).strftime("%Y-%m-%d")))
+                    self._counts, self._named = {k: v for k, v in counts.items() if k[0] in self._days(now)}, set()
                 db.commit()
-            self.stats["orders"] += 1
+            self.stats["orders"] += len(found)
             return True
         except Exception as exc:  # a count must never break ingest
-            logger.warning("Order count failed: %s", exc)
+            self._counts = None  # it may be ahead of what was stored
+            logger.warning("Order count failed: %s", exc.__class__.__name__)
             return False
+
+    def in_a_shop(self, title: str, now: datetime | None = None) -> None:
+        """A shop's own post of something that was ordered: from now on the count is shown under its title. Never raises."""
+        now = now or datetime.now(timezone.utc)
+        try:
+            with self._lock:
+                counts = self._load(now)
+                mine = [k for k in keys(title) if k not in self._named and any((day, k) in counts for day in self._days(now))]
+                if not mine:
+                    return
+                with self.session_factory() as db:
+                    for row in db.execute(select(WearOrder).where(WearOrder.product_key.in_(mine), WearOrder.day.in_(self._days(now)))).scalars():
+                        row.title = streetwear.without_size(title)[:160]
+                    db.commit()
+                self._named |= set(mine)
+        except Exception as exc:
+            logger.warning("An order could not be given its title: %s", exc.__class__.__name__)
 
     def bought(self, title: str, now: datetime | None = None) -> int:
         """Orders of this one, today and yesterday."""
@@ -111,7 +141,7 @@ class Demand:
                 counts = self._load(now)
                 return max((sum(counts.get((day, key), 0) for day in self._days(now)) for key in keys(title)), default=0)
         except Exception as exc:
-            logger.warning("Order count could not be read: %s", exc)
+            logger.warning("Order count could not be read: %s", exc.__class__.__name__)
             return 0
 
     def top(self, limit: int = 30, now: datetime | None = None) -> list[dict]:

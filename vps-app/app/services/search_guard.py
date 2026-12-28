@@ -44,7 +44,7 @@ from app.schemas import SoldCompItem
 from app.services import ebay_uk
 from app.services.card_box import is_release_box
 from app.services.channel_picker import plain_channel_name
-from app.services.lanes import ALL as LANES, BEAUTY_TECH, GAME, SNEAKERS, STREETWEAR, held_lane
+from app.services.lanes import ALL as LANES, BEAUTY_TECH, GAME, SNEAKERS, STREETWEAR, WORN, held_lane
 from app.services.prefilter import is_hype, opens_reserve
 from app.services.shop_list import SHOP_KINDS, SHOPS, shop_bucket
 
@@ -60,6 +60,7 @@ LEGO_HUNT = "claude-lego-hunt"  # finds of the daily LEGO list (services/claude_
 SECOND_LOOK_FLOOR = 0.2  # a proven channel's second search for one post leaves this part of the day for first ones
 # The newest lanes, when LANE_SEARCH_CAPS does not name them: an .env written before 28 Dec 2026 would leave the whole of the lanes' day to them
 NEW_LANES = {SNEAKERS: (3, 7), STREETWEAR: (3, 7)}
+WORN_TOGETHER = (3, 10)  # shoes and clothes between them: fifty channels post them, and the older lanes keep the rest of their six an hour
 OVER_CAP, RESERVED, DEAD_END = "search_cap_reached", "searches_kept_for_winners", "no_usable_sales_before"
 
 
@@ -170,6 +171,8 @@ class SearchGuard:
         self._roll()
         hour, sent = [r[2] for r in self._data["recent"] if len(r) > 2], under_way or Counter()
         of_its_own = self.lane_caps.get(lane, self.lane_cap_all)
+        if lane in WORN and (sum(hour.count(w) + sent[w] for w in WORN) >= WORN_TOGETHER[0] or sum(self._data["lanes"].get(w, 0) + sent[w] for w in WORN) >= WORN_TOGETHER[1]):
+            return True
         return hour.count(lane) + sent[lane] >= of_its_own[0] or self._data["lanes"].get(lane, 0) + sent[lane] >= of_its_own[1] \
             or len(hour) + sent.total() >= self.lane_cap_all[0] or sum(self._data["lanes"].values()) + sent.total() >= self.lane_cap_all[1]
 

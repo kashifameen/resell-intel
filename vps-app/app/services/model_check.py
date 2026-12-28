@@ -73,7 +73,7 @@ def caution(deal) -> tuple[bool, str]:
     from app.services.lanes import is_worn
     from app.services.lego import is_lego_set
     from app.services.normalizer import _CARD_PRODUCT_RE
-    from app.services.streetwear import colour_unsaid
+    from app.services.streetwear import colour_unsaid, plain_piece
 
     title, category = getattr(deal, "title", "") or "", getattr(deal, "category", "") or ""
     if (getattr(deal, "net_profit_gbp", 0) or 0) <= 0 or getattr(deal, "bundle_items", None):
@@ -104,6 +104,8 @@ def caution(deal) -> tuple[bool, str]:
         message = "⚠️ Sizes sell for different prices: look at what yours sold for before buying"
         if colour_unsaid(title):
             message = "⚠️ The post doesn't say the colour. The price is from the cheaper half of all its plain colours: look at what this colour and your size sold for before buying"
+        elif plain_piece(title):
+            message = "⚠️ The post doesn't say which one of the maker's it is. The price is from the cheaper half of what fits these words: compare the pictures before buying"
     buy, sold = getattr(deal, "buy_price_gbp", 0) or 0, getattr(deal, "avg_sold_price_gbp", 0) or 0
     if buy > 0 and sold >= buy * BIG_GAP:
         gap = f"valued at {sold / buy:.1f}x the price, so open the sold listings first"

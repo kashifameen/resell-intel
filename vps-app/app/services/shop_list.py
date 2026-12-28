@@ -187,6 +187,14 @@ def is_known_name(name: str) -> bool:
     return _plain(name) in _KNOWN_PLAIN
 
 
+def sold_by_known_shop(url: str, retailer: str = "", seller: str = "") -> bool:
+    """The price is that shop's own: not a stranger's at Amazon's address, and not whatever merchant a HotUKDeals post links to."""
+    if not known_shop(url) or "amazon." in url and seller and "amazon" not in seller.lower():
+        return False
+    merchant, _, by_way_of = (retailer or "").partition(" (via ")
+    return is_known_name(merchant) if by_way_of else "hotukdeals." not in host_of(url)
+
+
 def only_an_address(shop: str) -> bool:
     """A shop the app does not know is shown by its address, "cards-4-less.co.uk", and never counts as proof of a price."""
     return bool(re.fullmatch(r"[\w-]+(?:\.[\w-]+)+", shop or ""))

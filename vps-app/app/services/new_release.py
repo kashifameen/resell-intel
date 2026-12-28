@@ -34,7 +34,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
-from app.models import User
+from app.models import Deal, User
 from app.services import drop_items, streetwear
 from app.schemas import NormalizedLead, SoldCompItem
 from app.services.alert_tier import HIGH
@@ -52,9 +52,9 @@ from app.services.said_elsewhere import full_title
 from app.services.same_item import is_same_item
 from app.services.scarcity import CAPPED, VAULT, artist_in, artist_list, on_list
 from app.services.search_guard import DEAD_END, OVER_CAP, RESERVED
-from app.services.shop_list import is_known_name, known_shop
+from app.services.shop_list import is_known_name, known_shop, sold_by_known_shop
 from app.services.stock_words import announced
-from app.services.vinyl_drops import edition_line, edition_of, facts_of, today_uk, wait_line
+from app.services.vinyl_drops import edition_line, edition_of, facts_of, today_uk, wait_line, when_out
 from app.services.watchlist import WatchHit
 
 logger = logging.getLogger("resell-intel.new-release")
@@ -68,7 +68,8 @@ NO_ANSWER = {"not_priced_few_matches", "not_priced_no_ebay", DEAD_END, OVER_CAP,
 LIMITED_A_DAY = 6  # products, for everybody together
 KEPT_FOR_COLLECTORS = 2  # of those six: they are the ones that pay, and come at any hour of the day
 WORN_A_DAY = 3  # collections of shoes and clothes, beside those six
-WORN_AGAIN_DAYS = 3  # the same collection, dropped again or in other shops
+WORN_AGAIN_DAYS = 3  # the same names with a piece that was not there before
+WORN_QUIET_DAYS = 14  # the same names with what was there already
 REMEMBERED_DAYS = 60  # a pre-order is posted again and again until it is out
 LONDON = ZoneInfo("Europe/London")
 # What the title itself must say. "Exclusive" alone is not enough: Waterstones calls every other hardback that
@@ -80,6 +81,11 @@ _WHOLE_SET_RE = re.compile(r"\b(?:whole|full|complete)\s+(?:set|case|box)\b|\bse
 _AHEAD_RE = re.compile(  # not out yet, or out today
     r"\bpre-?\s?(?:orders?|sale)\b|\bcoming\s+soon\b|\bnew\s+(?:series|release|launch|drop)\b|\brelease(?:s|d)?\s*(?:date|day|on|today|:)|\blaunch(?:es|ed|ing)?\b"
     r"|\bdrop(?:s|ped|ping)?\s+(?:today|now|at|on|live)\b|\bjust\s+(?:dropped|released|landed|announced)\b|\b(?:out|now)\s+(?:now|live|available)\b|\bgoes?\s+live\b", re.IGNORECASE)
+# A drop that is still to come: "Dropping Friday 11am", "Status: Upcoming". The shop's own words are passed on
+_LATER_RE = re.compile(
+    r"[^\n.]*?(?:\bupcoming\b|\bnot\s+(?:yet\s+)?(?:available|released|live|on\s+sale)(?:\s+(?:to\s+buy\s+)?yet|\s+until)?\b|\bcoming\s+(?:soon|on|this|next)\b|"
+    r"\b(?:drop(?:s|ping)?|releas(?:es|ing|e)|launch(?:es|ing)?|goes\s+live|live|available|out)\s*(?:date)?\s*:?\s*(?:on\s+|from\s+|at\s+)?(?:this\s+|next\s+)?"
+    r"(?:tomorrow|(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?\b))[^\n]{0,80}", re.IGNORECASE)
 _PRE_ORDER_RE = re.compile(r"\bpre-?\s?(?:orders?|sale)\b", re.IGNORECASE)
 # What a post says of the shop's stock is no edition: "Stock: 120 available", "Stock (UK) - 120 copies", "Only 20 copies in stock", "Qty: 45". Each
 # statement is looked at for itself, so that "Limited to 500 copies. In stock now" keeps its first half
@@ -102,6 +108,12 @@ def _but_for_stock(said: str) -> str:
         return _HOW_MANY_RE.sub("", said)  # "Expected in stock 30 June": the date counts, how many there are does not
     halves = _HALF_RE.split(said)  # "500 copies only, low stock": the first half. "Stock (UK) - 120 copies": neither
     return ", ".join(half for before, half in zip(["", *halves], halves) if _RUN_ALONE_RE.search(half) and not _STOCK_RE.search(half) and not _STOCK_RE.search(before))
+
+
+def says_later(title: str, text: str) -> str:
+    """The post's own words for a day that is still to come, "Dropping Friday 11am", or ""."""
+    said = _LATER_RE.search(without_stock(text).replace(title, " "))
+    return " ".join(said[0].split())[:90] if said else ""
 
 
 def without_stock(text: str) -> str:
@@ -318,30 +330,43 @@ class NewReleaseAlert:
     # ---- shoes and clothes -----------------------------------------------------------------------------------
     async def _worn(self, lead: NormalizedLead, post: MonitorPost) -> str:
         """A shoe or garment that may sell for more than it costs, before eBay can say so."""
-        said, title, shop = value_unknown(lead), plain_title(post.title), known_shop(post.product_url)
+        said, title = value_unknown(lead), plain_title(streetwear.without_size(post.title))
         why = streetwear.edge(title)  # (by its name: a price cut is no drop)
-        if not said or not why or not shop or (lead.too_few_sales and lead.few_sales and max(s.price_gbp for s in lead.few_sales) <= post.price):
+        if not said or not why or not sold_by_known_shop(post.product_url, post.retailer, post.seller) \
+                or (lead.too_few_sales and lead.few_sales and max(s.price_gbp for s in lead.few_sales) <= post.price):
             return ""
+        said = said.replace("No sales yet", "No matching eBay UK sales found")
         orders = streetwear.bought(title)
-        facts = f"{orders} orders in the group's checkout logs since yesterday" if orders >= streetwear.MANY_BUY else ""
-        number = self._list(lead, post, drop_items.LIMITED, lane_of(title, post.product_url), title, f"{said}. {why[:1].upper()}{why[1:]}")
-        collection, today = streetwear.collection(title), datetime.now(LONDON).date().isoformat()
-        if not (streetwear.is_collaboration(title) or facts) or not collection:
+        ordered = f"{orders} orders in the group's checkout logs since yesterday" if orders >= streetwear.MANY_BUY else ""
+        facts, later = facts_of(title, without_stock(lead.unified_text)), says_later(post.title, lead.unified_text)
+        early = bool(later) or announced(lead.unified_text) or facts["out_on"] > today_uk().isoformat()
+        opens = f"The shop says: {later}" if later else f"Opens {when_out(facts['out_on'])}" if early and facts["out_on"] else "Coming soon" if early else ""
+        reduced = f"Reduced from £{post.was_price:.2f} ({(1 - post.price / post.was_price) * 100:.0f}% off)" if post.was_price and post.price < post.was_price * 0.95 else ""
+        lost = self._sold_at_a_loss(title, post.price)
+        number = self._list(lead, post, drop_items.LIMITED, lane_of(title, post.product_url), title, ". ".join(line for line in (opens, reduced, lost or said, f"{why[:1].upper()}{why[1:]}") if line)[:300],
+                            {"out_on": facts["out_on"], "pre_order": True} if early and facts["out_on"] else None)
+        collection, today, together = streetwear.collection(title), datetime.now(LONDON).date().isoformat(), streetwear.is_collaboration(title)
+        if lost or not (together or ordered) or not collection:
             return ""
         self._limited = {k: v for k, v in self._limited.items() if time.time() - v["at"] < REMEMBERED_DAYS * 86400}
-        key = f"worn|{collection}"
+        key = f"worn|{collection}" + ("|soon" if early else "")  # "Friday 11:00" keeps nothing quiet once it is there
         before = self._limited.get(key)
-        if before and time.time() - before["at"] < WORN_AGAIN_DAYS * 86400 or sum(k.startswith("worn|") and v["day"] == today for k, v in self._limited.items()) >= WORN_A_DAY:
+        days = (time.time() - before["at"]) / 86400 if before else WORN_QUIET_DAYS
+        told_today = [v for k, v in self._limited.items() if k.startswith("worn|") and v["day"] == today]
+        if days < WORN_AGAIN_DAYS or days < WORN_QUIET_DAYS and not drop_items.is_new(self.session_factory, number) or len(told_today) >= WORN_A_DAY \
+                or not together and any(v.get("log") for v in told_today):  # what only the logs say gets one place, so that a real drop has the others
             return ""
-        if not (who := self._who_wants(title, post.product_url, number, any_record=True)):
+        if not (who := self._who_wants(title, post.product_url, number, any_record=True, since=self._limited.get(f"worn|{collection}|soon", {}).get("at", 0.0) if not early else 0.0)):
             return ""
-        self._limited[key] = {"title": title, "at": time.time(), "day": today, "capped": False, "soon": False, "worn": True}  # before the first await
+        self._limited[key] = {"title": title, "at": time.time(), "day": today, "capped": False, "soon": early, "worn": True, "log": not together}  # before the first await
+        tag = "COMING DROP" if early else "SELLING FAST" if not together else "COLLABORATION REDUCED" if reduced else "LIMITED DROP"
         sent = False
         try:
             for user_id in who:
                 told = await self._tell(WatchHit(
                     item_id=0, user_id=user_id, term=title, target_price_gbp=None, title=title, price_gbp=post.price, was_price_gbp=None, url=post.product_url,
-                    shop=post.retailer or shop, channel_name=lead.channel_name, source="limited", tag="LIMITED DROP", note="\n".join(line for line in (said, facts, "The rest of this drop is on the Limited Drops page") if line),
+                    shop=post.retailer or known_shop(post.product_url), channel_name=lead.channel_name, source="limited", tag=tag,
+                    note="\n".join(line for line in (said, opens, reduced, ordered, "Its other pieces are on the Limited Drops page as they come in" if tag == "LIMITED DROP" else "") if line),
                     page=drop_items.page_of([number]), **_checkout(lead, post)))
                 if told:
                     drop_items.told(self.session_factory, [number], user_id)
@@ -353,6 +378,14 @@ class NewReleaseAlert:
                     self._limited[key] = before
             self._save()
         return said if sent else ""
+
+    def _sold_at_a_loss(self, title: str, price: float) -> str:
+        """What the app itself found it to sell for, however long ago, when that leaves nothing at this price."""
+        product = product_key(title)
+        with self.session_factory() as db:
+            before = db.execute(select(Deal.title, Deal.avg_sold_price_gbp).where(Deal.category == "clothes", Deal.avg_sold_price_gbp > 0).order_by(Deal.id.desc()).limit(400)).all() if product else []
+        sold = next((value for name, value in before if product_key(name) == product), None)
+        return f"Sold for about £{sold:.0f} on eBay UK when it was checked last, which leaves nothing at this price" if sold is not None and sold * 0.87 <= price else ""
 
     def _who_wants(self, title: str, url: str, number: int, *, any_record: bool, since: float = 0.0) -> list[int]:
         """Everybody who takes more than the HIGH PRIORITY alerts, has not muted this product and was not told about it yet. Without
@@ -375,7 +408,7 @@ class NewReleaseAlert:
     def _load(self) -> dict[str, dict[str, Any]]:
         try:
             kept = json.loads(self.path.read_text(encoding="utf-8")) if self.path is not None else {}
-            return {str(k): {"title": str(v["title"]), "at": float(v["at"]), "day": str(v["day"]), "capped": bool(v.get("capped")), "soon": bool(v.get("soon")), "worn": bool(v.get("worn"))} for k, v in kept.items()}
+            return {str(k): {"title": str(v["title"]), "at": float(v["at"]), "day": str(v["day"]), "capped": bool(v.get("capped")), "soon": bool(v.get("soon")), "worn": bool(v.get("worn")), "log": bool(v.get("log"))} for k, v in kept.items()}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return {}
 

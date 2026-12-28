@@ -1,7 +1,7 @@
 """One-week look at the sneaker channels (user, 21 Dec: "log the sneaker channels for a week").
 
 Counts which products the sneaker monitor and checkout-log channels mention. Nothing here reaches the feed, the AI
-or alerts: footwear stays excluded. Only product names, shop hosts and prices are kept, never who posted.
+or alerts: what is worth buying is decided by services/streetwear.py, not by this log. Only product names, shop hosts and prices are kept, never who posted.
 """
 
 from __future__ import annotations

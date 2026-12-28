@@ -16,6 +16,7 @@ from sqlalchemy import select
 
 from app.models import Raffle
 from app.schemas import ChannelCatalogue, ForwarderHeartbeat, IngestPayload
+from app.services.demand import is_order_log
 from app.services.shop_list import SHOP_GUILD, known_shop, shop_bucket
 from app.services.normalizer import (
     ORDINARY_SHOES,
@@ -40,10 +41,10 @@ from app.services.alert_speed import parse_posted
 from app.services.card_box import is_release_box
 from app.services.claude_backlog import lead_priority
 from app.services.fast_price import read_plain_post
-from app.services.lanes import why_not_worth
+from app.services.lanes import is_worn, why_not_worth
 from app.services.lego import post_is_accessory
 from app.services.monitor_embed import read_monitor_post
-from app.services.new_release import is_announced_edition
+from app.services.new_release import is_announced_edition, says_later
 from app.services.prefilter import is_bulky, is_hyped_offer, no_margin_at_rrp, old_price
 from app.services.product_memory import post_title
 from app.services.said_elsewhere import full_title
@@ -184,10 +185,24 @@ def forget_shop_post(session_factory, payload: IngestPayload) -> None:
 
 async def handle_payload(app, payload: IngestPayload) -> dict:
     parts = split_products(payload)
-    if len(parts) == 1:
-        return await _handle_one(app, payload)
     results = [await _handle_one(app, part) for part in parts]  # every product is checked, not only the first
-    return next((r for r in results if r.get("status") != "ignored"), results[0])
+    result = next((r for r in results if r.get("status") != "ignored"), results[0])
+    _count_orders(app, payload, result)
+    return result
+
+
+def _count_orders(app, payload: IngestPayload, result: dict) -> None:
+    """A post of a checkout log counts, unless the owner switched that channel off by hand; a shop's post gives the count its title."""
+    if (demand := getattr(app.state, "demand", None)) is None:
+        return
+    if is_order_log(payload.channel_name):
+        _, why = app.state.channel_picker.decide(payload.channel_id, payload.channel_name, payload.category_name)
+        if result.get("reason") != "ignored_channel" and why != "skipped by admin":
+            demand.observe(payload)
+        return
+    for embed in payload.embeds:
+        if embed.title and known_shop(embed.url or ""):
+            demand.in_a_shop(embed.title)
 
 
 async def _handle_one(app, payload: IngestPayload) -> dict:
@@ -197,8 +212,6 @@ async def _handle_one(app, payload: IngestPayload) -> dict:
     sneaker_log = getattr(app.state, "sneaker_log", None)
     if sneaker_log is not None:
         sneaker_log.observe(payload)  # look-only count
-    if (demand := getattr(app.state, "demand", None)) is not None:
-        demand.observe(payload)
     if result.get("status") == "ignored" and result.get("reason"):
         app.state.worker_pool.channels.record(payload.channel_id, payload.channel_name, f"skip:{result['reason']}")
         title = next((e.title for e in payload.embeds if e.title), "") or (payload.content or "")
@@ -403,6 +416,9 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
                 return {"status": "ignored", "reason": "sold_out"}
             early = True
             lead.dedup_hash, lead.extra_hashes = _announced(lead.dedup_hash), [_announced(h) for h in lead.extra_hashes]  # a notice of its own, and no repeat when it is there
+
+        elif post is not None and is_worn(post.title) and says_later(post.title, lead.unified_text):  # "Dropping today 11am": the post at eleven is no repeat of this one
+            lead.dedup_hash, lead.extra_hashes = _announced(lead.dedup_hash), [_announced(h) for h in lead.extra_hashes]
 
         if shop_post:
             _price_in_hash(payload, lead, post)

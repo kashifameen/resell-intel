@@ -648,6 +648,15 @@ class WearOrder(Base):
     count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
 
+class WearOrderPost(Base):
+    """Which posts of the checkout logs were counted already: the forwarder sends one again when the answer was late."""
+
+    __tablename__ = "wear_order_posts"
+
+    message_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), index=True, nullable=False)
+
+
 class WatchItem(Base):
     """One thing a user wants to be told about the moment it is posted: a keyword, a set/model number or a link."""
 

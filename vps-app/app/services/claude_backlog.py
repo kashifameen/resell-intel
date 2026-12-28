@@ -309,6 +309,7 @@ class ClaudeBacklog:
                 url=_url(c.get("url")),
             ))
         from app.services.edition_guard import by_name, lanes_of, one_kind, other_edition, undecided
+        from app.services.lanes import is_worn
         from app.services.postage import with_postage
         from app.services.product_key import plain_title
         from app.services.product_memory import post_title
@@ -321,9 +322,10 @@ class ClaudeBacklog:
         # The signed copy's sales say nothing about the ordinary one, whoever found them. The shop's own title decides, not Claude's
         shop_title = plain_title(told_title(row.raw_text or "") or post_title(row.raw_text or "")) or row.search_query or title
         height = told_height(shop_title, row.raw_text or "")
-        same = [c for c in comps if not other_edition(shop_title, c.title) and not other_height(height, c.title) and (not by_name(shop_title, c.title) or is_same_item(shop_title, c))]
+        worn = is_worn(shop_title)  # "Jordan 4 White Cement" is not to be valued from "Travis Scott x Jordan 4"
+        same = [c for c in comps if not other_edition(shop_title, c.title) and not other_height(height, c.title) and (not (worn or by_name(shop_title, c.title)) or is_same_item(shop_title, c))]
         same = one_kind(shop_title, same, comps)  # ("Throne of Glass Box Set", and all but one of its sales are of the hardback one)
-        needed = 2 if len(same) < len(comps) or lanes_of(shop_title) else 0  # in the resell lanes a stated average alone is no proof
+        needed = 2 if len(same) < len(comps) or worn or lanes_of(shop_title) else 0  # in the resell lanes a stated average alone is no proof
         if other_edition(shop_title, title) or len(same) < needed or undecided(shop_title, [c.title for c in same]):
             logger.info("Claude's valuation of %s left out: it is about another edition (%d of %d sales fit)", shop_title[:80], len(same), len(comps))
             return None

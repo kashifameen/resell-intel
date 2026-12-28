@@ -6,6 +6,7 @@ posts are invented, in the words and layout of the monitors. No test asks eBay, 
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -13,6 +14,7 @@ import pytest
 from sqlalchemy import text as sql
 
 from app.database import _open_shoe_channels
+from app.models import BacklogLead, Deal
 from app.schemas import EmbedFieldPayload, EmbedPayload, IngestPayload, SoldCompItem
 from app.services import auctions, streetwear
 from app.services.channel_picker import score_channel
@@ -25,7 +27,7 @@ from app.services.postage import parcel_size
 from app.services.product_key import comparable, product_key
 from app.services.same_item import agreeing, search_words
 from app.services.search_guard import NEW_LANES, SearchGuard
-from app.services.shop_list import known_shop
+from app.services.shop_list import known_shop, sold_by_known_shop
 from app.services.watchlist import hit_alert
 from test_hobby_boxes import launch, sale  # noqa: F401  (the fixture that lets the worker have a post)
 
@@ -40,7 +42,7 @@ def post(title, url, price="£198.00", channel="dsml", n=1, was="", **fields):
 
 
 def order(name, channel="cybersole-checkout-log", n=1):
-    return IngestPayload(guild_name="G", channel_name=channel, channel_id="78", category_name="🔔SNEAKER MONITORS HUB🔔", message_id=str(n), timestamp="", content="<@123> cooked",
+    return IngestPayload(guild_name="G", channel_name=channel, channel_id="78", category_name="🔔SNEAKER MONITORS HUB🔔", message_id=f"{channel}-{name}-{n}", timestamp="", content="<@123> cooked",
                          embeds=[EmbedPayload(title="Successful Checkout!", fields=[EmbedFieldPayload(name="Product", value=name), EmbedFieldPayload(name="Size", value="UK 9")])])
 
 
@@ -203,7 +205,9 @@ def test_orders_are_counted_from_the_checkout_logs_without_anybodys_name(app):
     assert not counter.observe(order("ちいかわ ぬいぐるみ"), now) and not counter.observe(post(FLEECE, DSM + "x"), now)
     assert counter.bought(FLEECE, now) == 13 and Demand(app.state.session_factory).bought(FLEECE, now) == 13  # also after a restart
     assert counter.bought("Palace Oakley Snow Jacket Black Camo", now) == 0 and counter.bought(FLEECE, now + timedelta(days=1)) == 5
-    assert counter.top(now=now) == [{"title": "PALACE OAKLEY FLEECE BLACK CAMO", "orders": 13}]
+    assert counter.top(now=now) == [{"title": "Palace x Oakley Fleece Black/Camo", "orders": 13}]  # this app's own words, never the log's
+    counter.in_a_shop(FLEECE + " - UK M", now)
+    assert counter.top(now=now) == [{"title": FLEECE, "orders": 13}]
     counter.observe(order("Nike Kobe 6 Protro Coals"), now + timedelta(days=KEEP_DAYS + 1))
     with app.state.session_factory() as db:
         assert db.execute(sql("SELECT count(*) FROM wear_orders WHERE day < '2026-12-29'")).scalar() == 0
@@ -218,7 +222,7 @@ def test_the_posts_of_a_log_reach_the_counter(app, client):
         assert client.post("/api/ingest", json=order("Nike Kobe VI Protro \"Coals\"", n=n).model_dump(), headers={"X-API-Key": app.state.settings.ingest_secret}).json()["status"] == "ignored"
     assert streetwear.bought("Nike Kobe 6 Protro 'Coals' IO6261-001") == 3
     answer = client.get("/api/wear-orders").json()
-    assert answer["products"] == [{"title": 'Nike Kobe VI Protro "Coals"', "orders": 3}] and "123" not in str(answer)
+    assert answer["products"] == [{"title": "Nike Kobe 6", "orders": 3}] and "123" not in str(answer)
 
 
 # ---- a drop that eBay cannot price yet -----------------------------------------------------------------------------------
@@ -246,7 +250,7 @@ def test_the_missed_palace_drop_is_told_once_and_every_piece_is_on_the_page(app,
         assert launch.answer["status"] == "queued"
     assert [h.price_gbp for h in told] == [198.0] and told[0].page.startswith("/drops?show=")
     title, body = hit_alert(told[0])
-    assert title.startswith("LIMITED DROP: Palace") and "No sales yet, value unknown" in body and "profit" not in body.lower()
+    assert title.startswith("LIMITED DROP: Palace") and "No matching eBay UK sales found, value unknown" in body and "profit" not in body.lower()
     assert [(d[1], d[2]) for d in drops(app)] == [(STREETWEAR, "Dover Street Market")] * 3 and "Made by Palace and Oakley" in drops(app)[0][3]
 
 
@@ -365,3 +369,152 @@ def test_a_drop_with_a_date_is_on_the_calendar_and_a_collaboration_is_told_befor
     else:
         row = read_entry(entry, now)
         assert row["alerts"] is told and row["lane"] == lane and row["opens_at_uk"] == "2027-01-01T11:00"
+
+
+# ---- what three independent reviews found (28 Dec 2026): one test for each -------------------------------------------------
+@pytest.mark.parametrize("title", [
+    "Apple MacBook Air 13.6\" M4 16GB 256GB Midnight 2025", "Samsung Galaxy Tab S10 Ultra 14.6\" 256GB WiFi Grey", "Amazon Kindle Colorsoft 6 inch 32GB Black", "Marvel Legends Series Doctor Doom 6-Inch Collectible",
+    "Paradox Rift Elite Trainer Box (Iron Valiant)", "Pokemon Prismatic Evolutions Elite Trainer Box Costco", "HyperX Cloud 3 Wireless Headset Black", "Slam Dunk Manga Complete Box Set Volumes 1-20",
+    "Two Point Campus Collector's Edition", "iPad Mini II 128GB", "NVIDIA Quadro P6000 24GB", "Acer Predator Helios Neo 16 RTX 5070 Gaming Laptop", "Meta Oculus Rift S PC VR Headset", "Bondi Sands Gradual Tanning Foam Gift Set",
+    "Slam Dunk 20th Anniversary Limited Edition Box Set", "Predator: Badlands Limited Edition 4K Ultra HD", "WWE 2K26 Superstar Collector's Edition", "LEGO x Nike Dunk Trickshot 43021 Building Set", "LEGO x adidas Originals Superstar 10282",
+    "Air Jordan 1 'Chicago' Sneaker Night Light Lamp", "Air Jordan 4 'Bred' 3D Wall Art", "Air Jordan 1 Chicago Christmas Tree Ornament", "Air Jordan 1 Chicago Mini Sneaker Bluetooth Speaker", "Jellyfish Lava Lamp",
+    "Kobe 8 Year Single Malt Whisky 70cl", "Squishmallows 24 inch Janet the Jellyfish", "Rab Ascent 900 Down Sleeping Bag with Recycled Nylon Lining", "Sky Stream Set-Top Box 4K Dolby Atmos", "One Piece Starter Deck Uta",
+])
+def test_goods_with_a_word_that_is_also_a_shoes_name_stay_what_they_were(title):
+    assert lane_of(title) not in (SNEAKERS, STREETWEAR)
+
+
+@pytest.mark.parametrize("title", ["Nike Dunk Low Retro Panda", "adidas Campus 00s Black", "adidas Superstar White UK 9", "Timberland 6 Inch Premium Boot Wheat", "Nike P-6000 Metallic Silver", "HOKA Bondi 8 Black",
+                                   "UGG Classic Mini II Boot Chestnut", "Nike Air Rift Black White", "Slam Jam x Nike Dunk Low", "Atmos x Nike Air Max 1 Elephant", "adidas Predator Elite FG Football Boots"])
+def test_the_shoe_of_that_name_is_still_one(title):
+    assert lane_of(title) == SNEAKERS
+
+
+def test_an_x_between_two_names_is_no_number_and_a_word_of_a_brand_is_no_partner():
+    assert streetwear.read("Jordan x Travis Scott Fragment Hoodie").models == frozenset() and "jordan10" in streetwear.read("Air Jordan X Retro Steel").models
+    for title in ("Gucci Ophidia GG Supreme Canvas Tote Bag", "Union Berlin adidas Home Shirt 26/27", "Air Jordan X Retro Steel"):
+        assert not streetwear.is_collaboration(title), title
+    assert streetwear.is_collaboration("Union LA x Air Jordan 4 Off Noir")
+    a, b = "adidas x Wales Bonner Samba Silver", "Wales Bonner x adidas Samba Silver"
+    assert streetwear.edge(a) and streetwear.edge(b) and streetwear.collection(a) == streetwear.collection(b)
+
+
+def test_who_wears_it_is_read_and_not_guessed_from_a_colours_name():
+    assert streetwear.why_not("adidas Samba OG J White Black", "adidas Samba OG White Black UK 9 BNIB") and streetwear.why_not("adidas Gazelle Navy", "adidas Gazelle J Navy UK 4 New")
+    for title in ("Supreme x Nike SB Dunk Low 'Baby Blue'", "Nike NOCTA Air Force 1 Low 'Certified Lover Boy'"):
+        assert not streetwear.read(title).ages, title
+    assert streetwear.read("Nike Dunk Low Baby Shoes").ages
+
+
+def test_a_colour_that_came_out_twice_is_worth_its_cheaper_release():
+    old = [sale(p, "Nike Air Jordan 4 Retro White Cement 840606-192 UK 9 BNIB", n) for n, p in enumerate((410, 420, 430, 440, 450))]
+    new = [sale(235, "Nike Air Jordan 4 White Cement FV5029-100 UK 9 BNIB", 9)]
+    assert [c.price_gbp for c in streetwear.considered("Air Jordan 4 Retro 'White Cement'", old + new, TODAY)] == [235]
+    assert streetwear.why_not("Air Jordan 4 Retro White Cement FV5029-100", old[0].title)
+
+
+def test_an_old_season_does_not_price_this_weeks_drop():
+    hood = "Supreme Box Logo Hooded Sweatshirt Black"
+    undated, dated = [sale(p, "Supreme Box Logo Hooded Sweatshirt Black L", n) for n, p in enumerate((410, 490, 500))], [sale(325, "Supreme Box Logo Hooded Sweatshirt Black FW26 L", 8)]
+    assert [c.price_gbp for c in streetwear.considered(hood, undated + dated, TODAY)] == [325] and streetwear.considered(hood, undated, TODAY) == []
+
+
+def test_the_dear_sizes_and_the_liked_colours_do_not_price_the_others():
+    kobe = "Nike Kobe 6 Protro 'Coals'"
+    sizes = [sale(p, f"Nike Kobe 6 Protro Coals UK {s} BNIB", s) for s, p in ((12, 350), (13, 340), (6, 330), (8, 220), (9, 224), (10, 228))]
+    assert max(c.price_gbp for c in streetwear.considered(kobe, sizes, TODAY)) == 228
+    plain = [sale(p, f"New Balance 650R {c} UK 9 BNIB", p) for p, c in ((88, "White Black"), (90, "White Navy"), (92, "White Green"), (94, "White Red"), (42, "Orange"), (40, "Yellow"))]
+    assert {42, 40} <= {c.price_gbp for c in agreeing("New Balance Men's 650R Leather Low-Top Trainers", plain)} or not agreeing("New Balance Men's 650R Leather Low-Top Trainers", plain)
+
+
+@pytest.mark.parametrize("title,price,was", [("Nike Air Max Plus TN Black", 99.99, 179.99), ("Nike Air Max 95 OG Neon", 99.99, 174.99), ("Nike Tech Fleece Full-Zip Hoodie Black", 50.0, 109.99), ("C.P. Company Goggle Soft Shell Jacket Black", 210.0, 560.0)])
+def test_what_sells_all_year_is_looked_at_when_it_is_well_reduced(title, price, was):
+    assert streetwear.edge(title, price, was) and not streetwear.edge(title, was, was)
+
+
+@pytest.mark.parametrize("url,retailer,seller,theirs", [
+    ("https://www.size.co.uk/product/x/", "", "", True), ("https://www.amazon.co.uk/dp/B0", "", "Amazon.co.uk", True), ("https://www.amazon.co.uk/dp/B0", "", "KicksKing Ltd", False), ("https://palace-outlet-sale.shop/p/1", "", "", False),
+    ("https://www.hotukdeals.com/deals/x-1", "size? (via HotUKDeals)", "", True), ("https://www.hotukdeals.com/deals/x-1", "StockX (via HotUKDeals)", "", False), ("https://www.hotukdeals.com/deals/x-1", "", "", False)])
+def test_whose_price_it_is(url, retailer, seller, theirs):
+    assert sold_by_known_shop(url, retailer, seller) is theirs
+
+
+@pytest.mark.parametrize("host,deals", [("moncler-outlet-uk.shop", 0), ("www.flannels.com", 1)])
+def test_a_strangers_big_old_price_makes_no_bargain(app, launch, monkeypatch, host, deals):  # noqa: F811
+    heard(app, monkeypatch)
+    comps = [sale(p, f"Moncler Maya Down Jacket Black Size {s} BNWT", n) for n, (p, s) in enumerate(((980, 3), (985, 4), (990, 2), (1000, 5)), 1)]
+    assert len(launch(comps, post("Moncler Maya Down Jacket Black", f"https://{host}/p/1", "£189.00", "frasers-discount", was="£1290.00"))[0]) == deals
+
+
+def test_an_early_word_of_a_drop_says_so_and_leaves_the_day_itself_its_own_notice(app, launch, monkeypatch):  # noqa: F811
+    told, jordan = heard(app, monkeypatch), "Travis Scott x Air Jordan 1 Low OG Velvet Brown"
+    launch([], post(jordan, "https://www.size.co.uk/product/ts/1/", "£139.99", Status="Dropping Friday 11am"))
+    launch([], post(jordan, "https://www.footpatrol.com/product/ts/1/", "£139.99", n=2))
+    assert [h.tag for h in told] == ["COMING DROP", "LIMITED DROP"]
+    assert "The shop says: " in told[0].note and "Friday 11am" in told[0].note and "Nobody can buy it yet" in hit_alert(told[0])[1]
+
+
+def test_what_is_left_over_is_called_that(app, launch, monkeypatch):  # noqa: F811
+    told = heard(app, monkeypatch)
+    launch([], post("BAPE x adidas Superstar White", "https://www.size.co.uk/product/bape/1/", "£52.00", was="£130.00"))
+    launch([], post("BAPE x adidas Superstar White - UK 8", "https://www.size.co.uk/product/bape/2/", "£52.00", n=2, was="£130.00"))
+    title, body = hit_alert(told[0])
+    assert len(told) == 1 and title.startswith("COLLABORATION REDUCED") and "Reduced from £130.00 (60% off)" in body and "sells out" not in body
+    assert {d[0] for d in drops(app)} == {"BAPE x adidas Superstar White"}
+
+
+def test_the_logs_alone_take_one_place_and_a_known_loss_none(app, launch, monkeypatch):  # noqa: F811
+    told = heard(app, monkeypatch)
+    monkeypatch.setattr(streetwear, "bought", lambda title: 40)
+    for n, name in enumerate(("Nike Mind 001 Mules Black", "Nike Mind 002 Black")):
+        launch([], post(name, f"https://www.size.co.uk/product/mind/{n}/", "£85.00", n=n))
+    assert [h.tag for h in told] == ["SELLING FAST"] and "proves no profit" in hit_alert(told[0])[1]
+    with app.state.session_factory() as db:
+        db.add(Deal(title=FLEECE, buy_price_gbp=198, avg_sold_price_gbp=140, fee_amount_gbp=0, net_profit_gbp=-62, net_roi_pct=-31, category="clothes",
+                    ingested_at=datetime.now(timezone.utc) - timedelta(days=60)))
+        db.commit()
+    launch([], post(FLEECE, DSM + "again", n=9))
+    assert len(told) == 1 and "Sold for about £140" in next(d[3] for d in drops(app) if d[0] == FLEECE)
+
+
+def test_the_logs_give_away_nobody_and_count_nothing_twice(app):
+    counter, now = Demand(app.state.session_factory), datetime(2026, 12, 28, 11, tzinfo=timezone.utc)
+    for n, name in enumerate(("kash_reseller bagged Nike Kobe 6 Protro Coals", "New order for John Smith: Nike Kobe 6 Protro Coals", "Nike Kobe 6 Protro Coals (bought by @kash)", "Nike Kobe 6 Protro Coals - kash#1234", "Nike Kobe 6 Protro Coals someone@example.com")):
+        assert counter.observe(order(name, n=n), now), name
+        assert not counter.observe(order(name, n=n), now), name  # the forwarder sent it again
+    assert counter.bought("Nike Kobe 6 Protro 'Coals'", now) == 5
+    with app.state.session_factory() as db:
+        stored = str([tuple(r) for r in db.execute(sql("SELECT product_key, title FROM wear_orders"))]).lower()
+    assert not any(word in stored + str(counter.top(now=now)).lower() for word in ("kash", "john", "smith", "example", "@", "#"))
+    many = order("Nike Kobe 6 Protro Coals", n=99)
+    assert counter.observe(many.model_copy(update={"embeds": many.embeds * 3}), now) and counter.bought("Nike Kobe 6 Protro 'Coals'", now) == 8
+
+
+def test_a_log_the_owner_switched_off_is_not_counted(app, client, monkeypatch):
+    monkeypatch.setattr(app.state.channel_picker, "decide", lambda *a, **k: (False, "skipped by admin"))
+    client.post("/api/ingest", json=order("Nike Kobe 6 Protro Coals").model_dump(), headers={"X-API-Key": app.state.settings.ingest_secret})
+    assert streetwear.bought("Nike Kobe 6 Protro 'Coals'") == 0
+
+
+@pytest.mark.parametrize("title,other,worth,deals", [
+    ("Air Jordan 4 Retro 'White Cement'", "Travis Scott x Air Jordan 4 Cactus Jack UK 9", 900, 0), ("Nike Kobe 6 Protro 'Coals'", "Nike Kobe 6 Protro Reverse Grinch UK 9 BNIB", 400, 0),
+    ("Nike Kobe 6 Protro 'Coals'", "", 400, 0), ("Nike Kobe 6 Protro 'Coals'", "Nike Kobe 6 Protro Coals UK 9 BNIB", 300, 1)])
+def test_the_hourly_check_does_not_price_a_shoe_from_another_shoes_sales(app, monkeypatch, title, other, worth, deals):
+    async def quiet(deal, *a, **k):
+        return True
+
+    monkeypatch.setattr("app.services.worker.dispatch_user_notifications", quiet)
+    page = "https://www.size.co.uk/product/kobe/1/"
+    with app.state.session_factory() as db:
+        row = BacklogLead(dedup_hash="h1", channel_name="uk-deals", raw_text=f"[Embed 1]\nTitle: {title}\nURL: {page}\nPrice: £179.99", buy_url=page, buy_price_gbp=179.99, search_query=title)
+        db.add(row)
+        db.commit()
+        number = row.id
+    comps = [{"price_gbp": worth + 3 * i, "title": other, "url": f"https://www.ebay.co.uk/itm/11000000{i}"} for i in range(4)] if other else []
+    assert asyncio.run(app.state.claude_backlog.import_valuations({"valuations": [{"id": number, "title": title, "avg_sold_price_gbp": worth, "comps": comps}]}))["deals"] == deals
+
+
+def test_shoes_and_clothes_together_leave_the_older_lanes_their_searches(app):
+    guard = SearchGuard(app.state.settings.model_copy(update={"lane_search_caps": "vinyl:2/3"}), app.state.session_factory)
+    assert not guard._lane_full(SNEAKERS)
+    assert guard._lane_full(SNEAKERS, Counter({SNEAKERS: 1, STREETWEAR: 2})) and not guard._lane_full("vinyl", Counter({SNEAKERS: 1, STREETWEAR: 2}))

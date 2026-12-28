@@ -146,6 +146,13 @@ def _keys_for(db: Session, f: dict[str, Any]) -> tuple[str, str]:
     return own.key if own is not None else page if not there else _named_key(page, f"{f['title']} {f.get('run_size') or ''} {_which(f['url'])}"), page
 
 
+def is_new(session_factory: sessionmaker[Session], number: int, hours: int = 24) -> bool:
+    """Was it first seen just now, and not days ago?"""
+    with session_factory() as db:
+        row = db.get(DropItem, number) if number else None
+        return row is not None and aware(row.first_seen) > datetime.now(timezone.utc) - timedelta(hours=hours)
+
+
 def put(session_factory: sessionmaker[Session], found: list[dict[str, Any]], now: datetime | None = None) -> dict[str, int]:
     """Store what was found, or bring what is known up to date. Returns page address -> its number; nothing for what could not be stored,
     which never stops an alert."""
