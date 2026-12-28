@@ -201,7 +201,10 @@ def _put(session_factory: sessionmaker[Session], found: list[dict[str, Any]], no
 def _fill(row: DropItem, f: dict[str, Any]) -> None:
     """``sure``: its own page was read, so that no clock and no date there means that there is none."""
     sure, ours, theirs = f.get("sure", False), row.source in (LABEL, SHOP), f.get("source") in (LABEL, SHOP)
+    hour_known = f.get("hour_said") is False and row.hour_said and bool(row.out_at) and row.out_on == f.get("out_on")  # this post names only the day, and an earlier one its hour
     for name, value in f.items():
+        if hour_known and name in ("out_at", "hour_said"):
+            continue
         if name in ("in_stock", "sure", "listed_at") or name in _LEARNT and not value and not (sure and name in ("closes_at", "out_on")):
             continue
         if ours and not theirs and name in ("source", "title", "shop"):

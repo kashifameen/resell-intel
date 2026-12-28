@@ -31,7 +31,7 @@ def drops_page(request: Request, kind: str = "", show: str = "", page: str = "",
         mine = drop_board.named(db, show, user_id, artists, now) if show else []
     shown_ids = {c.id for c in mine}
     past = [c for c in past if c.id not in shown_ids]
-    cards = past if kind == drop_board.GONE else [c for c in drop_board.of_kind(here, kind, now) if c.id not in shown_ids]
+    cards = past if kind == drop_board.GONE else [c for c in drop_board.of_kind(here, kind, now) if not {c.id, *c.also} & shown_ids]
     start = (number - 1) * drop_board.A_PAGE
     return state.templates.TemplateResponse(
         request=request, name="drops.html",

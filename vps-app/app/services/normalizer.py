@@ -113,6 +113,28 @@ def without_web_codes(text: str) -> str:
     return _WEB_CODE_RE.sub(lambda m: re.sub(r"[\x00-\x1f\x7f\s]", " ", html.unescape(m[0])), text or "")
 
 
+# The Argos stock checker's help text, and its list of what no shop near you has: neither is what the post is about
+_NO_PRODUCT_RE = re.compile(r"\W*(?:buying\s+process|no\s+stock\s+found)\W*", re.IGNORECASE)
+_HELP_TEXT = "store is showing stock"
+# Office's and Offspring's monitors write maker, model and colour on lines of their own. Any other line behind a title is no part of the
+# name: how many are left, the price, the day it comes out
+_NAME_IN_LINES_RE = re.compile(r"\b(?:office|offspring)\.co\.uk\b", re.IGNORECASE)
+_NO_COLOUR_RE = re.compile(r"[\d£$€%:!?]|\b(?:stock|left|prices?|sold|sale|deals?|friday|only|new|sizes?)\b", re.IGNORECASE)
+
+
+def _whole_title(title: str) -> str:
+    """"ASICS\\nGel-kayano 14 Trainers\\n\\nCream Black Silver" in one line. Only shoes and clothes, and only the model behind a bare maker or a colour."""
+    name, *more = [line.strip() for line in title.split("\n") if line.strip()] or [""]
+    joined = 0
+    for line in more[:4]:
+        said = streetwear.read(name)
+        bare = said.makers and not (said.models or said.names or said.colours or said.kind)
+        if not streetwear.kind_of(f"{name} {line}") or not (bare or streetwear.read(line).colours and not _NO_COLOUR_RE.search(line)):
+            break
+        name, joined = f"{name} {line}", joined + 1
+    return "\n".join([name, *more[joined:]]) if joined else title
+
+
 def flatten_payload(payload: IngestPayload) -> tuple[str, list[str]]:
     """Combine message content and all embed fields into a unified text block and URL list."""
     sections: list[str] = []
@@ -124,12 +146,16 @@ def flatten_payload(payload: IngestPayload) -> tuple[str, list[str]]:
 
     for idx, embed in enumerate(payload.embeds, start=1):
         embed_lines: list[str] = []
+        if not embed.url and _NO_PRODUCT_RE.fullmatch(embed.title or "") and any(e.url for e in payload.embeds) \
+                and ("stock" in (embed.title or "").lower() or _HELP_TEXT in (embed.description or "").lower()):
+            continue
         pounds = _UK_SHOP_RE.match(embed.url or "")
         if embed.author_name:
             embed_lines.append(f"Author: {embed.author_name}")
         if embed.title:  # the maker belongs in the name: every later step (search, matching, memory) reads this line
             in_house = IN_HOUSE in f"{embed.footer_text or ''} {payload.content or ''}"
-            title = streetwear.titled(without_web_codes(embed.title), embed.url or "", [(field.name, field.value) for field in embed.fields])  # "Tri-Ferg Hood" at Palace's own shop
+            whole = _whole_title(embed.title) if _NAME_IN_LINES_RE.search(f"{embed.url} {embed.author_name}") else embed.title
+            title = streetwear.titled(without_web_codes(whole), embed.url or "", [(field.name, field.value) for field in embed.fields])  # "Tri-Ferg Hood" at Palace's own shop
             embed_lines.append(f"Title: {branded_title(title, without_web_codes(embed.author_name)) if in_house else title}")
         if embed.url:
             embed_lines.append(f"URL: {embed.url}")
@@ -451,6 +477,7 @@ _LOOKS_LIKE_RE = re.compile(r"^\W{0,8}looks\s+like\s+new\b", re.IGNORECASE)  # "
 # Said about something else: what it is not, and the old phone that is taken in part payment
 _NOT_ABOUT_IT_RE = re.compile(r"\b(?:not|non)[\s-]+(?:an?\s+)?(?:(?:refurb(?:ished)?|renewed|re-?manufactured|re-?conditioned)(?:\s*(?:,|/|\bor\b|\bnor\b|\band\b)\s*)?){1,4}|"
                               r"\b(?:comparison|reference)[ ]prices?[ ](?:(?:that[ ])?(?:i|we)[ ](?:have[ ]|'?ve[ ])?)?used\b|"
+                              r"\b(?:i|we)(?:[ ]have|[ ]?['’]?ve)?[ ]used[ ](?:that|this|the|its|their)[ ](?:was|old|previous|list|full)[ ](?:prices?|rrp)[ ]as\b|"
                               r"\btrade[\s-]?in\s+(?:your|an?|any|old)\b[^.,;:|(\n–-]{0,60}", re.IGNORECASE)
 _RENEWED_FIRST_RE = re.compile(r"^\W{0,8}renewed\s+(?!for\b|energy|hope|interest)\w", re.IGNORECASE)
 # What a cleaner or a repair kit makes of your own things. Of anything else for sale, "like new condition" says that it is used
@@ -542,7 +569,7 @@ _CARD_NUMBER_RE = re.compile(
 _GRADED_RE = re.compile(r"\b(?:psa|bgs|cgc|ace)\s*(?:\d{1,2}(?:\.5)?|gem\s*mint)\b|\bgraded\b|\bslab(?:bed|s)?\b",
                         re.IGNORECASE)
 _SINGLE_WORD_RE = re.compile(
-    r"\b(?:singles?|full\s+art|alt(?:ernate)?\s+art|illustration\s+rare|special\s+illustration|secret\s+rare|"
+    r"\b(?:singles?(?![\s-]+player\b(?!\s+(?:cards?(?!\s+(?:games?|battler))|inserts?|promo|parallel)))|full\s+art|alt(?:ernate)?\s+art|illustration\s+rare|special\s+illustration|secret\s+rare|"
     r"hyper\s+rare|holo\s+rare|reverse\s+holo|gold\s+star|card\s+lots?|(?<!\btcg[\s+-])(?<!\btcg%20)binder|(?:ex|gx|vmax|vstar|v)\s+card)\b",
     re.IGNORECASE,
 )
@@ -573,7 +600,7 @@ def season_as_word(text: str) -> str:
 
 
 # "Comes with an art card", "incl. download card": nothing to do with trading cards
-_NO_TRADING_CARD_RE = re.compile(r"\b(?:gift|download|lyric|credit|debit|loyalty|advantage|greetings?|birthday|thank[\s-]you|(?<!alt )(?<!alternate )(?<!full )art)\s+cards?\b",
+_NO_TRADING_CARD_RE = re.compile(r"\b(?:(?:game[\s-]*)?key|gift|download|lyric|credit|debit|loyalty|advantage|greetings?|birthday|thank[\s-]you|(?<!alt )(?<!alternate )(?<!full )art)\s+cards?\b",
                                  re.IGNORECASE)
 _NAMES_CARDS_RE = re.compile(r"\b(?:pok[eé]mon|tcg|trading\s+cards?|yu-?gi-?oh|mtg|magic\s+the\s+gathering|lorcana|topps|panini|charizard|pikachu|"
                              r"one\s+piece\s+(?:card|tcg|op))\b", re.IGNORECASE)
@@ -773,6 +800,12 @@ def _is_an_event(text: str) -> bool:
 
 
 _TICKET_RE = re.compile(r"\b(?:presale\s+code|ticketmaster|seetickets|(?:tour|concert|show)\s+tickets)\b", re.IGNORECASE)
+# Who sells flights, beds, seats and cashback, by the shop a deal site names. "£20 Bonus Cashback on £100+ Spend at Argos" took a paid search
+_NO_GOODS_SHOP_RE = re.compile(
+    r"^[^\S\n]*Retailer:\s*((?:skyscanner|google\s+flights|easyjet|ryanair|jet2\w*|british\s+airways|wizz\s+air|tui|booking\.com|expedia|lastminute|loveholidays|on\s+the\s+beach|airbnb|"
+    r"hotels\.com|trip\.com|travelodge|premier\s+inn|(?:the\s+)?trainline|lner|avanti|eurostar|european\s+sleeper|national\s+express|megabus|flixbus|seascanner|p&o|quidco|top\s?cashback|airtime|(cineworld|odeon))\b[^\n]*)",
+    re.IGNORECASE | re.MULTILINE)
+_CINEMA_SEAT_RE = re.compile(r"\b(?:(?<!\bno )tickets?|films|unlimited(?!\s+(?:members?|refills?)))\b", re.IGNORECASE)  # a cinema sells cups and popcorn buckets too, and those are collected
 _SHOE_SHOPS = {"footpatrol.com", "size.co.uk", "offspring.co.uk"}  # of the addresses above, those that sell shoes at the shop's price. (Kick Game asks what collectors pay)
 TICKETS, SHOES = "tickets", "shoes"
 ORDINARY_SHOES = "ordinary_shoes"  # why a post was left out, as against "excluded_category" for tickets and events
@@ -783,6 +816,10 @@ def _what_it_is(unified_text: str, urls: list[str], channel: str = "") -> tuple[
     title = _title_line(unified_text)
     if _is_an_event(unified_text):
         return TICKETS, "a seat at an event"
+    if (m := _NO_GOODS_SHOP_RE.search(unified_text)) and (not m[2] or _CINEMA_SEAT_RE.search(title)):
+        return TICKETS, f"sold by {m[1].strip()[:60]}"
+    if (own := re.findall(r"^URL:\s*(\S+)", unified_text, re.MULTILINE)) and all("hotukdeals.com/vouchers/" in u.lower() for u in own):  # the post's own page. Anywhere else it is where a product's code comes from
+        return TICKETS, "a voucher and no product"
     toy = _is_toy(title)
     if _CARD_PRODUCT_RE.search(title) or _CARD_CHANNEL_RE.search(channel or ""):
         m = None if _LEGO_SET_RE.search(title[:300]) else EXCLUDED_TEXT_REGEX.search(title)

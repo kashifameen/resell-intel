@@ -92,7 +92,7 @@ _NIGHT_RE = re.compile(r"\b(?:tonight|this\s+(?:evening|afternoon)|later\s+today
 _LATER_RE = re.compile(r"\b(?:tonight|this\s+evening|later\s+today)\b", re.IGNORECASE)
 _THIS_DAY_RE = re.compile(r"\b(?:today|this\s+(?:morning|afternoon))\b", re.IGNORECASE)
 _TOMORROW_RE = re.compile(r"\b(?:tomorrow|tmrw|tmr|tmw)\b", re.IGNORECASE)
-_WITHIN_RE = re.compile(r"\bin\s+(\d{1,3})\s*(m|h|d)(?:ins?|inutes?|rs?|ours?|ays?)?\b", re.IGNORECASE)
+_WITHIN_RE = re.compile(r"\bin\s+(\d{1,3})\s*(m|h|d)(?:ins?|inutes?|rs?|ours?|ays?)?\b(?:(?:[\s,&]|and\b)*([01]?\d|2[0-3])\s*h(?:rs?|ours?)?\b)?(?:(?:[\s,&]|and\b)*(\d{1,2})\s*m(?:ins?|inutes?)?\b)?", re.IGNORECASE)  # "in 2d 4h 12m"
 _ISO_RE = re.compile(r"\b(20\d\d)-(\d\d)-(\d\d)(?:[T ](\d\d):(\d\d)(?::\d\d(?:\.\d+)?)?\s*(z)?)?", re.IGNORECASE)
 _NUMBERS_RE = re.compile(r"(?<![\d./-])(\d{1,2})([/.-])(\d{1,2})\2((?:20)?\d\d)(?![\d/])|(?<![\d./-])(\d{1,2})/(\d{1,2})(?![\d/.])")
 _NAMED_DAY_RE = re.compile(rf"\b(?:(\d{{1,2}})(?:st|nd|rd|th)?(?:\s+of)?\s+({_MONTH})|({_MONTH})\s+(\d{{1,2}})(?:st|nd|rd|th)?(?![\d:]))(?:,?\s+(20\d\d))?\b", re.IGNORECASE)
@@ -102,6 +102,7 @@ _NAMED_DAY_RE = re.compile(rf"\b(?:(\d{{1,2}})(?:st|nd|rd|th)?(?:\s+of)?\s+({_MO
 class Coming:
     words: str  # as the shop puts it
     at: str = ""  # "2026-12-29T11:00", when it says which day. Without an hour the usual one
+    hour_said: bool | None = None  # whether the hour is the shop's own. None: as this page said before
 
     @property
     def day(self) -> str:
@@ -148,6 +149,11 @@ def _hour_in(said: str) -> tuple[time, int] | None:
     return (time(hour, minute), _AHEAD_OF_US[zone[1].lower()] if zone else 0) if hour < 24 and minute < 60 else None
 
 
+def _names_hour(said: str) -> bool:
+    """Whether a statement gives the hour, and not only the day ("Release Date: 31 December", "in 3 days")."""
+    return bool(_hour_in(said) or _STAMP_RE.search(said) or (m := _WITHIN_RE.search(said)) and (m[2].lower() != "d" or m[3] or m[4]) or (m := _ISO_RE.search(said)) and m[4])
+
+
 def _when(rest: str, kind: str, now: datetime, opens: time = OPENS, past: bool = False) -> tuple[bool, str] | None:
     """(whether that is still to come, the day and hour) for what stands behind "dropping". None when it names no time. ``kind``: the label it stands
     behind, "ahead" for "dropping", "now" for a word like "live", which without an hour or a day to come says that it is there. ``past``: "dropped"."""
@@ -177,7 +183,9 @@ def _when(rest: str, kind: str, now: datetime, opens: time = OPENS, past: bool =
             at = datetime.fromtimestamp(int(m[1]), LONDON)
             return (at > now, f"{at:%Y-%m-%dT%H:%M}") if at.year < 2100 and _LEADS_RE.match(_CLOCK_RE.sub(" ", rest[:m.start()])) else None
         if m := _WITHIN_RE.search(rest):
-            at = now + timedelta(**{{"m": "minutes", "h": "hours", "d": "days"}[m[2].lower()]: int(m[1])})
+            at = now + timedelta(**{{"m": "minutes", "h": "hours", "d": "days"}[m[2].lower()]: int(m[1])}) + timedelta(hours=int(m[3] or 0), minutes=int(m[4] or 0))
+            if m[2].lower() == "d" and not (m[3] or m[4]):  # only the day: at the hour it names, else the usual one, never at the minute of the post
+                at = max(now, datetime.combine(at.date(), clock[0] if clock else opens, LONDON) - timedelta(hours=clock[1] if clock else 0))
             return (True, f"{at:%Y-%m-%dT%H:%M}") if _LEADS_RE.match(rest[:m.start()]) else None
         if found := _date_in(rest, now, kind):
             return told(found[0], found[2], found[3], found[1], RELEASED if kind not in ("ahead", "now") else opens)
@@ -411,7 +419,7 @@ def still_to_come(title: str, text: str, now: datetime | None = None, known: str
         if found[1] and not found[0]:
             return None
         if found[1]:
-            return None if (counted or beforehand) and not _hour_in(title) else Coming(title[-90:].strip(), found[1])
+            return None if (counted or beforehand) and not _hour_in(title) else Coming(title[-90:].strip(), found[1], _names_hour(title))
         soon = Coming("Coming soon")
     for n, said in sorted(((n, part or "") for n, line in enumerate(lines) for part in _STATEMENT_RE.split(line)), key=lambda part: not _PRE_ORDERS_RE.match(part[1])):
         said = _RUN_RE.sub(r"\1\1", _MARKS_RE.sub(" ", " ".join((said or "").replace(whole or "\0", " ").split())[:300])).strip()
@@ -436,7 +444,7 @@ def still_to_come(title: str, text: str, now: datetime | None = None, known: str
                 if found[1] <= f"{now:%Y-%m-%dT%H:%M}":
                     return None  # "Launch Time: 07:00 / Launch Date: 28/12/2026", read at one minute past seven
             words = _STAMP_RE.sub(lambda s: f"{datetime.fromtimestamp(int(s[1]), LONDON):%A %-d %B, %H:%M}" if int(s[1]) < 4_000_000_000 else "", said)
-            return Coming(words[:90], found[1])
+            return Coming(words[:90], found[1], gone is not None or _names_hour(said))
         if soon is None and _NOT_YET_RE.match(bare):
             soon = Coming(said[:90])
     if counted or soon is not None and not said_soon and says_on_sale(text):
@@ -444,8 +452,8 @@ def still_to_come(title: str, text: str, now: datetime | None = None, known: str
     if gone:  # "Live at 8am on SNKRS", written at half past eight in the evening
         if now.hour < 17 or gone.at[11:] > "12:00" or _ANY_STOCK_RE.search(text) or _OVER_RE.search(text) or here:
             return None
-        return Coming(gone.words, f"{date.fromisoformat(gone.at[:10]) + timedelta(days=1)}{gone.at[10:]}")
-    if soon is None and f"{now + EARLY:%Y-%m-%dT%H:%M}" < known <= f"{now + timedelta(days=REMEMBERED):%Y-%m-%dT%H:%M}":
+        return Coming(gone.words, f"{date.fromisoformat(gone.at[:10]) + timedelta(days=1)}{gone.at[10:]}", True)
+    if (soon is None or not soon.day and (soon.words == "Coming soon" or _NOT_YET_RE.match(soon.words))) and f"{now + EARLY:%Y-%m-%dT%H:%M}" < known <= f"{now + timedelta(days=REMEMBERED):%Y-%m-%dT%H:%M}":
         day = date.fromisoformat(known[:10])
-        soon = Coming(f"It was announced for {day:%A %-d %B}" + (f", {known[11:]}" if known[11:] else ""), known)
+        soon = Coming(soon.words if soon else f"It was announced for {day:%A %-d %B}" + (f", {known[11:]}" if known[11:] else ""), known)
     return None if is_sold_out(text) and not (soon and soon.day) else soon

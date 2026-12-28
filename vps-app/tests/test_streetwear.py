@@ -74,7 +74,7 @@ def test_the_goods_of_a_labels_own_shop_get_its_name_and_the_style_code_joins_th
 
 # ---- worth a search? ------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("title", [
-    FLEECE, "Supreme®/Umbro® Reversible Track Jacket", "Supreme Box Logo Hooded Sweatshirt Black", "Nike Kobe 6 Protro 'Coals'", "Nike Mind 001 Mules Black", "Travis Scott x Air Jordan 1 Low OG Velvet Brown",
+    FLEECE, "Supreme®/Umbro® Reversible Track Jacket", "Supreme Box Logo Hooded Sweatshirt Black", "Nike Kobe 6 Protro 'Coals'", "Nike Mind 002 Black", "Travis Scott x Air Jordan 1 Low OG Velvet Brown",
     "Air Jordan 4 Retro 'White Cement'", "Air Jordan 1 Retro High OG 'Shattered Backboard'", "Nike SB Dunk Low 'Jarritos'", "Corteiz x Nike Shox R419 Black Widow", "LorenzOG x Nike Air Max 95",
 ])
 def test_what_usually_sells_above_the_shops_price_is_looked_at(title):
@@ -1209,3 +1209,93 @@ def test_and_what_is_no_shoe_does_not_become_one(title):
 def test_what_the_check_of_the_last_edit_found(text, hour, opens):
     found = still_to_come("Travis Scott x Air Jordan 1 Low 'Velvet Brown'", text, datetime(2026, 12, 28, hour, 0, tzinfo=ZoneInfo("Europe/London")))
     assert (found and found.at) == opens
+
+
+@pytest.mark.parametrize("title, why", [
+    ('Free The Youth x Air Jordan 3 "From Ghana With Love"', "made with Free The Youth"), ('Air Jordan 3 Retro OG x Free The Youth "From Ghana With Love"', "made with Free The Youth"),
+    ("Air Jordan 3 Retro 'Black Cement' Youth", ""), ("Nike Dunk Low Youth Trainers", "")])
+def test_a_label_called_youth_makes_no_childrens_shoe(title, why):  # the research list of 28 Dec 2026 had it, and it was left out as "not what we buy"
+    assert streetwear.edge(title) == why
+
+
+@pytest.mark.parametrize("title, said", [
+    ("Shox R419 x Corteiz | Nike Shox R419 x Corteiz | Men's Shoes", "Nike Shox R419 x Corteiz | Men's Shoes"), ("Nike x Corteiz | Apparel Collection | Men's Tracksuit Jacket", "Nike x Corteiz | Apparel Collection | Men's Tracksuit Jacket"),
+    ("Palace Tri-Ferg Hood | Palace Tri-Ferg Hood", "Palace Tri-Ferg Hood"), ("Travis Scott x Air Jordan 1 Low - UK 6", "Travis Scott x Air Jordan 1 Low"), ("", "")])
+def test_a_name_said_twice_is_said_once(title, said):
+    assert streetwear.without_size(title) == said
+
+
+@pytest.mark.parametrize("line, said_so", [
+    ("Release Date: 31 December 2026", False), ("Dropping Thursday", False), ("Dropping Thursday 11am", True), ("Release Date: 2026-12-31T08:00:00.000Z", True), ("Release Date: 2026-12-31", False), ("Drops <t:1798704000:F>", True),
+    ("Release Time: 08:00\nRelease Date: 31 December 2026", True), ("Drops in 30 minutes", True), ("Drops in 3 days", False)])
+def test_whether_the_shop_named_the_hour(line, said_so):
+    coming = still_to_come(TRAVIS, said(*line.split("\n")), MONDAY)
+    assert coming is not None and coming.day and coming.hour_said is said_so
+
+
+def test_the_page_says_when_the_hour_is_only_the_usual_one(app, client, launch, monkeypatch):  # noqa: F811
+    heard(app, monkeypatch)
+    dunk = ("Supreme/Nike SB Dunk Low White", "https://www.size.co.uk/product/dunk/1/", "£114.99")
+    day = f"{datetime.now(ZoneInfo('Europe/London')) + timedelta(days=3):%A}"
+    launch([], post(*dunk, n=1, Status=f"Dropping {day}"))
+    assert "(usual hour, not confirmed)" in client.get("/drops").text
+    launch([], post(*dunk, n=2, channel="other-monitor", Type="New Product"))  # it says nothing of the day: as before
+    assert "(usual hour, not confirmed)" in client.get("/drops").text
+    launch([], post(*dunk, n=3, channel="third-monitor", Status=f"Dropping {day} 9am"))
+    page = client.get("/drops").text
+    assert "09:00" in page and "not confirmed" not in page
+
+
+@pytest.mark.parametrize("lines, at, named", [
+    (("Drops in 3 days (31 December, 9am)",), "2026-12-31T09:00", True), (("Drops in 2 days at 8am",), "2026-12-30T08:00", True), (("Drops in 3 days",), "2026-12-31T08:00", False),])
+def test_the_hour_is_the_shops_or_the_usual_one(lines, at, named):
+    """"In 3 days" was the minute at which the post was read."""
+    coming = still_to_come(TRAVIS, said(*lines), MONDAY)
+    assert (coming.at, coming.hour_said) == (at, named)
+
+
+def test_a_countdown_counts_its_hours():
+    coming = still_to_come(TRAVIS, said("Drops in 2d 4h 12m"), MONDAY)
+    assert coming.at == f"{MONDAY + timedelta(days=2, hours=4, minutes=12):%Y-%m-%dT%H:%M}" and coming.hour_said
+
+
+@pytest.mark.parametrize("later_on", ["Release Date: {date}", "Status: Coming Soon"])
+def test_a_later_post_that_says_less_takes_nothing_back(app, client, launch, monkeypatch, later_on):  # noqa: F811
+    """"Coming soon" from another channel gave the announced shoe a Buy button, and a bare date the usual hour."""
+    heard(app, monkeypatch)
+    dunk, day = ("Supreme/Nike SB Dunk Low White", "https://www.size.co.uk/product/dunk/1/", "£114.99"), datetime.now(ZoneInfo("Europe/London")) + timedelta(days=3)
+    launch([], post(*dunk, n=1, Status=f"Dropping {day:%A} 7am"))
+    label, _, value = later_on.format(date=f"{day:%-d %B %Y}").partition(": ")
+    launch([], post(*dunk, n=2, channel="other-monitor", **{label: value}))
+    page = client.get("/drops?kind=coming").text
+    assert "07:00" in page and "Open shop page" in page and "not confirmed" not in page and "Dispatch" not in page
+
+
+def test_a_postponed_shoe_does_not_get_its_old_day_back():
+    known = f"{MONDAY + timedelta(days=3):%Y-%m-%d}T11:00"
+    assert still_to_come(TRAVIS, said("Status: Coming Soon"), MONDAY, known=known).at == known
+    assert still_to_come(TRAVIS, said("Release Date: January 2027"), MONDAY, known=known).at == ""
+
+
+@pytest.mark.parametrize("hour", ["07:00", "8am until sold out", "08:00 to 08:30", "9:00:00 AM", "05:00 PM", "09:00 CET", "10:00 AM ET", "00:00", "23:59", "TBC"])
+@pytest.mark.parametrize("day", ["30/12/2026", "2026-12-30", "30 December 2026", "Wednesday 30 December"])
+def test_an_hour_on_its_own_line_never_takes_the_day_away(day, hour):
+    """Joining the two lines lost the day for "8am until sold out", and looking the hour up took New York's for ours. The page says "not confirmed"."""
+    coming = still_to_come(TRAVIS, said(f"Launch Date: {day}", f"Launch Time: {hour}"), MONDAY)
+    assert (coming.at, coming.hour_said) == ("2026-12-30T08:00", False)
+
+
+def test_an_hour_abroad_does_not_hold_a_shoe_back_that_is_there():
+    post_ = said("Launch Date: 2026-12-30", "Launch Time: 09:00 CET")
+    assert still_to_come(TRAVIS, post_, datetime(2026, 12, 30, 7, 55, tzinfo=ZoneInfo("Europe/London"))).at == "2026-12-30T08:00"
+    assert still_to_come(TRAVIS, post_, datetime(2026, 12, 30, 8, 2, tzinfo=ZoneInfo("Europe/London"))) is None
+
+
+def test_an_open_pre_order_with_day_and_hour_apart_is_for_sale():
+    for sign in ("Pre-Order: Yes", "Pre-order here", "Pre-order: £139.99"):
+        assert still_to_come(TRAVIS, said(sign, "Release Date: 11/01/2027", "Release Time: 00:00"), MONDAY) is None
+
+
+@pytest.mark.parametrize("line, at", [("Drops in 1 day and 14 hours", timedelta(days=1, hours=14)), ("Drops in 2 days & 4 hours", timedelta(days=2, hours=4)), ("Drops in 1 hour and 45 minutes", timedelta(hours=1, minutes=45))])
+def test_a_countdown_joined_by_and(line, at):
+    assert still_to_come(TRAVIS, said(line), MONDAY).at == f"{MONDAY + at:%Y-%m-%dT%H:%M}"

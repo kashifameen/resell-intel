@@ -280,7 +280,8 @@ class NewReleaseAlert:
             "source": source, "lane": lane, "title": title, "artist": artist_in(title), "shop": post.retailer or "", "url": post.product_url,
             "cart_url": _checkout(lead, post)["cart_url"], "image": next(iter(lead.image_urls or []), ""), "price_gbp": post.price, "note": note,
             "edition": edition_of(facts), "run_size": facts.get("copies"), "numbered": facts.get("numbered", False), "said": edition_line(facts) if facts.get("copies") or facts.get("numbered") else "",
-            "pre_order": facts.get("pre_order", False), "out_on": facts.get("out_on", ""), "out_at": facts.get("out_at", "")}])
+            "pre_order": facts.get("pre_order", False), "out_on": facts.get("out_on", ""), "out_at": facts.get("out_at", ""),
+            **({"hour_said": facts["hour_said"]} if facts.get("hour_said") is not None else {})}])
         number = found.get(post.product_url, 0)
         drop_items.note_alerted(self.session_factory, number, post.product_url, title)  # a watchlist hit goes out before the post gets here
         return number
@@ -362,7 +363,7 @@ class NewReleaseAlert:
         value = self._sold_for(title)
         lost = f"Sold for about £{value:.0f} on eBay UK when it was checked last, which leaves nothing at this price" if value and self._makes(None, title, post.price, value) <= 0 else ""
         number = self._list(lead, post, drop_items.LIMITED, lane_of(title, post.product_url), title, ". ".join(line for line in (opens, reduced, lost or said, f"{why[:1].upper()}{why[1:]}") if line)[:300],
-                            {"out_on": coming.day, "out_at": coming.at[11:], "pre_order": True} if coming is not None and coming.day else None)
+                            {"out_on": coming.day, "out_at": coming.at[11:], "hour_said": coming.hour_said, "pre_order": True} if coming is not None and coming.day else None)
         collection, today, together = streetwear.collection(title), datetime.now(LONDON).date().isoformat(), streetwear.is_collaboration(title)
         if not (together or ordered or maybe) or not collection:
             return ""

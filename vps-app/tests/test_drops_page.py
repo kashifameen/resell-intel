@@ -845,3 +845,85 @@ def test_a_release_has_a_day_and_no_closing_time(app, client):
     found = cards(client.get("/drops?show=rnew,rgone").text)
     assert "Out " in found["rnew"] and "Closes" not in found["rnew"]
     assert "Released" in found["rgone"] and "Closed" not in found["rgone"]
+
+
+# ---- 28 Dec 2026: the first real shoe drops on the page ----
+SHOX = "Nike Shox R419 x Corteiz Men's Shoes IQ9951-002"
+SHOX_IN_THE_APP = "Shox R419 x Corteiz | Nike Shox R419 x Corteiz | Men's Shoes"
+
+
+def worn(n, title, days=2, hour="08:00", **more):
+    return item(n, title, **{**dict(source="limited", lane="sneakers", artist="", shop="Nike", url=f"https://www.nike.com/gb/launch/{n}", price_gbp=174.99, pre_order=True,
+                                    out_on=(NOW + timedelta(days=days)).astimezone(drop_board.LONDON).date().isoformat(), out_at=hour), **more})
+
+
+def test_an_announced_shoe_goes_on_sale_and_is_no_pre_order(app, client):
+    drop_items.put(app.state.session_factory, [worn("r/IQ9951-002", SHOX)])
+    for address in ("/drops", "/drops?kind=coming"):
+        card, = cards(client.get(address).text).values()
+        said = words(card)
+        assert re.search(r"On sale \w{3} \d+ \w{3} 08:00", said) and "Open shop page" in said and "Dispatch" not in said and "Pre-order" not in said, said
+
+
+@pytest.mark.parametrize("days, hour, says, button", [(-1, "08:00", "Opened", "Buy"), (0, "", "On sale", "Open shop page"), (-1, "", "Opened", "Buy"), (40, "11:00", "On sale", "Open shop page")])
+def test_and_after_its_hour_it_can_be_bought(app, client, days, hour, says, button):
+    drop_items.put(app.state.session_factory, [worn("r/IQ9951-002", SHOX, days, hour)])
+    said = words(next(iter(cards(client.get("/drops").text).values())))
+    assert re.search(rf"\b{says} \w{{3}} \d+ \w{{3}}", said) and re.search(rf"\b{button}\b", said) and ("hour not known" in said) == (not hour) and "Dispatch" not in said and "wait" not in said, said
+
+
+def test_a_shoe_with_two_pages_in_one_shop_is_one_card(app, client):
+    numbers = drop_items.put(app.state.session_factory, [worn("thread/f9af3c23", SHOX_IN_THE_APP), worn("r/IQ9951-002", SHOX), worn("t/io8717-010", "Nike x Corteiz Men's Tracksuit Jacket IO8717-010", price_gbp=None, lane="streetwear"),
+                                                         worn("t/io8719-010", "Nike x Corteiz Men's Tracksuit Bottoms IO8719-010", price_gbp=None, lane="streetwear")])
+    drop_items.told(app.state.session_factory, [numbers["https://www.nike.com/gb/launch/thread/f9af3c23"]], me(app))
+    page = client.get("/drops").text
+    assert len(cards(page)) == 3 and "IQ9951-002" in page and "| Nike Shox" not in page
+
+
+@pytest.mark.parametrize("other", [
+    worn("r/IQ9951-100", "Nike Shox R419 x Corteiz Men's Shoes IQ9951-100"), worn("t/white", "Nike Shox R419 x Corteiz White Men's Shoes"), worn("t/later", SHOX_IN_THE_APP, days=9), worn("t/size", SHOX_IN_THE_APP, shop="size?")])
+def test_another_colour_day_or_shop_keeps_its_own_card(app, client, other):
+    drop_items.put(app.state.session_factory, [worn("r/IQ9951-002", SHOX), other])
+    assert len(cards(client.get("/drops").text)) == 2
+
+
+# ---- what the independent review of that found ----
+
+@pytest.mark.parametrize("seen, days", [(12, 0), (26, 0), (30, 1)])
+def test_a_shoe_announced_long_ago_is_not_gone_on_its_day(app, client, seen, days):
+    """Nobody posts it again before it opens. From midnight of its day on it was "Not seen for a while, may have gone"."""
+    drop_items.put(app.state.session_factory, [worn("r/IQ9951-002", SHOX, days, "23:59")], now=datetime.now(timezone.utc) - timedelta(days=seen))
+    said = words(next(iter(cards(client.get("/drops?kind=coming").text).values())))
+    assert "On sale" in said and "Open shop page" in said and "may have gone" not in said
+
+
+def test_colours_that_only_the_page_tells_apart_all_stay(app, client):
+    drop_items.put(app.state.session_factory, [worn(f"{n}/", "Nike Air Max 95 x Corteiz") for n in ("111111", "222222", "333333")])
+    assert len(cards(client.get("/drops").text)) == 3
+    drop_items.put(app.state.session_factory, [worn("r/IQ9951-002", SHOX), worn("thread/a", SHOX_IN_THE_APP), worn("thread/b", SHOX_IN_THE_APP)])
+    assert len(cards(client.get("/drops").text)) == 5  # one of the two may be the other colour
+
+
+def test_a_page_that_may_be_either_of_two_colours_stays(app, client):
+    drop_items.put(app.state.session_factory, [worn("r/IQ9951-002", SHOX), worn("r/IQ9951-100", "Nike Shox R419 x Corteiz Men's Shoes IQ9951-100"), worn("thread/a", SHOX_IN_THE_APP)])
+    assert len(cards(client.get("/drops").text)) == 3
+
+
+def test_the_alerts_own_page_shows_the_shoe_once_too(app, client):
+    numbers = drop_items.put(app.state.session_factory, [worn("thread/f9af3c23", SHOX_IN_THE_APP), worn("r/IQ9951-002", SHOX)])
+    for number in numbers.values():
+        assert list(cards(client.get(f"/drops?show=i{number}").text)) == [f"i{number}"]
+
+
+def test_the_usual_hour_is_not_given_out_as_the_shops(app, client):
+    drop_items.put(app.state.session_factory, [worn("r/IQ9951-002", SHOX, hour_said=False)])
+    assert "08:00 (usual hour, not confirmed)" in words(next(iter(cards(client.get("/drops").text).values())))
+    drop_items.put(app.state.session_factory, [worn("r/IQ9951-002", SHOX)])  # a post that says nothing of it changes nothing
+    assert "not confirmed" in client.get("/drops").text
+    drop_items.put(app.state.session_factory, [worn("r/IQ9951-002", SHOX, hour_said=True)])
+    assert "not confirmed" not in client.get("/drops").text
+
+
+def test_a_shoe_with_a_far_date_is_no_open_pre_order(app, client):
+    drop_items.put(app.state.session_factory, [worn("r/IQ9951-002", SHOX, 65, edition="vault")])
+    assert "pre-order" not in words(next(iter(cards(client.get("/drops").text).values()))).lower() and not cards(client.get("/drops?kind=vault").text)
