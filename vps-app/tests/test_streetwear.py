@@ -306,6 +306,29 @@ def test_four_times_the_price_needs_an_old_price_that_explains_it(app, launch, m
     assert launch(comps, post(title, url, "£16.00", "frasers-discount", was="£60.00"))[0] == []
 
 
+# ---- what a second and a third blind exam showed ------------------------------------------------------------------
+@pytest.mark.parametrize("title,sale", [
+    ("Barbour Ashby Jacket Olive", "Barbour Ashby Gilet Olive M BNWT"), ("Carhartt WIP Detroit Vest Hamilton Brown", "Carhartt WIP Detroit Jacket Hamilton Brown L BNWT"),
+    ("The North Face 1996 Retro Nuptse Jacket Black", "The North Face 1996 Retro Nuptse Vest Black M BNWT"), ("Stone Island Crinkle Reps R-NY Hooded Down Jacket - Black", "Stone Island Crinkle Reps R-NY Down Gilet Black Large New Tags"),
+    ("The North Face 1996 Retro Nuptse Jacket - TNF Black", "The North Face 1996 Retro Nuptse Jacket Summit Gold / TNF Black Medium BNWT"), ("Nike Tech Fleece Joggers - Dark Grey Heather/Black", "Nike Tech Fleece Joggers Black/Black Mens L BNWT"),
+    ("Air Jordan 11 Retro 'Legend Blue' 2024", "Nike Air Jordan 11 Retro Low Legend Blue UK 9 New in box"), ("Air Jordan 11 Low Bred", "Air Jordan 11 Bred UK 9 BNIB"), ("Air Jordan 1 Low Chicago", "Air Jordan 1 Chicago UK 9 BNIB"),
+    ("Air Force 1 High '07 White", "Nike Air Force 1 07 White UK 9 BNIB"), ("Nike Air Max Plus Hyper Blue", "Nike Air Max Plus III 3 Hyper Blue UK 9 New"), ("adidas Samba OG Black White", "adidas Samba Classic Black White UK 9 BNIB"),
+    ("adidas Arsenal 25/26 Home Shirt", "Arsenal 2025/26 Away Shirt Adidas L BNWT"), ("Supreme Nylon Hooded Jacket Black", "Supreme Nylon Hoodie Black L BNWT")])
+def test_these_are_two_products(title, sale):
+    assert streetwear.why_not(title, sale)
+
+
+@pytest.mark.parametrize("title,sale", [
+    ("Air Force 1 '07 White", "NIKE AIR FORCE 1 07 WHITE TRAINERS MENS UK 9 NEW BOXED"), ("adidas Yeezy Slide 'Onyx'", "Yeezy Slides Onyx Black uk 9 BNIB"), ("adidas Yeezy Foam RNR 'Onyx'", "yeezy foam runner onyx UK 10 bnwt"),
+    ("Travis Scott x Air Jordan 1 Low OG Velvet Brown", "Jordan 1 Travis Scott Velvet Brown UK 9 BNIB StockX verified"), ("Corteiz x Nike Air Max 95 SP 'Gutta Green'", "Nike Air Max 95 Corteiz Rules The World Gutta Green UK 8 DS"),
+    ("Balenciaga Triple S Sneakers Black", "Balenciaga Triple S Trainers Black Mens EU 43 New RRP £850"), ("C.P. Company x adidas Italia SPZL", "Adidas Italia SPZL CP Company UK 8 New BNIB"), ("Birkenstock Boston Suede Taupe", "Birkenstock Boston Suede Leather Taupe 43 BNIB"),
+    ("The North Face 1996 Retro Nuptse Jacket Black", "The North Face Mens 1996 Retro Nuptse 700 Puffer Jacket Black Medium BNWT"), ("Barbour Ashby Wax Jacket - Olive", "Barbour Ashby Waxed Jacket Olive MWX0339OL71 Size M BNWT RRP £229"),
+    ("Trapstar Decoded Hooded Puffer 2.0 Jacket - Black", "Trapstar Decoded 2.0 Puffer Jacket Hooded Black Size L New"), ("Corteiz Alcatraz Hoodie - Black", "CRTZ Corteiz Alcatraz Hoody Blk/White Large Brand New w/ bag"),
+    ("PUMA Manchester City 24/25 Fourth Shirt 'Definitely City' Oasis", "Man City Oasis Definitely City 4th Shirt 2024-25 Puma XL New With Tags"), ("Canada Goose Freestyle Gilet Men - Navy", "Canada Goose Mens Freestyle Vest Body Warmer Navy M BNWT")])
+def test_these_are_one_product_in_two_sellers_words(title, sale):
+    assert streetwear.why_not(title, sale) == ""
+
+
 # ---- what the card says -------------------------------------------------------------------------------------------------------
 def test_boots_and_puffers_go_as_a_medium_parcel_and_the_size_is_pointed_out():
     assert [parcel_size(t) for t in (FLEECE, "Nike Kobe 6 Protro Coals", "Supreme The North Face Nuptse Jacket", "Palace Oakley Snow Jacket", "Timberland 6 Inch Premium Boots Supreme")] == ["small", "small", "medium", "medium", "medium"]
