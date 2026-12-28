@@ -931,7 +931,7 @@ def test_a_page_keeps_to_the_hour_it_was_announced_for():
 
 
 @pytest.mark.parametrize("line", ["LIVE" + "!" * 60 + " grab a pair before Friday", "Drops " + "-" * 60 + " new hoodie Friday 11am", "Dropping " + "on at from the " * 600, "Dropping " + "~ " * 4000, "UK 8 (" * 900, "🟢 " * 3000, "Info: " * 1000, "\n" * 6000,
-                                  "the pair " * 800 + "dropping Friday", "dropping " * 700, "Travis Scott " * 500 + "Friday 11am", "x\n" * 3000, "- \n" * 2000, " " * 6000, "|\n" * 3000, "UK 8\n" * 1200, "Dropped\n" * 800])
+                                  "the pair " * 800 + "dropping Friday", "dropping " * 700, "Travis Scott " * 500 + "Friday 11am", "x\n" * 3000, "- \n" * 2000, " " * 6000, "|\n" * 3000, "UK 8\n" * 1200, "Dropped\n" * 800, "📅" * 4000, "📅\n" * 3000, "📅 " * 3000, "📅 ⏰🔥 " * 1500, "📅⏰ - " * 1500, "Info: 📅 " * 900, "⏰ 8am tomorrow " * 400, "Sizes 6, " * 700])
 def test_no_line_takes_long_to_read(line):
     import time
     start = time.process_time()
@@ -970,6 +970,28 @@ def test_what_can_be_bought_here_does_not_wait_for_another_shop(here, elsewhere)
     assert still_to_come(TRAVIS, said(here, "Dropping Friday 8am"), MONDAY) is not None or "Still" in here  # (that word says when *this* one comes)
 
 
+@pytest.mark.parametrize("hour,lines", [
+    (16, "Released today at 8am, UK 7, 8 and 9 left at JD"), (19, "Dropped today at 8am, few sizes left"), (20, "Dropped at 11am, S and M left"), (16, "Out at 8am today, UK 10 only"), (16, "Launch Time: 08:00\nStatus: ACTIVE\nSizes: UK 7 [LOW]"), (16, "Release Time: 8:00 AM\nRelease Date: 28/12/2026"),
+    (9, "Released at midnight, UK 7 and 8 left at END"), (9, "Launch: 00:01\nSizes: UK 7, UK 8"), (17, "Dropped this afternoon, UK 7 and 8 left"), (17, "Released this afternoon at Size?\nUK 7, 8"), (17, "Out this afternoon at JD\nUK 7, 8"), (20, "Dropped tonight, sizes left"), (20, "Dropping today at 8am")])
+def test_what_came_out_today_is_there_in_the_evening(hour, lines):
+    assert still_to_come(TRAVIS, said(lines), MONDAY.replace(hour=hour, minute=30)) is None
+
+
+@pytest.mark.parametrize("lines,at", [
+    ("Thursday 31 December 8am GMT\nSNKRS, Size?, JD\nSizes: UK 6 - 12\nRetail: £139.99\nResell: £600", "2026-12-31T08:00"), ("⏰ 8am tomorrow\n🛒 SNKRS\nSizes UK 3 - 12", "2026-12-29T08:00"), ("Tomorrow 8am on SNKRS\nAvailable at Size?, JD and END", "2026-12-29T08:00"),
+    ("SNKRS RESTOCK\nTomorrow 8am", "2026-12-29T08:00"), ("SNKRS tomorrow 8am\nSizes UK 6-12", "2026-12-29T08:00"), ("Tomorrow 8am\nLow stock expected", "2026-12-29T08:00"), ("Tomorrow 8am\nFull size run", "2026-12-29T08:00"), ("Tomorrow 8am\nThey're already going for £400", "2026-12-29T08:00"), ("Sizes: UK 6 - UK 12\nSNKRS Thursday 8am", "2026-12-31T08:00"),
+    ("11am today\nOnline and in store", "2026-12-28T11:00"), ("TODAY 11AM", "2026-12-28T11:00"), ("6pm tonight\nPassword needed", "2026-12-28T18:00"), ("Tonight 6pm", "2026-12-28T18:00"), ("Today at 6pm", "2026-12-28T18:00"),
+    ("SNKRS 31 December 8am", "2026-12-31T08:00"), ("SNKRS 31st Dec, 8am", "2026-12-31T08:00"), ("Thursday 31 December 8am at END", "2026-12-31T08:00"), ("Thursday 8am - SNKRS / Size? / END", "2026-12-31T08:00")])
+@pytest.mark.parametrize("described", ["", "Description: "])
+def test_a_release_card_with_its_shops_and_sizes_is_an_announcement(described, lines, at):
+    assert still_to_come(TRAVIS, said(described + lines), MONDAY).at == at
+
+
+def test_the_label_in_front_of_the_day_may_be_the_goods_own():
+    assert still_to_come("Palace x Oakley Fleece Black", said("Palace TODAY 11AM\nHoodies, tees, fleece"), MONDAY).at == "2026-12-28T11:00"
+    assert still_to_come("Corteiz x Nike Air Max 95 Gutta Green", said("Corteiz tonight 6pm\nPassword needed"), MONDAY).at == "2026-12-28T18:00"
+
+
 @pytest.mark.parametrize("line", ["LIVE", "🚨 LIVE 🚨", "Live on site", "Dropped early", "Just dropped", "They're up", "Restocked", "Status: LIVE", "Description: Status: Live!!", "Status: Available", "Checkouts going through"])
 def test_an_announced_page_that_goes_up_early_is_there(line):
     assert still_to_come(TRAVIS, said(line), MONDAY, known="2026-12-31T11:00") is None
@@ -990,6 +1012,8 @@ def test_tonight_and_midnight_are_the_coming_ones(hour, line, at):
     ("📅 Tomorrow (29th December)\n⏰ 11am", "2026-12-29T11:00"), ("📅 New Year's Day\n⏰ 8am", "2027-01-01T08:00"), ("📅 EU/UK: 1 January 2027", "2027-01-01T08:00"), ("Description: 📅 Date: 1 January 2027", "2027-01-01T08:00"), ("📅 At 8am on Friday", "2027-01-01T08:00"),
     ("📅 31 December 2026\nStyle Code DM7866-202", "2026-12-31T08:00"), ("📅 Thursday 31st December\n⏰ 8AM\n🎯 Resale £300+\nCode: DM7866-202", "2026-12-31T08:00"), ("📅 31 December 2026\n⏰ 8am\nLast chance to enter the raffle today", "2026-12-31T08:00"),
     *((f"📅 31 December 2026\n⏰ 8am\n{more}", "2026-12-31T08:00") for more in ("Online only, until sold out", "No code needed", "Page will be password protected until launch", "Hold until spring for best profit", "Discount codes will not work", "This won't be hitting the sale")),
+    ("🎟 Raffle ends 30 December\n📅 31 December 8am online FCFS\n💷 £139.99", "2026-12-31T08:00"), ("🎟 Raffle closes 30 December\n📅 31 December\n⏰ 8am\n👟 Sizes UK 6-12", "2026-12-31T08:00"), ("🔐 Code on Instagram\n📅 Friday 1 January\n⏰ 6pm", "2027-01-01T18:00"),
+    ("When? Friday 1 January 11am\nWhere? Online and in store", "2027-01-01T11:00"), ("Restock tomorrow 8am on SNKRS", "2026-12-29T08:00"),
     *((f"{icon}{words}", at) for icon in ("📅 ", "🗓️ ", "") for words, at in (("Dropping Thursday 31 December 11am", "2026-12-31T11:00"), ("Drops Friday 11am", "2027-01-01T11:00"), ("Drops <t:1798704000:F>", "2026-12-31T08:00"), ("Launching Thursday 31 December at 8am", "2026-12-31T08:00"),
         ("Release date 31 December", "2026-12-31T08:00"), ("Available from 31 December", "2026-12-31T08:00"), ("Goes live tomorrow 8am", "2026-12-29T08:00"), ("Release (UK): 31 December 2026", "2026-12-31T08:00"), ("Release Date - 31/12/2026", "2026-12-31T08:00"))),
     ("Pre-orders open tomorrow 11am", "2026-12-29T11:00"), ("Pre-orders open tmrw 11am", "2026-12-29T11:00"), ("Pre-orders open 11am Friday", "2027-01-01T11:00"), ("Pre-order live tomorrow 9am", "2026-12-29T09:00"), ("Available to pre-order tomorrow 9am", "2026-12-29T09:00"),
@@ -1095,6 +1119,10 @@ CEMENT, WAS = "Air Jordan 4 Retro 'White Cement'", "£124.99"
     # reduced, and sold for less than it cost before: no sought-after pair of ten years ago
     ("Air Jordan 14 Retro 'Black Toe'", "£119.99", "£209.99", [(175, "Air Jordan 14 Retro Black Toe 487471-160 UK 9 New"), (180, "Air Jordan 14 Black Toe UK 10 New"), (178, "Jordan 14 Retro Black Toe 487471-160 UK 8 BNIB")], 1, ""),
     ("Nike Air Foamposite One 'Metallic Red'", "£109.99", "£219.99", [(175, "Nike Air Foamposite One Metallic Red 314996-610 UK 9 New"), (180, "Nike Air Foamposite One Metallic Red 314996-610 UK 10"), (178, "Nike Foamposite One Metallic Red UK 8 BNIB")], 1, ""),
+    # the only release there is, with the style number it has had since 2019
+    ("Air Jordan 11 Retro Women's 'Neapolitan'", "£129.99", "£209.99", [(240, "Nike Air Jordan 11 Retro Neapolitan Womens AR0715-101 UK 5 New"), (245, "Air Jordan 11 Neapolitan Women's UK 5.5 BNIB"), (250, "Nike Air Jordan 11 Neapolitan Womens UK 6"), (243, "Jordan 11 Neapolitan Womens UK 4")], 1, ""),
+    # a pair of 2020 that went for twice as much says that these are not of 2020
+    ("Air Jordan 4 Retro 'Black Cat'", "£149.99", "£204.99", [*((p, f"Nike Air Jordan 4 Retro Black Cat UK {n} BNIB") for n, p in ((7, 245), (8, 250), (9, 252), (10, 255), (11, 260))), (560, "Nike Air Jordan 4 Black Cat CU1110-010 UK 9 New")], 1, ""),
     # thirds of the European size are no British ones
     ("Wales Bonner x adidas Samba OG 'Silver'", "£149.99", "", [(185, "Wales Bonner x adidas Samba OG Silver UK 8.5 / 42 2/3 New"), (190, "adidas Wales Bonner Samba OG Silver UK 9 / 43 1/3 BNIB"), (290, "Wales Bonner adidas Samba OG Silver UK 4 / 36 2/3 New"), (295, "Wales Bonner adidas Samba OG Silver UK 5 / 38 New"), (300, "Wales Bonner adidas Samba OG Silver UK 12 / 47 1/3 New")], 0, None),
     # a restock: the year it first came out, beside the number it still has
@@ -1134,3 +1162,45 @@ def test_a_shoe_of_two_labels_needs_no_name_that_is_known_here(app, launch, monk
 @pytest.mark.parametrize("title", ["Supreme®/Nike® Umbrella Black", "Nike x Stussy Water Bottle", "Palace x adidas Football", "Supreme/Nike Collection", "Supreme x Spalding Basketball", "Nike Pegasus 41"])
 def test_and_what_is_no_shoe_does_not_become_one(title):
     assert streetwear.kind_of(title) != SNEAKERS
+
+
+@pytest.mark.parametrize("text,hour,opens", [
+    ("Live later today on SNKRS", 9, "2026-12-28T18:00"),
+    ("Out later today on SNKRS", 9, "2026-12-28T18:00"),
+    ("Live at midnight tonight on END", 9, "2026-12-29T00:00"),
+    ("Release: Tonight 00:01", 10, "2026-12-29T00:01"),
+    ("Release Time: 08:00\nRelease Date: 31/12/2026", 9, "2026-12-31T08:00"),
+    ("Release Time: 08:00\nRelease Date: 31/12/2026", 18, "2026-12-31T08:00"),
+    ("Launch Time: 08:00 GMT\nLaunch Date: 31 December 2026", 20, "2026-12-31T08:00"),
+    ("Live at 8am on SNKRS", 20, "2026-12-29T08:00"),
+    ("Launch: 8am SNKRS", 21, "2026-12-29T08:00"),
+    ("Thursday 31 December\n8am GMT", 9, "2026-12-31T08:00"),
+    ("Available at SNKRS, Size?, JD\nThursday 31 December 8am", 9, "2026-12-31T08:00"),
+    ("Live at 8am on SNKRS", 9, None),
+    ("Launch Time: 08:00\nSizes: UK 7, UK 8", 20, None),
+    ("Dropped at 8am", 20, None),
+    ("Discord exclusive 10% off with code RESELL10\n⏰ Tonight 9pm", 9, None),
+    ("Instagram code SAVE20 for 20% off\n⏰ 9pm tonight", 9, None),
+    ("Sale ends\nTonight 11pm", 9, None),
+    ("Was £190\n⏰ Today 8pm", 9, None),
+    ("£89.99 today only\nTonight 9pm", 9, None),
+    ("Click & collect\nToday 2pm", 9, None),
+    ("Available at Size? in UK 7, 8, 9\nSNKRS Thursday 8am", 9, None),
+    ("Restock on SNKRS\nTomorrow 8am", 9, "2026-12-29T08:00"),
+    ("RESTOCK ON SNKRS 🚨\nTomorrow 8am", 9, "2026-12-29T08:00"),
+    ("Restock at END\nTomorrow 9am", 9, "2026-12-29T09:00"),
+    ("UK 6-12\nThursday 31 December 8am on SNKRS", 9, "2026-12-31T08:00"),
+    ("£139.99\nUK 6-12\n31st December 8am\nSNKRS", 9, "2026-12-31T08:00"),
+    ("UK 6, 7, 8, 9, 10, 11\nThursday 31 December 8am on SNKRS", 9, "2026-12-31T08:00"),
+    ("SNKRS tomorrow 8am\nBe up early", 9, "2026-12-29T08:00"),
+    ("Raffle ends tonight\nReleases Thursday 31 December 8am", 9, "2026-12-31T08:00"),
+    ("Raffle closes tonight\nDropping Thursday 8am", 9, "2026-12-31T08:00"),
+    ("Raffle ends tonight\n📅 Thursday 31 December 8am", 9, "2026-12-31T08:00"),
+    ("Release Time: 08:00\nAvailable Sizes: UK 7, UK 8, UK 9", 20, None),
+    ("Launch Time: 08:00\nTotal Stock: 23", 20, None),
+    ("Release Time: 08:00\nUK 7\nUK 8\nUK 9", 20, None),
+    ("SNKRS tomorrow 8am\nOnly 3 left at Size?", 9, None),
+])
+def test_what_the_check_of_the_last_edit_found(text, hour, opens):
+    found = still_to_come("Travis Scott x Air Jordan 1 Low 'Velvet Brown'", text, datetime(2026, 12, 28, hour, 0, tzinfo=ZoneInfo("Europe/London")))
+    assert (found and found.at) == opens

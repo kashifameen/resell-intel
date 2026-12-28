@@ -31,6 +31,7 @@ _WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _STATEMENT_RE = re.compile(r"(?<=[a-z\d)>][.!?;])\s|\s[|•·]\s", re.IGNORECASE)
 _LINK_RE = re.compile(r"https?://\S+|\]\([^)]*\)")
 _MARKS_RE = re.compile(r"[*_`~#]+(?!\d)|^[^\w<@&(+-]+")
+_RUNS_RE = re.compile(r"([^\w\s]{1,3}?[ \t]?)\1{3,}")
 _RUN_RE = re.compile(r"([^\w\s])\1{2,}")  # "LIVE!!!!!!!!!!" says no more than "LIVE!"
 _NOT_ABOUT_RE = re.compile(r"^\W*(?:footer|detected|time|author|url|title|price|reviews?|season|sku|estimated)\b[^:\n]{0,20}:", re.IGNORECASE)
 _A_SIZE = r"(?:(?:(?:uk|eu|us)\s?\d{1,2}|[2-9]|1[0-6]|3[5-9]|4\d)(?:\.5)?|x{0,3}s|m|x{0,4}l|[2-5]xl|small|medium|large|x-?(?:small|large)|one\s+size)"
@@ -68,11 +69,12 @@ _LEAD = rf"(?:buy|purchase|(?:pre[-\s]?)?order|shop|date|day|time|on|from|at|in|
 _LEADS_RE = re.compile(rf"^(?:[^\w<£$€%+.'\"?]|\b{_LEAD}(?![\w]))*+$", re.IGNORECASE)  # (never two ways to read the same mark: that took minutes)
 _AFTER_RE = re.compile(r"^\s*(?:(?:for|only)\s+)?(?:delivery|deliveries|dispatch\w*|collection|shipping|deals?|offers?|bargains?|steals?|best|sale\b|prices?|click|only|with|in\s+(?:asia|japan|china|korea|australia|europe|north\s+america|(?:the\s+)?(?:us|usa|states|eu)\b)|until|till|thr(?:ough|u)|to\b(?!\s+all)|[-–]\s*(?:mon|tue|wed|thu|fri|sat|sun|\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\d{1,2}[/.]\d))|^['’]s\b", re.IGNORECASE)
 # A calendar or a clock in such a post stands for the end of its offer ...
-_OFFER_RE = re.compile(r"\d\s?%\s*off\b|[£$€]\s?\d+(?:\.\d\d)?\s*off\b|\bhalf\s+price\b|\bwas\s+[£$€]\s?\d[^\n]{0,20}\bnow\b|\bat\s+(?:the\s+)?checkout\b|\bnext[\s-]day\s+delivery\b|\bvouchers?\b|\blast\s+chance\b(?!\s+(?:to\s+)?(?:enter|sign|register|join))|\breduced\s+(?:from|to)\b|\bflash\s+(?:deal|sale)\b|\bprice\s+drop\b|\bcut[-\s]?off\b|\b(?:use|apply)\s+(?-i:[A-Z]{3,}\d{1,2})\b|\border\s+(?:by|before|within)\b|"
+_OFFER_RE = re.compile(r"\b(?:today|one\s+day)\s+only\b|\d\s?%\s*off\b|[£$€]\s?\d+(?:\.\d\d)?\s*off\b|\bhalf\s+price\b|(?<!retail\s)\bwas\s+[£$€]\s?\d[\d.]*(?![\d.]|\s+(?:last|back|before)\b)|\bat\s+(?:the\s+)?checkout\b|\bnext[\s-]day\s+delivery\b|\bvouchers?\b|\blast\s+chance\b(?!\s+(?:to\s+)?(?:enter|sign|register|join))|\breduced\s+(?:from|to)\b|\bflash\s+(?:deal|sale)\b|\bprice\s+drop\b|\bcut[-\s]?off\b|\b(?:use|apply)\s+(?-i:[A-Z]{3,}\d{1,2})\b|\border\s+(?:by|before|within)\b|"
                        r"(?<!style\s)(?<!product\s)\bcode\b\W{0,3}(?-i:(?![A-Z]{1,2}\d{4})[A-Z]+\d+|[A-Z]{5,})\b(?!-\d)", re.IGNORECASE)
 # ... or where the line above or the one below says so
 _ENDS_RE = re.compile(r"\b(?:ends|ending|end\s+(?:of|on|at|date)|expir\w+|valid|until|till|promo\w*|discount|closes?|closing|sale(?<!on\ssale)|code)\b(?!\s+(?:sold\s+out|launch|release|then|spring|summer|autumn|winter|(?:is\s+)?(?:needed|required|necessary)|\W{0,3}[A-Z]{1,2}\d{4}|\W+tbc))(?<!style\scode)(?<!product\scode)", re.IGNORECASE)
-_NO_OFFER_RE = re.compile(r"\b(?:no|not|won['’]?t|without|never|don['’]?t)\b", re.IGNORECASE)
+_NONE_RE = re.compile(r"\b(?:no|not|won['’]?t|without|never)\b", re.IGNORECASE)
+_NO_OFFER_RE = re.compile(r"\b(?:no|not|won['’]?t|without|never|don['’]?t|raffles?|draws?|ballot|entry|entries|password|instagram|insta|discord)\b", re.IGNORECASE)
 # Whatever stands before the word: then it speaks of something else
 _ELSE_RE = re.compile(
     r"\b(?:deliver\w*|dispatch\w*|despatch\w*|ships?|shipping|post(?:age|ed)|collect(?:ion)?\s+(?:from|in|available)|click|chat|support|service|returns?|refunds?|restock\w*|back|sizes?|newsletter|calendar|new|next|more|weekly|other|upcoming|matching|every|all|prices?|order|codes?|offers?|deals?|"
@@ -87,6 +89,8 @@ _DAYS_TOGETHER_RE = re.compile(r"\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\s*(?:[-
 _VAGUE_RE = re.compile(rf"^\W*(?:(?:in|early|mid|late|this|later)\b\W*)*(?:(?P<open>tbc|tba|to\s+be\s+(?:confirmed|announced)|soon|next\s+(?:week|month))|(?P<month>{_MONTH})\s*(?P<y>20\d\d)?|(?P<season>spring|summer|autumn|fall|winter)\s+(?P<y2>20\d\d))\W*$", re.IGNORECASE)
 _TODAY_RE = re.compile(r"\b((?:later\s+)?today|tonight|this\s+(?:morning|afternoon|evening))\b", re.IGNORECASE)
 _NIGHT_RE = re.compile(r"\b(?:tonight|this\s+(?:evening|afternoon)|later\s+today|midnight)\b", re.IGNORECASE)
+_LATER_RE = re.compile(r"\b(?:tonight|this\s+evening|later\s+today)\b", re.IGNORECASE)
+_THIS_DAY_RE = re.compile(r"\b(?:today|this\s+(?:morning|afternoon))\b", re.IGNORECASE)
 _TOMORROW_RE = re.compile(r"\b(?:tomorrow|tmrw|tmr|tmw)\b", re.IGNORECASE)
 _WITHIN_RE = re.compile(r"\bin\s+(\d{1,3})\s*(m|h|d)(?:ins?|inutes?|rs?|ours?|ays?)?\b", re.IGNORECASE)
 _ISO_RE = re.compile(r"\b(20\d\d)-(\d\d)-(\d\d)(?:[T ](\d\d):(\d\d)(?::\d\d(?:\.\d+)?)?\s*(z)?)?", re.IGNORECASE)
@@ -144,9 +148,9 @@ def _hour_in(said: str) -> tuple[time, int] | None:
     return (time(hour, minute), _AHEAD_OF_US[zone[1].lower()] if zone else 0) if hour < 24 and minute < 60 else None
 
 
-def _when(rest: str, kind: str, now: datetime, opens: time = OPENS) -> tuple[bool, str] | None:
+def _when(rest: str, kind: str, now: datetime, opens: time = OPENS, past: bool = False) -> tuple[bool, str] | None:
     """(whether that is still to come, the day and hour) for what stands behind "dropping". None when it names no time. ``kind``: the label it stands
-    behind, "ahead" for "dropping", "now" for a word like "live", which without an hour or a day to come says that it is there."""
+    behind, "ahead" for "dropping", "now" for a word like "live", which without an hour or a day to come says that it is there. ``past``: "dropped"."""
     today, clock = now.date(), _hour_in(rest)
     if clock and clock[0] >= time(23, 45):
         return None  # "11:59pm" ends something. Nothing opens then
@@ -158,8 +162,13 @@ def _when(rest: str, kind: str, now: datetime, opens: time = OPENS) -> tuple[boo
         return at > now, f"{at:%Y-%m-%dT%H:%M}"
 
     def coming(at: tuple[bool, str] | None) -> tuple[bool, str] | None:
-        """"Midnight" and "tonight 00:01" are the coming night's, "Dropping at 8am" in the evening is tomorrow's."""
-        if at is None or at[0] or clock is None or now - (then := datetime.fromisoformat(at[1]).replace(tzinfo=LONDON)) < timedelta(hours=1 if clock[0].hour == 0 and _NIGHT_RE.search(rest) else 8):
+        """"Midnight" and "tonight 00:01" are the coming night's, "Dropping at 8am" in the evening is tomorrow's. "Dropped at 8am" was today, and so was
+        "Release time: 08:00"."""
+        if at is None or at[0] or clock is None or past:
+            return at
+        then = datetime.fromisoformat(at[1]).replace(tzinfo=LONDON)
+        night = clock[0].hour == 0 and now - then >= timedelta(hours=1) and (kind == "ahead" or now.hour >= 12 or bool(_LATER_RE.search(rest)))
+        if not night and (kind != "ahead" or _THIS_DAY_RE.search(rest) or now - then < timedelta(hours=8)):
             return at
         return True, f"{then + timedelta(days=1):%Y-%m-%dT%H:%M}"
 
@@ -176,7 +185,7 @@ def _when(rest: str, kind: str, now: datetime, opens: time = OPENS) -> tuple[boo
             return told(today + timedelta(days=1), m.start(), m.end())
         if m := _TODAY_RE.search(rest):
             night = bool(_NIGHT_RE.search(rest))
-            return (False, f"{now:%Y-%m-%dT%H:%M}") if kind == "now" and clock is None and not night else coming(told(today, m.start(), m.end(), None, EVENING if night else OPENS))
+            return (False, f"{now:%Y-%m-%dT%H:%M}") if clock is None and (past or kind == "now" and not (_LATER_RE.search(rest) or night and now.hour < 12)) else coming(told(today, m.start(), m.end(), None, EVENING if night else OPENS))
         if _DAYS_TOGETHER_RE.search(rest):
             return None  # "Friday to Monday": a sale
         if m := _WEEKDAY_RE.search(rest):
@@ -199,7 +208,7 @@ def _is_there(text: str, rx: re.Pattern = _THERE_RE) -> bool:
     return any(not _NOT_NOW_RE.search(text[max(0, m.start() - 24):m.start()].rsplit("\n", 1)[-1]) for m in rx.finditer(text))
 
 
-_GOODS_THEN_DAY_RE = re.compile(r"^(?:[\w'’&./-]+\s+){1,6}?(?=(?:today|tonight|tomorrow|tmrw|tmr|this\s+\w+day|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b)", re.IGNORECASE)
+_GOODS_THEN_DAY_RE = re.compile(r"^(?:[\w'’&./-]+\s+){1,6}?(?=(?:today|tonight|tomorrow|tmrw|tmr|this\s+\w+day|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b|\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?" + _MONTH + r"\b)", re.IGNORECASE)
 _GOODS_WORD_RE = re.compile(r"(?:drops?|collab\w*|collections?|colou?rways?|pairs?|shoes?|sneakers?|trainers?|the|and|x|by|og|retro|sb|pack|full|[a-z]{0,3}\d{1,4}(?:v\d)?s?|"  # "AM95s", "550s"
                             r"go(?:es|ing)?|live|launch(?:es|ing)?|releas(?:e|es|ing)|general|limited|new|online|from|in|in-?stores?|stores?|these|this|they|it|all|everything|week|on|at|our|uk|exclusive\w*|pre[-\s]?orders?|"
                             r"snkrs|size\??|jd|end\.?|dsml?|ds|dover|street|market|footpatrol|offspring|foot|locker|schuh|sns|courir|hip|hipstore|flannels|harrods|selfridges|goodhood|slam|jam|wellgosh|tessuti|zalando|adiclub|confirmed|app|website|site|webstore)", re.IGNORECASE)
@@ -234,14 +243,23 @@ def _without(title: str, said: str) -> str:
     return " ".join(parts)
 
 
-# A post in which any of these stands can be bought from, and then "SNKRS Friday 8am" is about somewhere else
-_HERE_RE = re.compile(rf"\b(?:available|up|out|early)\s+(?:at|on|here)\b(?!\s+(?:the\s+)?(?:\d|(?:mon|tue|wed|thu|fri|sat|sun)))|\b(?:loaded|up)\s+and\s+live\b|\bdropped\s+early\b|\b(?:instant|can)\s+checkout\b|\bcop\s+here\b|\bcheckouts?\s+(?:is\s+|are\s+)?going\b|^[^\w\n]*[\w?]+\s+(?:is\s+)?live\W*$|^[^\w\n]*(?:{_LABEL}\s*:\W*)?(?:now\s+)?live\b(?!\s*:?\s+(?:on\s+|at\s+|from\s+|in\s+|this\s+|next\s+)*(?:\d|to(?:day|night|morrow)|tmr|soon|(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*day|<t:))|\b(?:low\s+stock|full\s+size\s+run|just\s+(?:dropped|landed|released|restocked|went)|reduced|restock(?:ed|s)?|already|in\s+stock|"
-                      rf"grab|cop\s+now|can\s+buy|back\s+(?:in|on|at)|only\b[^\n]{{0,20}}\bleft|still(?!\s+(?:to\s+come|tbc|waiting)))\b|\bsizes?\b[^\w\n]*(?:uk\W*)?\d", re.IGNORECASE | re.MULTILINE)
+# Whoever writes one of these can buy it, and then "SNKRS Friday 8am" is about somewhere else ...
+_HERE_RE = re.compile(rf"^[^\w\n]*(?:{_LABEL}\s*:\W*)?(?:now\s+)?live\b(?!\s*:?\s+(?:on\s+|at\s+|from\s+|in\s+|this\s+|next\s+)*(?:\d|to(?:day|night|morrow)|tmr|soon|(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*day|<t:))|^[^\w\n]*[\w?]+\s+(?:is\s+)?live\W*$|"
+                      r"\bloaded\s+and\s+live\b|\bjust\s+(?:dropped|landed|released|restocked|went)\b|\bdropped\s+early\b|\bcan\s+(?:buy|checkout)\s+now\b|\binstant\s+checkout\s+(?:at|on)\b|\balready\s+(?:up|live|available)\b|\bonly\s+\d+\s+left\b|\bin\s+stock\b|\brestocked\b|\bcheckouts?\s+(?:is\s+|are\s+)?going\b", re.IGNORECASE)
+# ... and one of these says so only above the day: below it, sizes and shops belong to the announcement ("Thursday 8am / Sizes: UK 6 - 12 / Available at Size?")
+# (one shop, not "Available at SNKRS, Size?, JD")
+_HERE_ABOVE_RE = re.compile(r"\b(?:available|up|out|early)\s+(?:at|on|here)\b(?!\s+(?:the\s+)?(?:\d|(?:mon|tue|wed|thu|fri|sat|sun))|[^\n]*(?:[,&/]|\band\b)\s*(?!uk\b)[a-z])|\b(?:instant|can)\s+checkout\b|\b(?:low\s+stock|full\s+size\s+run|reduced|already|grab|cop\s+(?:now|here)|can\s+buy|back\s+(?:in|on|at)|only\b[^\n]{0,20}\bleft|still(?!\s+(?:to\s+come|tbc|waiting)))\b|"
+                            r"\bsizes?\b[^\w\n]*(?:uk\W*)?\d(?!\d*(?:\.5)?\s*(?:[-–—]|to\b)\s*(?:uk\W*)?\d)", re.IGNORECASE)
 # A page that was announced for a later day, and this post says that it is up
 _UP_RE = re.compile(rf"^[^\w\n]*(?:(?:{_LABEL}|launch)\s*:\W*)?(?:(?:now\s+)?live(?:\s+on\s+(?:site|web(?:site)?|app))?|available|out|buy\s+now|(?:they['’]?re\s+|it['’]?s\s+)?up(?:\s+now)?|(?:just\s+)?dropped|re-?stock(?:ed)?)\W*$|\b(?:dropped|released|launched)\s+early\b|\bjust\s+dropped\b|\bcheckouts?\s+(?:is\s+|are\s+)?going\b", re.IGNORECASE | re.MULTILINE)
 _THEN_WORD_RE = re.compile(r"be|ready|sharp|time|uk|gmt|bst|don['’]?t|miss|set|your|alarms?|alerts?|good|luck|get|for|to|will|is|are|links?|here|below|via|please|guys|everyone|out|available|dropping|drops?|with|more|draw|fcfs|queue|early|exact(?:ly)?|approx|around|expected", re.IGNORECASE)
 _OVER_RE = re.compile(r"\b(?:sold(?:\s+out)?|had|went|gone|cooked|missed|plenty\s+left|leftovers?|(?<!be\s)back|still\s+(?:sizes|there|here|up|available|in|sat|has))\b", re.IGNORECASE)
 _HOURS_RE = re.compile(r"\d\s?(?:am|pm)?\s*(?:[-–—]|to|until|till?)\s*\d{1,2}(?:[:.]\d\d)?\s?(?:am|pm)\b|\d\d\s*[-–—]\s*\d{1,2}[:.]\d\d", re.IGNORECASE)  # "10am - 8pm": a shop's opening hours
+
+
+def _only_an_hour(said: str) -> bool:
+    """"Launch: 8am", "Live at 8am on SNKRS": of which day, nobody says. "Dropped at 8am" was today."""
+    return bool(_hour_in(said)) and not any(rx.search(said) for rx in (_TODAY_RE, _NIGHT_RE, _WEEKDAY_RE, _NAMED_DAY_RE, _NUMBERS_RE, _STAMP_RE, _ISO_RE)) and not re.search(r"\b(?:released|launched|dropped)\b", said, re.IGNORECASE)
 
 
 def _nothing_else(said: str, title: str) -> bool:
@@ -288,27 +306,30 @@ def _read(said: str, now: datetime, opens: time = OPENS, title: str = "", ends: 
             return False, "", False  # "Dropped Saturday, still sizes": the last one
         if m[0].lower() in ("arriving", "landing", "lands", "coming") and (_DELIVERY_RE.search(said[:m.start()]) or m[0].lower() == "arriving" and not _hour_in(rest)):
             continue  # "Order now, arriving Wednesday 30 December"
-        if (found := _when(rest, kind, now, opens)) is not None and (found[1] or found[0] and _GOODS_RE.match(before)):  # "UK link coming soon" is about a link
+        if (found := _when(rest, kind, now, opens, m[0].lower() in ("released", "launched", "dropped"))) is not None and (found[1] or found[0] and _GOODS_RE.match(before)):  # "UK link coming soon" is about a link
             return *found, kind != "now" and bool(_hour_in(rest) or _WITHIN_RE.search(rest) or _STAMP_RE.search(rest) or (iso := _ISO_RE.search(rest)) and iso[4])
     # the day first: "Tomorrow 11am - Palace x Oakley", "<t:...> on Size?", "Thursday 31 December, 8am"
     rest = _DAY_FIRST_RE.match(said)["rest"].strip()
-    day_first = _TOMORROW_RE.match(rest) or _WEEKDAY_RE.match(rest) or _NAMED_DAY_RE.match(rest) or rest != said and _CLOCK_RE.match(rest)
+    day_first = _TODAY_RE.match(rest) and _nothing_else(rest, title) or _TOMORROW_RE.match(rest) or _WEEKDAY_RE.match(rest) or _NAMED_DAY_RE.match(rest) or rest != said and _CLOCK_RE.match(rest)
     if not day_first and (m := _GOODS_THEN_DAY_RE.match(rest)) and _only_goods(m[0], title) and _nothing_else(rest, title):  # "Corteiz AM95s tonight 6pm"
         rest, day_first = rest[m.end():], True
-    if (_STAMP_RE.match(rest) or _hour_in(_STAMP_RE.sub(" ", rest)) and day_first and not here and not _HOURS_RE.search(rest) and not _OVER_RE.search(rest)) and not _ELSE_RE.search(re.sub(r"\b(?:stores?|all|size)\b", " ", rest, flags=re.IGNORECASE)):
+    if (_STAMP_RE.match(rest) or _hour_in(_STAMP_RE.sub(" ", rest)) and day_first and not here and not ends and not _HOURS_RE.search(rest) and not _OVER_RE.search(rest)) and not _ELSE_RE.search(re.sub(r"\b(?:stores?|all|size|(?-i:END))\b(?!\s+(?:of|on|at)\b)", " ", rest, flags=re.IGNORECASE)):
         found = _when(rest, "ahead", now, opens)
         return (*found, True) if found is not None and found[0] else None
     return None
 
 
+# (Behind the sign itself never more than a few marks: two open runs beside each other take seconds on a long row of emojis)
 _ONE_LINE_RES = [
+    (re.compile(r"(?im)^([^\w\n]*when)\?[^\w\n]*(?=\w)"), r"\1: "),
+    (re.compile(rf"(?im)^([^\w\n]*)(?:restock(?:s|ing)?)\s+(?=(?:on\s+)?{_DAY}\s+(?:at\s+)?\d)"), r"\1dropping "),
     (re.compile(rf"(?i)\b({_AHEAD})\s+in\s+(?:(half\s+an)|an?)\s+hour\b"), lambda m: f"{m[1]} in {'30 minutes' if m[2] else '1 hour'}"),
-    (re.compile(rf"(?im)^([^\w\n]*(?:snkrs\W+)?)(\d{{1,2}}(?:[:.]\d\d)?\s?[ap]m)\s+(?:sharp\s+|uk\s+|gmt\s+)?(?:on\s+)?(tomorrow|tmrw|this\s+\w+day)\b"), r"\1\3 \2"),  # "8am tomorrow on SNKRS"
+    (re.compile(rf"(?im)^([^\w\n]*(?:snkrs\W+)?)(\d{{1,2}}(?:[:.]\d\d)?\s?[ap]m)\s+(?:sharp\s+|uk\s+|gmt\s+)?(?:on\s+)?(tomorrow|tmrw|this\s+\w+day|today|tonight)\b"), r"\1\3 \2"),  # "8am tomorrow on SNKRS"
     (re.compile(r"(?i)\bnew\s+year(?:['’]?s)?\s+day\b|\bnyd\b"), "1 January"),
     (re.compile(r"(?i)\bnew\s+year(?:['’]?s)?\s+eve\b|\bnye\b"), "31 December"),
     (re.compile(r"(?i)\bboxing\s+day\b"), "26 December"),
-    (re.compile(rf"(?im)^([^\w\n]*[📅📆🗓]\ufe0f?[^\w\n]*)(?:(?:(?:global|uk|eu|release|launch|drop|date|day|gb)\b[\s/&]*)+:\s*)"), r"\1"),  # "📅 EU/UK: 1 January", "📅 Date: ..."
-    (re.compile(rf"(?im)^([^\w\n]*[📅📆🗓]\ufe0f?[^\w\n]*)(?:tomorrow|tmrw)\b\s*[(,–-]\s*(?=[^\n]*{_MONTH})"), r"\1"),  # "📅 Tomorrow (29th December)"
+    (re.compile(rf"(?im)^([^\w\n]*[📅📆🗓]\ufe0f?[^\w\n]{{0,12}})(?:(?:(?:global|uk|eu|release|launch|drop|date|day|gb)\b[\s/&]*)+:\s*)"), r"\1"),  # "📅 EU/UK: 1 January", "📅 Date: ..."
+    (re.compile(rf"(?im)^([^\w\n]*[📅📆🗓]\ufe0f?[^\w\n]{{0,12}})(?:tomorrow|tmrw)\b\s*[(,–-]\s*(?=[^\n]*{_MONTH})"), r"\1"),  # "📅 Tomorrow (29th December)"
     (re.compile(r"(?im)^[^\w\n]*(?:status|state|availability)\W*:\W*(?:coming\s+soon|upcoming|preview)\s*[|–-]\s*(?=\d|(?:" + _MONTH + r"|mon|tue|wed|thu|fri|sat|sun)[a-z]*\b)"), "Launch: "),
     (re.compile(r"(?im)^[^\w\n]*countdown\W*:\W*(?=\d+\s*(?:d|h|m))"), "Launch: in "),
     (re.compile(r"(?i)\bnot\s+(?:available|live|out|on\s+sale)\s+(?:to\s+buy\s+)?(?:until|before)\b"), "available from"),
@@ -320,12 +341,15 @@ _WHOSE_DROP_RE = re.compile(rf"(?im)^([^\w\n]*(?:{_LABEL}\s*:\W*)?)(?:this\s+)?(
 # A calendar or a clock in front stands for the word: "📅 31 December 2026", "⏰ 8AM" on the next line, "⏰ 8AM GMT tomorrow"
 _SIGN_RE = re.compile(rf"^[^\w\n]*(?:{_LABEL}\s*:[^\w\n]*)?[📅📆🗓{_CLOCKS}]")
 _SIGNED_RES = [
-    (re.compile(rf"(?im)^([^\w\n]*(?:{_LABEL}\s*:[^\w\n]*)?[📅📆🗓][^\n]{{2,60}})\n[^\w\n]*[{_CLOCKS}]\ufe0f?[^\w\n]*(?=\d)"), r"\1 "),
-    (re.compile(r"(?im)^[^\w\n]*[📅📆🗓]\ufe0f?[^\w\n]*(?=to(?:day|night)\b)"), "Launch: "),
-    (re.compile(r"(?im)^[^\w\n]*[📅📆🗓]\ufe0f?[^\w\n<]*(?=" + _A_DATE + ")"), "Date: "),
-    (re.compile(rf"(?im)^[^\w\n]*[{_CLOCKS}]\ufe0f?[^\w\n]*(?=\d{{1,2}}(?:[:.]\d\d)?\s?(?:[ap]m)?\s+(?:(?:gmt|uk|bst|on|this)\s+)*{_DAY}\b(?![^\n]*\bdeliver))"), "Launch: "),
+    (re.compile(rf"(?im)^([^\w\n]*(?:{_LABEL}\s*:[^\w\n]*)?[📅📆🗓][^\n]{{2,60}})\n[^\w\n]*[{_CLOCKS}]\ufe0f?[^\w\n]{{0,12}}(?=\d)"), r"\1 "),
+    (re.compile(r"(?im)^[^\w\n]*[📅📆🗓]\ufe0f?[^\w\n]{0,12}(?=to(?:day|night)\b)"), "Launch: "),
+    (re.compile(r"(?im)^[^\w\n]*[📅📆🗓]\ufe0f?[^\w\n<]{0,12}(?=" + _A_DATE + ")"), "Date: "),
+    (re.compile(rf"(?im)^[^\w\n]*[{_CLOCKS}]\ufe0f?[^\w\n]{{0,12}}(?=\d{{1,2}}(?:[:.]\d\d)?\s?(?:[ap]m)?\s+(?:(?:gmt|uk|bst|on|this)\s+)*{_DAY}\b(?![^\n]*\bdeliver))"), "Launch: "),
 ]
 _JOINED_RES = [
+    (re.compile(rf"(?im)^([^\w\n]*(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\s+)?\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?{_MONTH}(?:,?\s+20\d\d)?)[^\w\n]*\n[^\w\n]*(?=\d{{1,2}}(?:[:.]\d\d)?\s?[ap]m\b)"), r"\1 "),
+    (re.compile(r"(?im)\b(ends|ending|until|closes|expires)[^\w\n]*\n[^\w\n]{0,12}(?=(?:to(?:day|night|morrow)|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b|\d)"), r"\1 "),  # "Sale ends / Tonight 11pm"
+    (re.compile(r"(?im)^([^\w\n]*(?:click\b[^\w\n]{0,3}(?:and\s+)?)?collect(?:ion)?\b[^\n]{0,30})\n[^\w\n]{0,12}(?=to(?:day|night)\b)"), r"\1 "),  # when it can be fetched
     (re.compile(r"(?im)^([^\w\n]*(?:release|launch|drop)\s+date\W*)\n"), r"\1: "),
     (re.compile(r"(?im)^([^\w\n]*(?:release|launch|drop)(?:\s+date)?\s*:[^|\d\n]*)\|"), r"\1 "),  # "Launch: END. | 02 Jan 2027 | 00:01"
     (re.compile(r"(?i)(\b(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\s+\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?[a-z]{3,9})\.\s+(?=\d{1,2}(?:[:.]\d\d)?\s?[ap]m)"), r"\1 "),
@@ -344,9 +368,12 @@ _A_PRE_ORDER_RE = re.compile(rf"^\W*pre[-\s]?order\s+(?!opens?\b|starts?\b|begin
 _PRE_ORDER_YES_RE = re.compile(rf"^[^\w\n]*(?:{_LABEL}\s*:\W*)?(?:you\s+can\s+|now\s+taking\s+)?pre[-\s]?orders?\W*(?:$|today\b(?!\W*(?:at|from|@|\d))|here\b|links?\b|via\b|(?:these|them|this)\s+(?:at|on|here|now)\b(?!\s+\d)|(?:for\s+)?£|alert\b|(?:is|are)\s+up\b|(?:just\s+)?opened\b|:\W*(?:yes|true|open|live|available|now)\W*$|(?:are\s+)?(?:now\s+)?open\W*$|[,|–-]\s*(?:releas|out\b|ships?\b|shipping|launch)|at\s+(?!\d)|on\s+(?!{_DAY}|\d))", re.IGNORECASE | re.MULTILINE)
 
 
+_ANY_STOCK_RE = re.compile(r"\b(?:sizes|size\s*:|(?:re)?stock(?:ed)?\b(?!x)|variants?|quantity|uk\s?\d+)(?![\w.]*\.(?:co|com)\b)", re.IGNORECASE)
+
+
 def _signs_of_an_offer(text: str) -> bool:
     """Whether a calendar or a clock in this post stands for the end of an offer: "20% off with code XMAS20", "⏰ 9pm tonight"."""
-    if any(not _NO_OFFER_RE.search(text[:m.start()].rsplit("\n", 1)[-1]) for m in _OFFER_RE.finditer(text)):
+    if any(not _NONE_RE.search(re.split(r"[\n,.;:]", text[:m.start()][-200:])[-1]) for m in _OFFER_RE.finditer(text)):
         return True
     lines = [line for line in text.split("\n") if line.strip()]
     for n, line in enumerate(lines):
@@ -367,7 +394,7 @@ def still_to_come(title: str, text: str, now: datetime | None = None, known: str
     """The shop's own words for a day that is still ahead, or None when it is there, gone, or nothing is said. ``known``: the day (and hour) this
     very page was announced for earlier; a post that says neither that it is there nor when it comes is still about that."""
     whole, text, now = " ".join((title or "").split()), text or "", (now or datetime.now(LONDON)).astimezone(LONDON)
-    title, text = whole[:TITLE_READ], _DESCRIBED_RE.sub("", text)
+    title, text = whole[:TITLE_READ], _DESCRIBED_RE.sub("", _RUNS_RE.sub(r"\1\1", text))
     said_soon = bool(_SAID_SOON_RE.search(text))  # "Status: Coming Soon", "Stock: 1240": loaded, and not on sale
     uncounted = _COUNT_RE.sub("", text)  # "Stock: 1240" stands beside a release date too, so only when nothing says otherwise
     if says_on_sale(uncounted) or (_is_there(text) or known and _UP_RE.search(text)) and not said_soon:
@@ -375,24 +402,28 @@ def still_to_come(title: str, text: str, now: datetime | None = None, known: str
     counted = _is_there(text, _COUNTED_RE) and not said_soon
     beforehand = not said_soon and bool(_A_PRE_ORDER_RE.search(title) or _PRE_ORDER_YES_RE.search(text))
     opens = RELEASED if read_worn(title).shoes else OPENS
-    soon = None
+    soon = gone = None
     lines = _LINK_RE.sub(" ", text)
-    ends, here = _signs_of_an_offer(lines), bool(_HERE_RE.search(lines))
-    lines = _line_by_line(title, lines, ends)
+    ends = _signs_of_an_offer(lines)
+    lines = [line for line in _line_by_line(title, lines, ends).split("\n") if not _NOT_ABOUT_RE.match(line)]
+    here, above = any(_HERE_RE.search(line) for line in lines), next((n for n, line in enumerate(lines) if _HERE_ABOVE_RE.search(line)), len(lines))
     if (found := _of_title(title, now, opens)) is not None:
         if found[1] and not found[0]:
             return None
         if found[1]:
             return None if (counted or beforehand) and not _hour_in(title) else Coming(title[-90:].strip(), found[1])
         soon = Coming("Coming soon")
-    for said in sorted((part or "" for line in lines.split("\n") if not _NOT_ABOUT_RE.match(line) for part in _STATEMENT_RE.split(line)), key=lambda part: not _PRE_ORDERS_RE.match(part)):
+    for n, said in sorted(((n, part or "") for n, line in enumerate(lines) for part in _STATEMENT_RE.split(line)), key=lambda part: not _PRE_ORDERS_RE.match(part[1])):
         said = _RUN_RE.sub(r"\1\1", _MARKS_RE.sub(" ", " ".join((said or "").replace(whole or "\0", " ").split())[:300])).strip()
         if not said:
             continue
         bare = _without(title, said) or said
-        if (found := _read(bare, now, opens, title, ends, here)) is not None:
+        if (found := _read(bare, now, opens, title, ends, here or above < n)) is not None:
             if not found[0]:
-                return None  # that day was yesterday
+                if not found[1] or not _only_an_hour(said):
+                    return None  # that day was yesterday
+                gone = gone or Coming(said[:90], found[1])  # "Release time: 08:00", and another line may say of which day
+                continue
             if found[1] and found[1] <= f"{now + EARLY:%Y-%m-%dT%H:%M}" and not said_soon and not _WITHIN_RE.search(said) and (known or _LOADED_RE.search(text)):
                 return None  # the page is up, and a monitor posts it once
             if not found[1]:
@@ -400,12 +431,18 @@ def still_to_come(title: str, text: str, now: datetime | None = None, known: str
                 continue
             if (counted or beforehand and not _PRE_ORDERS_RE.match(said)) and not found[2]:
                 return None  # sizes with what is left of each: its release date is only late
+            if gone and not found[2] and len(found[1]) > 10:
+                found = found[0], found[1][:10] + gone.at[10:], True
             words = _STAMP_RE.sub(lambda s: f"{datetime.fromtimestamp(int(s[1]), LONDON):%A %-d %B, %H:%M}" if int(s[1]) < 4_000_000_000 else "", said)
             return Coming(words[:90], found[1])
         if soon is None and _NOT_YET_RE.match(bare):
             soon = Coming(said[:90])
     if counted or soon is not None and not said_soon and says_on_sale(text):
         return None
+    if gone:  # "Live at 8am on SNKRS", written at half past eight in the evening
+        if now.hour < 17 or gone.at[11:] > "12:00" or _ANY_STOCK_RE.search(text) or _OVER_RE.search(text) or here:
+            return None
+        return Coming(gone.words, f"{date.fromisoformat(gone.at[:10]) + timedelta(days=1)}{gone.at[10:]}")
     if soon is None and f"{now + EARLY:%Y-%m-%dT%H:%M}" < known <= f"{now + timedelta(days=REMEMBERED):%Y-%m-%dT%H:%M}":
         day = date.fromisoformat(known[:10])
         soon = Coming(f"It was announced for {day:%A %-d %B}" + (f", {known[11:]}" if known[11:] else ""), known)

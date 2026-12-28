@@ -784,7 +784,7 @@ def _code_of(title: str) -> str:
 
 
 # Style numbers that Nike goes on giving new colours to: DM7866 is Travis Scott's Jordan 1 Low since 2022, CT8012 the Jordan 11 since 2019
-_STYLES_IN_USE = frozenset("DM7866 DZ4137 DZ5485 BQ6817 DN3707 CT8012 CT8013 CT8529 CT8532 CZ0790 DD0587 DJ5982 DH6927 DD1391 DD1503 CW1590 CW2288 DV0788 DM0029 553558 553560 554724 554725 414571 487471 305381 AQ9129 AV2187 DC0774 BQ6472".split())
+_STYLES_IN_USE = frozenset("DM7866 DZ4137 DZ5485 BQ6817 DN3707 CT8012 CT8013 CT8529 CT8532 CZ0790 DD0587 DJ5982 DH6927 DD1391 DD1503 CW1590 CW2288 DV0788 DM0029 553558 553560 554724 554725 414571 487471 305381 AQ9129 AR0715 AH7860 CZ0775 CK9246 BQ4422 CU9307 DX2454 AV2187 DC0774 BQ6472".split())
 _REISSUED = frozenset({"jordan1", "jordan2", "jordan3", "jordan4", "jordan5", "jordan6", "jordan7", "jordan8", "jordan9", "jordan10", "jordan11", "jordan12", "jordan13", "jordan14", "kobe4", "kobe5", "kobe6", "kobe8", "airmax95"})  # (whose old colours come back)
 _WHEN_RE = re.compile(rf"{_SEASON_RE.pattern}|{_YEAR_RE.pattern}", re.IGNORECASE)
 
@@ -834,8 +834,9 @@ def of_an_older_release(title: str, value: float, asked: float, counted: list, f
         # shop only a plain year or an old number is a sign)
         dated = season and _old(season, today) and not (said.shoes and _by_age(season)[0] >= 23 and (young or not dear))
         old = said.shoes and code and _old_code(code)
+        # (one that went for twice as much says that these are *not* of its year)
         sign = dated or (old or said.shoes and code and dear if ours else again and old and not codes - {code}) and code not in ours
-        if sign and c.price_gbp >= value * 0.5 and not (said.shoes and _childs(said, c.title)) and same(bare, _bare(c.title), "", today):
+        if sign and value * 0.5 <= c.price_gbp <= value * 1.7 and not (said.shoes and _childs(said, c.title)) and same(bare, _bare(c.title), "", today):
             return True
     return False
 
