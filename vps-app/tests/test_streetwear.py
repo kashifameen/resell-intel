@@ -745,15 +745,20 @@ def test_the_ways_a_drop_is_announced(line, day):
     assert still_to_come(TRAVIS, said("Dropping at 10:00 CET"), MONDAY) is None  # that is 9:00 here
 
 
-def later(app, days):
-    """As if that many days had gone by."""
-    for entry in app.state.worker_pool.new_release._limited.values():
-        entry["at"] -= days * 86400
-        entry["day"] = (date.fromisoformat(entry["day"]) - timedelta(days=days)).isoformat()
-        entry["pieces"] = {n: (date.fromisoformat(d) - timedelta(days=days)).isoformat() if d else "" for n, d in entry.get("pieces", {}).items()}
+def later(app, days=0, **more):
+    """As if that much time had gone by, and the app was started anew since."""
+    gone, watch = timedelta(days=days, **more), app.state.worker_pool.new_release
+    back = lambda at: f"{datetime.fromisoformat(at) - gone:%Y-%m-%dT%H:%M}" if at else ""  # noqa: E731
+    for entry in watch._limited.values():
+        entry["at"] -= gone.total_seconds()
+        entry["day"] = (datetime.fromisoformat(entry["day"]) - gone).date().isoformat() if days else entry["day"]
+        entry["pieces"], entry["opened"] = {n: back(at) for n, at in entry.get("pieces", {}).items()}, [back(at) for at in entry.get("opened", [])]
+    watch._save()
+    watch._limited = watch._load()
     with app.state.session_factory() as db:
-        for number, day in db.execute(sql("SELECT id, out_on FROM drop_items WHERE out_on != ''")).all():
-            db.execute(sql("UPDATE drop_items SET out_on = :day WHERE id = :id"), {"id": number, "day": (date.fromisoformat(day) - timedelta(days=days)).isoformat()})
+        for number, day, hour in db.execute(sql("SELECT id, out_on, out_at FROM drop_items WHERE out_on != ''")).all():
+            at = back(f"{day}T{hour or '11:00'}")
+            db.execute(sql("UPDATE drop_items SET out_on = :day, out_at = :hour WHERE id = :id"), {"id": number, "day": at[:10], "hour": at[11:]})
         db.commit()
 
 
@@ -770,6 +775,23 @@ def test_the_opening_that_was_promised_is_told_whatever_came_in_between(app, lau
     for n in (4, 5):
         launch([], post(*dunk, n=n, channel=f"monitor-{n}", Status="In Stock"))
     assert [h.tag for h in told] == ["COMING DROP", "LIMITED DROP", "LIMITED DROP"] and told[-1].title == dunk[0]
+    later(app, 1)
+    launch([], post(*dunk, n=6, channel="monitor-6", Status="In Stock"))
+    assert len(told) == 3  # the opening was told, and a start of the app does not forget that
+
+
+def test_a_page_that_is_loaded_in_the_morning_waits_for_its_hour_and_a_moved_day_counts(app, launch, monkeypatch):  # noqa: F811
+    told, dunk = heard(app, monkeypatch), ("Supreme/Nike SB Dunk Low White", "https://www.size.co.uk/product/dunk/1/", "£114.99")
+    now = datetime.now(timezone.utc)
+    launch([], post(*dunk, n=1, Launch=f"<t:{int((now + timedelta(days=2, hours=2)).timestamp())}:F>"))
+    launch([], post(*dunk, n=2, channel="monitor-2", Launch=f"<t:{int((now + timedelta(days=1, hours=2)).timestamp())}:F>"))  # a day earlier than they said
+    later(app, 1)
+    loaded = {"Type": "New Product", "Sizes": "UK 6 / UK 7 / UK 8"}
+    launch([], post(*dunk, n=3, channel="monitor-3", **loaded))  # two hours before it opens
+    assert [h.tag for h in told] == ["COMING DROP"] and launch.queries == []
+    later(app, hours=3)
+    launch([], post(*dunk, n=4, channel="monitor-4", **loaded))
+    assert [h.tag for h in told] == ["COMING DROP", "LIMITED DROP"] and launch.queries
 
 
 def test_the_public_lists_never_show_the_words_of_a_log(app, client):
@@ -780,10 +802,14 @@ def test_the_public_lists_never_show_the_words_of_a_log(app, client):
         client.post("/api/ingest", json=order("PALACE OAKLEY FLEECE BLACK CAMO", n=9).model_dump(), headers={"X-API-Key": app.state.settings.ingest_secret})
         client.post("/api/ingest", json=post(title, DSM + "fleece").model_dump(), headers={"X-API-Key": app.state.settings.ingest_secret})
     logged, worn = client.get("/api/sneaker-log").json(), client.get("/api/wear-orders").json()
+    for n in range(4):  # the same member three times and more
+        client.post("/api/ingest", json=order("Nike Vomero 5 Black / John Smith", n=n).model_dump(), headers={"X-API-Key": app.state.settings.ingest_secret})
+    logged, worn = client.get("/api/sneaker-log").json(), client.get("/api/wear-orders").json()
     assert not any(word in str([p["title"] for p in logged["products"]] + worn["products"]).lower() for word in ("john", "smith", "kash"))
     assert "Nike Dunk Low" in str(logged) and "Fleece" in str(worn)
 
 
+UNCODED = [sale(p, f"Nike Air Jordan 4 Retro Black Cat UK {size} BNIB", size) for p, size in ((560, 8), (590, 9), (600, 10), (620, 11))]
 KOBE, LOGO = "Nike Kobe 6 Protro 'Reverse Grinch'", "Supreme Box Logo Hooded Sweatshirt Black"
 
 
@@ -800,7 +826,24 @@ def pairs(title, *sales, end="BNIB"):
     # usual sizes decide, and one cheaper pair decides nothing
     (KOBE, "£179.99", pairs(KOBE, (195, 9), (198, 10), (285, 6), (290, 6.5), (288, 12.5), (292, 13), (300, 14)), 0, ""),
     (KOBE, "£179.99", [*pairs(KOBE, (285, 8), (288, 8.5), (290, 9), (295, 10), (300, 10.5), (310, 11)), sale(218, "Nike Kobe 6 Protro Reverse Grinch FV4921-600 UK 8 BNIB", 20)], 1, ""),
+    (KOBE, "£179.99", [sale(p, f"Nike Kobe 6 Protro Reverse Grinch {size} New", p) for p, size in ((195, "US 10"), (198, "Size 9"), (200, "9.5UK"), (290, "US 6"), (292, "EU 39"), (295, "US 13"), (300, "14 US"))], 0, ""),
     ("Palace - Men's Oakley Fleece - (Black Camo)", "£198.00", [sale(p, "Palace x Oakley Fleece Black Camo Size L BNWT", p) for p in (180, 330, 620)], 0, "too far apart to go by"),
+    # what shows the earlier release was itself no sale to go by: worn, or of 2020. And 2016's code is 2016's, whatever it sells for
+    (CAT, "£189.99", [*UNCODED, sale(430, "Nike Air Jordan 4 Black Cat CU1110-010 UK 9 used good condition", 9)], 0, "of another release"),
+    (CAT, "£189.99", [*UNCODED, sale(605, "Nike Air Jordan 4 Black Cat 2020 UK 9 BNIB", 9)], 0, "of another release"),
+    (CAT, "£189.99", UNCODED, 0, "of another release"),
+    ("Air Jordan 4 Retro 'White Cement'", "£209.99", [sale(p, "Air Jordan 4 Retro White Cement 840606-192 UK 9 BNIB", p) for p in (315, 325, 330)], 0, "of another release"),
+    ("Supreme®/The North Face® Mountain Parka Black", "£398.00", [*(sale(p, "Supreme x The North Face Mountain Parka Black L BNWT", p) for p in (640, 650, 660)), sale(655, "Supreme The North Face Mountain Parka Black FW18 M BNWT", 9)], 0, "of an earlier season"),
+    # a style number that Nike goes on using is no sign of it, nor are children's pairs
+    ("Travis Scott x Air Jordan 1 Low OG 'Velvet Brown'", "£129.99", [sale(p, "Travis Scott Air Jordan 1 Low Velvet Brown DM7866-202 UK 9 BNIB", p) for p in (390, 400, 410)], 1, ""),
+    ("Air Jordan 1 Retro High OG 'Shattered Backboard'", "£164.99", [sale(p, "Air Jordan 1 Retro High OG Shattered Backboard DZ5485-008 UK 9 BNIB", p) for p in (270, 275, 280)], 1, ""),
+    (KOBE, "£179.99", [*pairs(KOBE + " FV4921-600", (290, 7), (300, 8), (305, 9), (310, 10), (318, 11)), sale(140, "Nike Kobe 6 Protro Reverse Grinch FV4920-600 UK 4.5 BNIB", 8), sale(145, "Nike Kobe 6 Protro Reverse Grinch FV4920-600 UK 5 BNIB", 9)], 1, ""),
+    (KOBE + " FV4921-600", "£179.99", [*pairs(KOBE, (300, 8), (305, 8.5), (310, 9), (315, 10), (320, 11)), sale(145, "Nike Kobe 6 Protro Reverse Grinch FV4920-600 UK 5 BNIB", 9)], 1, ""),
+    # Supreme's bags come back every season as well, and a waist bag is no backpack
+    ("Supreme Waist Bag Black", "£78.00", [sale(128, "Supreme Waist Bag Black FW18 BNWT", 1), sale(135, "Supreme Waist Bag SS18 Black Brand New", 2), sale(140, "Supreme Waist Bag FW17 Black DS", 3), sale(132, "Supreme SS19 Waist Bag Black New", 4)], 0, None),
+    ("Supreme Backpack Black", "£148.00", [sale(p, "Supreme Backpack Black BNWT", p) for p in (230, 235, 240)], 0, "which season"),
+    ("Supreme Shoulder Bag Red", "£68.00", [sale(p, "Supreme Shoulder Bag Black BNWT", p) for p in (128, 131, 135)], 0, None),
+    ("Supreme Waist Bag Black FW23", "£78.00", [sale(p, "Supreme Waist Bag Black FW23 BNWT", p) for p in (128, 131, 135)], 1, ""),
     # last winter's box logo says nothing of this one
     (LOGO, "£158.00", [sale(p, f"{LOGO} FW23 Size L BNWT", p) for p in (325, 330, 335)], 0, None),
     (LOGO, "£158.00", [*(sale(p, f"{LOGO} FW23 Size L BNWT", p) for p in (325, 330, 335)), *(sale(p, f"{LOGO} Size M BNWT", p) for p in (172, 174, 175, 176, 178, 180))], 0, None)])
@@ -819,10 +862,16 @@ def test_last_winters_season_is_not_this_winters():
 
 
 @pytest.mark.parametrize("title", [
-    "Supreme Skateboard Deck Arc Logo Red", "Supreme Backpack Black FW26", "Supreme Smith Rally Moto Goggle Red", "Supreme Everlast Punching Bag", "Supreme Shoei X-Fourteen Helmet Red", "Palace Backpack Black", "Chrome Hearts Leather Wallet",
+    "Smith Rally Moto Goggle Red", "Everlast Punching Bag", "Shoei X-Fourteen Helmet Red", "Arc'teryx Mantis 26 Backpack Black", "Gucci GG Marmont Leather Belt Black", "Chrome Hearts Leather Wallet",
     "Nike Elite All Court 8P Basketball DO8258-855", "Nike Kids Academy Shin Guard DX4610-100", "UGG Comforter Set Queen", "UGG Pillow Sheepskin", "Merrell Hydration Pack 12L"])
 def test_a_single_labels_goods_that_nobody_wears_go_by_the_ordinary_rules(title):
     assert lane_of(title) not in (SNEAKERS, STREETWEAR)
+
+
+@pytest.mark.parametrize("title,season", [
+    ("Supreme Skateboard Deck Arc Logo Red", True), ("Supreme Backpack Black FW26", True), ("Supreme Box Logo Belt Black", True), ("Palace Tri-Ferg Backpack Black", True), ("Supreme Smith Rally Moto Goggle Red", False), ("Supreme Shoei X-Fourteen Helmet Red", False)])
+def test_supremes_and_palaces_bags_and_boards_are_searched_for_and_priced_by_their_season(title, season):
+    assert lane_of(title) == STREETWEAR and streetwear.edge(title) and streetwear.names_one(title) and streetwear.every_season(title) == season
 
 
 @pytest.mark.parametrize("title,lane", [
@@ -835,3 +884,56 @@ def test_a_drop_with_a_word_that_sounds_like_goods(title, lane):
 @pytest.mark.parametrize("title,price,was", [("The North Face 1996 Retro Nuptse Puffer Black", 170, 315), ("Patagonia Retro-X Fleece Natural", 120, 190), ("Carhartt WIP Nimbus Pullover Black", 60, 145), ("Burberry Check Cashmere Scarf", 180, 420)])
 def test_a_good_winter_coat_well_reduced_is_looked_at(title, price, was):
     assert streetwear.edge(title, price, was) and not streetwear.edge(title, was, was) and streetwear.names_one(title)
+
+
+# ---- what the look at the last version found (28 Dec 2026) ---------------------------------------------------------------
+@pytest.mark.parametrize("title,day", [
+    (f"{TRAVIS} - Launching 31 December", "2026-12-31"), (f"COMING SOON: {TRAVIS}", ""), (f"[COMING SOON] {TRAVIS}", ""), (f"{TRAVIS} - Coming Soon", ""), (f"UPCOMING: {TRAVIS}", ""), (f"{TRAVIS} dropping Thursday 8am", "2026-12-31"),
+    (TRAVIS, None), ("Nike Kobe 6 Protro 'Coming Soon Pack' Black", None), ("Nike Air Max Drops of Jupiter", None), ("Supreme Friday Tee Black", None), (f"{TRAVIS} - Released 26 December", None)])
+def test_the_title_itself_may_say_that_it_is_to_come(title, day):
+    coming = still_to_come(title, f"[Embed 1]\nTitle: {title}\nURL: {SIZE}\nPrice: £139.99", MONDAY)
+    assert coming is None if day is None else coming.day == day
+
+
+@pytest.mark.parametrize("words,day", [
+    ("Palace x Oakley Fleece £198 dropping tomorrow 11am {url}", "2026-12-29"), ("{ts} £139.99 dropping Thursday 8am {url}", "2026-12-31"), ("{ts} drops tomorrow 8am - £139.99 {url}", "2026-12-29"), ("Palace Oakley fleece £198 live now {url}", None)])
+def test_a_line_typed_by_a_person_may_say_it_too(words, day):
+    from app.routers.ingest import _title_of
+    text = words.format(ts=TRAVIS, url=SIZE)
+    coming = still_to_come(_title_of(text, [SIZE]), text, MONDAY)
+    assert coming is None if day is None else coming.day == day
+
+
+@pytest.mark.parametrize("line,at", [
+    ("Info: Available to buy from 8am on Thursday 31 December", "2026-12-31T08:00"), ("Info: Thursday 31 December, 8am", "2026-12-31T08:00"), ("Status: Countdown page is live\nLaunch: Thursday 31 December 08:00", "2026-12-31T08:00"),
+    ("Status: PREVIEW\nPreview to: 2026-12-31T08:00:00.000Z", "2026-12-31T08:00"), ("Release Date: Thursday 31 December\nStock: 1240", "2026-12-31T08:00"), ("Description: Friday 1st January. 11am GMT online, 11am in-store London.", "2027-01-01T11:00"),
+    ("Description: 📅 02/01/27 ⏰ 8:00 AM", "2027-01-02T08:00"), ("Mark your calendars: 2nd January, 8AM.", "2027-01-02T08:00"), ("Launch: END. Launches | 02 Jan 2027 | 00:01", "2027-01-02T00:01"),
+    ("Early links - drops 8am tomorrow\nSizes: UK 6 (12) | UK 7 (40)", "2026-12-29T08:00"), ("Tomorrow's drop: 11am online", "2026-12-29T11:00"), ("Status: Not available until 2 January", "2027-01-02T08:00"),
+    ("Release Date: 2/1/2027, 8:00:00 AM", "2027-02-01T08:00"), ("Release Date: 29 December 2026", "2026-12-29T08:00"), ("Travis Scotts tonight 6pm", "2026-12-28T18:00")])
+def test_more_ways_a_drop_is_announced_with_its_hour(line, at):
+    coming = still_to_come(TRAVIS, said(line), MONDAY)
+    assert coming is not None and coming.at == at
+
+
+@pytest.mark.parametrize("lines", [
+    ("Release Date: 29 December 2026", "Sizes: S - [ATC](https://a.co.uk/cart/1:1) M - [ATC](https://a.co.uk/cart/2:1)"), ("Release Date: 29 December 2026", "Sizes: Small [1+] / Medium [1+]"), ("Release Date: 29 December 2026", "Stock: UK 7 - HIGH / UK 8 - LOW"),
+    ("Release Date: 29 December 2026", "Sizes: UK 7 - 12 / UK 8 - 4"), ("Release Date: 29 December 2026", "Sizes: UK 6: 14 left"), ("Release Date: 29 December 2026", "Sizes: 🟢 UK 7 | 🔴 UK 8"), ("Release Date: 29 December 2026", "Info: Available online now"),
+    ("Release Date: 29 December 2026", "Info: In-store and online now"), ("Release: LIVE", "Date: 29 December 2026"), ("Info: Released 29 December in Asia, available here today",)])
+def test_sizes_in_any_writing_show_that_it_is_there(lines):
+    assert still_to_come(TRAVIS, said(*lines), MONDAY) is None
+
+
+def test_a_page_keeps_to_the_hour_it_was_announced_for():
+    loaded = said("Type: New Product", "Sizes: UK 6 / UK 7")
+    assert still_to_come(TRAVIS, loaded, MONDAY, known="2026-12-28T11:00").at == "2026-12-28T11:00"
+    assert still_to_come(TRAVIS, loaded, MONDAY.replace(hour=11), known="2026-12-28T11:00") is None and still_to_come(TRAVIS, loaded, MONDAY) is None
+    assert still_to_come(TRAVIS, said("Status: In Stock"), MONDAY, known="2026-12-28T11:00") is None
+
+
+@pytest.mark.parametrize("line", ["LIVE" + "!" * 60 + " grab a pair before Friday", "Drops " + "-" * 60 + " new hoodie Friday 11am", "Dropping " + "on at from the " * 600, "Dropping " + "~ " * 4000, "UK 8 (" * 900, "🟢 " * 3000, "Info: " * 1000, "\n" * 6000,
+                                  "the pair " * 800 + "dropping Friday", "dropping " * 700, "Travis Scott " * 500 + "Friday 11am"])
+def test_no_line_takes_long_to_read(line):
+    import time
+    start = time.process_time()
+    still_to_come(TRAVIS, said(line), MONDAY), still_to_come(line, line, MONDAY)
+    assert time.process_time() - start < 1.5

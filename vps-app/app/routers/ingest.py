@@ -166,8 +166,9 @@ def split_products(payload: IngestPayload) -> list[IngestPayload]:
     return [payload.model_copy(update={"embeds": [e], "attachments": []}) for e in products]
 
 
-def _announced(key: str) -> str:
-    return hashlib.sha256(f"announced|{key}".encode()).hexdigest()
+def _announced(key: str, at: str = "") -> str:
+    """``at``: the day and hour it was announced for. The same page with another one was moved, and that is no repeat."""
+    return hashlib.sha256(f"announced|{at}|{key}".encode() if at else f"announced|{key}".encode()).hexdigest()
 
 
 def _price_in_hash(payload: IngestPayload, lead, post) -> None:
@@ -248,7 +249,7 @@ def _check_watchlist(app, payload: IngestPayload, *, draw: bool = False) -> None
             return  # second-hand, single cards, tickets, chatter
         gone = is_sold_out(text) if draw else bool(nothing_left(text))
         title = _title_of(text, urls)
-        coming = still_to_come(title, text, known_day=_announced_for(app, urls)) if not draw and is_worn(title) else None  # shoes and clothes: "Dropping Friday 11am"
+        coming = still_to_come(title, text, known=_announced_for(app, urls)) if not draw and is_worn(title) else None  # shoes and clothes: "Dropping Friday 11am"
         later = coming.words if coming is not None else comes_back(text) if gone and not draw else ""  # worth knowing for who waits for it, as long as it does not read as "buy it now"
         if gone and not later:
             return  # nothing to buy yet, and a hit now would hide the one that says it is in stock
@@ -260,8 +261,8 @@ def _check_watchlist(app, payload: IngestPayload, *, draw: bool = False) -> None
 
 
 def _announced_for(app, urls) -> str:
-    """The day the page of this post was announced for, when it was."""
-    return next((day for url in list(urls or [])[:3] if (day := drop_items.out_day(app.state.session_factory, url))), "")
+    """The day and hour the page of this post was announced for, when it was."""
+    return next((at for url in list(urls or [])[:3] if (at := drop_items.opens_at(app.state.session_factory, url))), "")
 
 
 _running: set[asyncio.Task] = set()
@@ -423,13 +424,14 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
         # before the claim: the post that says it is in stock must not count as a repeat. (Our own shop watchers know what a shop has)
         post, early = read_monitor_post(lead.unified_text, list(lead.urls or [])), False
         title = _title_of(lead.unified_text, list(lead.urls or []))
-        coming = not shop_post and is_worn(title) and still_to_come(title, lead.unified_text, known_day=_announced_for(app, [post.product_url] if post else lead.urls)) is not None  # a shoe or garment: "Dropping today 11am"
-        if is_sold_out(lead.unified_text) or coming or not shop_post and nothing_left(lead.unified_text):
-            if not coming and (shop_post or not is_announced_edition(post, lead.unified_text)):
+        coming = still_to_come(title, lead.unified_text, known=_announced_for(app, [post.product_url] if post else lead.urls)) if not shop_post and is_worn(title) else None  # a shoe or garment: "Dropping today 11am"
+        if is_sold_out(lead.unified_text) or coming is not None or not shop_post and nothing_left(lead.unified_text):
+            if coming is None and (shop_post or not is_announced_edition(post, lead.unified_text)):
                 worker_pool.stats["ingest_sold_out"] += 1
                 return {"status": "ignored", "reason": "sold_out"}
             early = True
-            lead.dedup_hash, lead.extra_hashes = _announced(lead.dedup_hash), [_announced(h) for h in lead.extra_hashes]  # a notice of its own, and no repeat when it is there
+            at = coming.at if coming is not None else ""
+            lead.dedup_hash, lead.extra_hashes = _announced(lead.dedup_hash, at), [_announced(h, at) for h in lead.extra_hashes]  # a notice of its own, and no repeat when it is there
 
         if shop_post:
             _price_in_hash(payload, lead, post)

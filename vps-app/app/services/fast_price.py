@@ -298,7 +298,7 @@ class FastPrice:
             dead_end("not_priced_odd_prices")
             return None
         cut = is_worn(post.title) and sold_by_known_shop(post.product_url, post.retailer, post.seller) and value <= (old_price(post, text) or 0) * 0.8  # House of Fraser: £16, was £155, sold for £62
-        if is_worn(post.title) and of_an_older_release(post.title, value, max(post.price, old_price(post, text) or 0), matches, usable):
+        if is_worn(post.title) and of_an_older_release(post.title, value, max(post.price, old_price(post, text) or 0), matches, comps):  # (all of them: what says "2020" is no longer among the usable)
             lead.unsettled = same_ones
             unsettled("not_priced_odd_prices")
             return None

@@ -962,6 +962,7 @@ class DropItem(Base):
     note: Mapped[str] = mapped_column(String(300), default="", nullable=False)  # what is known of its value
     pre_order: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     out_on: Mapped[str] = mapped_column(String(10), default="", nullable=False)  # released or sent out: "2027-03-12", "2027-03", or "" when not said
+    out_at: Mapped[str] = mapped_column(String(5), default="", nullable=False)  # the hour of ``out_on`` for shoes and clothes: "11:00"
     closes_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # when its vault closes
     in_stock: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)

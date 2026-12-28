@@ -194,15 +194,15 @@ def _checkout(lead: NormalizedLead, post: MonitorPost) -> dict[str, Any]:
     return {"cart_url": cart_link_in(lead.unified_text, unwrap_affiliate(post.product_url)), "codes": tuple(voucher_codes(lead.unified_text))}
 
 
-def _opens_now(promise: dict | None, number: int, today: str, told_at: float) -> str | None:
-    """The announced day that a post of now opens: the very piece that was announced, or any piece of the same names once that day is there.
+def _opens_now(promise: dict | None, number: int, now: str, told_at: float) -> str | None:
+    """The announced day and hour that a post of now opens: the very piece that was announced, or any piece of the same names once it is time.
     None when nothing was announced or the opening was told. Whatever else of these names was told in between takes nothing away."""
     if promise is None:
         return None
     pieces, opened = promise.get("pieces", {}), promise.get("opened", [])
-    for piece, day in pieces.items():
-        if day not in opened and (piece == str(number) or day and day <= today or not day and promise["at"] > told_at):
-            return day
+    for piece, at in pieces.items():
+        if at not in opened and (piece == str(number) or at and at <= now or not at and promise["at"] > told_at):
+            return at
     return None
 
 
@@ -273,7 +273,7 @@ class NewReleaseAlert:
             "source": source, "lane": lane, "title": title, "artist": artist_in(title), "shop": post.retailer or "", "url": post.product_url,
             "cart_url": _checkout(lead, post)["cart_url"], "image": next(iter(lead.image_urls or []), ""), "price_gbp": post.price, "note": note,
             "edition": edition_of(facts), "run_size": facts.get("copies"), "numbered": facts.get("numbered", False), "said": edition_line(facts) if facts.get("copies") or facts.get("numbered") else "",
-            "pre_order": facts.get("pre_order", False), "out_on": facts.get("out_on", "")}])
+            "pre_order": facts.get("pre_order", False), "out_on": facts.get("out_on", ""), "out_at": facts.get("out_at", "")}])
         number = found.get(post.product_url, 0)
         drop_items.note_alerted(self.session_factory, number, post.product_url, title)  # a watchlist hit goes out before the post gets here
         return number
@@ -349,25 +349,25 @@ class NewReleaseAlert:
         maybe = bool(sold) and self._makes(None, title, post.price, sold[0]) >= MAYBE_WORTH  # even the cheapest would pay
         orders = streetwear.bought(title)
         ordered = f"{orders} orders in the group's checkout logs since yesterday" if orders >= streetwear.MANY_BUY else ""
-        coming = still_to_come(post.title, lead.unified_text, known_day=drop_items.out_day(self.session_factory, post.product_url))
+        coming = still_to_come(post.title, lead.unified_text, known=drop_items.opens_at(self.session_factory, post.product_url))
         opens = "" if coming is None else f"The shop says: {coming.words}" if coming.words != "Coming soon" else "Coming soon"
         reduced = f"Reduced from £{post.was_price:.2f} ({(1 - post.price / post.was_price) * 100:.0f}% off)" if post.was_price and post.price < post.was_price * 0.95 else ""
         value = self._sold_for(title)
         lost = f"Sold for about £{value:.0f} on eBay UK when it was checked last, which leaves nothing at this price" if value and self._makes(None, title, post.price, value) <= 0 else ""
         number = self._list(lead, post, drop_items.LIMITED, lane_of(title, post.product_url), title, ". ".join(line for line in (opens, reduced, lost or said, f"{why[:1].upper()}{why[1:]}") if line)[:300],
-                            {"out_on": coming.day, "pre_order": True} if coming is not None and coming.day else None)
+                            {"out_on": coming.day, "out_at": coming.at[11:], "pre_order": True} if coming is not None and coming.day else None)
         collection, today, together = streetwear.collection(title), datetime.now(LONDON).date().isoformat(), streetwear.is_collaboration(title)
         if not (together or ordered or maybe) or not collection:
             return ""
         promise = self._limited.get(f"worn|{collection}|soon")
         if coming is not None and promise is not None and number:  # told of already with another piece, and this one's day counts too
-            promise.setdefault("pieces", {})[str(number)] = coming.day
+            promise.setdefault("pieces", {})[str(number)] = coming.at
             self._save()
         tag = "COMING DROP" if coming is not None else "COLLABORATION REDUCED" if together and reduced else "LIMITED DROP" if together or maybe else "SELLING FAST"
         self._limited = {k: v for k, v in self._limited.items() if time.time() - v["at"] < REMEMBERED_DAYS * 86400}
         key = f"worn|{collection}" + {"COMING DROP": "|soon", "COLLABORATION REDUCED": "|less"}.get(tag, "")  # neither keeps the drop itself quiet
         before, soon = self._limited.get(key), promise["at"] if promise else 0.0
-        opened = _opens_now(promise, number, today, before["at"] if before else 0.0) if tag == "LIMITED DROP" else None
+        opened = _opens_now(promise, number, f"{datetime.now(LONDON):%Y-%m-%dT%H:%M}", before["at"] if before else 0.0) if tag == "LIMITED DROP" else None
         opening = opened is not None  # the day they were told of
         days = (time.time() - before["at"]) / 86400 if before else WORN_QUIET_DAYS
         told_today = sum(v.get("tag") == tag and v["day"] == today for v in self._limited.values())
@@ -379,7 +379,7 @@ class NewReleaseAlert:
             return ""
         self._limited[key] = {"title": title, "at": time.time(), "day": today, "capped": False, "soon": coming is not None, "worn": True, "tag": tag}  # before the first await
         if coming is not None:
-            self._limited[key]["pieces"] = {**(before or {}).get("pieces", {}), str(number): coming.day}
+            self._limited[key]["pieces"] = {**(before or {}).get("pieces", {}), str(number): coming.at}
         if opening:
             promise.setdefault("opened", []).append(opened)
         sent = False
@@ -443,7 +443,8 @@ class NewReleaseAlert:
     def _load(self) -> dict[str, dict[str, Any]]:
         try:
             kept = json.loads(self.path.read_text(encoding="utf-8")) if self.path is not None else {}
-            return {str(k): {"title": str(v["title"]), "at": float(v["at"]), "day": str(v["day"]), "capped": bool(v.get("capped")), "soon": bool(v.get("soon")), "worn": bool(v.get("worn")), "tag": str(v.get("tag") or "")} for k, v in kept.items()}
+            return {str(k): {"title": str(v["title"]), "at": float(v["at"]), "day": str(v["day"]), "capped": bool(v.get("capped")), "soon": bool(v.get("soon")), "worn": bool(v.get("worn")), "tag": str(v.get("tag") or ""),
+                             "pieces": {str(n): str(at) for n, at in (v.get("pieces") or {}).items()}, "opened": [str(at) for at in v.get("opened") or []]} for k, v in kept.items()}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return {}
 

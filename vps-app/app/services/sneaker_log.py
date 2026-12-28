@@ -58,6 +58,9 @@ def product_of(payload: IngestPayload) -> tuple[str, str, float | None]:
     return name, host, price
 
 
+_OF_MEMBERS_RE = re.compile(r"checkout|success|order|purchase|\bwins?\b|cook|copp|flex|pickup|chat|general|\blogs?\b", re.IGNORECASE)  # channels where people, or their bots, write
+
+
 class SneakerLog:
     def __init__(self, session_factory: sessionmaker[Session], settings) -> None:
         self.session_factory = session_factory
@@ -98,8 +101,9 @@ class SneakerLog:
             return False
 
     def report(self, limit: int = 300) -> dict:
-        """Products by total mentions, with the channels that mentioned them. A log may have a member's name in the line, and then nobody else
-        wrote the same: what was mentioned less than three times is shown in this app's own words only, or not at all."""
+        """Products by total mentions, with the channels that mentioned them. A log of orders may have a member's name in the line, and one member
+        can order three times: what only such a log wrote, or fewer than three posts, is shown in this app's own words, or not at all. A name that a
+        shop's monitor posted word for word is the shop's own."""
         from app.services.demand import goods_in, order_name
         from app.services.streetwear import described
 
@@ -119,7 +123,7 @@ class SneakerLog:
             p["first_seen"] = min(p["first_seen"] or first, first)
             p["last_seen"] = max(p["last_seen"] or last, last)
         for p in products.values():
-            p["title"] = goods_in(order_name(p["title"])) if p["mentions"] >= 3 else described(p["title"])
+            p["title"] = goods_in(order_name(p["title"])) if p["mentions"] >= 3 and any(not _OF_MEMBERS_RE.search(name) for name in p["channels"]) else described(p["title"])
         ranked = sorted((p for p in products.values() if p["title"]), key=lambda p: (p["checkouts"], p["mentions"]), reverse=True)
         return {"active": self.active(), "until": getattr(self.settings, "sneaker_log_until", ""),
                 "since_restart": dict(self.stats), "products_total": len(products), "products": ranked[:limit]}

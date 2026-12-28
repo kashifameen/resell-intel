@@ -32,8 +32,8 @@ AGAIN_DAYS = 14  # what is back after so long is news again
 KEEP_DAYS = 60  # after it sold out or was last seen, as long as an alert about it is kept (services/sent_alerts.py)
 MOST_SHOWN = 40  # items one alert can name in its address
 LABEL, SHOP, LIMITED, UNSOLD = "label", "shop", "limited", "unsold"  # who found it: a label's own shop, a record shop, services/new_release.py (two)
-_TEXTS = {"title": 300, "artist": 120, "about": 300, "shop": 160, "said": 200, "note": 300, "out_on": 10, "lane": 16, "source": 16, "edition": 12}
-_LEARNT = ("said", "note", "artist", "about", "image", "cart_url", "out_on", "run_size", "closes_at")  # nothing said this time does not undo what was
+_TEXTS = {"title": 300, "artist": 120, "about": 300, "shop": 160, "said": 200, "note": 300, "out_on": 10, "out_at": 5, "lane": 16, "source": 16, "edition": 12}
+_LEARNT = ("said", "note", "artist", "about", "image", "cart_url", "out_on", "out_at", "run_size", "closes_at")  # nothing said this time does not undo what was
 
 
 def aware(when: datetime | None) -> datetime | None:
@@ -262,10 +262,10 @@ def rows_of(session_factory: sessionmaker[Session], urls: Iterable[str]) -> dict
         return {}
 
 
-def out_day(session_factory: sessionmaker[Session], url: str) -> str:
-    """The day this page was announced for: "2027-01-01", or ""."""
+def opens_at(session_factory: sessionmaker[Session], url: str) -> str:
+    """The day and hour this page was announced for: "2027-01-01T11:00", or ""."""
     row = rows_of(session_factory, [url]).get(url) if url else None
-    return row.out_on if row is not None and len(row.out_on or "") == 10 else ""
+    return f"{row.out_on}T{row.out_at or '11:00'}" if row is not None and len(row.out_on or "") == 10 else ""
 
 
 def told_users(session_factory: sessionmaker[Session], number: int) -> set[int]:

@@ -135,6 +135,9 @@ _LOOSE = {"hat": {"cap", "beanie"}, "jacket": {"puffer", "fleece", "shell", "bom
           "shirt": {"jersey", "tee", "polo", "overshirt", "longsleeve"}, "knit": {"crew", "fleece", "hoodie"}, "trousers": {"trackpants", "snowpants", "jeans"}, "crew": {"knit"}, "bag": set()}
 _WHOLE_WORDS = frozenset({"jacket", "coat", "top", "shirt", "hat", "knit"})  # says less than "snow jacket" does
 _GEAR = frozenset({"glasses", "helmet", "board", "deck", "bag", "wallet", "belt", "gloves"})
+_BAG_TYPES = {name: re.compile(words, re.IGNORECASE) for name, words in (("backpack", r"back\s?pack|rucksack"), ("waist", r"waist|bum|fanny"), ("shoulder", r"shoulder"), ("crossbody", r"cross\s?-?body"),
+              ("messenger", r"messenger"), ("duffle", r"duff(?:el|le)|holdall"), ("tote", r"tote"), ("sling", r"sling"), ("side", r"side"), ("pouch", r"pouch"))}
+_WEEKLY_LABELS = frozenset({"supreme", "palace"})
 _BRANDED_ACCESSORY = {"glasses", "helmet", "board", "deck", "socks", "gloves", "scarf", "balaclava", "beanie", "cap", "bag", "wallet", "belt"}
 
 _SHOE_WORD_RE = _rx(r"sneakers?|(?<!elite\s)trainers?(?!\s+(?:box(?:es)?|toolkit|gallery|kit|collection|ball))|shoes?|boots?|footwear|slides?|sliders?|sandals?|mules?|clogs?|loafers?|slippers?|cleats?|kicks")
@@ -207,7 +210,7 @@ striped stripe check checked waterproof insulated satin fleece shell sherpa shea
 _CLOTHS = frozenset("velour leather suede denim corduroy cord canvas nylon mesh wool cashmere satin jacquard ripstop sherpa shearling goretex".split())
 # What a shop says about it and a seller may leave out, or the other way round
 _DESCRIBES = _CUTS | frozenset("""ready performance-ready fit print graphic classic heritage stretch padded technical packable hooded hoodie hood hoody sweatshirt pullover full half quarter zip zipped zipper front back chest pocket pockets sleeve short long lined brushed material fabric panelled soft
-jacket coat top tops shirt tee sneaker low-top high-top lace lace-up up ankle comfort cushioned foam sole toe hat cap beanie bag backpack rucksack pant trouser jogger bottom cargo jersey brief boxer pack 2l 3l dri dry crew neck neckline funnel
+jacket coat top tops shirt tee sneaker low-top high-top lace lace-up up ankle comfort cushioned foam sole toe hat cap beanie bag pant trouser jogger bottom cargo jersey brief boxer pack 2l 3l dri dry crew neck neckline funnel
 performance training gym outdoor hiking winter summer everyday sweat adjustable curved peak brim fitted snapback ski snow skiing snowboard snowboarding tour live 25 26 pro pregame game signature basketball gum outsole bluetooth wireless rucksack detachable medium med l/s logo dyed strapback heel moulded gat dearborn reimagined polished nubuck big bubble handball""".split())
 _USED_RE = _rx(r"used|pre-?\s?(?:owned|loved|worn)|second\s?hand|worn(?!\s+(?:look|effect|in\s+look))|vnds|vgc|euc|guc|(?:very\s+)?good\s+(?:used\s+)?cond\w*|(?:great|excellent|fair|decent|used)\s+cond\w*|\d{1,2}(?:\.\d)?\s?/\s?10|tried\s+on|wore\s+(?:once|twice)|try\s+on\s+only|refurb\w*|restored|reglued|cleaned|sole\s*swap|"
                 r"b-?\s?grades?|seconds|defect\w*|faulty|damaged?|stain\w*|flaws?|marks?|scuff\w*|creas\w*|beaters?|no\s+(?:box|lid)|without\s+(?:the\s+)?(?:box|lid)|missing\s+(?:box|lid)|replacement\s+box|wrong\s+box|damaged\s+box|box\s+damage")
@@ -377,6 +380,8 @@ def read(title: str) -> Worn:
             while (more := rx.search(text)) is not None:  # "Puffer Jacket", "Vest Body Warmer"
                 said_so.append(more[0])
                 text = f"{text[:more.start()]} {text[more.end():]}"
+            if kind == "bag":
+                text += " " + " ".join(name for name, a_type in _BAG_TYPES.items() if a_type.search(" ".join(said_so)))  # a waist bag is no backpack
             text += " " + " ".join(dict.fromkeys(_LINE_RE.findall(" ".join(said_so))))  # "Nuptse" says that it is a puffer, and which one
             break
     for rx in _SIZES:
@@ -436,8 +441,8 @@ def kind_of(title: str) -> str:
     makers = said.makers - _LICENCES  # "Star Wars Stormtrooper Socks" are merchandise
     if said.shoes and (makers or said.models):
         return SNEAKERS
-    if said.kind in _GEAR and not _together(said.makers):
-        return ""  # a bag, a helmet, a skateboard, Supreme's too: told apart and priced like any other product, unless two labels made it
+    if said.kind in _GEAR and not _together(said.makers) and not (said.makers and said.makers <= _WEEKLY_LABELS):
+        return ""  # a bag, a helmet, a skateboard: told apart and priced like any other product, unless two labels made it. (Supreme's come back every season)
     if said.kind and makers:
         return CLOTHES
     if said.codes and said.makers & _SHOE_MAKERS and not said.kind and any(colour for _, colour in said.codes):
@@ -669,8 +674,27 @@ def loosely(title: str) -> bool:
     return colour_unsaid(title) or plain_piece(title)
 
 
+_EU_SIZES = {38: 5, 38.5: 5.5, 39: 6, 40: 6, 40.5: 6.5, 41: 7, 42: 7.5, 42.5: 8, 43: 8.5, 44: 9, 44.5: 9.5, 45: 10, 45.5: 10.5, 46: 11, 47: 12, 47.5: 12, 48: 12.5, 48.5: 13, 49: 14}
+_WRITTEN_SIZES = [re.compile(words, re.IGNORECASE) for words in (
+    r"\buk\s*(?:size\s*)?(\d{1,2}(?:\.5)?)(?![\d.])|(?<![\d.])(\d{1,2}(?:\.5)?)\s*uk\b", r"\b(?:size|sz)\s*(\d{1,2}(?:\.5)?)(?![\d.]|\s*(?:us|eu)\b)",
+    r"\bus\s*(?:size\s*|m(?:en'?s)?\s*)?(\d{1,2}(?:\.5)?)(?![\d.]|\s*y\b)|(?<![\d.])(\d{1,2}(?:\.5)?)\s*us\b", r"\beu\s*(?:size\s*)?(\d\d(?:\.5)?)(?![\d.])|(?<![\d.])(\d\d(?:\.5)?)\s*eu\b")]
+
+
 def _sizes_of(title: str) -> list[float]:
-    return [float(n) for n in re.findall(r"\buk\s*(?:size\s*)?(\d{1,2}(?:\.5)?)(?!\d)", title.lower())]
+    """The British sizes a seller names, whichever way they are written: "UK 9", "9UK", "Size 9", "US 10", "EU 44"."""
+    for n, rx in enumerate(_WRITTEN_SIZES):
+        if sizes := [float(next(filter(None, m.groups()))) for m in rx.finditer(title)]:
+            if n < 2:
+                return sizes
+            if n == 2:
+                return [size - 2.5 if re.search(r"\bwom[ae]n|\bwmns\b", title, re.IGNORECASE) else size - (1 if size >= 7 else 0.5) for size in sizes]
+            return [float(_EU_SIZES.get(size, 3 if size < 38 else 14)) for size in sizes]
+    return []
+
+
+def _childs(said: Worn, title: str) -> bool:
+    """A pair that no grown man wears, sold without "GS" in its title."""
+    return not {"women", *_YOUNG} & said.ages and bool(sizes := _sizes_of(title)) and max(sizes) < 5.5
 
 
 # These come back every season under the same name
@@ -683,10 +707,14 @@ def _newer(code: str, than: str) -> bool:
     return ours > theirs
 
 
+_EVERY_BAG = frozenset("waist shoulder duffle duffel tote backpack sling utility neck messenger camera side cross body crossbody field organizer pouch travel day leather cordura woven mesh skateboard skate deck board helmet sunglasses gloves belt wallet big large mini new".split())
+
+
 def every_season(title: str) -> bool:
-    """A piece that Supreme or Palace bring out again every season under the same name: a box logo hoodie of 2016 is worth another price."""
+    """A piece that Supreme or Palace bring out again every season under the same name: a box logo hoodie of 2016 is worth another price, and so is
+    a waist bag of 2018."""
     said = read(title)
-    return bool(not said.shoes and said.kind not in _GEAR and said.makers and said.makers <= {"supreme", "palace"}) and not set(own_words(said)) - _EVERY_SEASON
+    return bool(not said.shoes and said.makers and said.makers <= _WEEKLY_LABELS) and not set(own_words(said)) - (_EVERY_SEASON | _EVERY_BAG if said.kind in _GEAR else _EVERY_SEASON)
 
 
 def _by_age(season: str) -> tuple[int, int]:
@@ -706,21 +734,54 @@ def _code_of(title: str) -> str:
     return next((style + colour for style, colour in read(title).codes if colour), "")
 
 
-def of_an_older_release(title: str, value: float, asked: float, counted: list, found: list) -> bool:
-    """Do these sales, far above the shop's price, belong to an earlier release of the same colour? "Air Jordan 4 Black Cat" of 2020 sells for
-    £600; on the day it comes out again nobody has sold the new one yet, and the shop's post names no year. ``asked``: the shop's full price,
-    ``counted``: the sales the value is from, ``found``: all that eBay gave."""
-    if not read(title).shoes or value < asked * 1.6:
+# Style numbers that Nike goes on giving new colours to: DM7866 is Travis Scott's Jordan 1 Low since 2022, CT8012 the Jordan 11 since 2019
+_STYLES_IN_USE = frozenset("DM7866 DZ4137 DZ5485 BQ6817 DN3707 CT8012 CT8013 CT8529 CT8532 CZ0790 DD0587 DJ5982 DH6927 DD1391 DD1503 CW1590 CW2288 DV0788 DM0029".split())
+_REISSUED = frozenset({"jordan1", "jordan2", "jordan3", "jordan4", "jordan5", "jordan6", "jordan7", "jordan8", "jordan9", "jordan10", "jordan11", "jordan12", "jordan13", "jordan14", "kobe4", "kobe5", "kobe6", "kobe8", "airmax95"})  # (whose old colours come back)
+_WHEN_RE = re.compile(rf"{_SEASON_RE.pattern}|{_YEAR_RE.pattern}", re.IGNORECASE)
+
+
+def _old_code(code: str) -> bool:
+    """One of Nike's from before 2023, as far as a style number tells."""
+    return re.fullmatch(r"\d{9}|[A-E][A-Z]\d{7}", code) is not None and code[:6] not in _STYLES_IN_USE
+
+
+def _bare(title: str) -> str:
+    """The title without its style code, its year and what it says of the condition."""
+    for style, colour in read(title).codes:
+        title = re.sub(rf"\b{re.escape(style)}(?:[-\s.]?{re.escape(colour)})?\b", " ", title, flags=re.IGNORECASE)
+    return " ".join(_USED_RE.sub(" ", _WHEN_RE.sub(" ", title)).split())
+
+
+def of_an_older_release(title: str, value: float, asked: float, counted: list, found: list, today: date | None = None) -> bool:
+    """Do these sales belong to an earlier release of the same colour? "Air Jordan 4 Black Cat" of 2020 sells for £600; on the day it comes out
+    again nobody has sold the new one yet, and the shop's post names no year. The same goes for what two labels make together every few winters.
+    ``asked``: the shop's full price, ``counted``: the sales the value is from, ``found``: all that eBay gave, old, worn or not.
+
+    It takes a sign of it: a sale of the same colour that names an earlier year or another style code. A high price alone is none."""
+    said, today = read(title), today or date.today()
+    together = _together(said.makers)
+    if not said.shoes and not together:
         return False
-    if ours := {style + colour for style, colour in read(title).codes if colour}:
-        if any(_code_of(c.title) in ours for c in counted):
-            return False
-        bare = title
-        for style, colour in read(title).codes:
-            bare = re.sub(rf"\b{re.escape(style)}(?:[-\s.]?{re.escape(colour)})?\b", " ", bare, flags=re.IGNORECASE)
-        return any(_code_of(c.title) and same(" ".join(bare.split()), c.title) for c in found)
+    ours = {style + colour for style, colour in said.codes if colour}
     codes = {code for c in counted if (code := _code_of(c.title))}
-    return bool(codes) and all(re.fullmatch(r"(?:\d{6}|[A-E][A-Z]\d{4})\d{3}", code) for code in codes)  # Nike's of before 2023
+    if ours & codes or any((season := read(c.title).season) and not _old(season, today) for c in counted):
+        return False  # they name this very release
+    again = said.shoes and not together and bool(said.models & _REISSUED)
+    if again and not ours and codes and all(code.isdigit() for code in codes):
+        return True  # 840606-192 is the White Cement of 2016, whatever it sells for
+    if value < asked * 1.6:
+        return False
+    if again and not codes and value >= asked * 2 and _GOOD_NAMES.search(title):
+        return True  # these come back every few years, a new pair does not sell for twice its price, and no sale says which one it is
+    if again and not ours and codes and all(_old_code(code) for code in codes):
+        return True
+    bare = _bare(title)
+    for c in found:
+        code, season = _code_of(c.title), read(c.title).season
+        sign = season and _old(season, today) or said.shoes and code and (code not in ours if ours else again and _old_code(code) and not codes - {code})
+        if sign and c.price_gbp >= value * 0.5 and not (said.shoes and _childs(said, c.title)) and same(bare, _bare(c.title), "", today):
+            return True
+    return False
 
 
 def why_unsettled(title: str, sales: list) -> str:
@@ -728,8 +789,8 @@ def why_unsettled(title: str, sales: list) -> str:
     if every_season(title):
         return "but the sales do not say which season they are of"
     codes = {code for c in sales if (code := _code_of(c.title))}
-    if len(codes) > 1 or read(title).shoes and min(c.price_gbp for c in sales) * 1.67 >= max(c.price_gbp for c in sales):
-        return "but those may be of another release"
+    if len(codes) > 1 or min(c.price_gbp for c in sales) * 1.67 >= max(c.price_gbp for c in sales):
+        return "but those may be of another release" if read(title).shoes else "but those may be of an earlier season"
     return "too far apart to go by"
 
 
@@ -751,12 +812,13 @@ def considered(title: str, sales: list, today: date | None = None) -> list:
         most = max(releases.values(), key=len, default=[])
         usual = next((code for code, some in releases.items() if some is most), "")
         for code, some in list(releases.items()):
-            # one pair alone: of a children's size and the seller did not say so, or under a code older than the others'. A newer code is a new
+            # children's pairs, and the sellers did not say so; or one pair alone under a code older than the others'. A newer code is a new
             # release, and so may be what costs much less than half of the rest
-            rest = [c for c in kept if c is not some[0]]
-            childs = "women" not in said.ages and bool(sizes := _sizes_of(some[0].title)) and max(sizes) < 5.5 and len(rest) >= 2 and some[0].price_gbp >= middle(rest) * 0.45
-            if len(some) == 1 and (childs or len(most) >= 3 and not _newer(code, usual)):
-                kept = [c for c in kept if c is not some[0]]
+            ids = {id(c) for c in some}
+            rest = [c for c in kept if id(c) not in ids]
+            childs = all(_childs(said, c.title) for c in some) and sum(not _childs(said, c.title) for c in rest) >= 2 and middle(some) >= middle(rest) * 0.4
+            if childs or len(some) == 1 and len(most) >= 3 and not _newer(code, usual):
+                kept = rest
                 del releases[code]
         if releases:
             cheapest = middle(min(releases.values(), key=middle))
@@ -827,10 +889,10 @@ def search_words(title: str, limit: int = 7, by_name: bool = False) -> str:
              *(["box", "logo"] if "boxlogo" in own else []), *(next((s for s in spelt if s == w or s.rstrip("s") == w), w) for w in own if w != "boxlogo")]
     if said.models & _RETROS and (named := _GOOD_NAMES.search(_plain(title).lower())):  # "White Cement" is not the black one
         words = [*(w for w in words if w not in named[0]), *re.findall(r"[a-z0-9]+", named[0])]
-    if not own:
+    if not own or said.kind == "bag" and not set(own) - set(_BAG_TYPES):
         words += [next((s for s in spelt if _COLOUR_OF.get(s) == c), c) for c in said.colours[:2]]
     kind = "shirt" if said.kind == "jersey" and "jersey" not in spelt else said.kind
-    words += _KIND_WORDS.get(kind, kind).split() if kind else []
+    words += _KIND_WORDS.get(kind, kind).split() if kind and not (kind == "bag" and {"backpack", "duffle", "tote"} & {*own}) else []
     return " ".join([*dict.fromkeys(words)][:limit])
 
 
@@ -933,8 +995,9 @@ def described(title: str) -> str:
     """What a title says in this module's own words, and nothing else of it: a checkout log may have a member's name in the middle."""
     said = read(title)
     style = next((f"{s}-{c}" for s, c in said.codes if c), "")  # (without its colour, "JD1995" may as well be a member and "M14 5TQ" an address)
-    return " ".join(w for w in (_named(said.makers).replace(" and ", " x ") if said.makers else "", *(w.upper() if len(w) < 3 else w.title() for m in sorted(said.models) for w in _model_words(m)), *(h.title() for h in sorted(said.heights)),
+    words = " ".join(w for w in (_named(said.makers).replace(" and ", " x ") if said.makers else "", *(w.upper() if len(w) < 3 else w.title() for m in sorted(said.models) for w in _model_words(m)), *(h.title() for h in sorted(said.heights)),
                                 said.kind.title(), "/".join(c.title() for c in said.colours), style) if w)
+    return re.sub(r"\b(\w+)( \1\b)+", r"\1", words)  # "Jordan Jordan 4"
 
 
 def collection(title: str) -> str:
@@ -987,8 +1050,8 @@ def edge(title: str, price: float | None = None, was: float | None = None, buyer
         return ""
     if _together(said.makers):
         return f"made by {_named(said.makers)}"
-    if said.makers & {"palace", "supreme"} and not ("boxlogo" in said.names or said.kind in _PLAIN_WORTH):
+    if said.makers & _WEEKLY_LABELS and not ("boxlogo" in said.names or said.kind in _PLAIN_WORTH or said.kind in _GEAR):
         return ""  # its joggers, caps and plain coats sell below the shop's price
-    if said.makers & _HOT_LABELS and (said.kind not in _BASICS or "boxlogo" in said.names):
+    if said.makers & _HOT_LABELS and (said.kind not in _BASICS or said.kind in _GEAR or "boxlogo" in said.names):
         return f"{_named(said.makers & _HOT_LABELS)} often sells above the shop's price"
     return ""

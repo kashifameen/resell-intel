@@ -179,6 +179,9 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("uncapped", "BOOLEAN NOT NULL DEFAULT 0"),
             ("taken_off", "BOOLEAN NOT NULL DEFAULT 0"),
         ],
+        "drop_items": [
+            ("out_at", "VARCHAR(5) NOT NULL DEFAULT ''"),
+        ],
         "radar_runs": [
             ("cost_usd", "FLOAT NOT NULL DEFAULT 0"),
         ],
