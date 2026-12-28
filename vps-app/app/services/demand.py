@@ -5,9 +5,9 @@ resell expect money in it, before eBay has a single sale of it. Free, and nothin
 sections if they have good resell value"). Only the name of the goods is kept, never who ordered. The count opens a price check
 (streetwear.edge); it never says what the thing is worth.
 
-A log may write a member's name into the product's line. So what is shown (``top``, GET /api/wear-orders, which anybody can read) is either
-the title of a shop's own post of the same thing or only the words this app knows: maker, model, kind, colour. Never the log's text. And what
-an order is counted under is stored as a fingerprint, from which nobody can read a name.
+A log may write a member's name into the product's line. So what is shown (``top``, GET /api/wear-orders, which anybody can read) is only the
+words this app knows: maker, model, kind, colour. Never the text of a post. And what an order is counted under is stored as a fingerprint,
+from which nobody can read a name.
 """
 
 from __future__ import annotations
@@ -84,7 +84,6 @@ class Demand:
         self.session_factory = session_factory
         self.stats = {"orders": 0, "other_goods": 0}
         self._counts: dict[tuple[str, str], int] | None = None  # (day, key) -> orders, of the last DAYS days
-        self._named: set[str] = set()  # keys that carry a shop's title already
         self._lock = Lock()
 
     @staticmethod
@@ -128,7 +127,7 @@ class Demand:
                 if new_day:
                     db.execute(delete(WearOrder).where(WearOrder.day < (now - timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d")))
                     db.execute(delete(WearOrderPost).where(WearOrderPost.day < (now - timedelta(days=DAYS)).strftime("%Y-%m-%d")))
-                    self._counts, self._named = {k: v for k, v in counts.items() if k[0] in self._days(now)}, set()
+                    self._counts = {k: v for k, v in counts.items() if k[0] in self._days(now)}
                 db.commit()
             self.stats["orders"] += len(found)
             return True
@@ -136,25 +135,6 @@ class Demand:
             self._counts = None  # it may be ahead of what was stored
             logger.warning("Order count failed: %s", exc.__class__.__name__)
             return False
-
-    def in_a_shop(self, title: str, now: datetime | None = None) -> None:
-        """A shop's own post of something that was ordered: from now on the count is shown under its title. Never raises."""
-        now = now or datetime.now(timezone.utc)
-        if _WHO_RE.search(title or ""):
-            return  # "kash_reseller secured Palace Oakley Fleece": a member's post with the shop's link
-        try:
-            with self._lock:
-                counts = self._load(now)
-                mine = [k for k in keys(title) if k not in self._named and any((day, k) in counts for day in self._days(now))]
-                if not mine:
-                    return
-                with self.session_factory() as db:
-                    for row in db.execute(select(WearOrder).where(WearOrder.product_key.in_(mine), WearOrder.day.in_(self._days(now)))).scalars():
-                        row.title = streetwear.without_size(title)[:160]
-                    db.commit()
-                self._named |= set(mine)
-        except Exception as exc:
-            logger.warning("An order could not be given its title: %s", exc.__class__.__name__)
 
     def bought(self, title: str, now: datetime | None = None) -> int:
         """Orders of this one, today and yesterday."""

@@ -44,6 +44,7 @@ from app.services.fast_price import read_plain_post
 from app.services.lanes import is_worn, why_not_worth
 from app.services.lego import post_is_accessory
 from app.services.monitor_embed import read_monitor_post
+from app.services import drop_items
 from app.services.drop_day import still_to_come
 from app.services.new_release import is_announced_edition
 from app.services.prefilter import is_bulky, is_hyped_offer, no_margin_at_rrp, old_price
@@ -193,19 +194,12 @@ async def handle_payload(app, payload: IngestPayload) -> dict:
 
 
 def _count_orders(app, payload: IngestPayload, result: dict) -> None:
-    """A post of a checkout log counts, unless the owner switched that channel off by hand; a shop's post gives the count its title."""
+    """A post of a checkout log counts, unless the owner switched that channel off by hand."""
     if (demand := getattr(app.state, "demand", None)) is None:
         return
-    watched, why = app.state.channel_picker.decide(payload.channel_id, payload.channel_name, payload.category_name)
-    if is_order_log(payload.channel_name):
-        if result.get("reason") != "ignored_channel" and why != "skipped by admin":
-            demand.observe(payload)
-        return
-    if not watched or result.get("reason") in ("ignored_channel", "not_watched"):
-        return  # members talk there, and their names stand in what they post
-    for embed in payload.embeds:
-        if embed.title and known_shop(embed.url or ""):
-            demand.in_a_shop(embed.title)
+    if is_order_log(payload.channel_name) and result.get("reason") != "ignored_channel" \
+            and app.state.channel_picker.decide(payload.channel_id, payload.channel_name, payload.category_name)[1] != "skipped by admin":
+        demand.observe(payload)
 
 
 async def _handle_one(app, payload: IngestPayload) -> dict:
@@ -254,7 +248,7 @@ def _check_watchlist(app, payload: IngestPayload, *, draw: bool = False) -> None
             return  # second-hand, single cards, tickets, chatter
         gone = is_sold_out(text) if draw else bool(nothing_left(text))
         title = _title_of(text, urls)
-        coming = still_to_come(title, text) if not draw and is_worn(title) else None  # shoes and clothes: "Dropping Friday 11am"
+        coming = still_to_come(title, text, known_day=_announced_for(app, urls)) if not draw and is_worn(title) else None  # shoes and clothes: "Dropping Friday 11am"
         later = coming.words if coming is not None else comes_back(text) if gone and not draw else ""  # worth knowing for who waits for it, as long as it does not read as "buy it now"
         if gone and not later:
             return  # nothing to buy yet, and a hit now would hide the one that says it is in stock
@@ -263,6 +257,11 @@ def _check_watchlist(app, payload: IngestPayload, *, draw: bool = False) -> None
             asyncio.get_running_loop().create_task(watch.send(hit))
     except Exception as exc:  # a watchlist problem must never stop a post being analysed
         logger.debug("Watchlist check failed: %s", exc)
+
+
+def _announced_for(app, urls) -> str:
+    """The day the page of this post was announced for, when it was."""
+    return next((day for url in list(urls or [])[:3] if (day := drop_items.out_day(app.state.session_factory, url))), "")
 
 
 _running: set[asyncio.Task] = set()
@@ -424,7 +423,7 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
         # before the claim: the post that says it is in stock must not count as a repeat. (Our own shop watchers know what a shop has)
         post, early = read_monitor_post(lead.unified_text, list(lead.urls or [])), False
         title = _title_of(lead.unified_text, list(lead.urls or []))
-        coming = not shop_post and is_worn(title) and still_to_come(title, lead.unified_text) is not None  # a shoe or garment: "Dropping today 11am"
+        coming = not shop_post and is_worn(title) and still_to_come(title, lead.unified_text, known_day=_announced_for(app, [post.product_url] if post else lead.urls)) is not None  # a shoe or garment: "Dropping today 11am"
         if is_sold_out(lead.unified_text) or coming or not shop_post and nothing_left(lead.unified_text):
             if not coming and (shop_post or not is_announced_edition(post, lead.unified_text)):
                 worker_pool.stats["ingest_sold_out"] += 1

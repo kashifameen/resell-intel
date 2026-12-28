@@ -194,6 +194,18 @@ def _checkout(lead: NormalizedLead, post: MonitorPost) -> dict[str, Any]:
     return {"cart_url": cart_link_in(lead.unified_text, unwrap_affiliate(post.product_url)), "codes": tuple(voucher_codes(lead.unified_text))}
 
 
+def _opens_now(promise: dict | None, number: int, today: str, told_at: float) -> str | None:
+    """The announced day that a post of now opens: the very piece that was announced, or any piece of the same names once that day is there.
+    None when nothing was announced or the opening was told. Whatever else of these names was told in between takes nothing away."""
+    if promise is None:
+        return None
+    pieces, opened = promise.get("pieces", {}), promise.get("opened", [])
+    for piece, day in pieces.items():
+        if day not in opened and (piece == str(number) or day and day <= today or not day and promise["at"] > told_at):
+            return day
+    return None
+
+
 class NewReleaseAlert:
     def __init__(self, settings: Settings, session_factory: sessionmaker[Session], history: Any,
                  notify: Callable[[WatchHit], Awaitable[Any]]) -> None:
@@ -337,7 +349,7 @@ class NewReleaseAlert:
         maybe = bool(sold) and self._makes(None, title, post.price, sold[0]) >= MAYBE_WORTH  # even the cheapest would pay
         orders = streetwear.bought(title)
         ordered = f"{orders} orders in the group's checkout logs since yesterday" if orders >= streetwear.MANY_BUY else ""
-        coming = still_to_come(post.title, lead.unified_text)
+        coming = still_to_come(post.title, lead.unified_text, known_day=drop_items.out_day(self.session_factory, post.product_url))
         opens = "" if coming is None else f"The shop says: {coming.words}" if coming.words != "Coming soon" else "Coming soon"
         reduced = f"Reduced from £{post.was_price:.2f} ({(1 - post.price / post.was_price) * 100:.0f}% off)" if post.was_price and post.price < post.was_price * 0.95 else ""
         value = self._sold_for(title)
@@ -347,11 +359,16 @@ class NewReleaseAlert:
         collection, today, together = streetwear.collection(title), datetime.now(LONDON).date().isoformat(), streetwear.is_collaboration(title)
         if not (together or ordered or maybe) or not collection:
             return ""
+        promise = self._limited.get(f"worn|{collection}|soon")
+        if coming is not None and promise is not None and number:  # told of already with another piece, and this one's day counts too
+            promise.setdefault("pieces", {})[str(number)] = coming.day
+            self._save()
         tag = "COMING DROP" if coming is not None else "COLLABORATION REDUCED" if together and reduced else "LIMITED DROP" if together or maybe else "SELLING FAST"
         self._limited = {k: v for k, v in self._limited.items() if time.time() - v["at"] < REMEMBERED_DAYS * 86400}
         key = f"worn|{collection}" + {"COMING DROP": "|soon", "COLLABORATION REDUCED": "|less"}.get(tag, "")  # neither keeps the drop itself quiet
-        before, soon = self._limited.get(key), self._limited.get(f"worn|{collection}|soon", {}).get("at", 0.0)
-        opening = tag == "LIMITED DROP" and soon > (before["at"] if before else 0.0)  # the day they were told of
+        before, soon = self._limited.get(key), promise["at"] if promise else 0.0
+        opened = _opens_now(promise, number, today, before["at"] if before else 0.0) if tag == "LIMITED DROP" else None
+        opening = opened is not None  # the day they were told of
         days = (time.time() - before["at"]) / 86400 if before else WORN_QUIET_DAYS
         told_today = sum(v.get("tag") == tag and v["day"] == today for v in self._limited.values())
         if not opening and (days < WORN_AGAIN_DAYS or days < WORN_QUIET_DAYS and not drop_items.is_new(self.session_factory, number) or told_today >= WORN_A_DAY[tag]):
@@ -361,6 +378,10 @@ class NewReleaseAlert:
         if value and not (who := self._not_at_a_loss(who, title, post.price, value)):
             return ""
         self._limited[key] = {"title": title, "at": time.time(), "day": today, "capped": False, "soon": coming is not None, "worn": True, "tag": tag}  # before the first await
+        if coming is not None:
+            self._limited[key]["pieces"] = {**(before or {}).get("pieces", {}), str(number): coming.day}
+        if opening:
+            promise.setdefault("opened", []).append(opened)
         sent = False
         try:
             for user_id in who:
@@ -377,6 +398,8 @@ class NewReleaseAlert:
                 self._limited.pop(key, None)
                 if before:
                     self._limited[key] = before
+                if opening:
+                    promise["opened"].remove(opened)
             self._save()
         return said if sent else ""
 

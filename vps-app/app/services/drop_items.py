@@ -262,6 +262,12 @@ def rows_of(session_factory: sessionmaker[Session], urls: Iterable[str]) -> dict
         return {}
 
 
+def out_day(session_factory: sessionmaker[Session], url: str) -> str:
+    """The day this page was announced for: "2027-01-01", or ""."""
+    row = rows_of(session_factory, [url]).get(url) if url else None
+    return row.out_on if row is not None and len(row.out_on or "") == 10 else ""
+
+
 def told_users(session_factory: sessionmaker[Session], number: int) -> set[int]:
     """Whose phones were already told about this one, by whichever watcher found it first."""
     try:

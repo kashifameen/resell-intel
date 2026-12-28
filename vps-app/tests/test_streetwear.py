@@ -208,8 +208,6 @@ def test_orders_are_counted_from_the_checkout_logs_without_anybodys_name(app):
     assert counter.bought(FLEECE, now) == 13 and Demand(app.state.session_factory).bought(FLEECE, now) == 13  # also after a restart
     assert counter.bought("Palace Oakley Snow Jacket Black Camo", now) == 0 and counter.bought(FLEECE, now + timedelta(days=1)) == 5
     assert counter.top(now=now) == [{"title": "Palace x Oakley Fleece Black/Camo", "orders": 13}]  # this app's own words, never the log's
-    counter.in_a_shop(FLEECE + " - UK M", now)
-    assert counter.top(now=now) == [{"title": FLEECE, "orders": 13}]
     counter.observe(order("Nike Kobe 6 Protro Coals"), now + timedelta(days=KEEP_DAYS + 1))
     with app.state.session_factory() as db:
         assert db.execute(sql("SELECT count(*) FROM wear_orders WHERE day < '2026-12-29'")).scalar() == 0
@@ -617,7 +615,6 @@ def test_nobodys_name_is_shown_kept_or_counted_as_another_shoe(app, client):
     assert streetwear.described("Nike Kobe 6 Protro Coals M145TQ") == "Nike Kobe 6"
     for channel in ("success", "general"):  # a member's own post, with the link of a shop
         client.post("/api/ingest", json=post("Priya Patel Nike Kobe 6 Protro Coals", "https://www.nike.com/gb/t/kobe", channel=channel).model_dump() | {"category_name": "MEMBERS"}, headers={"X-API-Key": app.state.settings.ingest_secret})
-    app.state.demand.in_a_shop("kash_reseller secured Nike Kobe 6 Protro Coals")
     with app.state.session_factory() as db:
         kept = str([tuple(r) for r in db.execute(sql("SELECT product_key, title FROM wear_orders"))]).lower()
     shown = str(client.get("/api/wear-orders").json()).lower()
@@ -718,3 +715,70 @@ def test_reduced_trainers_leave_a_search_for_the_drop(app):
         assert guard.spend("uk-deals", cut) and guard.spend("uk-deals", good) == ""
     finally:
         ebay_uk.COMPSAPI = before
+
+
+# ---- what the last check found (28 Dec 2026) -----------------------------------------------------------------------------
+@pytest.mark.parametrize("lines", [
+    # sizes and counts are no dates
+    ("Available: UK 8.5, UK 9, UK 9.5",), ("Available: 8.5, 9, 10.5",), ("Description: Available in UK 8.5 and UK 9.5",), ("Live in UK 7.5 and up",), ("Drop: 2/4",), ("Customer service available 24/7",),
+    # it is there, whatever its release date
+    ("Release Date: 28 December 2026", "Sizes: UK 7 [ATC](https://www.size.co.uk/cart/1:1) | UK 8 [ATC](https://www.size.co.uk/cart/2:1)"), ("Status: Live", "Release Date: 28/12/2026"), ("Status: LIVE NOW", "Release Date: 29 December 2026"),
+    ("Type: Restock", "Release Date: 29 December 2026"), ("Status: Pre-order", "Release Date: 4 January 2027"), ("Release Date: 28/12/2026", "Sizes: UK 7 (12) | UK 8 (3)"), ("Release Date: 28 December 2026",), ("Live early. Release Friday.",),
+    # the end of an offer
+    ("Offer: Extra 10% off live until <t:1798797600:F>",), ("Info: Available until <t:1798797600:F>",), ("Offer live, closes <t:1798797600:F>",), ("Status: Live (until <t:1798797600:R>)",), ("On sale from Friday to Monday",), ("Sale live until 4 January",),
+    # something else is to come
+    ("Info: More colours coming soon",), ("Info: Not on sale in stores, online only",), ("Online exclusive. Coming soon to stores",), ("Matching hoodie coming soon",), ("Matching hoodie out Friday",), ("Reviews: Not yet available",), ("If not live, refresh",),
+    ("Not live yet on the front page but ATC works",), ("Not out of stock yet, be quick",), ("Check out Friday's deals, this one is £139",), ("Style with our upcoming SS27 range",), ("Available on Tuesday for click & collect",), ("Footer: UK Drop Monitor - Tomorrow at 09:00",),
+    ("Date: 28/12/2026 10:05",), ("Drops <t:99999999999999:F>",), ("Release Date: 31 February 2027",)])
+def test_a_shoe_that_is_there_is_not_taken_for_one_to_come(lines):
+    assert still_to_come(TRAVIS, said(*lines), MONDAY) is None
+
+
+@pytest.mark.parametrize("line,day", [
+    ("Release Date: 2026-12-31T08:00:00.000Z", "2026-12-31"), ("Release Date: 12/31/2026", "2026-12-31"), ("Release Date: 31-12-2026", "2026-12-31"), ("Release Date (UK): 31 December 2026", "2026-12-31"), ("Release Date: 08:00 31 December 2026", "2026-12-31"),
+    ("Date: <t:1798797600:F>", "2027-01-01"), ("Start Date: 31 December 2026 08:00", "2026-12-31"), ("Dropping in store and online this Thursday 11am", "2026-12-31"), ("Dropping Thursday 11am, sizes UK 6-12", "2026-12-31"), ("Launches on SNKRS Thursday 8am", "2026-12-31"),
+    ("Drops at Size? on Thursday at 8am", "2026-12-31"), ("dropping tmrw 11am", "2026-12-29"), ("Drops in 30 minutes", "2026-12-28"), ("Tomorrow 11am - Palace x Oakley", "2026-12-29"), ("Status: Coming Soon\nStock: 1240\nRelease Date: 31 December 2026", "2026-12-31"),
+    ("Dropping at 11:00 CET", "2026-12-28"), ("Release Date: January 2027", ""), ("Release Date: TBC", ""), ("Dropping next week", ""), (f"{TRAVIS} releases 31 December", "2026-12-31")])
+def test_the_ways_a_drop_is_announced(line, day):
+    coming = still_to_come(TRAVIS, said(line), MONDAY)
+    assert coming is not None and coming.day == day
+    assert still_to_come(TRAVIS, said("Dropping at 10:00 CET"), MONDAY) is None  # that is 9:00 here
+
+
+def later(app, days):
+    """As if that many days had gone by."""
+    for entry in app.state.worker_pool.new_release._limited.values():
+        entry["at"] -= days * 86400
+        entry["day"] = (date.fromisoformat(entry["day"]) - timedelta(days=days)).isoformat()
+        entry["pieces"] = {n: (date.fromisoformat(d) - timedelta(days=days)).isoformat() if d else "" for n, d in entry.get("pieces", {}).items()}
+    with app.state.session_factory() as db:
+        for number, day in db.execute(sql("SELECT id, out_on FROM drop_items WHERE out_on != ''")).all():
+            db.execute(sql("UPDATE drop_items SET out_on = :day WHERE id = :id"), {"id": number, "day": (date.fromisoformat(day) - timedelta(days=days)).isoformat()})
+        db.commit()
+
+
+def test_the_opening_that_was_promised_is_told_whatever_came_in_between(app, launch, monkeypatch):  # noqa: F811
+    told, dunk = heard(app, monkeypatch), ("Supreme/Nike SB Dunk Low White", "https://www.size.co.uk/product/dunk/1/", "£114.99")
+    day = f"{datetime.now(ZoneInfo('Europe/London')) + timedelta(days=3):%A}"
+    launch([], post(*dunk, n=1, Status=f"Dropping {day} 11am"))
+    launch([], post(*dunk, n=2, channel="other-monitor", Type="New Product"))  # the page is loaded: still that announcement
+    assert [h.tag for h in told] == ["COMING DROP"] and launch.queries == []
+    later(app, 1)
+    launch([], post("Supreme/Nike Arc Crewneck Grey", "https://www.size.co.uk/product/arc/1/", "£148.00", n=3, Status="In Stock"))
+    assert [h.tag for h in told] == ["COMING DROP", "LIMITED DROP"]
+    later(app, 2)
+    for n in (4, 5):
+        launch([], post(*dunk, n=n, channel=f"monitor-{n}", Status="In Stock"))
+    assert [h.tag for h in told] == ["COMING DROP", "LIMITED DROP", "LIMITED DROP"] and told[-1].title == dunk[0]
+
+
+def test_the_public_lists_never_show_the_words_of_a_log(app, client):
+    names = ("Pokemon 151 Elite Trainer Box - John Smith", "Nike Dunk Low Panda John Smith", "Nike Kobe 6 Protro Coals - John Smith", "Labubu Big Into Energy - kash_reseller")
+    for n, name in enumerate(names):
+        client.post("/api/ingest", json=order(name, n=n).model_dump(), headers={"X-API-Key": app.state.settings.ingest_secret})
+    for title in ("Palace Oakley Fleece - John Smith", "John Smith's Palace Oakley Fleece"):  # a member's post with a shop's link, where members do not write as a rule
+        client.post("/api/ingest", json=order("PALACE OAKLEY FLEECE BLACK CAMO", n=9).model_dump(), headers={"X-API-Key": app.state.settings.ingest_secret})
+        client.post("/api/ingest", json=post(title, DSM + "fleece").model_dump(), headers={"X-API-Key": app.state.settings.ingest_secret})
+    logged, worn = client.get("/api/sneaker-log").json(), client.get("/api/wear-orders").json()
+    assert not any(word in str([p["title"] for p in logged["products"]] + worn["products"]).lower() for word in ("john", "smith", "kash"))
+    assert "Nike Dunk Low" in str(logged) and "Fleece" in str(worn)

@@ -98,14 +98,16 @@ class SneakerLog:
             return False
 
     def report(self, limit: int = 300) -> dict:
-        """Products by total mentions, with the channels that mentioned them (names and counts only, and nobody's name in a line of a log)."""
+        """Products by total mentions, with the channels that mentioned them. A log may have a member's name in the line, and then nobody else
+        wrote the same: what was mentioned less than three times is shown in this app's own words only, or not at all."""
         from app.services.demand import goods_in, order_name
+        from app.services.streetwear import described
 
         with self.session_factory() as db:
             rows = db.execute(select(SneakerMention)).scalars().all()
         products: dict[str, dict] = {}
         for r in rows:
-            p = products.setdefault(r.product_key, {"title": goods_in(order_name(r.title)) or r.title, "mentions": 0, "checkouts": 0, "channels": {},
+            p = products.setdefault(r.product_key, {"title": r.title, "mentions": 0, "checkouts": 0, "channels": {},
                                                     "shop": "", "price_gbp": None, "first_seen": None, "last_seen": None})
             p["mentions"] += r.count
             if "checkout" in r.channel_name or "success" in r.channel_name:
@@ -116,6 +118,8 @@ class SneakerLog:
             first, last = r.first_seen.isoformat(timespec="minutes"), r.last_seen.isoformat(timespec="minutes")
             p["first_seen"] = min(p["first_seen"] or first, first)
             p["last_seen"] = max(p["last_seen"] or last, last)
-        ranked = sorted(products.values(), key=lambda p: (p["checkouts"], p["mentions"]), reverse=True)
+        for p in products.values():
+            p["title"] = goods_in(order_name(p["title"])) if p["mentions"] >= 3 else described(p["title"])
+        ranked = sorted((p for p in products.values() if p["title"]), key=lambda p: (p["checkouts"], p["mentions"]), reverse=True)
         return {"active": self.active(), "until": getattr(self.settings, "sneaker_log_until", ""),
-                "since_restart": dict(self.stats), "products_total": len(ranked), "products": ranked[:limit]}
+                "since_restart": dict(self.stats), "products_total": len(products), "products": ranked[:limit]}
