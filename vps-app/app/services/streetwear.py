@@ -684,6 +684,8 @@ _ROW_RE = re.compile(r"(?P<of>(?<![a-z])(?:uk|us|eur?)(?![a-z])(?!\s*(?:seller|s
 _SIZE_RE = re.compile(r"\b(?:size|sz)\W{0,2}(\d{1,2}(?:\.5)?)(?![\d.])", re.IGNORECASE)
 _A_MODEL_RE = re.compile(r"\b(?:jordan|aj|kobe|le\s?bron|max|kd|ja|book|sabrina|force|freak|vomero|pegasus|kayano|nimbus|cloud|xt)[\s-]*$", re.IGNORECASE)
 _LADIES_RE = re.compile(r"\bwom[ae]n|\bwmns\b|\bw\s?(?=\d)|(?<=\d)\s?w\b", re.IGNORECASE)
+_HALF_RE, _PARTS_RE = re.compile(r"(?<![\d./])(\d{1,2})\s?(?:1/2|½)(?![\d/])"), re.compile(r"(?<=\d)\s?(?:[12]/3|[⅓⅔])(?![\d/])")  # "UK 8 1/2", "EU 42 2/3"
+_MEN_AND_WOMEN_RE = re.compile(r"\bm(?:en'?s?)?\W{0,2}(\d{1,2}(?:\.5)?)\W{0,3}w(?:om[ae]n'?s?|mns)?\W{0,2}\d|\bw(?:om[ae]n'?s?|mns)?\W{0,2}\d{1,2}(?:\.5)?\W{0,3}m(?:en'?s?)?\W{0,2}(\d{1,2}(?:\.5)?)", re.IGNORECASE)
 _USUAL_NUMBERS = {"uk": (0, 16), "us": (0, 18), "eu": (16, 52)}
 
 
@@ -691,22 +693,23 @@ _USUAL_NUMBERS = {"uk": (0, 16), "us": (0, 18), "eu": (16, 52)}
 def _rows_of(title: str) -> dict[str, tuple[float, ...]]:
     """{"uk": (9.0,), "eu": (44.0,)} as the seller writes them. In "Jordan 4 UK 9" the 4 is no size, in "9 UK 10 US" the 10 is no British one."""
     found: dict[str, list[float]] = {}
-    row: list[tuple[str, str, int]] = []
+    row: list[tuple[str, str, int, bool]] = []
+    title, joined = _PARTS_RE.sub("", _HALF_RE.sub(r"\1.5", title)), False
 
     def read_row() -> None:
         while row and row[0][0] == "n" and row[0][1].isdigit() and _A_MODEL_RE.search(title[:row[0][2]]):
             row.pop(0)  # "Air Max 1 9 UK", "Kobe 6 UK"
         behind = bool(row) and row[0][0] == "n" and row[-1][0] == "of"  # the label stands behind its number
-        for at, (what, word, _) in enumerate(row):
+        for at, (what, word, *_) in enumerate(row):
             if what != "of":
                 continue
             if behind:
                 numbers = [row[at - 1][1]] if at and row[at - 1][0] == "n" else []
             else:
                 numbers = []
-                for kind, number, _ in row[at + 1:]:
-                    if kind == "of":
-                        break
+                for kind, number, _, joined in row[at + 1:]:
+                    if kind != "n" or numbers and not joined:
+                        break  # "UK 9 / 43 1/3": only the first is a British one. "UK 7-11" is both
                     numbers.append(number)
             of = word.lower()[:2]
             least, most = _USUAL_NUMBERS[of]
@@ -717,7 +720,8 @@ def _rows_of(title: str) -> dict[str, tuple[float, ...]]:
         if m["end"]:
             read_row()
         elif not m["gap"]:
-            row.append(("of" if m["of"] else "n", m[0], m.start()))
+            row.append(("of" if m["of"] else "n", m[0], m.start(), joined))
+        joined = m[0] == "-"
     read_row()
     return {of: tuple(sizes) for of, sizes in found.items() if sizes}
 
@@ -729,6 +733,9 @@ def _sizes_of(title: str) -> list[float]:
         return list(rows["uk"])
     if not rows and (sizes := [float(m[1]) for m in _SIZE_RE.finditer(title)]):
         return [continental(size) if size >= 34 else size for size in sizes]
+    if "us" in rows and (both := _MEN_AND_WOMEN_RE.search(title)):
+        size = float(both[1] or both[2])  # on Nike's box: "US M 9.5 / W 11"
+        return [size - (1 if size >= 7 else 0.5)]
     if "us" in rows:
         return [size - 2.5 if _LADIES_RE.search(title) else size - (1 if size >= 7 else 0.5) for size in rows["us"]]
     return [continental(size) for size in rows.get("eu", ())]
@@ -777,7 +784,7 @@ def _code_of(title: str) -> str:
 
 
 # Style numbers that Nike goes on giving new colours to: DM7866 is Travis Scott's Jordan 1 Low since 2022, CT8012 the Jordan 11 since 2019
-_STYLES_IN_USE = frozenset("DM7866 DZ4137 DZ5485 BQ6817 DN3707 CT8012 CT8013 CT8529 CT8532 CZ0790 DD0587 DJ5982 DH6927 DD1391 DD1503 CW1590 CW2288 DV0788 DM0029 553558 553560 554724 554725 414571 AQ9129 AV2187 DC0774 BQ6472".split())
+_STYLES_IN_USE = frozenset("DM7866 DZ4137 DZ5485 BQ6817 DN3707 CT8012 CT8013 CT8529 CT8532 CZ0790 DD0587 DJ5982 DH6927 DD1391 DD1503 CW1590 CW2288 DV0788 DM0029 553558 553560 554724 554725 414571 487471 305381 AQ9129 AV2187 DC0774 BQ6472".split())
 _REISSUED = frozenset({"jordan1", "jordan2", "jordan3", "jordan4", "jordan5", "jordan6", "jordan7", "jordan8", "jordan9", "jordan10", "jordan11", "jordan12", "jordan13", "jordan14", "kobe4", "kobe5", "kobe6", "kobe8", "airmax95"})  # (whose old colours come back)
 _WHEN_RE = re.compile(rf"{_SEASON_RE.pattern}|{_YEAR_RE.pattern}", re.IGNORECASE)
 
@@ -809,8 +816,8 @@ def of_an_older_release(title: str, value: float, asked: float, counted: list, f
     if ours & codes or any((season := read(c.title).season) and not _old(season, today) for c in counted):
         return False  # they name this very release
     again = said.shoes and not together and bool(said.models & _REISSUED)
-    if said.shoes and (again or together or any(m.startswith(("dunk", "foamposite")) for m in said.models)) and not ours and codes and all(code.isdigit() and _old_code(code) for code in codes):
-        return True  # 840606-192 is the White Cement of 2016, whatever it sells for
+    if said.shoes and (again or together or any(m.startswith(("dunk", "foamposite")) for m in said.models)) and not ours and codes and value >= asked and all(code.isdigit() and _old_code(code) for code in codes):
+        return True  # 840606-192 is the White Cement of 2016, also where it sells for little more than the shop's old price
     if value < asked * 1.1:
         return False  # not even the shop's full price: nobody pays that little for one of years ago
     dear = value >= asked * 1.6
@@ -824,9 +831,9 @@ def of_an_older_release(title: str, value: float, asked: float, counted: list, f
     for c in found:
         code, season = _code_of(c.title), read(c.title).season
         # ("2023" beside a style number of 2023 or later is the same shoe, in the shops again. Where it does not cost much more than in the
-        # shop only a plain year or one of the numbers of ten years ago is a sign)
+        # shop only a plain year or an old number is a sign)
         dated = season and _old(season, today) and not (said.shoes and _by_age(season)[0] >= 23 and (young or not dear))
-        old = said.shoes and code and _old_code(code) and (dear or code.isdigit())
+        old = said.shoes and code and _old_code(code)
         sign = dated or (old or said.shoes and code and dear if ours else again and old and not codes - {code}) and code not in ours
         if sign and c.price_gbp >= value * 0.5 and not (said.shoes and _childs(said, c.title)) and same(bare, _bare(c.title), "", today):
             return True
@@ -859,8 +866,8 @@ def considered(title: str, sales: list, today: date | None = None) -> list:
         for c in kept:
             if code := _code_of(c.title):
                 releases.setdefault(code, []).append(c)
-        # "2026" instead of a style number. Beside a new number it is the same release, and then it says nothing more
-        if all(map(_old_code, releases)) and (dated := [c for c in kept if not _code_of(c.title) and (season := read(c.title).season) and not _old(season, day)]):
+        # "2026" instead of a style number. One alone beside a new number is the same release and says nothing more; two and two may be two releases
+        if (dated := [c for c in kept if not _code_of(c.title) and (season := read(c.title).season) and not _old(season, day)]) and (min(len(dated), sum(len(some) for code, some in releases.items() if not _old_code(code))) > 1 or all(map(_old_code, releases))):
             releases["this year"] = dated
         most = max(releases.values(), key=len, default=[])
         usual = next((code for code, some in releases.items() if some is most), "")

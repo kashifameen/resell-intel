@@ -942,10 +942,12 @@ def test_no_line_takes_long_to_read(line):
 OFFERS = ["Valid until Sunday 11:59pm", "Ending Sunday 11:59pm", "Reserve in store until Sunday 6pm", "Giveaway Sunday 8pm", "Voucher expires tomorrow 9am", "Pick up in store tomorrow 9am", "Held in basket until tomorrow 9am", "Must be ordered before tomorrow 5pm",
           "Members only until Friday 9am", "Open today 10am - 6pm", "Stock checked today 11:15am", "Missed Friday's drop? Still sizes here", "Leftovers from Saturday's drop", "Still up from Saturday's 8am release", "Today's drop still has sizes",
           "Dropped Saturday, still sizes", "Released on Saturday", "Launched Thursday", "Order now, arriving Wednesday 30 December", "Arriving tomorrow", "Order by 9pm, arriving tomorrow 11am",
-          "Dropped Saturday 11am, still sizes", "Released Friday 8am, still all sizes", "Friday's 11am drop: still sizes", "last chance tonight 11pm", "last day Sunday 6pm", "closes tonight 11:58pm", "student discount Sunday 11pm", "delivers Tuesday 9am"]
+          "Dropped Saturday 11am, still sizes", "Released Friday 8am, still all sizes", "Friday's 11am drop: still sizes", "last chance tonight 11pm", "last day Sunday 6pm", "closes tonight 11:58pm", "student discount Sunday 11pm", "delivers Tuesday 9am",
+          "SNKRS Saturday 8am sold out instantly", "Saturday's drop. Restocked 8:45am", "In stores tomorrow 9am - 6pm", "JD Saturday 9am had a full size run", "Foot Locker today 10am - 8pm", "Saturday's drop is back at Footlocker, 8:45am restock", "Friday's 11am drop, now £120",
+          "Dropped on SNKRS Saturday, still sizes here", "Dropped online Saturday and still sat", "Launched at Size? on Saturday, still sizes here", "Dropped at 8am on Saturday, still there", "These dropped on SNKRS Friday 8am"]
 # (on lines of their own, where a calendar or a clock might be taken for the hour of a drop)
 ENDS = ["20% off with code XMAS20 at checkout\n⏰ 11:59pm tonight", "⏰ 11:59pm tonight", "📅 Today\n⏰ Ends 11:59pm", "📅 31 December\n⏰ Ends 11:59pm", "Offer ends:\n📅 3 January 2027", "⏰ 9pm tonight for next day delivery", "Winter sale\n📅 31 December - 4 January", "Code EXTRA20 until\n📅 31 December",
-        "📅 31 December - 4 January", "📅 Valid until 31 December"]
+        "📅 31 December - 4 January", "📅 Valid until 31 December", "£50 off\n⏰ 11:30pm tonight", "Half price\n⏰ 9pm tonight", "Was £190 now £139.99\n⏰ 11pm tonight", "Free next day delivery\n⏰ 9pm tonight", "Use XMAS20 at checkout\n📅 4 January", "📅 29/12/2026 - 04/01/2027", "Reduced from £190\n📅 4 January", "Use XMAS20\n⏰ 9pm tonight", "Flash deal\n⏰ 9pm tonight", "Price drop\n📅 4 January"]
 
 
 @pytest.mark.parametrize("line", OFFERS)
@@ -961,7 +963,33 @@ def test_a_calendar_or_a_clock_beside_an_offer_is_its_end(lines):
     assert still_to_come(TRAVIS, said("Dover Street Market London\n" + lines), MONDAY) is None and still_to_come(TRAVIS, said("Description: " + lines), MONDAY) is None
 
 
+@pytest.mark.parametrize("here", ["LIVE ON SIZE? 🔥", "LIVE", "Sizes: 6, 7, 8, 9, 10", "Low stock", "Only UK 10 left", "Full size run", "Just dropped", "Reduced online", "JD Status members can buy already", "Live at Footlocker", "Still available"])
+@pytest.mark.parametrize("elsewhere", ["SNKRS Friday 8am", "In stores Friday 9am", "General release tomorrow 8am"])
+def test_what_can_be_bought_here_does_not_wait_for_another_shop(here, elsewhere):
+    assert still_to_come(TRAVIS, said(here, elsewhere), MONDAY) is None and still_to_come(TRAVIS, said(elsewhere), MONDAY) is not None
+    assert still_to_come(TRAVIS, said(here, "Dropping Friday 8am"), MONDAY) is not None or "Still" in here  # (that word says when *this* one comes)
+
+
+@pytest.mark.parametrize("line", ["LIVE", "🚨 LIVE 🚨", "Live on site", "Dropped early", "Just dropped", "They're up", "Restocked", "Status: LIVE", "Description: Status: Live!!", "Status: Available", "Checkouts going through"])
+def test_an_announced_page_that_goes_up_early_is_there(line):
+    assert still_to_come(TRAVIS, said(line), MONDAY, known="2026-12-31T11:00") is None
+    assert still_to_come(TRAVIS, said("Status: Coming Soon", "Sizes: UK 7"), MONDAY, known="2026-12-31T11:00") is not None
+
+
+@pytest.mark.parametrize("hour,line,at", [
+    (9, "Dropping at midnight", "2026-12-29T00:00"), (14, "Dropping tonight at 00:01", "2026-12-29T00:01"), (14, "Dropping tonight", "2026-12-28T18:00"), (14, "Live tonight", "2026-12-28T18:00"), (20, "Dropping tonight", None), (20, "Drops tonight at 12am", "2026-12-29T00:00"), (20, "Launch: 00:00", "2026-12-29T00:00"),
+    (20, "Dropping at 8am", "2026-12-29T08:00"), (14, "Dropping at 11am", None), (0, "Launch: 00:01", None), (9, "Live today", None),
+    (9, "Dropping later today", "2026-12-28T18:00"), (15, "Dropping later today", "2026-12-28T18:00"), (9, "Dropping in an hour", "2026-12-28T10:03"), (9, "Dropping in half an hour", "2026-12-28T09:33"), (15, "8am tomorrow", "2026-12-29T08:00"), (15, "8am tomorrow on SNKRS", "2026-12-29T08:00"), (9, "Not live until Friday 8am", "2027-01-01T08:00")])
+def test_tonight_and_midnight_are_the_coming_ones(hour, line, at):
+    coming = still_to_come(TRAVIS, said(line), MONDAY.replace(hour=hour, minute=3))
+    assert (coming.at if coming else None) == at
+
+
 @pytest.mark.parametrize("lines,at", [
+    ("📅 Tomorrow\n⏰ 11am", "2026-12-29T11:00"), ("Description: 📅 Tomorrow\n⏰ 11am", "2026-12-29T11:00"), ("📅 This Friday\n⏰ 8am", "2027-01-01T08:00"), ("📅 This Saturday\n📍 SNKRS\n💷 £139.99", "2027-01-02T08:00"), ("📅 On 1 January\n⏰ 8am", "2027-01-01T08:00"), ("📅 Tomorrow", "2026-12-29T08:00"),
+    ("📅 Tomorrow (29th December)\n⏰ 11am", "2026-12-29T11:00"), ("📅 New Year's Day\n⏰ 8am", "2027-01-01T08:00"), ("📅 EU/UK: 1 January 2027", "2027-01-01T08:00"), ("Description: 📅 Date: 1 January 2027", "2027-01-01T08:00"), ("📅 At 8am on Friday", "2027-01-01T08:00"),
+    ("📅 31 December 2026\nStyle Code DM7866-202", "2026-12-31T08:00"), ("📅 Thursday 31st December\n⏰ 8AM\n🎯 Resale £300+\nCode: DM7866-202", "2026-12-31T08:00"), ("📅 31 December 2026\n⏰ 8am\nLast chance to enter the raffle today", "2026-12-31T08:00"),
+    *((f"📅 31 December 2026\n⏰ 8am\n{more}", "2026-12-31T08:00") for more in ("Online only, until sold out", "No code needed", "Page will be password protected until launch", "Hold until spring for best profit", "Discount codes will not work", "This won't be hitting the sale")),
     *((f"{icon}{words}", at) for icon in ("📅 ", "🗓️ ", "") for words, at in (("Dropping Thursday 31 December 11am", "2026-12-31T11:00"), ("Drops Friday 11am", "2027-01-01T11:00"), ("Drops <t:1798704000:F>", "2026-12-31T08:00"), ("Launching Thursday 31 December at 8am", "2026-12-31T08:00"),
         ("Release date 31 December", "2026-12-31T08:00"), ("Available from 31 December", "2026-12-31T08:00"), ("Goes live tomorrow 8am", "2026-12-29T08:00"), ("Release (UK): 31 December 2026", "2026-12-31T08:00"), ("Release Date - 31/12/2026", "2026-12-31T08:00"))),
     ("Pre-orders open tomorrow 11am", "2026-12-29T11:00"), ("Pre-orders open tmrw 11am", "2026-12-29T11:00"), ("Pre-orders open 11am Friday", "2027-01-01T11:00"), ("Pre-order live tomorrow 9am", "2026-12-29T09:00"), ("Available to pre-order tomorrow 9am", "2026-12-29T09:00"),
@@ -980,12 +1008,12 @@ def test_and_these_are(lines, at):
 
 
 @pytest.mark.parametrize("status", ["Status: Pre-order available", "Info: Available to pre-order", "Info: Pre-orders open", "Status: Preorder live", "Info: Open for pre-order", "Status: Available for pre-order",
-                                    "Pre-order", "PRE-ORDER", "Description: Pre-order", "Pre-orders open at size?", "Pre-orders open on SNKRS", "Pre-order live today", "Type: Pre-order Launch", "Pre-orders open until Friday", "Pre-order: Yes"])
+                                    "Pre-order", "PRE-ORDER", "Description: Pre-order", "Pre-orders open at size?", "Pre-orders open on SNKRS", "Pre-order live today", "Type: Pre-order Launch", "Pre-orders open until Friday", "Pre-order: Yes", "Status: Pre Order", "Pre Order: Yes", "Pre orders are open", "Pre-order at Size?", "You can pre-order these at size?", "Pre-order today!", "Pre-order here", "Pre-order £139.99", "Pre-orders just opened"])
 def test_what_can_be_ordered_beforehand_is_for_sale(status):
     assert still_to_come(TRAVIS, said(status, "Release Date: 26 February 2027"), MONDAY) is None
 
 
-@pytest.mark.parametrize("title", [TRAVIS + " [Pre-Order]", TRAVIS + " - Pre-Order", "Pre-order: " + TRAVIS])
+@pytest.mark.parametrize("title", [TRAVIS + " [Pre-Order]", TRAVIS + " - Pre-Order", "Pre-order: " + TRAVIS, TRAVIS + " (PRE ORDER)", "Pre-Order " + TRAVIS])
 def test_nor_does_the_title_of_a_pre_order_wait_for_the_day_it_is_sent_out(title):
     assert still_to_come(title, f"[Embed 1]\nTitle: {title}\nPrice: £139.99\nRelease Date: 26 February 2027", MONDAY) is None
     for line in ("Pre-orders open Friday", "Status: Coming Soon", "Dropping tomorrow 9am"):
@@ -999,6 +1027,8 @@ def test_a_page_that_goes_up_a_minute_early_is_there_and_a_mere_count_before_the
     for more in ("Stock: 45", sizes, "Sizes: UK 7 (12) / UK 8 (3)"):  # the monitor repeats the hour, one minute before it
         assert still_to_come(TRAVIS, said("Launch: 09:01", more), MONDAY) is None and still_to_come(TRAVIS, said("Launch: 09:31", more), MONDAY).at == "2026-12-28T09:31"
     assert still_to_come(TRAVIS, said("Dropping at 9:05"), MONDAY).at == "2026-12-28T09:05"  # somebody's word, and no page yet
+    assert still_to_come(TRAVIS, said("Dropping in 9 minutes", sizes), MONDAY, known="2026-12-28T09:09") is not None  # it says itself that it is not there
+    assert still_to_come(TRAVIS, said("Status: Coming Soon", "Launch: 09:09", sizes), MONDAY) is not None
 
 
 def test_another_shop_hours_later_is_another_chance():
@@ -1021,7 +1051,8 @@ def test_pieces_that_open_within_minutes_of_each_other_are_one_opening(app, laun
     ("Nike Air Jordan 4 UK 9 White Cement", [9]), ("Nike Air Max 95 UK 9", [9]), ("JJJJound New Balance 990v3 UK 9 Brown", [9]), ("New Balance M990GL6 UK 10", [10]), ("Yeezy 350 V2 UK 9", [9]), ("Kobe 6 EU 44 UK 9", [9]), ("Kobe 6 US 12 UK 11", [11]),
     ("Jordan 4 9.5UK", [9.5]), ("Air Jordan 4 UK stock", []), ("Kobe 6 US 10", [9]), ("Dunk Low Size 9", [9]), ("Jordan 1 EU 44", [9]), ("Jordan 4 GS 4.5 UK", [4.5]),
     ("JJJJound 990v3 Brown 9 UK 44 EU New", [9]), ("Samba OG 9 UK 10 US 44 EU", [9]), ("Size 9 UK 10 US", [9]), ("Jordan 4 6 UK 7 US", [6]), ("White Cement 5 UK 38 EU", [5]), ("Dunk Low Pro SB 9 UK", [9]), ("Air Jordan 4 Retro 9 UK", [9]), ("Handball Spezial 9 UK", [9]), ("Samba OG 44 EU", [9]), ("Kobe 6 Size 44 New", [9]),
-    ("UK 9 / US 10 / EU 44", [9]), ("Jordan 4 UK 9 / 44 EU", [9]), ("Air Max 1 9 UK", [9]), ("Air Max 95 US 8W", [5.5]), ("Jordan 1 US 6Y", []), ("Kobe 6 Size 9 UK Seller", [9]), ("Shox R4 UK 9", [9]), ("Gel-Kayano 14 UK 9 / 44 EU", [9]), ("Samba UK 7-11", [7, 11])])
+    ("UK 9 / US 10 / EU 44", [9]), ("Jordan 4 UK 9 / 44 EU", [9]), ("Air Max 1 9 UK", [9]), ("Air Max 95 US 8W", [5.5]), ("Jordan 1 US 6Y", []), ("Kobe 6 Size 9 UK Seller", [9]), ("Shox R4 UK 9", [9]), ("Gel-Kayano 14 UK 9 / 44 EU", [9]), ("Samba UK 7-11", [7, 11]),
+    ("Samba UK 8.5 / 42 2/3", [8.5]), ("Samba UK 9 (43 1/3)", [9]), ("Samba UK 8 1/2", [8.5]), ("Samba UK 8½", [8.5]), ("XT-6 UK 9 - 43 1/3", [9]), ("Jordan 1 US M 9.5 / W 11", [8.5]), ("Jordan 1 US W 11 / M 9.5", [8.5])])
 def test_the_number_in_front_of_uk_is_no_size_where_one_stands_behind_it(sale, sizes):
     assert streetwear._sizes_of(sale) == sizes
 
@@ -1055,6 +1086,17 @@ CEMENT, WAS = "Air Jordan 4 Retro 'White Cement'", "£124.99"
     # style numbers still in use, and a pair of 2023 that comes back
     ("Air Jordan 4 Retro Women's 'Metallic Gold'", "£119.99", "£189.99", [(245, "Air Jordan 4 Retro Womens Metallic Gold AQ9129-170 UK 5 New"), (240, "Air Jordan 4 Metallic Gold Womens AQ9129-170 UK 6"), (250, "Jordan 4 Metallic Gold Womens UK 5.5 New")], 1, ""),
     ("Nike Kobe 8 Protro 'Halo'", "£169.99", "", [(260, "Nike Kobe 8 Protro Halo UK 9 New"), (265, "Nike Kobe 8 Protro Halo UK 10 BNIB"), (255, "Kobe 8 Protro Halo UK 8.5 New"), (250, "Nike Kobe 8 Protro Halo 2023 UK 8 New")], 1, ""),
+    ("Nike Kobe 6 Protro 'Coals'", "£179.99", "", [*((p, f"Nike Kobe 6 Protro Coals 2026 UK {n} New") for n, p in ((9, 300), (8, 305), (10, 310))), (250, "Nike Kobe 6 Coals Protro IO6261-001 UK 7")], 1, ""),
+    # two dated ones that agree are a release of their own, and the cheaper of two counts
+    ("Nike Kobe 8 Protro 'Halo'", "£169.99", "", [(300, "Nike Kobe 8 Protro Halo FJ9364-100 UK 9 New"), (305, "Nike Kobe 8 Protro Halo FJ9364-100 UK 10 BNIB"), (310, "Kobe 8 Protro Halo FJ9364-100 UK 8.5 New"), (205, "Nike Kobe 8 Protro Halo 2026 UK 8 New"), (208, "Nike Kobe 8 Protro Halo 2026 UK 9 New")], 0, None),
+    # the style number of the pairs of 2020 says enough, also where they cost only half as much again
+    ("Air Jordan 4 Retro 'Fire Red'", "£204.99", "", [(300, "Nike Air Jordan 4 Retro Fire Red DC7770-160 UK 9 New"), (310, "Air Jordan 4 OG Fire Red DC7770-160 UK 10 BNIB"), (315, "Nike Air Jordan 4 Retro Fire Red DC7770-160 UK 8 Brand New")], 0, "of another release"),
+    ("Nike Kobe 6 Protro 'Grinch' IO1111-300", "£179.99", "", [(275, "Nike Kobe 6 Protro Grinch UK 9 New"), (280, "Nike Kobe 6 Protro Grinch UK 10 BNIB"), (270, "Kobe 6 Protro Grinch UK 8.5 New"), (285, "Nike Kobe 6 Protro Grinch CW2190-300 UK 8")], 0, "of another release"),
+    # reduced, and sold for less than it cost before: no sought-after pair of ten years ago
+    ("Air Jordan 14 Retro 'Black Toe'", "£119.99", "£209.99", [(175, "Air Jordan 14 Retro Black Toe 487471-160 UK 9 New"), (180, "Air Jordan 14 Black Toe UK 10 New"), (178, "Jordan 14 Retro Black Toe 487471-160 UK 8 BNIB")], 1, ""),
+    ("Nike Air Foamposite One 'Metallic Red'", "£109.99", "£219.99", [(175, "Nike Air Foamposite One Metallic Red 314996-610 UK 9 New"), (180, "Nike Air Foamposite One Metallic Red 314996-610 UK 10"), (178, "Nike Foamposite One Metallic Red UK 8 BNIB")], 1, ""),
+    # thirds of the European size are no British ones
+    ("Wales Bonner x adidas Samba OG 'Silver'", "£149.99", "", [(185, "Wales Bonner x adidas Samba OG Silver UK 8.5 / 42 2/3 New"), (190, "adidas Wales Bonner Samba OG Silver UK 9 / 43 1/3 BNIB"), (290, "Wales Bonner adidas Samba OG Silver UK 4 / 36 2/3 New"), (295, "Wales Bonner adidas Samba OG Silver UK 5 / 38 New"), (300, "Wales Bonner adidas Samba OG Silver UK 12 / 47 1/3 New")], 0, None),
     # a restock: the year it first came out, beside the number it still has
     ("Nike Kobe 6 Protro 'Reverse Grinch'", "£179.99", "", [(295, "Nike Kobe 6 Protro Reverse Grinch FV4921-600 UK 9 New"), (300, "Nike Kobe 6 Protro Reverse Grinch FV4921-600 UK 10"), (290, "Kobe 6 Protro Reverse Grinch UK 8.5 BNIB"), (305, "Nike Kobe 6 Protro Reverse Grinch 2023 UK 9 New")], 1, ""),
     # Supreme's and Palace's things without a name of their own, by this season's sales
