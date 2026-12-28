@@ -185,8 +185,8 @@ class ReleaseRadar:
 Use Google Search to list the most hyped UK-available trading card and collectible releases due between
 {today.isoformat()} and {horizon.isoformat()}: Pokemon TCG (sets, Elite Trainer Boxes, Pokemon Center exclusives,
 premium collections), One Piece, Disney Lorcana, Magic: The Gathering, sealed Topps, Bowman, Panini and Upper Deck hobby
-boxes (Marvel, Star Wars, Formula 1, football), plus LEGO or other collectibles only if strongly hyped. No trainers/sneakers,
-no event tickets, no single cards.
+boxes (Marvel, Star Wars, Formula 1, football), plus LEGO, sneakers and streetwear drops (Palace, Supreme, Travis Scott x Jordan)
+or other collectibles only if strongly hyped. No ordinary shoes or clothes, no event tickets, no single cards.
 These products are NOT released yet, so there are NO sold prices. Do NOT quote sold prices. Base the resale
 estimate on pre-order asking prices (eBay UK, StockX, Cardmarket), Japanese-version prices, how fast pre-orders
 sold out, print-run/allocation news and how comparable past releases resold in their first month. Be conservative.

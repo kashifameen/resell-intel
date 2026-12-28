@@ -581,6 +581,10 @@ def create_app(
     from app.services.sneaker_log import SneakerLog
 
     application.state.sneaker_log = SneakerLog(session_factory, app_settings)
+    from app.services import demand, streetwear
+
+    application.state.demand = demand.Demand(session_factory)
+    streetwear.bought = application.state.demand.bought  # orders in the checkout logs open a price check
     application.state.price_history = price_history
     from app.services.page_price import PagePrices
 

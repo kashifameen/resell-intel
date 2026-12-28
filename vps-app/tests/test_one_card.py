@@ -52,7 +52,7 @@ def test_the_jeans_posted_five_times_are_one_card(app):
     assert _ids(page) == ["d5"]
     card = _card(page, "d5")
     assert "Posted 5× · was £37.00" in card and card.count('href="/reports/d3"') == 1
-    assert "1 deal<" in page and re.search(r"Everything <small>1<", page) and re.search(r"Clothes <small>1<", page)
+    assert "1 deal<" in page and re.search(r"Everything <small>1<", page) and re.search(r"Clothes &amp; shoes <small>1<", page)
     assert re.search(r">Winners</dt><dd[^>]*>1<", page) and re.search(r">Checked</dt><dd[^>]*>5<", page)
 
 

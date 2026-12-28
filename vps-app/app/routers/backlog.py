@@ -63,6 +63,13 @@ def raffles(request: Request, days: int = 14) -> dict:
     return {"raffles": request.app.state.raffle_scanner.recent(days=min(max(days, 1), 60))}
 
 
+@router.get("/api/wear-orders")
+async def wear_orders(request: Request) -> dict:
+    """The shoes and clothes that the checkout logs have the most orders for, today and yesterday (names and counts only)."""
+    demand = request.app.state.demand
+    return {"since_restart": dict(demand.stats), "days": 2, "products": demand.top()}
+
+
 @router.get("/api/sneaker-log")
 async def sneaker_log(request: Request) -> dict:
     """The one-week sneaker-channel study: product names and counts only, no people."""

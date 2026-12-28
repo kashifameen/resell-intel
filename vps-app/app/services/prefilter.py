@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from app.services.lanes import BEAUTY_TECH, BOOK, FRAGRANCE, JELLYCAT, POPMART, VINYL, WARHAMMER, has_edge, held_lane
+from app.services.lanes import BEAUTY_TECH, BOOK, FRAGRANCE, JELLYCAT, POPMART, VINYL, WARHAMMER, WORN, has_edge, held_lane
 from app.services.monitor_embed import read_monitor_post
 from app.services.shop_list import known_shop
 
@@ -43,7 +43,10 @@ _SPECIAL_RE = re.compile(r"\b(?:pre-?\s?orders?|editions?|steelbook|amiibo|bundl
 
 
 def is_hyped_offer(title: str, url: str, text: str = "") -> bool:
-    """A hyped product by its name, or a pre-order or special edition at Nintendo's own UK shop, whose titles leave "Nintendo" out."""
+    """A hyped product by its name, a shoe or garment that may sell for more than the shop asks, or a pre-order or special edition at
+    Nintendo's own UK shop, whose titles leave "Nintendo" out."""
+    if held_lane(title, url) in WORN:
+        return has_edge(title, url)
     return is_hype(title) or bool(_WANTED_GPU_RE.search(title)) or (known_shop(url) == "Nintendo" and bool(_SPECIAL_RE.search(f"{title}\n{text}")))
 
 

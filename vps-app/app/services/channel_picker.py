@@ -1,9 +1,10 @@
-"""Decide which Discord channels are worth paying AI for: flips, releases and deals, never shoes or chat.
+"""Decide which Discord channels are worth paying AI for: flips, releases and deals, never chat.
 
 Every forwarded post costs money to analyse, and the server has hundreds of channels. A channel is watched when
 its name or category says it carries resellable deals (flips, releases, restocks, price errors, TCG, LEGO,
-clothing brands, UK retailers...), or when it has already produced qualifying deals. Anything about shoes,
-tickets, chat, rules/info, giveaways or non-UK regions is skipped. The admin can force any channel either way.
+sneakers, clothing brands, UK retailers...), or when it has already produced qualifying deals. Anything about
+tickets, chat, rules/info, giveaways or non-UK regions is skipped. (Shoes were too until 28 Dec 2026: which of them
+are worth a price check is decided post by post, in services/streetwear.py.) The admin can force any channel either way.
 """
 
 from __future__ import annotations
@@ -25,10 +26,6 @@ TOKEN_RE = re.compile(r"[a-z0-9]+")
 # Whole tokens (after splitting on anything that isn't a letter/digit). A match in the channel OR its category skips it.
 SKIP_TOKENS = {
     "tracker",  # eBay sale trackers: price data, nothing to buy
-    # footwear
-    "shoe", "shoes", "sneaker", "sneakers", "trainer", "trainers", "footwear", "kicks", "nike", "jordan", "jordans",
-    "dunk", "dunks", "yeezy", "yeezys", "adidas", "asics", "newbalance", "nb", "snkrs", "footlocker", "jd", "slides",
-    "crocs", "salomon", "hoka", "ugg", "uggs",
     # tickets / events
     "ticket", "tickets", "ticketing", "concert", "concerts", "gig", "gigs", "festival", "festivals", "event", "events",
     "presale", "presales",
@@ -36,7 +33,7 @@ SKIP_TOKENS = {
     "chat", "chats", "general", "offtopic", "lounge", "talk", "discussion", "discussions", "questions", "question",
     "help", "support", "success", "successes", "wins", "checkouts", "feedback", "suggestions", "suggestion", "rules",
     "announcement", "announcements", "news", "updates", "welcome", "info", "information", "faq", "faqs", "guide",
-    "guides", "tutorial", "tutorials", "verify", "verification", "roles", "role", "staff", "mod", "mods",
+    "guides", "read", "readme", "tutorial", "tutorials", "verify", "verification", "roles", "role", "staff", "mod", "mods",
     "moderator", "admin", "logs", "log", "bot", "bots", "commands", "cmds", "memes", "meme", "media", "pics",
     "introductions", "intros", "giveaway", "giveaways", "polls", "vouches", "vouch", "partners", "partnership",
     "sponsors", "affiliates", "tickets", "ticket", "music", "voice", "vc", "afk", "staffchat", "invites", "boosters",
@@ -70,7 +67,11 @@ WATCH_TOKENS = {
     "popmart", "labubu", "skullpanda", "blindbox", "blindboxes", "gamesworkshop", "blacklibrary", "horusheresy", "40k",
     "vinyl", "vinyls", "records", "rsd", "books", "waterstones", "foliosociety", "goldsboro", "illumicrate", "fairyloot", "brokenbinding",
     "fragrance", "fragrances", "perfume", "perfumes", "aftershave", "giftset", "giftsets", "sharkninja", "shark", "oralb", "ghd",
-    # clothing (not shoes)
+    # shoes
+    "shoe", "shoes", "sneaker", "sneakers", "trainer", "trainers", "footwear", "kicks", "nike", "jordan", "jordans",
+    "dunk", "dunks", "yeezy", "yeezys", "adidas", "asics", "newbalance", "snkrs", "footlocker", "footasylum", "jd", "prodirect", "offspring", "schuh",
+    "crocs", "salomon", "hoka", "ugg", "uggs", "saucony", "kith", "bstn", "dsml", "crtz",
+    # clothing
     "ralph", "lauren", "polo", "outerwear", "jackets", "coats", "designer", "clothing", "clothes",
     "streetwear", "stussy", "carhartt", "patagonia", "northface", "tnf", "arcteryx", "barbour", "stoneisland",
     "moncler", "supreme", "palace", "corteiz", "trapstar", "online",
@@ -151,6 +152,10 @@ def skip_words(name: str, category: str = "") -> list[str]:
     words = set(TOKEN_RE.findall((name or "").lower()))
     if words & SCRAPER_TOKENS and words & ABOUT_IT_TOKENS and words <= SCRAPER_TOKENS | ABOUT_IT_TOKENS:
         skip |= words & ABOUT_IT_TOKENS  # "monitor-requests". Not "stock-status-monitor"
+    if "uk" in name_tokens:
+        skip -= {"eu", "europe"}  # "filtered-shopify-uk-eu": the price in the post says which of the two it is
+    if "early" in name_tokens:
+        skip -= {"info", "information"}  # "early-info" names what comes out next
     if name_tokens & RECORD_TOKENS:
         skip.discard("music")  # "music-vinyl" sells records, "music" is where people talk about it
     return sorted(skip)

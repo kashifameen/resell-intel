@@ -77,9 +77,9 @@ def test_what_stays_an_ordinary_post_or_out(payload):
 
 
 def test_channels_about_invitations_and_pre_orders_are_read():
-    for name in ("amazon-invites", "amazon-invite-only", "invite-only", "pokemon-invites", "nintendo-store-uk", "pre-orders", "collectors-editions"):
+    for name in ("amazon-invites", "amazon-invite-only", "invite-only", "pokemon-invites", "nintendo-store-uk", "pre-orders", "collectors-editions", "sneaker-invites"):
         assert score_channel(name)[0], name
-    for name in ("invites", "invitations", "server-invitations", "discord-invitations", "server-invites", "pokemon-invites-chat", "sneaker-invites"):
+    for name in ("invites", "invitations", "server-invitations", "discord-invitations", "server-invites", "pokemon-invites-chat"):
         assert not score_channel(name)[0], name
 
 

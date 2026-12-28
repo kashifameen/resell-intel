@@ -14,11 +14,11 @@ from typing import Sequence
 
 from app.schemas import SoldCompItem
 from app.services.card_box import KIND_WORDS, box_search, is_card_product, kind_of_box, one_spelling, other_box, without_box_count, years
-from app.services import card_games, edition_guard
+from app.services import card_games, edition_guard, streetwear
 from app.services.lego import is_accessory, number_in
 from app.services.model_check import is_watch, mentions, model_numbers
 from app.services.monitor_embed import fold
-from app.services.lanes import BEAUTY_TECH
+from app.services.lanes import BEAUTY_TECH, is_worn
 from app.services.seller_words import NOISE, SUFFIXES, deck_by_name, misspelt, one_spelling as seller_spelling, without_chatter
 from app.services.valuation import FULL_WEIGHT_DAYS, HARD_LOW, age_in_days
 
@@ -327,6 +327,8 @@ def search_words(title: str, limit: int = 6, by_name: bool = False) -> str:
 
     In the resell lanes with what tells its edition apart ("100ml", "signed", "fairyloot"), even out of a bracket: the first 60 sales
     of "Fourth Wing" are all of the ordinary one. ``by_name``: a wider net for the second search."""
+    if is_worn(title):
+        return streetwear.search_words(title, by_name=by_name)
     title = edition_guard.without_asides(title)
     facts = " ".join(edition_guard.search_facts(title, most=1 if by_name else 2)).split()
     name = edition_guard.search_name(title) or _name_words(title, limit, by_name).split()
@@ -425,6 +427,8 @@ _PACKS_RE = re.compile(r"\b(\d{1,3})\s*-?\s*(?:packs?|pks?)\b", re.IGNORECASE)
 
 def same_count(title: str, other: str) -> bool:
     """False when both say how many and the numbers differ: a box of 100 packs is not a box of 50, a pair is not three."""
+    if is_worn(title):
+        return True  # "Jordan 4 x Nike SB": streetwear.sold_as_new() leaves the lots out
     for counts in (_PACKS_RE, _COUNTS_RE):  # "3-Pack" says it best: "Deco X50 (3-Pack)" is not fifty of them
         mine, theirs = ({int(next(filter(None, m if isinstance(m, tuple) else (m,)))) for m in counts.findall(t or "")} for t in (title, other))
         if mine and theirs:
@@ -552,6 +556,8 @@ def name_length(title: str) -> int:
 
 def names_product(title: str) -> bool:
     """Enough of a name to look it up: three words, or two when one is a model number ("Sony WH-1000XM5", "RTX 5080 16GB")."""
+    if is_worn(title):
+        return streetwear.names_one(title)  # "Nike Dunk Low" is a hundred shoes
     text, words = norm(title), name_length(title)
     said = _tokens(text)
     if card_games.is_card_game(text) and card_games.form(text) and not any(both <= said for both in _FIRST_SETS) and not {
@@ -851,6 +857,8 @@ def is_same_item(title: str, comp: SoldCompItem, doubts: set[str] | None = None)
     """A brand-new sale of exactly the post's product, judged on the titles.
 
     A word that only the sale has and nothing explains rules it out, unless ``doubts`` is given: then it is put in there."""
+    if is_worn(title):
+        return streetwear.same(title, comp.title, comp.condition or "")  # there the colour is the product
     title_given = title
     if _TABLET_RE.search(title) and _TABLET_RE.search(comp.title):
         if _other_screen(title, comp.title):
@@ -1045,6 +1053,8 @@ def same_items(title: str, comps: Sequence[SoldCompItem]) -> list[SoldCompItem]:
 
 def of_several_kinds(title: str, comps: Sequence[SoldCompItem]) -> bool:
     """There are sales of the name, but of two bindings, sizes or numbers of boxes, and the title does not say which one it sells."""
+    if is_worn(title):
+        return False
     title = edition_guard.without_asides(title)
     kept = same_items(title, of_one_storage(title, list(comps)))
     return bool(kept) and (not edition_guard.one_kind(title, kept, comps) or bool(edition_guard.undecided(title, [c.title for c in comps])))
@@ -1052,6 +1062,10 @@ def of_several_kinds(title: str, comps: Sequence[SoldCompItem]) -> bool:
 
 def agreeing(title: str, comps: Sequence[SoldCompItem], today: date | None = None) -> list[SoldCompItem]:
     """The matches that also agree with each other: hidden variants, oddities and odd prices left out."""
+    if is_worn(title):  # their sizes cost what they cost: only an odd price says that something is wrong
+        kept = same_items(title, comps)
+        middle = median(c.price_gbp for c in kept) if len(kept) >= 3 else 0.0
+        return [c for c in kept if not middle or middle * 0.6 <= c.price_gbp <= middle * 1.67]
     title = edition_guard.without_asides(title)
     kept = same_items(title, of_one_storage(title, list(comps)))
     kept = edition_guard.one_kind(title, kept, comps)

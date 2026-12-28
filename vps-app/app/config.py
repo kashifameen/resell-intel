@@ -58,7 +58,7 @@ class Settings(BaseSettings):
     default_platform_fee_pct: float = 13.0
     default_shipping_gbp: float = 4.50
     default_ignored_channels: str = (
-        "general,chat,off-topic,success,feedback,sneakers,trainers,footwear,shoes,football-boots,tickets,concerts,shows,events"
+        "general,chat,off-topic,success,feedback,tickets,concerts,shows,events"
     )
 
     # Native Firebase Cloud Messaging (Admin SDK)
@@ -214,7 +214,7 @@ class Settings(BaseSettings):
     search_keep_for_proven: float = 0.1  # of each day's searches, never used by any other channel
     # The resell lanes (services/lanes.py) are held tighter, on top of the caps above: "lane:searches an hour/a day". Proven channels are not,
     # nor is a Dyson, ghd, Shark, Oral-B or Ninja at 25% or more under the old price its post gives: that is searched for like any other post
-    lane_search_caps: str = "warhammer:3/6,jellycat:3/5,popmart:3/5,beauty_tech:3/8,book:2/4,vinyl:2/3,fragrance:2/4"
+    lane_search_caps: str = "warhammer:3/6,jellycat:3/5,popmart:3/5,beauty_tech:3/8,book:2/4,vinyl:2/3,fragrance:2/4,sneakers:3/7,streetwear:3/7"
     lane_search_cap_all: str = "6/24"  # all the lanes together, an hour/a day
     lane_search_set_aside: float = 0.06  # of a day's searches, kept for them out of the spare 40%, never out of the reserve
     # Nightly encrypted backups (app/backup): kept in data/backups and, once one of the two is set up, somewhere else too
@@ -311,7 +311,7 @@ class Settings(BaseSettings):
     shop_watch_magicmadhouse: bool = True
     shop_watch_interval_minutes: int = 60
     # Reddit through its official API only (services/reddit_feed.py). Off until you add your own free keys.
-    # Look-only log of the sneaker channels; stops by itself after this UTC date ("" = off). Footwear stays excluded.
+    # Look-only log of the sneaker channels; stops by itself after this UTC date ("" = off). What the app itself uses of them is in services/demand.py.
     sneaker_log_until: str = "2026-12-28"
     reddit_enabled: bool = False  # parked (user, 20 Dec): low signal next to Discord + HotUKDeals
     reddit_client_id: str = ""

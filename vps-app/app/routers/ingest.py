@@ -18,6 +18,7 @@ from app.models import Raffle
 from app.schemas import ChannelCatalogue, ForwarderHeartbeat, IngestPayload
 from app.services.shop_list import SHOP_GUILD, known_shop, shop_bucket
 from app.services.normalizer import (
+    ORDINARY_SHOES,
     claim_lead_if_new,
     dedup_with_price,
     forget_seen_lead,
@@ -28,6 +29,7 @@ from app.services.normalizer import (
     leave_for_others,
     normalize_ingest_payload,
     why_excluded,
+    worn_edge,
 )
 from app.services.raffles import _shop_page, draw_is_over, invitation_told, invite_lead, is_invite_text, raffle_lead
 from app.services.worker import get_or_create_runtime_settings
@@ -193,12 +195,14 @@ async def _handle_one(app, payload: IngestPayload) -> dict:
     deal-feed reader (services/deal_feeds.py). Records why a post was left out, per channel."""
     result = await _handle_payload(app, payload)
     sneaker_log = getattr(app.state, "sneaker_log", None)
-    if sneaker_log is not None and result.get("status") == "ignored":
-        sneaker_log.observe(payload)  # look-only count; footwear still never reaches the feed
+    if sneaker_log is not None:
+        sneaker_log.observe(payload)  # look-only count
+    if (demand := getattr(app.state, "demand", None)) is not None:
+        demand.observe(payload)
     if result.get("status") == "ignored" and result.get("reason"):
         app.state.worker_pool.channels.record(payload.channel_id, payload.channel_name, f"skip:{result['reason']}")
         title = next((e.title for e in payload.embeds if e.title), "") or (payload.content or "")
-        why = why_excluded(*flatten_payload(payload), payload.channel_name) if result["reason"] == "excluded_category" else \
+        why = why_excluded(*flatten_payload(payload), payload.channel_name) if result["reason"] in ("excluded_category", ORDINARY_SHOES) else \
             f'it says "{nothing_left(flatten_payload(payload)[0])}"' if result["reason"] == "sold_out" else ""
         app.state.worker_pool.channels.note_left_out(payload.channel_id, payload.channel_name, result["reason"], title, why)
         app.state.worker_pool.blocked.add(payload.channel_name, result["reason"], title, flatten_payload(payload)[0], why)
@@ -220,15 +224,15 @@ def _check_watchlist(app, payload: IngestPayload, *, draw: bool = False) -> None
         lead, reason = normalize_ingest_payload(payload)
         if lead is not None:
             text, urls = lead.unified_text, list(lead.urls or [])
-        elif reason == "no_price":
+        elif reason in ("no_price", ORDINARY_SHOES):
             text, urls = flatten_payload(payload)
         else:
-            return  # second-hand, single cards, footwear, chatter
+            return  # second-hand, single cards, tickets, chatter
         gone = is_sold_out(text) if draw else bool(nothing_left(text))
         later = comes_back(text) if gone and not draw else ""  # worth knowing for who waits for it, as long as it does not read as "buy it now"
         if gone and not later:
             return  # nothing to buy yet, and a hit now would hide the one that says it is in stock
-        for hit in watch.check(text, urls, payload.channel_name, later=later):
+        for hit in watch.check(text, urls, payload.channel_name, later=later, shoes=reason == ORDINARY_SHOES):
             app.state.worker_pool.stats["watchlist_hit"] += 1
             asyncio.get_running_loop().create_task(watch.send(hit))
     except Exception as exc:  # a watchlist problem must never stop a post being analysed
@@ -260,7 +264,7 @@ def _too_weak(app, channel: str, lead, post, lane_room: bool) -> str:
     """Why a channel that has not proven itself gets no price check for this post on arrival, or "". The same for an ordinary post
     and for one with raffle words."""
     comps_api = getattr(app.state, "comps_api", None)
-    if is_clothing_post(lead.unified_text, list(lead.urls or [])):
+    if is_clothing_post(lead.unified_text, list(lead.urls or [])) and not worn_edge(lead.unified_text, list(lead.urls or [])):
         return "clothes_in_weak_channel"
     if comps_api is not None and comps_api.paid_plan and not comps_api.has_spare() and not lane_room and post is not None and lead_priority(
             channel, lead.unified_text[:800], post.price) < app.state.settings.backlog_min_priority:

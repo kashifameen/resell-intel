@@ -17,7 +17,7 @@ One burst of designer clothes used 200 searches in minutes, and #70-90-discount 
   the spare searches is set aside for them, so busy weak channels cannot use it all by breakfast. A shop that has
   produced winners is treated like any other proven channel.
 * The resell lanes (services/lanes.py): from a channel that has not proven itself, a Jellycat, Pop Mart, Warhammer, book, record,
-  fragrance or beauty tech post is held to its lane's few searches an hour and a day as well, one for each post, never from the
+  fragrance, beauty tech, sneaker or streetwear post is held to its lane's few searches an hour and a day as well, one for each post, never from the
   reserve. Most of them sell for what the shop asks. A small slice of the spare searches waits for them too. Games are no such lane.
   Nor is a Dyson, ghd, Shark, Oral-B or Ninja at 25% or more under the old price its post gives (``lanes.reduced_machine``): that is
   branded clearance, and it goes by the rules for any other post. ``reduced`` says so below; the caller knows the prices.
@@ -44,7 +44,7 @@ from app.schemas import SoldCompItem
 from app.services import ebay_uk
 from app.services.card_box import is_release_box
 from app.services.channel_picker import plain_channel_name
-from app.services.lanes import ALL as LANES, BEAUTY_TECH, GAME, held_lane
+from app.services.lanes import ALL as LANES, BEAUTY_TECH, GAME, SNEAKERS, STREETWEAR, held_lane
 from app.services.prefilter import is_hype, opens_reserve
 from app.services.shop_list import SHOP_KINDS, SHOPS, shop_bucket
 
@@ -58,6 +58,8 @@ DISCORD, HOTUKDEALS, REDDIT = "discord-*", "hotukdeals-*", "reddit-*"  # whole s
 HOLDINGS = "holdings-check"  # held stock priced again out of what is left over (services/holdings.py)
 LEGO_HUNT = "claude-lego-hunt"  # finds of the daily LEGO list (services/claude_backlog.py): nobody posted them
 SECOND_LOOK_FLOOR = 0.2  # a proven channel's second search for one post leaves this part of the day for first ones
+# The newest lanes, when LANE_SEARCH_CAPS does not name them: an .env written before 28 Dec 2026 would leave the whole of the lanes' day to them
+NEW_LANES = {SNEAKERS: (3, 7), STREETWEAR: (3, 7)}
 OVER_CAP, RESERVED, DEAD_END = "search_cap_reached", "searches_kept_for_winners", "no_usable_sales_before"
 
 
@@ -96,7 +98,7 @@ class SearchGuard:
         self.settings, self.session_factory = settings, session_factory
         self.is_proven, self._clock = is_proven, clock
         self.caps = read_caps(settings.channel_search_caps)
-        self.lane_caps = read_lane_caps(settings.lane_search_caps)
+        self.lane_caps = {**NEW_LANES, **read_lane_caps(settings.lane_search_caps)}
         both = re.fullmatch(r"\s*(\d+)\s*/\s*(\d+)\s*", settings.lane_search_cap_all or "")
         self.lane_cap_all = (int(both[1]), int(both[2])) if both else (6, 24)
         self.path = Path(settings.version_file_path).with_name("search_guard.json")

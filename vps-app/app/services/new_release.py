@@ -13,6 +13,10 @@ stranger's "whole set, 50% off" is no release.
 
 Every one of them is put on /drops first (services/drop_items.py), and its alert opens it there. A record is told only when it is numbered,
 capped or signed, or by an artist on the user's A-List; the others are only listed (services/scarcity.py).
+
+Shoes and clothes that may sell for more than they cost (services/streetwear.py) are gone before their first sale too: Palace and Oakley's
+33 pieces of 26 Dec 2026 sold out in seven minutes. Every one that a shop has and eBay cannot price yet goes on /drops. The user is told
+of a collaboration, or of what the checkout logs are full of: once per collection, not once per hoodie, and three a day at most.
 """
 
 from __future__ import annotations
@@ -31,14 +35,14 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
 from app.models import User
-from app.services import drop_items
+from app.services import drop_items, streetwear
 from app.schemas import NormalizedLead, SoldCompItem
 from app.services.alert_tier import HIGH
 from app.services.card_box import is_release_box
 from app.services.checkout import cart_link_in, voucher_codes
 from app.services.edition_guard import _HARDWARE_RE
 from app.services.fast_price import read_plain_post
-from app.services.lanes import BOOK, GAME, JELLYCAT, POPMART, VINYL, WARHAMMER, lane_of, never_worth
+from app.services.lanes import BOOK, GAME, JELLYCAT, POPMART, VINYL, WARHAMMER, is_worn, lane_of, never_worth
 from app.services.link_checker import unwrap_affiliate
 from app.services.monitor_embed import MonitorPost, read_monitor_post
 from app.services.mutes import is_muted, key_of
@@ -48,7 +52,7 @@ from app.services.said_elsewhere import full_title
 from app.services.same_item import is_same_item
 from app.services.scarcity import CAPPED, VAULT, artist_in, artist_list, on_list
 from app.services.search_guard import DEAD_END, OVER_CAP, RESERVED
-from app.services.shop_list import is_known_name
+from app.services.shop_list import is_known_name, known_shop
 from app.services.stock_words import announced
 from app.services.vinyl_drops import edition_line, edition_of, facts_of, today_uk, wait_line
 from app.services.watchlist import WatchHit
@@ -63,6 +67,8 @@ NO_ANSWER = {"not_priced_few_matches", "not_priced_no_ebay", DEAD_END, OVER_CAP,
 
 LIMITED_A_DAY = 6  # products, for everybody together
 KEPT_FOR_COLLECTORS = 2  # of those six: they are the ones that pay, and come at any hour of the day
+WORN_A_DAY = 3  # collections of shoes and clothes, beside those six
+WORN_AGAIN_DAYS = 3  # the same collection, dropped again or in other shops
 REMEMBERED_DAYS = 60  # a pre-order is posted again and again until it is out
 LONDON = ZoneInfo("Europe/London")
 # What the title itself must say. "Exclusive" alone is not enough: Waterstones calls every other hardback that
@@ -203,7 +209,9 @@ class NewReleaseAlert:
             return await self._box(lead, post) if post.price and post.product_url and lead.not_priced != UNCLEAR else ""
         if post is None or not (post.price and post.title):
             post = read_plain_post(lead.unified_text, list(lead.urls or []))  # typed by a person
-        return await self._limited_edition(lead, post) if post is not None and post.price and post.title and post.product_url else ""
+        if post is None or not (post.price and post.title and post.product_url):
+            return ""
+        return await (self._worn(lead, post) if is_worn(post.title) else self._limited_edition(lead, post))
 
     async def _tell(self, hit: WatchHit) -> bool:
         try:
@@ -284,7 +292,7 @@ class NewReleaseAlert:
         if not who:
             return ""
         self._limited = {k: v for k, v in self._limited.items() if time.time() - v["at"] < REMEMBERED_DAYS * 86400}
-        told = [v["title"] for v in self._limited.values() if v["day"] == today and not v.get("capped")]
+        told = [v["title"] for v in self._limited.values() if v["day"] == today and not v.get("capped") and not v.get("worn")]
         others = sum(not _COLLECTORS_RE.search(t.replace("’", "'")) for t in told)
         full = len(told) >= LIMITED_A_DAY or not _COLLECTORS_RE.search(title.replace("’", "'")) and others >= LIMITED_A_DAY - KEPT_FOR_COLLECTORS
         before = self._limited.values() if early else [v for v in self._limited.values() if not v.get("soon")]  # "Coming soon" keeps nothing quiet once it is there
@@ -304,6 +312,45 @@ class NewReleaseAlert:
         finally:
             if not sent:
                 self._limited.pop(key, None)  # nobody heard of it, so it does not count
+            self._save()
+        return said if sent else ""
+
+    # ---- shoes and clothes -----------------------------------------------------------------------------------
+    async def _worn(self, lead: NormalizedLead, post: MonitorPost) -> str:
+        """A shoe or garment that may sell for more than it costs, before eBay can say so."""
+        said, title, shop = value_unknown(lead), plain_title(post.title), known_shop(post.product_url)
+        why = streetwear.edge(title)  # (by its name: a price cut is no drop)
+        if not said or not why or not shop or (lead.too_few_sales and lead.few_sales and max(s.price_gbp for s in lead.few_sales) <= post.price):
+            return ""
+        orders = streetwear.bought(title)
+        facts = f"{orders} orders in the group's checkout logs since yesterday" if orders >= streetwear.MANY_BUY else ""
+        number = self._list(lead, post, drop_items.LIMITED, lane_of(title, post.product_url), title, f"{said}. {why[:1].upper()}{why[1:]}")
+        collection, today = streetwear.collection(title), datetime.now(LONDON).date().isoformat()
+        if not (streetwear.is_collaboration(title) or facts) or not collection:
+            return ""
+        self._limited = {k: v for k, v in self._limited.items() if time.time() - v["at"] < REMEMBERED_DAYS * 86400}
+        key = f"worn|{collection}"
+        before = self._limited.get(key)
+        if before and time.time() - before["at"] < WORN_AGAIN_DAYS * 86400 or sum(k.startswith("worn|") and v["day"] == today for k, v in self._limited.items()) >= WORN_A_DAY:
+            return ""
+        if not (who := self._who_wants(title, post.product_url, number, any_record=True)):
+            return ""
+        self._limited[key] = {"title": title, "at": time.time(), "day": today, "capped": False, "soon": False, "worn": True}  # before the first await
+        sent = False
+        try:
+            for user_id in who:
+                told = await self._tell(WatchHit(
+                    item_id=0, user_id=user_id, term=title, target_price_gbp=None, title=title, price_gbp=post.price, was_price_gbp=None, url=post.product_url,
+                    shop=post.retailer or shop, channel_name=lead.channel_name, source="limited", tag="LIMITED DROP", note="\n".join(line for line in (said, facts, "The rest of this drop is on the Limited Drops page") if line),
+                    page=drop_items.page_of([number]), **_checkout(lead, post)))
+                if told:
+                    drop_items.told(self.session_factory, [number], user_id)
+                sent = told or sent
+        finally:
+            if not sent:
+                self._limited.pop(key, None)
+                if before:
+                    self._limited[key] = before
             self._save()
         return said if sent else ""
 
@@ -328,7 +375,7 @@ class NewReleaseAlert:
     def _load(self) -> dict[str, dict[str, Any]]:
         try:
             kept = json.loads(self.path.read_text(encoding="utf-8")) if self.path is not None else {}
-            return {str(k): {"title": str(v["title"]), "at": float(v["at"]), "day": str(v["day"]), "capped": bool(v.get("capped")), "soon": bool(v.get("soon"))} for k, v in kept.items()}
+            return {str(k): {"title": str(v["title"]), "at": float(v["at"]), "day": str(v["day"]), "capped": bool(v.get("capped")), "soon": bool(v.get("soon")), "worn": bool(v.get("worn"))} for k, v in kept.items()}
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return {}
 

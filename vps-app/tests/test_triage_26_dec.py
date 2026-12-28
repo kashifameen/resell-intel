@@ -75,7 +75,7 @@ def test_without_its_code_it_is_still_no_other_set_or_box(ours, theirs):
     ("Samsung Galaxy Tab A11+ 11in 128GB Wi-Fi Tablet - Grey", "samsung galaxy tab a11 128gb tablet"),
     ("Apple iPad Air 13in M3 128GB Wi-Fi Tablet - Blue", "apple ipad air 13 m3 128gb"),
     ("Nintendo Switch 2 Carrying Case The Legend of Zelda 40th Anniversary Edition", "switch 2 carrying case legend zelda"),
-    ("Off White Men's Body Scan Denim Pant Skeleton Graphic Straight Jeans", "off white men's body scan denim"),
+    ("Off White Men's Body Scan Denim Pant Skeleton Graphic Straight Jeans", "off white body scan skeleton jeans"),
     ("Citizen Eco-Drive 43mm Mens Watch Blue MPN: AT2610-53L", "citizen at2610 53l"),
 ])
 def test_what_is_searched_names_the_product(title, searched):

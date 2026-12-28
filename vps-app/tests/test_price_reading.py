@@ -239,7 +239,7 @@ def test_unproven_channels_cannot_use_up_the_searches(app, client, no_ai, monkey
     picker = app.state.channel_picker
     monkeypatch.setattr(picker, "should_watch", lambda *a: True)
     monkeypatch.setattr(picker, "is_proven", lambda *a: proven)
-    monkeypatch.setattr(app.state, "comps_api", SimpleNamespace(paid_plan=True, has_spare=lambda: spare, on_pace=lambda: 5 if spare else 0))
+    monkeypatch.setattr(app.state, "comps_api", SimpleNamespace(paid_plan=True, has_spare=lambda: spare, on_pace=lambda: 5 if spare else 0, spare=lambda **k: 5 if spare else 0))
     monkeypatch.setattr(app.state.free_screener, "submit", lambda lead: False)
     monkeypatch.setattr(app.state.worker_pool, "enqueue_nowait", lambda lead: True)
     reply = client.post("/api/ingest", headers={"X-API-Key": app.state.settings.ingest_secret}, json={
@@ -272,7 +272,8 @@ QUICK_LINKS = "Sizes: One Size\nLinks: [StockX](https://stockx.com/search?s=x)\n
     ("PRIZM MARVEL VILLAINS -TRADING CARDS - (HOBBY BOX)", "shopify-restocks-online", ""),
     ("Fusion World FB14", "⚡┇dragonball-aio-scraper", ""),
     ("Nike Dunk Low Panda", "shopify-restocks-online", "stockx.com link with 'Nike'"),
-    ("Pokemon x Nike Dunks trainers", "shopify-restocks-online", "title says 'Nike Dunks'"),
+    ("Pokemon x Nike Dunks trainers", "shopify-restocks-online", ""),  # made with a partner: worth a look since 28 Dec
+    ("Nike Dunks trainers cards", "shopify-restocks-online", "stockx.com link with 'Nike'"),
 ])
 def test_card_products_are_never_taken_for_shoes(title, channel, why):
     from app.services.normalizer import why_excluded

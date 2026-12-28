@@ -19,9 +19,9 @@ def _post(app, client, title, channel="argos-deals", content="", url=SHOP):
 
 def test_a_blocked_post_is_kept_with_its_text_and_trigger_but_no_people(app, client):
     for _ in range(3):
-        assert _post(app, client, "Nike Dunk Low Trainers UK 9")["reason"] == "excluded_category"
+        assert _post(app, client, "Nike Dunk Low Trainers UK 9")["reason"] == "ordinary_shoes"
     data = client.get(f"/api/blocked?day={TODAY()}").json()
-    assert data["by_reason"] == {"excluded_category": 1}
+    assert data["by_reason"] == {"ordinary_shoes": 1}
     post = data["posts"][0]
     assert post["times"] == 3 and post["why"] and "£40" in post["text"] and SHOP in post["text"]
     assert not any(x in str(data) for x in ("123456", "joe"))

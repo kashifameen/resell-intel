@@ -24,8 +24,8 @@ HEADERS = {"X-API-Key": "super-secret-ingest-key"}
     ("price-errors", "", True),
     ("argos", "UK MONITORS", True),
     ("lego-releases", "RELEASES", True),
-    ("nike-releases", "RELEASES", False),
-    ("restocks", "👟 SNEAKERS", False),
+    ("nike-releases", "RELEASES", True),
+    ("restocks", "👟 SNEAKERS", True),
     ("general", "💸 FLIPS", False),
     ("off-topic", "", False),
     ("announcements", "", False),
@@ -39,13 +39,13 @@ def test_channel_scoring(name, category, watch):
 
 def test_history_keeps_a_channel_that_made_money():
     assert score_channel("bobs-corner", "", produced_deals=True) == (True, "has produced qualifying deals")
-    assert score_channel("shoe-corner", "", produced_deals=True)[0] is False  # shoes never
+    assert score_channel("ticket-corner", "", produced_deals=True)[0] is False  # tickets never
 
 
 def test_catalogue_settings_and_overrides(client):
     body = {"guild": "UK Cooks", "channels": [
         {"id": "11", "name": "argos-deals", "category": "💸 FLIPS", "position": 0},
-        {"id": "12", "name": "jordan-restocks", "category": "RELEASES", "position": 1},
+        {"id": "12", "name": "ticket-restocks", "category": "RELEASES", "position": 1},
         {"id": "13", "name": "chill", "category": "COMMUNITY", "position": 2},
     ]}
     assert client.post("/api/forwarder/channels", json=body).status_code == 401
@@ -53,13 +53,13 @@ def test_catalogue_settings_and_overrides(client):
     assert r.status_code == 202 and r.json()["watching"] == 1 and r.json()["channels_known"] == 3
 
     page = client.get("/settings").text
-    assert 'id="channel-picker"' in page and "#argos-deals" in page and "skip: jordan" in page
+    assert 'id="channel-picker"' in page and "#argos-deals" in page and "skip: ticket" in page
 
     def ingest(cid, name, content="LEGO 75375 Millennium Falcon £39.99 https://www.argos.co.uk/product/1"):
         return client.post("/api/ingest", headers=HEADERS, json={
             "channel_id": cid, "channel_name": name, "category_name": "", "content": content}).json()
 
-    assert ingest("12", "jordan-restocks")["reason"] == "not_watched"
+    assert ingest("12", "ticket-restocks")["reason"] == "not_watched"
     assert ingest("13", "chill")["reason"] == "not_watched"
     page = client.get("/settings").text
     assert 'id="busy-skipped"' in page and "#chill" in page.split('id="busy-skipped"')[1].split("</ul>")[0]
@@ -115,7 +115,7 @@ def test_channels_earn_their_place_with_30_pound_deals(app):
 
     watch, reason = picker.decide("1", "lego-sealed")
     assert watch is False and reason == "no £30+ win rate (0/45): free eBay check only"
-    assert picker.free_watch_only("1", "lego-sealed") and not picker.free_watch_only("9", "jordan-restocks")
+    assert picker.free_watch_only("1", "lego-sealed") and not picker.free_watch_only("9", "ticket-restocks")
     watch, reason = picker.decide("2", "outerwear")
     assert watch is True and reason == "proven: 2/12 new-item deals £30+ (17%) in 30 days"
     assert picker.is_proven("outerwear") and not picker.is_proven("lego-sealed") and picker.any_proven

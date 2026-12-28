@@ -21,7 +21,7 @@ from app.services import ebay_uk
 from app.services.ebay_uk import fetch_ebay_uk_sold_comps_checked
 from app.services.edition_guard import leaves_out
 from app.services.lego import may_be_accessory, names_lego_set, names_two_sets, number_in_post, post_is_accessory
-from app.services.lanes import NO_EDGE, UNSAID, reduced_machine, why_not_worth
+from app.services.lanes import NO_EDGE, UNSAID, is_worn, reduced_machine, why_not_worth
 from app.services.model_check import model_numbers
 from app.services.monitor_embed import (MonitorPost, brand_words, first_shop_url, is_unbranded, names_brand, post_brand, read_monitor_post,
                                         retailer_name, sold_as, without_brand)
@@ -29,7 +29,7 @@ from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
 from app.services.prefilter import is_hype, old_price
 from app.services.price_basis import ASK_ESTIMATE, ASK_LABEL, VERIFIED, WIDE_SPREAD, classify_single, is_verified_url
-from app.services.product_key import plain_title
+from app.services.product_key import plain_title, product_key
 from app.services.said_elsewhere import full_title, other_height, told_height
 from app.services.same_item import (agreeing, is_multi, is_same_item, names_product, of_one_storage, of_several_kinds, same_count, same_items, search_words,
                                     title_tokens)  # noqa: F401
@@ -170,7 +170,7 @@ class FastPrice:
             self.stats[OVER_CAP] += 1
             return None
         guard = self.guard if paid else None
-        product = query if number else " ".join(sorted(title_tokens(post.title)))
+        product = query if number else (is_worn(post.title) and product_key(post.title)) or " ".join(sorted(title_tokens(post.title)))
         # what one search alone found is a dead end for the posts that never get a second one, and for them only
         ends = [product, f"{product}|one search"] if guard is not None and guard.one_search_only(lead.channel_name, post.title, shop, reduced=reduced) else [product]
         known = ebay_uk.is_cached(query)

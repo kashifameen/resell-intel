@@ -623,7 +623,7 @@ class SearchEvent(Base):
 
 
 class SneakerMention(Base):
-    """Look-only count of products mentioned in the sneaker channels (one-week study; nothing reaches the feed)."""
+    """Look-only count of products mentioned in the sneaker channels (one-week study, to 28 Dec 2026; services/demand.py counts orders)."""
 
     __tablename__ = "sneaker_mentions"
 
@@ -635,6 +635,17 @@ class SneakerMention(Base):
     count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class WearOrder(Base):
+    """Orders of one shoe or garment in the checkout logs on one day (services/demand.py). Names of goods only."""
+
+    __tablename__ = "wear_orders"
+
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    product_key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    title: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
 
 class WatchItem(Base):

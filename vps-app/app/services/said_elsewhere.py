@@ -14,7 +14,7 @@ from typing import Iterable
 from app.services import card_games
 from app.services.card_box import is_card_product
 from app.services.edition_guard import _COLOURS, _CONSOLES, _HARDWARE_RE, _PLATFORMS, _plain, _size, _sizes_ml, lanes_of, read
-from app.services.lanes import BOOK, FRAGRANCE, GAME, JELLYCAT, NO_DOWNLOAD_FROM, POPMART, VINYL, other_goods
+from app.services.lanes import BOOK, FRAGRANCE, GAME, JELLYCAT, NO_DOWNLOAD_FROM, POPMART, VINYL, is_worn, other_goods
 from app.services.monitor_embed import _TITLE_RE, first_shop_url, read_monitor_post
 from app.services.same_item import MEMORY_GB, has_one_storage, storages
 
@@ -199,8 +199,8 @@ def _gear(own: str) -> bool:
 def full_title(title: str, text: str, url: str = "") -> str:
     """The title with what the post says elsewhere behind it, or "" when the post contradicts itself."""
     title = title or ""
-    if not title:
-        return ""
+    if not title or is_worn(title):
+        return title  # (streetwear.titled() put the style code behind it when the post came in)
     url = url or first_shop_url(text)
     text = _this_embed(title, text)
     raw = [(label.lower(), value) for label, value in _FIELD_RE.findall(text)]
