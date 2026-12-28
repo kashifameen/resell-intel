@@ -26,7 +26,7 @@ import json
 import logging
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo
@@ -194,6 +194,13 @@ def _checkout(lead: NormalizedLead, post: MonitorPost) -> dict[str, Any]:
     return {"cart_url": cart_link_in(lead.unified_text, unwrap_affiliate(post.product_url)), "codes": tuple(voucher_codes(lead.unified_text))}
 
 
+def _one_opening(at: str, told: str) -> bool:
+    """Pieces that open within minutes of each other are told once. Another shop hours later is another chance."""
+    if len(at) < 16 or len(told) < 16:
+        return at[:10] == told[:10]
+    return abs(datetime.fromisoformat(at) - datetime.fromisoformat(told)) <= timedelta(minutes=45)
+
+
 def _opens_now(promise: dict | None, number: int, now: str, told_at: float) -> str | None:
     """The announced day and hour that a post of now opens: the very piece that was announced, or any piece of the same names once it is time.
     None when nothing was announced or the opening was told. Whatever else of these names was told in between takes nothing away."""
@@ -201,7 +208,7 @@ def _opens_now(promise: dict | None, number: int, now: str, told_at: float) -> s
         return None
     pieces, opened = promise.get("pieces", {}), promise.get("opened", [])
     for piece, at in pieces.items():
-        if at[:10] not in {told[:10] for told in opened} and (piece == str(number) or at and at <= now or not at and promise["at"] > told_at):
+        if not any(_one_opening(at, told) for told in opened) and (piece == str(number) or at and at <= now or not at and promise["at"] > told_at):
             return at
     return None
 
