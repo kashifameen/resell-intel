@@ -274,6 +274,10 @@ class FastPrice:
                                             few=lead.few_sales if lead.too_few_sales and not lead.no_profit else None, seen=matches)
 
         two_agree = len(matches) == 2 and max(c.price_gbp for c in matches) <= min(c.price_gbp for c in matches) * 1.25
+        if len(matches) < MIN_MATCHES and not two_agree and is_worn(post.title) and len(same_ones) >= MIN_MATCHES:
+            lead.unsettled = same_ones  # a box logo hoodie, and nobody says of which year. No dead end: next week somebody may
+            unsettled("not_priced_odd_prices")
+            return None
         if len(matches) < MIN_MATCHES and not two_agree and of_several_kinds(post.title, usable):
             dead_end(UNSAID)  # enough was sold, so what other shops ask does not settle it either
             return None

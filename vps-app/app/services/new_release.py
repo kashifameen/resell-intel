@@ -73,6 +73,7 @@ KEPT_FOR_COLLECTORS = 2  # of those six: they are the ones that pay, and come at
 # Collections of shoes and clothes a day, beside those six. Each kind of news has its own places, so that leftovers and announcements
 # do not take those of a drop that is there now
 WORN_A_DAY = {"LIMITED DROP": 3, "COMING DROP": 2, "COLLABORATION REDUCED": 1, "SELLING FAST": 1}
+MAYBE_WORTH = 15.0  # what the cheapest of the sales must leave, when they do not say of which season or release they are
 WORN_AGAIN_DAYS = 3  # the same names with a piece that was not there before
 WORN_QUIET_DAYS = 14  # the same names with what was there already
 REMEMBERED_DAYS = 60  # a pre-order is posted again and again until it is out
@@ -330,6 +331,10 @@ class NewReleaseAlert:
                 or (lead.too_few_sales and lead.few_sales and max(s.price_gbp for s in lead.few_sales) <= post.price):
             return ""
         said = said.replace("No sales yet", "No matching eBay UK sales found")
+        sold = sorted(s.price_gbp for s in lead.unsettled)
+        if sold:
+            said = f"Sold for £{sold[0]:.0f} to £{sold[-1]:.0f} on eBay UK, but the sales do not say which season or release they are of: value unknown"
+        maybe = bool(sold) and self._makes(None, title, post.price, sold[0]) >= MAYBE_WORTH  # even the cheapest would pay
         orders = streetwear.bought(title)
         ordered = f"{orders} orders in the group's checkout logs since yesterday" if orders >= streetwear.MANY_BUY else ""
         coming = still_to_come(post.title, lead.unified_text)
@@ -340,9 +345,9 @@ class NewReleaseAlert:
         number = self._list(lead, post, drop_items.LIMITED, lane_of(title, post.product_url), title, ". ".join(line for line in (opens, reduced, lost or said, f"{why[:1].upper()}{why[1:]}") if line)[:300],
                             {"out_on": coming.day, "pre_order": True} if coming is not None and coming.day else None)
         collection, today, together = streetwear.collection(title), datetime.now(LONDON).date().isoformat(), streetwear.is_collaboration(title)
-        if not (together or ordered) or not collection:
+        if not (together or ordered or maybe) or not collection:
             return ""
-        tag = "COMING DROP" if coming is not None else "SELLING FAST" if not together else "COLLABORATION REDUCED" if reduced else "LIMITED DROP"
+        tag = "COMING DROP" if coming is not None else "COLLABORATION REDUCED" if together and reduced else "LIMITED DROP" if together or maybe else "SELLING FAST"
         self._limited = {k: v for k, v in self._limited.items() if time.time() - v["at"] < REMEMBERED_DAYS * 86400}
         key = f"worn|{collection}" + {"COMING DROP": "|soon", "COLLABORATION REDUCED": "|less"}.get(tag, "")  # neither keeps the drop itself quiet
         before, soon = self._limited.get(key), self._limited.get(f"worn|{collection}|soon", {}).get("at", 0.0)

@@ -101,7 +101,7 @@ _MODELS: list[tuple[re.Pattern, str, str]] = [(_rx(words), name, maker) for word
     (r"xt[\s-]?(6|4|quest|whisper|pathway|slate|wings)(?:\s+(?:og|(2)))?", "xt{}{}", "salomon"), (r"cross\s+low(?=.*\bsalomon)|(?<=salomon\s)cross\s+low", "crosslow", "salomon"), (r"acs\s+pro", "acspro", "salomon"), (r"speed\s*cross\s*([3-6])?", "speedcross{}", "salomon"), (r"rx\s+(?:slide|moc)", "rxslide", "salomon"),
     (r"speed\s?cats?(?:\s+og)?", "speedcat", "puma"), (r"rs-?x3?", "rsx", "puma"), (r"suedes?(?=\s+(?:classic|xl|crush))", "suede", "puma"), (r"palermo(?=.*\b(?:puma|trainers?|sneakers?|shoes?)\b)", "palermo", "puma"), (r"club\s+c(?:\s+85)?", "clubc", "reebok"), (r"(?:insta)?pump\s+fury", "pumpfury", "reebok"), (r"(?:puma\s+)?mb\.?\s?0?(\d)", "mb{}", "puma"), (r"old\s+skool(?:\s+(36))?", "oldskool{}", "vans"), (r"era(?:\s+95)?(?=\s)", "era", "vans"), (r"sk8-?\s?hi", "sk8hi", "vans"), (r"knu\s+skool", "knuskool", "vans"), (r"(?:classic\s+)?slip-?\s?on(?=.*)", "slipon", ""),
     (r"chuck\s+(?:taylor\s+)?(?:all\s*star\s+)?(?:hi\s+|high\s+)?(?:70s?|1970s?)", "chuck70", "converse"), (r"chuck\s+taylor(?:\s+all\s*star)?|all\s*star(?:s)?(?=\s+(?:hi|high|low|ox|lift|lugged))", "chucktaylor", "converse"), (r"run\s+star\s+(hike|motion|trainer)", "runstar{}", "converse"),
-    (r"(?:classic\s+)?ultra\s+mini(?:\s+ii)?", "uggultramini", "ugg"), (r"(?:classic\s+)?mini\s+(?:ii|boots?)", "uggmini", "ugg"), (r"classic\s+(short|tall)(?:\s+(?:ii|2))?", "uggclassic{}", "ugg"), (r"classic\s+mini(?:\s+(?:ii|2))?", "uggmini", "ugg"), (r"tasmans?", "uggtasman", "ugg"), (r"(?<![\d.])(?:6|six)[\s-]*(?:inch|in|\")(?!\s*-?\s*1\b)", "timb6inch", "timberland"), (r"tazz", "uggtazz", "ugg"), (r"disquettes?", "uggdisquette", "ugg"), (r"lowmel", "ugglowmel", "ugg"), (r"neumel", "uggneumel", "ugg"), (r"goldenstar", "ugggoldenstar", "ugg"),
+    (r"(?:classic\s+)?ultra\s+mini(?:\s+ii)?", "uggultramini", "ugg"), (r"(?:classic\s+)?mini\s+(?:ii|boots?)", "uggmini", "ugg"), (r"classic\s+(short|tall)(?!\s+sleeve)(?:\s+(?:ii|2))?", "uggclassic{}", "ugg"), (r"classic\s+mini(?:\s+(?:ii|2))?", "uggmini", "ugg"), (r"tasmans?", "uggtasman", "ugg"), (r"(?<![\d.])(?:6|six)[\s-]*(?:inch|in|\")(?!\s*-?\s*1\b)", "timb6inch", "timberland"), (r"tazz", "uggtazz", "ugg"), (r"disquettes?", "uggdisquette", "ugg"), (r"lowmel", "ugglowmel", "ugg"), (r"neumel", "uggneumel", "ugg"), (r"goldenstar", "ugggoldenstar", "ugg"),
     (r"bostons?(?=\s+(?:suede|clog|soft|shearling|big|taupe|mocha|mink|braided|eva)|.*\b(?:birkenstock|clog))|(?<=birkenstock\s)bostons?", "boston", "birkenstock"), (r"triple\s*-?\s*s(?=\s|$)", "triples", "balenciaga"), (r"replicas?(?=.*\b(?:sneakers?|trainers?|gat|shoes?)\b)", "margielagat", "margiela"), (r"oversized\s+(?:sole\s+)?(?:sneakers?|trainers?)", "mcqueenoversized", "alexander mcqueen"), (r"arizonas?", "arizona", "birkenstock"),
     (r"1460", "docs1460", "dr martens"), (r"1461", "docs1461", "dr martens"), (r"2976", "docs2976", "dr martens"), (r"jadon", "docsjadon", "dr martens"), (r"7735", "docs7735", "dr martens"),
     (r"wallabees?", "wallabee", "clarks"), (r"cloud\s?(tilt|monster|nova|surfer|boom|runner|\d|x)(?:\s+(\d)(?=\s))?", "cloud{}{}", "on"), (r"(clifton|bondi|speedgoat|mafate|kaha|hopara)(?:\s+(?:speed|l))?\s*(\d+)?", "hoka{}{}", "hoka"), (r"wave\s+(rider|prophecy|mujin|inspire|sky)\s*(\d+)?", "wave{}{}", "mizuno"), (r"hydro\s+moc", "hydromoc", "merrell"), (r"(?<=keen\s)(jasper|uneek|newport|zionic|targhee)", "keen{}", "keen"), (r"ballerinas?", "ballerina", "adidas"),
@@ -134,6 +134,7 @@ _LINE_RE = re.compile(r"\b(?:nuptse|baltoro|denali|retro-?x|home|away|third|four
 _LOOSE = {"hat": {"cap", "beanie"}, "jacket": {"puffer", "fleece", "shell", "bomber", "trackjacket", "coat", "overshirt"}, "coat": {"puffer", "shell", "jacket"}, "top": {"tee", "longsleeve", "trackjacket", "jersey", "crew", "knit"},
           "shirt": {"jersey", "tee", "polo", "overshirt", "longsleeve"}, "knit": {"crew", "fleece", "hoodie"}, "trousers": {"trackpants", "snowpants", "jeans"}, "crew": {"knit"}, "bag": set()}
 _WHOLE_WORDS = frozenset({"jacket", "coat", "top", "shirt", "hat", "knit"})  # says less than "snow jacket" does
+_GEAR = frozenset({"glasses", "helmet", "board", "deck", "bag", "wallet", "belt", "gloves"})
 _BRANDED_ACCESSORY = {"glasses", "helmet", "board", "deck", "socks", "gloves", "scarf", "balaclava", "beanie", "cap", "bag", "wallet", "belt"}
 
 _SHOE_WORD_RE = _rx(r"sneakers?|(?<!elite\s)trainers?(?!\s+(?:box(?:es)?|toolkit|gallery|kit|collection|ball))|shoes?|boots?|footwear|slides?|sliders?|sandals?|mules?|clogs?|loafers?|slippers?|cleats?|kicks")
@@ -282,11 +283,14 @@ _ADDRESS_RE = re.compile(r"https?://\S+|\b[\w-]+\.(?:com|co\.uk)\b\S*", re.IGNOR
 
 
 # Models that nothing else is called; every other name needs its maker, a word for shoes or a size beside it
-_UNMISTAKABLE_RE = re.compile(r"jordan|airforce1|airmax|yeezy|foamposite|hydro|nb|spezial|stansmith|oldskool|sk8hi|knuskool|chuck|shox|vomero|gel|kayano|moonshoe|speedcross|uggtasman|uggtazz|uggclassic|uggultramini|wallabee|total90|cryoshot|airdt|ultraboost")
+_UNMISTAKABLE_RE = re.compile(r"jordan|airforce1|airmax|yeezy|foamposite|hydro|nb|spezial|stansmith|oldskool|sk8hi|knuskool|chuck|shox|vomero|gel|kayano|moonshoe|speedcross|uggtasman|uggtazz|uggultramini|wallabee|total90|cryoshot|airdt|ultraboost")
 _SHOE_SIGN_RE = re.compile(rf"{_SHOE_WORD_RE.pattern}|\b(?:og|protro|qs|sb|gs)\b|\b(?:uk|eu)\s?\d{{1,2}}(?:\.5)?\b|\bdunks?\s+(?:low|high|mid)\b|\bair\s+rift\b|\bbape\s*sta\b", re.IGNORECASE)
 # What else carries such a name, or a maker's among many: electronics, bottles, cards, lamps in the shape of a shoe
 _GADGET_RE = _rx(r"head\s?(?:sets?|phones?)|ear\s?buds?|laptops?|mac\s?book\w*|ipads?|kindle|tablets?|galaxy\s+(?:tab|s\d+|watch|book)|quadro|geforce|graphics\s+card|soundbar|speakers?|tv|oled|qled|set[\s-]top|top\s+box|sleeping\s+bags?|tents?|"
                  r"(?:night\s+|desk\s+|lava\s+|table\s+)?lamps?|night\s?lights?|wall\s+art|ornaments?|baubles?|clocks?|whisk(?:y|ey)|single\s+malt|\d+\s?cl|squishmallows?|vintage\s+collection|marvel\s+legends|elite\s+trainer|etbs?|paradox\s+rift|manga|"
+                 r"cricket|base\s?ball\s+bats?|rackets?|racquets?|golf\s+(?:clubs?|balls?|bags?|stand|cart|sets?)|(?:workout|weight|gym)\s+bench(?:es)?|benches|championship\s+(?:title\s+)?belts?|title\s+belts?|calendars?|make-?\s?up|skin\s?care|"
+                 r"(?:eye\s?shadow|make-?\s?up|lip|face)\s+palettes?|eye\s?shadow|beauty(?=.*\b(?:gift|set|box|bag)\b)|percolator|coffee\s+(?:makers?|machines?|beans|pods)|cocoa\s+(?:set|powder|tin)|camping\s+(?:stoves?|tents?|chairs?|tables?)|stoves?|hobby\s+horse|"
+                 r"dog\s+(?:coats?|jumpers?|jackets?|beds?|leads?|bowls?)|for\s+dogs|dress(?:ing)?[\s-]?up|(?:signature|match|game|official|tennis|rugby|soccer)\s+balls?(?!\s+(?:shirts?|jerseys?|shorts?|shoes?|boots?|tees?|hood\w*))|"
                  r"dewalt|makita|milwaukee|power\s+tools?|tool\s+bags?|combi\s+(?:drill|kit)|tanning|4k|ultra\s+hd|box\s?set\s+volumes?|cookie\s+jar|money\s?box|planters?|ice\s+cube|air\s+fryer|bikes?|scooters?|treadmill")
 # "NB MR530SG": the number stands in the code. (The 990's version does not: "M990GL6")
 _NB_CODE_RE = re.compile(r"(?<![A-Za-z0-9])(M|MR|U|W|WR|BB|ML|WL|MS|WS|MT|CT|GR|GS|PS)(530|550|574|2002R?|1906R?|9060|1000|327|740|610|650R?)[A-Z]{1,3}\d{0,2}(?![A-Za-z0-9])")
@@ -431,8 +435,8 @@ def kind_of(title: str) -> str:
     makers = said.makers - _LICENCES  # "Star Wars Stormtrooper Socks" are merchandise
     if said.shoes and (makers or said.models):
         return SNEAKERS
-    if said.kind == "glasses" and not makers & (_HOT_LABELS | _ARTISTS):
-        return ""  # a Ray-Ban or an Oakley has a model of its own: they are told apart like any other product
+    if said.kind in _GEAR and not (makers & _HOT_LABELS or makers & _ARTISTS and len(makers) > 1):
+        return ""  # a golf bag, a helmet, a skateboard: told apart and priced like any other product, unless a drop brought them
     if said.kind and makers:
         return CLOTHES
     if said.codes and said.makers & _SHOE_MAKERS and not said.kind and any(colour for _, colour in said.codes):
@@ -672,29 +676,60 @@ def _sizes_of(title: str) -> list[float]:
 _EVERY_SEASON = frozenset({"boxlogo", "triferg", "logo", "box", "small", "classic", "arc", "tri", "ferg", "basic", "p", "script", "motion"})
 
 
+def _newer(code: str, than: str) -> bool:
+    """Nike counts its style codes up: 840606 (2015), CU1110 (2020), DZ5485 (2022), FV5029 (2025)."""
+    ours, theirs = (re.match(r"[A-Z]*", c)[0] for c in (code, than))
+    return ours > theirs
+
+
+def every_season(title: str) -> bool:
+    """A piece that Supreme or Palace bring out again every season under the same name: a box logo hoodie of 2016 is worth another price."""
+    said = read(title)
+    return bool(not said.shoes and said.makers and said.makers <= {"supreme", "palace"}) and not set(own_words(said)) - _EVERY_SEASON
+
+
+def _by_age(season: str) -> tuple[int, int]:
+    """To put seasons in order: autumn comes after the summer of its year."""
+    year = re.search(r"\d\d$", season)
+    return int(year[0]) if year else 0, {"ss": 1, "fw": 2}.get(season[:2], 0)
+
+
 def considered(title: str, sales: list, today: date | None = None) -> list:
     """Which of the matching sales say what this one is worth, where the post leaves something open: ``sales`` have a title and a price_gbp.
 
-    * a colour that came out more than once: the cheapest of the releases, never a mixture;
+    * a colour that came out more than once: the cheapest of the releases, never a mixture. The listings without a code may be of the dearer
+      one, so they count only as far as they cost about the same;
     * Supreme's and Palace's yearly pieces: only sales that name this season, because the others may be ten years old;
-    * shoes whose small and large sizes sell far above the usual ones: the usual ones;
+    * shoes whose small and large sizes sell far above the usual ones: the usual ones (of a women's shoe the usual ones are the small);
     * a colour or a design that the post does not name: the cheaper half."""
     said, kept = read(title), list(sales)
     middle = lambda some: median(c.price_gbp for c in some)  # noqa: E731
-    if said.shoes and not said.codes:
+    if said.shoes and not colour_unsaid(title):
         releases: dict[str, list] = {}
         for c in kept:
             if code := next((style + colour for style, colour in read(c.title).codes if colour), ""):
                 releases.setdefault(code, []).append(c)
-        if len(releases) > 1 and not colour_unsaid(title):
-            cheapest = min(releases.values(), key=middle)
-            coded = {id(c) for some in releases.values() for c in some} - {id(c) for c in cheapest}
-            kept = [c for c in kept if id(c) not in coded and c.price_gbp <= middle(cheapest) * 1.3]
-    if not said.shoes and said.makers <= {"supreme", "palace"} and said.makers and not said.season and not {w for w in own_words(said)} - _EVERY_SEASON:
-        kept = [c for c in kept if read(c.title).season]  # (an old one was no match at all)
+        most = max(releases.values(), key=len, default=[])
+        usual = next((code for code, some in releases.items() if some is most), "")
+        for code, some in list(releases.items()):
+            # one pair alone: of a children's size and the seller did not say so, or under a code older than the others'. A newer code is a new release
+            childs = "women" not in said.ages and bool(sizes := _sizes_of(some[0].title)) and max(sizes) < 6 and len(kept) > 2
+            if len(some) == 1 and (childs or len(most) >= 3 and not _newer(code, usual)):
+                kept = [c for c in kept if c is not some[0]]
+                del releases[code]
+        if releases:
+            cheapest = middle(min(releases.values(), key=middle))
+            dearer = {id(c) for some in releases.values() if middle(some) > cheapest * 1.15 for c in some}
+            coded = {id(c) for some in releases.values() for c in some}
+            kept = [c for c in kept if id(c) not in dearer and (id(c) in coded or c.price_gbp <= cheapest * 1.3)]
+    if every_season(title):
+        seasons = {_by_age(season): season for c in kept if (season := read(c.title).season)}  # (an old one was no match at all)
+        newest = said.season or (seasons[max(seasons)] if seasons else "")
+        kept = [c for c in kept if (season := read(c.title).season) and _same_season(newest, season, today or date.today())]
     if said.shoes:
-        usual, others = ([c for c in kept if (sizes := _sizes_of(c.title)) and all(7 <= n < 11.5 for n in sizes) == want] for want in (True, False))
-        if len(usual) >= 2 and len(others) >= 2 and middle(others) > middle(usual) * 1.25:
+        least, most = (3, 7) if "women" in said.ages or "men" not in said.ages and any(m.startswith("ugg") for m in said.models) else (7, 11.5)
+        usual, others = ([c for c in kept if (sizes := _sizes_of(c.title)) and all(least <= n < most for n in sizes) == want] for want in (True, False))
+        if len(usual) >= max(2, (len(usual) + len(others)) / 3) and len(others) >= 2 and middle(others) > middle(usual) * 1.25:
             kept = [c for c in kept if c not in others and c.price_gbp <= middle(usual) * 1.25]
     if loosely(title) and kept:
         half = sorted(c.price_gbp for c in kept)[: (len(kept) + 1) // 2]

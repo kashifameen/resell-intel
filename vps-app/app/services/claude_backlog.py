@@ -314,7 +314,7 @@ class ClaudeBacklog:
         from app.services.product_key import plain_title
         from app.services.product_memory import post_title
         from app.services.said_elsewhere import other_height, told_height, told_title
-        from app.services.same_item import is_same_item
+        from app.services.same_item import agreeing, is_same_item
 
         if contradicts_itself(row.raw_text or ""):
             logger.info("Claude's valuation of %s left out: the post says two things about what it sells", title[:80])
@@ -324,6 +324,8 @@ class ClaudeBacklog:
         height = told_height(shop_title, row.raw_text or "")
         worn = is_worn(shop_title)  # "Jordan 4 White Cement" is not to be valued from "Travis Scott x Jordan 4"
         same = [c for c in comps if not other_edition(shop_title, c.title) and not other_height(height, c.title) and (not (worn or by_name(shop_title, c.title)) or is_same_item(shop_title, c))]
+        if worn:
+            same = agreeing(shop_title, same)  # the same choice as the quick check makes: no mixture of two releases, or of ten seasons
         same = one_kind(shop_title, same, comps)  # ("Throne of Glass Box Set", and all but one of its sales are of the hardback one)
         needed = 2 if len(same) < len(comps) or worn or lanes_of(shop_title) else 0  # in the resell lanes a stated average alone is no proof
         if other_edition(shop_title, title) or len(same) < needed or undecided(shop_title, [c.title for c in same]):

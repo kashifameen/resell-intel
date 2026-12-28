@@ -622,3 +622,99 @@ def test_nobodys_name_is_shown_kept_or_counted_as_another_shoe(app, client):
         kept = str([tuple(r) for r in db.execute(sql("SELECT product_key, title FROM wear_orders"))]).lower()
     shown = str(client.get("/api/wear-orders").json()).lower()
     assert "nike kobe 6" in shown and not any(word in kept + shown for word in ("jd1995", "john", "smith", "priya", "patel", "brown", "kash"))
+
+
+# ---- what the review of the prices found (28 Dec 2026) -------------------------------------------------------------------
+def prices(title, *sales):
+    return [c.price_gbp for c in agreeing(title, [sale(p, t, n) for n, (p, t) in enumerate(sales, 1)], TODAY)]
+
+
+@pytest.mark.parametrize("title", [
+    "Oakley Flight Deck L Prizm Snow Goggles Matte Black", "Oakley MOD5 MIPS Snow Helmet Matte White", "Salomon Huck Knife Snowboard 155cm", "adidas XT 1.0 Cricket Bat Short Handle", "YSL Beauty Advent Calendar 2026 Boots Exclusive",
+    "KAWS Companion Skateboard Deck Set", "Nike Air Hybrid 2 Golf Stand Bag", "Reebok Professional Deck Workout Bench", "Dior Holiday Makeup Set with Couture Pouch", "The North Face Base Camp Duffel Bag Large", "Patagonia Black Hole Duffel 55L",
+    "UFC Champion Belt Full Size Adult Leather", "WWE Superstar Championship Title Belt Replica Limited Edition", "Wilson NBA Champion Basketball Michael Jordan 23 Signature Ball", "Coleman Classic Short Camping Stove"])
+def test_goods_that_nobody_wears_are_priced_as_they_always_were(title):
+    assert lane_of(title) not in (SNEAKERS, STREETWEAR) and why_not_worth(title, 100.0, None, "https://www.argos.co.uk/product/1") != NO_EDGE
+
+
+@pytest.mark.parametrize("title,lane", [
+    ("Palace - Men's Oakley Backpack - (Black)", STREETWEAR), ("Palace Oakley Ski Goggles White", STREETWEAR), ("Supreme/The North Face Duffle Bag Red", STREETWEAR), ("Stussy 8 Ball Fleece Jacket Black", STREETWEAR),
+    ("Fear of God Essentials Hoodie Cocoa", STREETWEAR), ("Puma LaMelo Ball MB.05", SNEAKERS), ("UGG Classic Short II Boot Chestnut", SNEAKERS)])
+def test_a_drops_own_bag_and_a_name_that_sounds_like_goods_stay_worn(title, lane):
+    assert lane_of(title) == lane
+
+
+CAT, FOUND = "Air Jordan 4 Retro 'Black Cat'", "Air Jordan 1 Retro High OG 'Lost and Found'"
+
+
+def test_one_sale_under_another_code_does_not_throw_away_the_good_ones():
+    good = [(p, "Air Jordan 1 Retro High OG Lost and Found DZ5485-612 UK 9 New") for p in (330, 333, 336, 338, 341, 345)] + [(336, "Jordan 1 High OG Lost and Found UK 9 New")]
+    assert 165 not in prices(FOUND, *good, (165, "Jordan 1 High OG Lost and Found FD1437-612 UK 5 New")) and len(prices(FOUND, *good, (165, "Jordan 1 High OG Lost and Found FD1437-612 UK 5 New"))) == 7
+    assert len(prices(FOUND, *good, (320, "Jordan 1 High OG Lost and Found FD1437-612 new"))) >= 7  # about the same price: nothing to choose between
+
+
+def test_sales_that_name_no_release_do_not_outvote_the_one_that_is_out_now():
+    old = [(p, "Jordan 4 Retro Black Cat UK 9 new") for p in (590, 595, 600, 605, 610)]
+    assert prices(CAT, (195, "Air Jordan 4 Retro Black Cat FV5029-010 UK 9"), (198, "Air Jordan 4 Black Cat FV5029-010 UK 8"), *old) == [195, 198]
+    assert prices(CAT, (195, "Air Jordan 4 Retro Black Cat FV5029-010 UK 9"), *old) == [195]
+
+
+def test_a_box_logo_is_worth_what_this_seasons_sold_for():
+    hood = "Supreme Box Logo Hooded Sweatshirt Black"
+    this, last, undated = ([(p, f"{hood} {season} Size L BNWT".replace("  ", " ")) for p in some] for season, some in (("FW26", (172, 175, 178)), ("FW25", (325, 330, 335, 340)), ("", (410, 420, 430, 440))))
+    assert prices(hood + " FW26", *this, *undated) == prices(hood, *this, *last) == [172, 175, 178]
+
+
+def test_a_womens_shoe_is_priced_from_womens_sizes():
+    title = "Nike Air Jordan 1 Retro High OG Women's 'Satin Bred'"
+    sales = [(p, f"Nike Air Jordan 1 Retro High OG Womens Satin Bred UK {s} BNIB") for p, s in ((205, 3.5), (208, 4), (209, 4.5), (210, 5), (212, 5.5), (215, 6), (150, 8), (155, 8.5))]
+    kept = prices(title, *sales)
+    assert {205, 208, 209, 210, 212, 215} <= set(kept)
+
+
+@pytest.mark.parametrize("title,sales,deals", [
+    (CAT, [(600, "Air Jordan 4 Black Cat CU1110-010 UK 9"), (610, "Jordan 4 Retro Black Cat CU1110-010 UK 8 new"), (605, "Jordan 4 Black Cat CU1110-010 UK 10 new"), (195, "Air Jordan 4 Retro Black Cat FV5029-010 UK 9"), (198, "Jordan 4 Black Cat FV5029-010 UK 8 BNIB")], 0),
+    ("Supreme Box Logo Hooded Sweatshirt Black", [(p, "Supreme Box Logo Hooded Sweatshirt Black Size L BNWT") for p in (415, 420, 430, 440)], 0),
+    (CAT, [(p, "Air Jordan 4 Retro Black Cat FV5029-010 UK 9") for p in (300, 305, 310)], 1)])
+def test_the_hourly_check_leaves_the_same_sales_out_as_the_quick_one(app, monkeypatch, title, sales, deals):
+    async def quiet(deal, *a, **k):
+        return True
+
+    monkeypatch.setattr("app.services.worker.dispatch_user_notifications", quiet)
+    page = "https://www.size.co.uk/product/cat/1/"
+    with app.state.session_factory() as db:
+        row = BacklogLead(dedup_hash="h2", channel_name="uk-deals", raw_text=f"[Embed 1]\nTitle: {title}\nURL: {page}\nPrice: £189.99", buy_url=page, buy_price_gbp=189.99, search_query=title)
+        db.add(row)
+        db.commit()
+        number = row.id
+    comps = [{"price_gbp": p, "title": t, "url": f"https://www.ebay.co.uk/itm/12000000{i}"} for i, (p, t) in enumerate(sales)]
+    asyncio.run(app.state.claude_backlog.import_valuations({"valuations": [{"id": number, "title": title, "avg_sold_price_gbp": 600, "comps": comps}]}))
+    with app.state.session_factory() as db:
+        assert [d.avg_sold_price_gbp for d in db.query(Deal) if d.qualified] == [305.0] * deals
+
+
+@pytest.mark.parametrize("sold,told_of", [((298, 300, 305, 310, 315), True), ((150, 300, 305, 310, 315), False)])
+def test_sales_that_do_not_say_the_season_are_told_as_that(app, launch, monkeypatch, sold, told_of):  # noqa: F811
+    told, hood = heard(app, monkeypatch), "Supreme Box Logo Hooded Sweatshirt Black"
+    alerts = launch([sale(p, f"{hood} Size L BNWT", n) for n, p in enumerate(sold, 1)], post(hood, "https://uk.supreme.com/products/box-logo", "£158.00", "supreme-uk"))[0]
+    assert alerts == [] and len(told) == told_of and "do not say which season" in drops(app)[0][3]
+    if told_of:
+        title, body = hit_alert(told[0])
+        assert title.startswith("LIMITED DROP: Supreme") and "Sold for £298 to £315" in body and "value unknown" in body
+
+
+def test_reduced_trainers_leave_a_search_for_the_drop(app):
+    guard, cut, good = SearchGuard(app.state.settings, app.state.session_factory), "New Balance Men's 650R Leather Low-Top Trainers", "Travis Scott x Air Jordan 1 Low OG Velvet Brown"
+    monkey = SimpleNamespace(paid_plan=True, spare=lambda **k: 50, has_spare=lambda **k: True, left_today=lambda: 100, on_pace=lambda: 50, day_total=lambda: 136)
+    from app.services import ebay_uk
+    before, ebay_uk.COMPSAPI = ebay_uk.COMPSAPI, monkey
+    try:
+        assert [guard.spend("uk-deals", cut) for _ in range(2)] == ["", ""]
+        assert guard.spend("uk-deals", cut) and guard.has_to_wait("uk-deals", cut) and not guard.has_to_wait("uk-deals", good)
+        assert guard.spend("uk-deals", good) == "" and guard.spend("uk-deals", good)  # three an hour for both kinds together, as before
+        guard.refund("uk-deals", cut)
+        assert guard.spend("uk-deals", cut) == ""
+        guard._data["recent"], guard._data["lanes_cuts"] = [], 5
+        assert guard.spend("uk-deals", cut) and guard.spend("uk-deals", good) == ""
+    finally:
+        ebay_uk.COMPSAPI = before
