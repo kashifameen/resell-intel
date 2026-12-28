@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.models import Drop, DropItem, Raffle, SentAlert, web_link
+from app.services import streetwear
 from app.services.lanes import VINYL
 from app.services.one_card import page_of as shop_page
 from app.services.scarcity import CAPPED, UNSTATED, VAULT
@@ -360,12 +361,27 @@ def note_alerted(session_factory: sessionmaker[Session], number: int, url: str, 
         logger.warning("Could not note who was told: %s", exc.__class__.__name__)
 
 
+_ONCE_CLAIMED = "A model that sells above the shop's price"
+
+
+def _take_back(db: Session) -> None:
+    """Until 28 Dec 2026 a card said of a shoe that its model sells above the shop's price. Nobody knows that of the Jordan Hydro 11, and it leaves next to
+    nothing after fees on the Nike Mind 001. Those leave the list unless a phone was told of them; the others say what is known."""
+    for row in db.execute(select(DropItem).where(DropItem.note.contains(_ONCE_CLAIMED))).scalars().all():
+        why = streetwear.edge(row.title, buyers=0)
+        if why or row.told_to:
+            row.note = row.note.replace(_ONCE_CLAIMED, f"{why[:1].upper()}{why[1:]}" if why else "Little or nothing is left after fees")
+        else:
+            db.delete(row)
+
+
 def tidy(session_factory: sessionmaker[Session], now: datetime | None = None) -> int:
     """What has been gone, or not been seen, for two months leaves the list."""
     old = (now or datetime.now(timezone.utc)) - timedelta(days=KEEP_DAYS)
     try:
         with session_factory() as db:
             n = db.execute(delete(DropItem).where(DropItem.seen_at < old, DropItem.changed_at < old)).rowcount
+            _take_back(db)  # (after the line above: it compares times, and those of rows already read carry no zone)
             db.commit()
             return n
     except Exception as exc:

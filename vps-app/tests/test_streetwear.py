@@ -365,7 +365,8 @@ def test_a_watch_for_a_brand_hears_of_shoes_only_when_it_names_shoes(app, client
 # ---- announced beforehand: the daily research list -------------------------------------------------------------------------------
 @pytest.mark.parametrize("lane,title,told", [
     (SNEAKERS, "Corteiz x Nike Shox R419 Black Widow", True), (STREETWEAR, "Palace x Oakley Snow Collection", True), (STREETWEAR, "Supreme x The North Face Spring Collection", True),
-    (STREETWEAR, "Palace Winter 2026 Week 7", False), (SNEAKERS, "Nike Kobe Air Force 1 Low Protro 'Coals'", False), (SNEAKERS, "adidas Samba OG Black", None),
+    (STREETWEAR, "Palace Winter 2026 Week 7", False), (SNEAKERS, "Nike Kobe 6 Protro 'Reverse Grinch'", False), (SNEAKERS, "adidas Samba OG Black", None),
+    (SNEAKERS, "Nike Kobe Air Force 1 Low Protro 'Coals'", None),  # offered at under half the shop's price before it was out in Britain
 ])
 def test_a_drop_with_a_date_is_on_the_calendar_and_a_collaboration_is_told_before_it_opens(lane, title, told):
     entry = {"lane": lane, "kind": "drop", "title": title, "edition": "", "opens": "2027-01-01T11:00", "url": "https://www.nike.com/gb/launch/t/x" if lane == SNEAKERS else "https://shop.palaceskateboards.com/", "price_gbp": None}

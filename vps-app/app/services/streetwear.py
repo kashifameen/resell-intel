@@ -985,9 +985,14 @@ def key(title: str) -> str:
 _ARTISTS = frozenset({"travis scott", "virgil abloh", "off white", "corteiz", "palace", "supreme", "patta", "jjjjound", "joe freshgoods", "aime leon dore", "fragment", "union", "concepts", "sacai", "nigel sylvester", "a few good kids", "tekken", "one piece", "costco", "jarritos",
                       "powerpuff girls", "caitlin clark", "drake", "nocta", "bape", "stussy", "denim tears", "awake", "kith", "cactus plant flea market", "satoshi nakamoto", "undefeated", "clot", "ambush", "slam jam", "salehe bembury", "action bronson", "cecilie bahnsen", "kiko kostadinov",
                       "bad bunny", "pharrell", "stone island", "marvel", "star wars", "pokemon", "rockstar", "well off forever", "lil yachty", "tiffany", "wasted youth", "free the youth", "verdy", "martine rose", "solefly", "lorenzog", "ducks of a feather", "doernbecher", "social status", "a ma maniere", "bodega", "atmos", "parra", "born x raised", "feature", "syna world"})
-# Models that sell above the shop's price more often than not, in any colour
-_HOT_MODELS = frozenset({"kobe4", "kobe5", "kobe6", "kobe8", "mind002", "cryoshot", "hydro11", "shoxr419", "jellyfish"})
-# These do in the old colours only: black, cement, bred. The names are what a title can say of that
+# Models that have sold above the shop's price in many colours. Not in all: the Kobe 6 "Coals", the most ordered shoe of Christmas 2026, went for
+# less than Nike asked three days later. So this opens a search and says "people look for", never that it pays
+_HOT_MODELS = frozenset({"kobe4", "kobe5", "kobe6", "kobe8", "mind002", "cryoshot", "shoxr419", "jellyfish"})
+_LOOKED_FOR = "a model many people look for"
+# Scarce colours of a model whose common ones are mostly to be had: Nike Mind 001 Blackened Blue (about £208), Speed Red (£157) and Team Red (£168; these two undated)
+_HOT_CODES = frozenset({("HQ4307", "400"), ("HQ4307", "101"), ("HQ4307", "601")})
+# These have done so in some old colours: black, cement, bred. Not always: the Jordan 4 Bred and the Jordan 11 Space Jam of 2026 went for no more than they cost.
+# The names are what a title can say of that
 _RETROS = frozenset({"jordan1", "jordan3", "jordan4", "jordan5", "jordan11"})
 _GOOD_NAMES = re.compile(r"\b(?:black\s+cat|white\s+cement|black\s+cement|bred|wolf\s+grey|space\s+jam|concord|gamma\s+blue|lost\s*(?:&|and|\+)?\s*found|chicago|shattered\s+backboard|metallic|military\s+(?:black|blue)|fire\s+red|cool\s+grey|royal|shadow|infrared|legend\s+blue|cherry|jubilee|gratitude|playoffs?|bin\s+23)\b", re.IGNORECASE)
 # Clothes: a name whose own goods sell above it, and names that do only with a partner
@@ -1013,7 +1018,7 @@ _NEARLY_FREE, _KEEPS_LITTLE = 0.85, frozenset({"puma", "reebok", "mizuno", "sauc
 _WARM = frozenset({"puffer", "fleece", "jacket", "coat", "shell"})
 _WARM_NAMES = _KEEPS[0.40] | {"the north face", "carhartt", "barbour", "cp company", "parajumpers", "belstaff"}
 # Shoes whose colours keep a price near the shop's: a third off is already a profit
-_KEEPS_MODELS = _RETROS | _HOT_MODELS | {"jordan2", "jordan6", "jordan7", "jordan8", "jordan9", "jordan10", "jordan12", "jordan13", "jordan14", "jordan17", "nb990v3", "nb990v4", "nb991v1", "nb991v2", "nb992v", "nb993v", "foamposite", "foampositeone", "foampositepro", "jellyfish", "mind001", "uggtasman", "uggtazz", "uggultramini"}
+_KEEPS_MODELS = _RETROS | _HOT_MODELS | {"hydro11", "jordan2", "jordan6", "jordan7", "jordan8", "jordan9", "jordan10", "jordan12", "jordan13", "jordan14", "jordan17", "nb990v3", "nb990v4", "nb991v1", "nb991v2", "nb992v", "nb993v", "foamposite", "foampositeone", "foampositepro", "jellyfish", "mind001", "uggtasman", "uggtazz", "uggultramini"}
 _WORN_ALL_YEAR = frozenset({"airmaxplus", "airmaxplus3", "airmaxplusdrift", "airmax95", "airmaxdn", "airmaxdn8"})  # asked for in Britain in any colour
 _TECH_FLEECE_RE = re.compile(r"\btech\s+fleece\b", re.IGNORECASE)
 _PLAIN_WORTH = frozenset({"hoodie", "ziphood", "jersey", "puffer", "bomber", "tracksuit", "trackjacket"})
@@ -1033,7 +1038,7 @@ def _unknown_partner(title: str, said: Worn) -> str:
     """"LorenzOG x Nike Air Max 95": a partner that is on no list here is a partner all the same."""
     m = _PARTNER_RE.search(_plain(title))
     name = (m["first"] or m["second"] or "").strip(" -'\"") if m else ""
-    return "" if not name or _NO_PARTNER.search(name) or all(w in _BENIGN or w in _DESCRIBES or w in _COLOUR_OF for w in name.lower().split()) or read(name).makers & (_SHOE_MAKERS | _LEAGUES) else name
+    return "" if not name or name.lower() in {"kobe", "kobe bryant"} or _NO_PARTNER.search(name) or all(w in _BENIGN or w in _DESCRIBES or w in _COLOUR_OF for w in name.lower().split()) or read(name).makers & (_SHOE_MAKERS | _LEAGUES) else name
 
 
 _WRITTEN = {"bape": "BAPE", "jjjjound": "JJJJound", "asics": "ASICS", "ugg": "UGG", "kaws": "KAWS", "nocta": "NOCTA", "bmw": "BMW", "crtz": "Corteiz", "sp5der": "Sp5der", "cp company": "CP Company", "kith": "Kith", "ami": "AMI", "cdg": "CDG",
@@ -1097,7 +1102,8 @@ def _together(makers: Iterable[str]) -> bool:
 def edge(title: str, price: float | None = None, was: float | None = None, buyers: int | None = None) -> str:
     """Why this shoe or garment may sell for more than it costs, or "" when it is an ordinary one. It decides whether to look, never what it is worth.
 
-    ``buyers``: how many orders the checkout logs of the last two days have for it (``bought``). Nothing else tells as much, and it is free."""
+    ``buyers``: how many orders the checkout logs of the last two days have for it (``bought``). It is free and early, but no sign of a profit:
+    of the shoes ordered most from 22 to 28 Dec 2026 nearly all lost money after fees. It opens a search, nothing more."""
     kind = kind_of(title)
     if not kind or not_the_thing(title) or _SALE_RE.search(title):
         return ""
@@ -1121,14 +1127,14 @@ def edge(title: str, price: float | None = None, was: float | None = None, buyer
         if partner := _unknown_partner(title, said):
             return f"made with {_named([partner])}"
         if said.models & _HOT_MODELS and "football" not in said.versions:
-            return "a model that sells above the shop's price"
-        if "airforce1" in said.models and "kobe" in said.names:
-            return "a model that sells above the shop's price"
+            return _LOOKED_FOR
+        if _HOT_CODES.intersection(said.codes):
+            return "a scarce colour of its model"
         if "dunk" in said.models and "sb" in said.versions and any(w not in _DESCRIBES for w in said.names):
             return "a named SB Dunk"
         if any(m.startswith("oldskool") for m in said.models) and re.search(r"\b(?:lx|premium|otw)\b.*\b36\b|\b36\b.*\b(?:lx|premium|otw)\b", title, re.IGNORECASE):
             return "Vans' premium line"
-        if said.models & _RETROS and "low" not in said.heights and "mid" not in said.heights and _GOOD_NAMES.search(title):
+        if said.models & _RETROS and "low" not in said.heights and "mid" not in said.heights and _GOOD_NAMES.search(title) and not re.search(r"\bhydro\b", title, re.IGNORECASE):  # (the slides of that number)
             return "one of the old colours"
         return ""
     if _together(said.makers):
