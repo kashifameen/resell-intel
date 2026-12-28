@@ -1,8 +1,8 @@
 # Handover: Resell Intel
 
-_Last updated: 28 Dec 2026, night (sneakers and streetwear are read and shown where they resell well: pull request 21; a post that says nothing is left to buy is no longer told as a deal: live, pull request 18, merged at 20:04 UTC on the user's word; the "BIG PRICE CUT" alert and the daily check of the posts blocked on 26 Dec are live: pull request 16, merged at 10:50 UTC on the user's word; "Limited Drops" and the vinyl scarcity filter are live: pull request 14, merged by the user on 26 Dec at 19:38 UTC; pull request 13, "Past alerts" and "Long-term holds", was merged the same day at 16:45 UTC). Update this file at the end of any session that changes things._
+_Last updated: 28 Dec 2026, night (sneakers and streetwear are read and shown where they resell well: live, pull request 21, merged at 04:26 UTC on 28 Dec under the user's standing go-ahead; a post that says nothing is left to buy is no longer told as a deal: live, pull request 18, merged at 20:04 UTC on the user's word; the "BIG PRICE CUT" alert and the daily check of the posts blocked on 26 Dec are live: pull request 16, merged at 10:50 UTC on the user's word; "Limited Drops" and the vinyl scarcity filter are live: pull request 14, merged by the user on 26 Dec at 19:38 UTC; pull request 13, "Past alerts" and "Long-term holds", was merged the same day at 16:45 UTC). Update this file at the end of any session that changes things._
 
-## Sneakers and streetwear: read since 28 Dec 2026 (pull request 21)
+## Sneakers and streetwear: live since 28 Dec 2026, 04:28 UTC (pull request 21, `a1c5054`; the version before it is `70f168c`)
 
 The user, 28 Dec, after a Palace drop they missed: **"Don't drop anything from now on, populate all sections of they have good resell value".** Until then every shoe and most clothes were thrown away at the door, and all channels of the two sneaker hubs were skipped by the word "sneaker". **This replaces the old rule "no footwear".** It does not lift the user's other rules by name: no second-hand or Vinted, no single cards or TCGplayer, no bot evasion, the budgets and caps, and no footwear in the *auction* hunter. Event tickets still stay out.
 
@@ -40,6 +40,8 @@ The user, 28 Dec, after a Palace drop they missed: **"Don't drop anything from n
 **Good to know**
 - Prices of shoes fall by about 13% in the first five weeks, junior sizes sell for about a third less. Most evidence on what resells is American.
 - **Do not point a reader at palaceskateboards.com** (its robots.txt bars Claude's readers), nor at Selfridges, soleretriever, supremecommunity, thedropdate, drop-list, goat, Grailed or eBay pages (they refuse). peachypings.com's terms bar copying its calendar. Coming drops come from the daily research list instead.
+- Seen live at 04:39 UTC: 59 of the 71 channels of the two hubs are watched (the other 12: logs, chat, FAQs, other countries, 2 hidden ones), the first shoe post (`#adidas`) came in and was left out as an ordinary one. It was night: no good drop had come through yet, so **the first real alert is still to be seen**.
+- The three scheduled tasks were changed at 04:35 UTC, only in the sentences about shoes, and read back letter for letter: the radar (lanes `sneakers` and `streetwear` in "drops", at most 8) and both hourly valuers. **To check on 28 Dec:** did the 06:38 run put sneaker drops into issue #3, and does `/drops` show them? Not changed: the weekly channel review (`trig_01DuvC3NiHdHNR2ryWTwa6KT`) and the daily triage still say that footwear stays out; that is superseded.
 - Next: `/api/blocked?reason=ordinary_shoes` of the first days, to look for something good that was left out; `/api/channels` for what the new channels bring; whether 3 notices a day are too many or too few.
 
 ## Nothing left to buy: live since 27 Dec, 20:07 UTC (pull request 18, `14e7abc`; the version before it is `242f83a`)
