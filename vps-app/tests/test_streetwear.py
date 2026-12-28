@@ -247,7 +247,7 @@ def test_the_missed_palace_drop_is_told_once_and_every_piece_is_on_the_page(app,
     assert [h.price_gbp for h in told] == [198.0] and told[0].page.startswith("/drops?show=")
     title, body = hit_alert(told[0])
     assert title.startswith("LIMITED DROP: Palace") and "No sales yet, value unknown" in body and "profit" not in body.lower()
-    assert [(d[1], d[2]) for d in drops(app)] == [(STREETWEAR, "Dover Street Market")] * 3 and "Made with oakley and palace" in drops(app)[0][3]
+    assert [(d[1], d[2]) for d in drops(app)] == [(STREETWEAR, "Dover Street Market")] * 3 and "Made by Palace and Oakley" in drops(app)[0][3]
 
 
 def test_a_single_label_is_listed_and_told_only_when_people_are_buying_it(app, launch, monkeypatch):  # noqa: F811
@@ -284,6 +284,26 @@ def test_what_sold_enough_is_an_ordinary_deal(app, launch, monkeypatch):  # noqa
     alerts, _, _ = launch([sale(p, f"Palace x Oakley Fleece Black Camo {s} BNWT", n) for n, (p, s) in enumerate(((330, "M"), (345, "L"), (350, "XL"), (340, "S")), 1)], post(FLEECE, DSM + "fleece"))
     deal, = alerts
     assert told == [] and deal.qualified and deal.category == "clothes" and launch.queries == ["palace oakley black camo fleece"]
+
+
+HOF = "https://www.houseoffraser.co.uk/brand/"
+CUTS = [("New Balance Men's 650R Leather Low-Top Trainers", HOF + "new-balance/x-117262", "£16.00", "£155.00", "New Balance 650R {} UK 9", (62, 66, 70, 74, 80, 84), ("White Black", "Navy", "Green", "Black", "Grey", "Red White")),
+        ("Yeezy Men's Quantum Performance-ready Sneakers", HOF + "yeezy/yeezy-mens-quantum-110398", "£22.00", "£220.00", "Adidas Yeezy QNTM {} UK 9", (95, 105, 110, 125, 128, 140), ("Barium", "Flash Orange", "Onyx", "Sea Teal", "Barium", "Onyx"))]
+
+
+@pytest.mark.parametrize("title,url,price,was,sold,prices,colours", CUTS, ids=["new-balance", "yeezy"])
+def test_the_house_of_fraser_bargains_become_deals_at_a_careful_price(app, launch, monkeypatch, title, url, price, was, sold, prices, colours):  # noqa: F811
+    heard(app, monkeypatch)
+    comps = [sale(p, sold.format(c), n) for n, (p, c) in enumerate(zip(prices, colours), 1)]
+    deal, = launch(comps, post(title, url, price, "frasers-discount", was=was))[0]
+    assert deal.qualified and prices[0] <= deal.avg_sold_price_gbp <= prices[2]
+
+
+def test_four_times_the_price_needs_an_old_price_that_explains_it(app, launch, monkeypatch):  # noqa: F811
+    heard(app, monkeypatch)
+    title, url, _, _, sold, prices, colours = CUTS[0]
+    comps = [sale(p + 60, sold.format(c), n) for n, (p, c) in enumerate(zip(prices, colours), 1)]
+    assert launch(comps, post(title, url, "£16.00", "frasers-discount", was="£60.00"))[0] == []
 
 
 # ---- what the card says -------------------------------------------------------------------------------------------------------

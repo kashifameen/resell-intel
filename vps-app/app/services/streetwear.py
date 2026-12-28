@@ -690,6 +690,16 @@ def _unknown_partner(title: str, said: Worn) -> str:
     return "" if not name or _NO_PARTNER.search(name) or all(w in _BENIGN or w in _DESCRIBES or w in _COLOUR_OF for w in name.lower().split()) or read(name).makers & (_SHOE_MAKERS | _LEAGUES) else name
 
 
+_WRITTEN = {"bape": "BAPE", "jjjjound": "JJJJound", "asics": "ASICS", "ugg": "UGG", "kaws": "KAWS", "nocta": "NOCTA", "bmw": "BMW", "crtz": "Corteiz", "sp5der": "Sp5der", "cp company": "CP Company", "kith": "Kith", "ami": "AMI", "cdg": "CDG",
+            "lorenzog": "LorenzOG", "a few good kids": "A Few Good Kids", "mschf": "MSCHF"}
+
+
+def _named(makers) -> str:
+    """"Palace and Oakley": the label people queue for first."""
+    names = [_WRITTEN.get(m, m.title() if m.islower() else m) for m in sorted(makers, key=lambda m: (m in _SHOE_MAKERS, m not in _HOT_LABELS, m))]
+    return " and ".join(filter(None, [", ".join(names[:-1]), names[-1]]))
+
+
 def is_collaboration(title: str) -> bool:
     """A drop that two names made together, one of them a label people queue for: "Palace x Oakley", "Travis Scott x Jordan"."""
     said = read(title)
@@ -725,9 +735,9 @@ def edge(title: str, price: float | None = None, was: float | None = None, buyer
         return ""  # children's pairs sell a third lower
     if kind == SNEAKERS:
         if partner := next(iter(sorted((said.makers & _ARTISTS) - (_LEAGUES - {"marvel", "star wars", "pokemon"}))), ""):
-            return f"made with {partner}"
+            return f"made with {_named([partner])}"
         if partner := _unknown_partner(title, said):
-            return f"made with {partner}"
+            return f"made with {_named([partner])}"
         if said.models & _HOT_MODELS and "football" not in said.versions:
             return "a model that sells above the shop's price"
         if "airforce1" in said.models and "kobe" in said.names:
@@ -742,9 +752,9 @@ def edge(title: str, price: float | None = None, was: float | None = None, buyer
     known = said.makers & (_HOT_LABELS | _WITH_A_PARTNER | _ARTISTS)
     partners = known - _LEAGUES - (said.makers & {"nike", "jordan"} if {"nike", "jordan"} <= said.makers else set())
     if len(partners) >= 2 or (said.makers & (_HOT_LABELS | {"kith", "bape", "nocta"}) and len(said.makers - {"hanes", "new era"}) >= 2):
-        return "made with " + " and ".join(sorted(said.makers))
+        return f"made by {_named(said.makers)}"
     if said.makers & {"palace", "supreme"} and not ("boxlogo" in said.names or said.kind in _PLAIN_WORTH):
         return ""  # its joggers, caps and plain coats sell below the shop's price
     if said.makers & _HOT_LABELS and (said.kind not in _BASICS or "boxlogo" in said.names):
-        return f"{sorted(said.makers & _HOT_LABELS)[0]} often sells above the shop's price"
+        return f"{_named(said.makers & _HOT_LABELS)} often sells above the shop's price"
     return ""
