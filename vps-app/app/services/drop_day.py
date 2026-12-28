@@ -92,7 +92,7 @@ _NIGHT_RE = re.compile(r"\b(?:tonight|this\s+(?:evening|afternoon)|later\s+today
 _LATER_RE = re.compile(r"\b(?:tonight|this\s+evening|later\s+today)\b", re.IGNORECASE)
 _THIS_DAY_RE = re.compile(r"\b(?:today|this\s+(?:morning|afternoon))\b", re.IGNORECASE)
 _TOMORROW_RE = re.compile(r"\b(?:tomorrow|tmrw|tmr|tmw)\b", re.IGNORECASE)
-_WITHIN_RE = re.compile(r"\bin\s+(\d{1,3})\s*(m|h|d)(?:ins?|inutes?|rs?|ours?|ays?)?\b(?:[\s,]*(\d{1,2})\s*h(?:rs?|ours?)?\b)?(?:[\s,]*(\d{1,2})\s*m(?:ins?|inutes?)?\b)?", re.IGNORECASE)  # "in 2d 4h 12m"
+_WITHIN_RE = re.compile(r"\bin\s+(\d{1,3})\s*(m|h|d)(?:ins?|inutes?|rs?|ours?|ays?)?\b(?:(?:[\s,&]|and\b)*([01]?\d|2[0-3])\s*h(?:rs?|ours?)?\b)?(?:(?:[\s,&]|and\b)*(\d{1,2})\s*m(?:ins?|inutes?)?\b)?", re.IGNORECASE)  # "in 2d 4h 12m"
 _ISO_RE = re.compile(r"\b(20\d\d)-(\d\d)-(\d\d)(?:[T ](\d\d):(\d\d)(?::\d\d(?:\.\d+)?)?\s*(z)?)?", re.IGNORECASE)
 _NUMBERS_RE = re.compile(r"(?<![\d./-])(\d{1,2})([/.-])(\d{1,2})\2((?:20)?\d\d)(?![\d/])|(?<![\d./-])(\d{1,2})/(\d{1,2})(?![\d/.])")
 _NAMED_DAY_RE = re.compile(rf"\b(?:(\d{{1,2}})(?:st|nd|rd|th)?(?:\s+of)?\s+({_MONTH})|({_MONTH})\s+(\d{{1,2}})(?:st|nd|rd|th)?(?![\d:]))(?:,?\s+(20\d\d))?\b", re.IGNORECASE)
@@ -358,7 +358,6 @@ _JOINED_RES = [
     (re.compile(rf"(?im)^([^\w\n]*(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\s+)?\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?{_MONTH}(?:,?\s+20\d\d)?)[^\w\n]*\n[^\w\n]*(?=\d{{1,2}}(?:[:.]\d\d)?\s?[ap]m\b)"), r"\1 "),
     (re.compile(r"(?im)\b(ends|ending|until|closes|expires)[^\w\n]*\n[^\w\n]{0,12}(?=(?:to(?:day|night|morrow)|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b|\d)"), r"\1 "),  # "Sale ends / Tonight 11pm"
     (re.compile(r"(?im)^([^\w\n]*(?:click\b[^\w\n]{0,3}(?:and\s+)?)?collect(?:ion)?\b(?!\s*:)[^\n]{0,30})\n[^\w\n]{0,12}(?=to(?:day|night)\b)"), r"\1 "),  # when it can be fetched
-    (re.compile(r"(?im)^([^\w\n]*(?:release|launch|drop|start)\s+date\b[^:\n]{0,12}:[^\n]*\d)[^\w\n]*\n[^\w\n]*(?:release|launch|drop|start)\s+time\b[^:\n]{0,12}:[^\w\n]*(?=\d)"), r"\1 "),  # "Launch Date: 31/12/2026", and its hour on the next line
     (re.compile(r"(?im)^([^\w\n]*(?:release|launch|drop)\s+date\W*)\n"), r"\1: "),
     (re.compile(r"(?im)^([^\w\n]*(?:release|launch|drop)(?:\s+date)?\s*:[^|\d\n]*)\|"), r"\1 "),  # "Launch: END. | 02 Jan 2027 | 00:01"
     (re.compile(r"(?i)(\b(?:mon|tues|wednes|thurs|fri|satur|sun)day,?\s+\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?[a-z]{3,9})\.\s+(?=\d{1,2}(?:[:.]\d\d)?\s?[ap]m)"), r"\1 "),

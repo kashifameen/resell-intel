@@ -1247,10 +1247,9 @@ def test_the_page_says_when_the_hour_is_only_the_usual_one(app, client, launch, 
 
 
 @pytest.mark.parametrize("lines, at, named", [
-    (("Drops in 3 days (31 December, 9am)",), "2026-12-31T09:00", True), (("Drops in 2 days at 8am",), "2026-12-30T08:00", True), (("Drops in 3 days",), "2026-12-31T08:00", False),
-    (("Launch Date: 31/12/2026", "Launch Time: 07:00"), "2026-12-31T07:00", True), (("Release Date: 31 December 2026", "Release Time: 09:00"), "2026-12-31T09:00", True), (("Release Date: 31 December 2026", "Release Time: TBC"), "2026-12-31T08:00", False)])
+    (("Drops in 3 days (31 December, 9am)",), "2026-12-31T09:00", True), (("Drops in 2 days at 8am",), "2026-12-30T08:00", True), (("Drops in 3 days",), "2026-12-31T08:00", False),])
 def test_the_hour_is_the_shops_or_the_usual_one(lines, at, named):
-    """"In 3 days" was the minute at which the post was read, and an hour on the line below its day was not seen."""
+    """"In 3 days" was the minute at which the post was read."""
     coming = still_to_come(TRAVIS, said(*lines), MONDAY)
     assert (coming.at, coming.hour_said) == (at, named)
 
@@ -1276,3 +1275,27 @@ def test_a_postponed_shoe_does_not_get_its_old_day_back():
     known = f"{MONDAY + timedelta(days=3):%Y-%m-%d}T11:00"
     assert still_to_come(TRAVIS, said("Status: Coming Soon"), MONDAY, known=known).at == known
     assert still_to_come(TRAVIS, said("Release Date: January 2027"), MONDAY, known=known).at == ""
+
+
+@pytest.mark.parametrize("hour", ["07:00", "8am until sold out", "08:00 to 08:30", "9:00:00 AM", "05:00 PM", "09:00 CET", "10:00 AM ET", "00:00", "23:59", "TBC"])
+@pytest.mark.parametrize("day", ["30/12/2026", "2026-12-30", "30 December 2026", "Wednesday 30 December"])
+def test_an_hour_on_its_own_line_never_takes_the_day_away(day, hour):
+    """Joining the two lines lost the day for "8am until sold out", and looking the hour up took New York's for ours. The page says "not confirmed"."""
+    coming = still_to_come(TRAVIS, said(f"Launch Date: {day}", f"Launch Time: {hour}"), MONDAY)
+    assert (coming.at, coming.hour_said) == ("2026-12-30T08:00", False)
+
+
+def test_an_hour_abroad_does_not_hold_a_shoe_back_that_is_there():
+    post_ = said("Launch Date: 2026-12-30", "Launch Time: 09:00 CET")
+    assert still_to_come(TRAVIS, post_, datetime(2026, 12, 30, 7, 55, tzinfo=ZoneInfo("Europe/London"))).at == "2026-12-30T08:00"
+    assert still_to_come(TRAVIS, post_, datetime(2026, 12, 30, 8, 2, tzinfo=ZoneInfo("Europe/London"))) is None
+
+
+def test_an_open_pre_order_with_day_and_hour_apart_is_for_sale():
+    for sign in ("Pre-Order: Yes", "Pre-order here", "Pre-order: £139.99"):
+        assert still_to_come(TRAVIS, said(sign, "Release Date: 11/01/2027", "Release Time: 00:00"), MONDAY) is None
+
+
+@pytest.mark.parametrize("line, at", [("Drops in 1 day and 14 hours", timedelta(days=1, hours=14)), ("Drops in 2 days & 4 hours", timedelta(days=2, hours=4)), ("Drops in 1 hour and 45 minutes", timedelta(hours=1, minutes=45))])
+def test_a_countdown_joined_by_and(line, at):
+    assert still_to_come(TRAVIS, said(line), MONDAY).at == f"{MONDAY + at:%Y-%m-%dT%H:%M}"

@@ -257,6 +257,7 @@ def test_a_code_above_the_product_does_not_refuse_it():
 
 @pytest.mark.parametrize("title, ticket", [
     ("Super Mario Galaxy Movie Luma Popcorn Holder", False), ("Avengers Doomsday Collectibles - Doctor Doom Mask Bucket", False), ("Toy Story 5 Collector's Cup & Topper", False), ("Wicked For Good Light Up Tumbler", False),
+    ("Toy Story 5 Collector’s Cup", False), ("Shrek 5 Popcorn Swamp Mug", False), ("Wicked: For Good Elphaba popcorn bucket (Unlimited members 25% off)", False), ("Yoshi Popcorn Bucket - no ticket needed", False), ("World Cup Final 2026 live at Odeon - tickets from £10", True), ("2 Cineworld tickets and a popcorn bucket", True),
     ("Cineworld Unlimited - 3 months half price", True), ("Odeon Kids - all films £2.50 per person", True), ("5 x 2D Odeon tickets", True)])
 def test_a_cinemas_goods_and_its_tickets(title, ticket):
     assert bool(why_excluded(*deal(title, "Odeon"), "hotukdeals-trending-deals")) is ticket
@@ -272,3 +273,14 @@ def test_a_code_without_a_dash_behind_it_takes_no_words_along(title, sale):
 @pytest.mark.parametrize("said", ["Discount Code DYSON20 at checkout", "Discount code applied at checkout"])
 def test_a_code_itself_is_no_part_of_the_name(said):
     assert search_words(f"Dyson V15 Detect - {said}") == search_words("Dyson V15 Detect")
+
+
+@pytest.mark.parametrize("line", ["Live at midnight", "Ends midnight", "Royal Mail Tracked", "Gold members early access"])
+def test_only_the_two_shops_that_write_so_have_lines_joined(line):
+    name = "Nike Air Jordan 4 Retro 'Bred' Trainers"
+    text, _ = flatten_payload(IngestPayload(embeds=[EmbedPayload(title=f"{name}\n{line}", url="https://www.size.co.uk/product/x/1/")]))
+    assert f"Title: {name}\n{line}\n" in text
+
+
+def test_a_goods_word_lets_no_cashback_offer_in():
+    assert why_excluded(*deal("£10 cashback on Funko figures", "Quidco"), "hotukdeals-trending-deals")

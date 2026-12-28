@@ -118,6 +118,7 @@ _NO_PRODUCT_RE = re.compile(r"\W*(?:buying\s+process|no\s+stock\s+found)\W*", re
 _HELP_TEXT = "store is showing stock"
 # Office's and Offspring's monitors write maker, model and colour on lines of their own. Any other line behind a title is no part of the
 # name: how many are left, the price, the day it comes out
+_NAME_IN_LINES_RE = re.compile(r"\b(?:office|offspring)\.co\.uk\b", re.IGNORECASE)
 _NO_COLOUR_RE = re.compile(r"[\d£$€%:!?]|\b(?:stock|left|prices?|sold|sale|deals?|friday|only|new|sizes?)\b", re.IGNORECASE)
 
 
@@ -125,7 +126,7 @@ def _whole_title(title: str) -> str:
     """"ASICS\\nGel-kayano 14 Trainers\\n\\nCream Black Silver" in one line. Only shoes and clothes, and only the model behind a bare maker or a colour."""
     name, *more = [line.strip() for line in title.split("\n") if line.strip()] or [""]
     joined = 0
-    for line in more:
+    for line in more[:4]:
         said = streetwear.read(name)
         bare = said.makers and not (said.models or said.names or said.colours or said.kind)
         if not streetwear.kind_of(f"{name} {line}") or not (bare or streetwear.read(line).colours and not _NO_COLOUR_RE.search(line)):
@@ -153,7 +154,8 @@ def flatten_payload(payload: IngestPayload) -> tuple[str, list[str]]:
             embed_lines.append(f"Author: {embed.author_name}")
         if embed.title:  # the maker belongs in the name: every later step (search, matching, memory) reads this line
             in_house = IN_HOUSE in f"{embed.footer_text or ''} {payload.content or ''}"
-            title = streetwear.titled(without_web_codes(_whole_title(embed.title)), embed.url or "", [(field.name, field.value) for field in embed.fields])  # "Tri-Ferg Hood" at Palace's own shop
+            whole = _whole_title(embed.title) if _NAME_IN_LINES_RE.search(f"{embed.url} {embed.author_name}") else embed.title
+            title = streetwear.titled(without_web_codes(whole), embed.url or "", [(field.name, field.value) for field in embed.fields])  # "Tri-Ferg Hood" at Palace's own shop
             embed_lines.append(f"Title: {branded_title(title, without_web_codes(embed.author_name)) if in_house else title}")
         if embed.url:
             embed_lines.append(f"URL: {embed.url}")
@@ -801,9 +803,9 @@ _TICKET_RE = re.compile(r"\b(?:presale\s+code|ticketmaster|seetickets|(?:tour|co
 # Who sells flights, beds, seats and cashback, by the shop a deal site names. "£20 Bonus Cashback on £100+ Spend at Argos" took a paid search
 _NO_GOODS_SHOP_RE = re.compile(
     r"^[^\S\n]*Retailer:\s*((?:skyscanner|google\s+flights|easyjet|ryanair|jet2\w*|british\s+airways|wizz\s+air|tui|booking\.com|expedia|lastminute|loveholidays|on\s+the\s+beach|airbnb|"
-    r"hotels\.com|trip\.com|travelodge|premier\s+inn|(?:the\s+)?trainline|lner|avanti|eurostar|european\s+sleeper|national\s+express|megabus|flixbus|seascanner|p&o|quidco|top\s?cashback|airtime|cineworld|odeon)\b[^\n]*)",
+    r"hotels\.com|trip\.com|travelodge|premier\s+inn|(?:the\s+)?trainline|lner|avanti|eurostar|european\s+sleeper|national\s+express|megabus|flixbus|seascanner|p&o|quidco|top\s?cashback|airtime|(cineworld|odeon))\b[^\n]*)",
     re.IGNORECASE | re.MULTILINE)
-_CINEMA_GOODS_RE = re.compile(r"\bpopcorn\s+(?:tin|holder|vessel|tub|box)|\bcollect(?:[ia]bles?|or'?s)\b|\b(?:buckets?|tumblers?|toppers?|sippers?|plush|figures?|funko)\b", re.IGNORECASE)  # sold by the cinema, and collected
+_CINEMA_SEAT_RE = re.compile(r"\b(?:(?<!\bno )tickets?|films|unlimited(?!\s+(?:members?|refills?)))\b", re.IGNORECASE)  # a cinema sells cups and popcorn buckets too, and those are collected
 _SHOE_SHOPS = {"footpatrol.com", "size.co.uk", "offspring.co.uk"}  # of the addresses above, those that sell shoes at the shop's price. (Kick Game asks what collectors pay)
 TICKETS, SHOES = "tickets", "shoes"
 ORDINARY_SHOES = "ordinary_shoes"  # why a post was left out, as against "excluded_category" for tickets and events
@@ -814,7 +816,7 @@ def _what_it_is(unified_text: str, urls: list[str], channel: str = "") -> tuple[
     title = _title_line(unified_text)
     if _is_an_event(unified_text):
         return TICKETS, "a seat at an event"
-    if (m := _NO_GOODS_SHOP_RE.search(unified_text)) and not _CINEMA_GOODS_RE.search(title):
+    if (m := _NO_GOODS_SHOP_RE.search(unified_text)) and (not m[2] or _CINEMA_SEAT_RE.search(title)):
         return TICKETS, f"sold by {m[1].strip()[:60]}"
     if (own := re.findall(r"^URL:\s*(\S+)", unified_text, re.MULTILINE)) and all("hotukdeals.com/vouchers/" in u.lower() for u in own):  # the post's own page. Anywhere else it is where a product's code comes from
         return TICKETS, "a voucher and no product"
