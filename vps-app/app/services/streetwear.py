@@ -787,7 +787,7 @@ bought: Callable[[str], int] = lambda title: 0  # orders of this shoe or garment
 
 _PARTNER_RE = re.compile(r"^\W*(?P<first>[^|:(]{3,40}?)\s+x\s+(?:nike|air\s+jordan|jordan|adidas|new\s+balance|asics|vans|otw|converse|salomon|puma|reebok|saucony|crocs|timberland|birkenstock|clarks|ugg|hoka|mizuno|diadora)\b"
                          r"|\b(?:nike(?:\s+sb)?|jordan|adidas(?:\s+originals)?|new\s+balance|asics|vans|converse|salomon|puma|saucony|crocs|timberland|clarks|ugg|hoka|mizuno)\s+x\s+(?P<second>[a-z][\w.&' ]{2,30}?)(?=\s+(?:air|sb|dunk|gel|old|chuck|era|xt|classic|samba|gazelle|superstar|campus|spezial|sl|moon|shox|foamposite|cortez|blazer|vomero|zoom|p-?6000|sk8|knu|slip|authentic|suede|speedcat|club|ultra|tasman|\d)|\s*[-|'(,]|$)", re.IGNORECASE)
-_NO_PARTNER = re.compile(r"\b(?:\d+|retro|og|restock|live|new|play|nfl|nba|mlb|f\.?c\.?|psg|paris\s+saint)\b", re.IGNORECASE)
+_NO_PARTNER = re.compile(r"\b(?:\d+|retro|og|restock|live|new|play|nfl|nba|mlb|f\.?c\.?|psg|paris\s+saint|lego|disney|arsenal|liverpool|chelsea|manchester|man\s+u\w*|juventus|real\s+madrid|barcelona|celtic|inter|ajax|bayern)\b", re.IGNORECASE)  # (their shoes are left over at half price)
 
 
 def _unknown_partner(title: str, said: Worn) -> str:

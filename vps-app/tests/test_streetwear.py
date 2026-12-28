@@ -395,6 +395,7 @@ def test_an_x_between_two_names_is_no_number_and_a_word_of_a_brand_is_no_partner
     for title in ("Gucci Ophidia GG Supreme Canvas Tote Bag", "Union Berlin adidas Home Shirt 26/27", "Air Jordan X Retro Steel"):
         assert not streetwear.is_collaboration(title), title
     assert streetwear.is_collaboration("Union LA x Air Jordan 4 Off Noir")
+    assert not streetwear.edge("Adidas x LEGO Superstar Trainers") and not streetwear.edge("adidas x Arsenal Samba") and streetwear.edge("Nike x Jacquemus Moon Shoe SP White")
     a, b = "adidas x Wales Bonner Samba Silver", "Wales Bonner x adidas Samba Silver"
     assert streetwear.edge(a) and streetwear.edge(b) and streetwear.collection(a) == streetwear.collection(b)
 
