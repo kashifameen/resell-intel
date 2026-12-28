@@ -2,6 +2,7 @@
 Until 27 Dec "Status: Sold Out" was priced and told as a deal, and the real restock three hours later was a repeat."""
 
 import asyncio
+import contextlib
 import random
 import re
 import time
@@ -372,10 +373,19 @@ def test_long_posts_are_read_quickly():
 
 
 def test_a_runaway_pattern_would_be_noticed(monkeypatch):
-    slow = re.compile(r"[a-z ]+x")  # tried again from every letter: four times the time for twice the text
+    """With a pattern that takes eight times the time for twice the text. One that takes four times lay so near the limit of three that a busy machine let it through."""
+    slow = re.compile(r"[a-z ]+[a-z ]+x")  # tried again from every letter, at every length
     monkeypatch.setitem(globals(), "none_left", lambda text: slow.search(text))
     with pytest.raises(AssertionError, match="half of it"):
-        assert_read_quickly("sold out " * 1300)
+        assert_read_quickly("sold out " * 110)
+
+
+@pytest.mark.parametrize("seconds, noticed", [(lambda n: 0.2 * (n / 9000) ** 2, True), (lambda n: 0.2 * n / 9000, False), (lambda n: 0.05 * (n / 9000) ** 2, False), (lambda n: 4 * n / 9000, True)])
+def test_what_counts_as_a_runaway(monkeypatch, seconds, noticed):
+    """The rule itself, with times that no machine changes: four times the time for twice the text is noticed, twice is not, unless it takes seconds."""
+    monkeypatch.setitem(globals(), "reading_time", lambda text: seconds(len(text)))
+    with pytest.raises(AssertionError, match="half of it") if noticed else contextlib.nullcontext():
+        assert_read_quickly("sold out " * 1000)
 
 
 # ---- through the whole app
