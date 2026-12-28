@@ -607,6 +607,10 @@ _NAMES_CARDS_RE = re.compile(r"\b(?:pok[eé]mon|tcg|trading\s+cards?|yu-?gi-?oh|
 _PRINT_RE = re.compile(r"\b(?:(?:art|screen|giclee|gicl[eé]e|fine\s+art|signed)\s?-?\s?prints?|lithographs?|screenprints?|gicl[eé]es?)\b", re.IGNORECASE)
 
 
+# "One Piece Card Game Official 9Pocket Binder Vol1 with DON Cards": the maker's own, new. Any other binder may be somebody's collection, which sellers say in too many ways to list
+_POCKET_BINDER_RE = re.compile(r"\bofficial(?:\s|\+|-|%20)\d{1,2}(?:\s|\+|-|%20)?pocket(?:\s|\+|-|%20)binder\b(?![^\n]{0,60}\b(?:full|filled|loaded|\d{2,}[^\w\n]+(?:\w+[^\w\n]+)?(?:cards|holos?|rares?))\b)", re.IGNORECASE)
+
+
 def _numbered_thing(text: str) -> bool:
     """A record, book, print or blind box: "No. 123/500" is its number and "1/144" the chance of the secret one, no card's number."""
     title = _title_line(text)
@@ -615,7 +619,7 @@ def _numbered_thing(text: str) -> bool:
 
 def is_single_card(text: str, urls: list[str] | None = None) -> bool:
     """A single (or graded) trading card: not tracked. Sealed TCG product is allowed."""
-    t = _NO_TRADING_CARD_RE.sub(" ", season_as_word(text))
+    t = _POCKET_BINDER_RE.sub(" ", _NO_TRADING_CARD_RE.sub(" ", season_as_word(text)))
     if not _CARD_WORD_RE.search(t) and not any("pokemoncenter.com" in (u or "").lower() for u in urls or []):
         return False
     if _GRADED_RE.search(t):

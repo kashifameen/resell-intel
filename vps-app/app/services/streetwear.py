@@ -81,7 +81,7 @@ _ROMAN = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii":
 _NUMBER = r"(\d{1,2}|x{0,1}(?:ix|iv|v?i{1,3}|v)|x(?=\s+(?:10|retro|og|low|high|elite|gs|mens?|uk|size|steel|powder|chicago|seattle|cement)\b))"  # "Jordan x Travis Scott" is no Jordan 10
 # (how it is written, what it is called here, who makes it). Taken out of the title in this order
 _MODELS: list[tuple[re.Pattern, str, str]] = [(_rx(words), name, maker) for words, name, maker in (
-    (rf"hydro\s+{_NUMBER}(?=.*\b(?:slides?|space|jordan|retro)\b)", "hydro{}", "jordan"),
+    (r"(?:air\s+)?jordans?\s+(?:11|xi)\s+(?:retro\s+)?hydro", "hydro11", "jordan"), (rf"hydro\s+{_NUMBER}(?=.*\b(?:slides?|space|jordan|retro)\b)", "hydro{}", "jordan"),
     (rf"(?:nike\s+)?(?:air\s+)?jordans?\s+(?:retro\s+)?#?{_NUMBER}(?!\s?%)", "jordan{}", "jordan"), (r"aj\s?-?(\d{1,2})", "jordan{}", "jordan"), (r"j(\d{1,2})(?=\s+(?:retro|low|mid|high|og))", "jordan{}", "jordan"),
     (r"(?:air\s+)?jordan\s+air\s+ship", "airship", "jordan"), (r"(?:jordan\s+)?jumpman\s+jack", "jumpmanjack", "jordan"), (r"hot\s+step(?:\s+(\d))?(?=\s|$)", "hotstep{}", "nike"),
     (r"(?:nike\s+)?air\s+force\s+(?:1|one)s?(?:'?s)?", "airforce1", "nike"), (r"af\s?-?\s?1s?", "airforce1", "nike"),
@@ -985,9 +985,14 @@ def key(title: str) -> str:
 _ARTISTS = frozenset({"travis scott", "virgil abloh", "off white", "corteiz", "palace", "supreme", "patta", "jjjjound", "joe freshgoods", "aime leon dore", "fragment", "union", "concepts", "sacai", "nigel sylvester", "a few good kids", "tekken", "one piece", "costco", "jarritos",
                       "powerpuff girls", "caitlin clark", "drake", "nocta", "bape", "stussy", "denim tears", "awake", "kith", "cactus plant flea market", "satoshi nakamoto", "undefeated", "clot", "ambush", "slam jam", "salehe bembury", "action bronson", "cecilie bahnsen", "kiko kostadinov",
                       "bad bunny", "pharrell", "stone island", "marvel", "star wars", "pokemon", "rockstar", "well off forever", "lil yachty", "tiffany", "wasted youth", "free the youth", "verdy", "martine rose", "solefly", "lorenzog", "ducks of a feather", "doernbecher", "social status", "a ma maniere", "bodega", "atmos", "parra", "born x raised", "feature", "syna world"})
-# Models that sell above the shop's price more often than not, in any colour
-_HOT_MODELS = frozenset({"kobe4", "kobe5", "kobe6", "kobe8", "mind002", "cryoshot", "hydro11", "shoxr419", "jellyfish"})
-# These do in the old colours only: black, cement, bred. The names are what a title can say of that
+# Models that have sold above the shop's price in many colours. Not in all: the Kobe 6 "Coals", the most ordered shoe of Christmas 2026, went for
+# less than Nike asked three days later. So this opens a search and says "people look for", never that it pays
+_HOT_MODELS = frozenset({"kobe4", "kobe5", "kobe6", "kobe8", "mind002", "cryoshot", "shoxr419", "jellyfish"})
+_LOOKED_FOR = "a model many people look for"
+# Scarce colours of a model whose common ones are mostly to be had: Nike Mind 001 Blackened Blue (about £208), Speed Red (£157) and Team Red (£168; these two undated)
+_HOT_CODES = frozenset({("HQ4307", "400"), ("HQ4307", "101"), ("HQ4307", "601")})
+# These have done so in some old colours: black, cement, bred. Not always: the Jordan 4 Bred and the Jordan 11 Space Jam of 2026 went for no more than they cost.
+# The names are what a title can say of that
 _RETROS = frozenset({"jordan1", "jordan3", "jordan4", "jordan5", "jordan11"})
 _GOOD_NAMES = re.compile(r"\b(?:black\s+cat|white\s+cement|black\s+cement|bred|wolf\s+grey|space\s+jam|concord|gamma\s+blue|lost\s*(?:&|and|\+)?\s*found|chicago|shattered\s+backboard|metallic|military\s+(?:black|blue)|fire\s+red|cool\s+grey|royal|shadow|infrared|legend\s+blue|cherry|jubilee|gratitude|playoffs?|bin\s+23)\b", re.IGNORECASE)
 # Clothes: a name whose own goods sell above it, and names that do only with a partner
@@ -1026,7 +1031,7 @@ bought: Callable[[str], int] = lambda title: 0  # orders of this shoe or garment
 
 _PARTNER_RE = re.compile(r"^\W*(?P<first>[^|:(]{3,40}?)\s+x\s+(?:nike|air\s+jordan|jordan|adidas|new\s+balance|asics|vans|otw|converse|salomon|puma|reebok|saucony|crocs|timberland|birkenstock|clarks|ugg|hoka|mizuno|diadora)\b"
                          r"|\b(?:nike(?:\s+sb)?|jordan|adidas(?:\s+originals)?|new\s+balance|asics|vans|converse|salomon|puma|saucony|crocs|timberland|clarks|ugg|hoka|mizuno)\s+x\s+(?P<second>[a-z][\w.&' ]{2,30}?)(?=\s+(?:air|sb|dunk|gel|old|chuck|era|xt|classic|samba|gazelle|superstar|campus|spezial|sl|moon|shox|foamposite|cortez|blazer|vomero|zoom|p-?6000|sk8|knu|slip|authentic|suede|speedcat|club|ultra|tasman|\d)|\s*[-|'(,]|$)", re.IGNORECASE)
-_NO_PARTNER = re.compile(r"\b(?:\d+|retro|og|restock|live|new|play|nfl|nba|mlb|f\.?c\.?|psg|paris\s+saint|lego|disney|arsenal|liverpool|chelsea|manchester|man\s+u\w*|juventus|real\s+madrid|barcelona|celtic|inter|ajax|bayern)\b", re.IGNORECASE)  # (their shoes are left over at half price)
+_NO_PARTNER = re.compile(r"\b(?:\d+|kobe|retro|og|restock|live|new|play|nfl|nba|mlb|f\.?c\.?|psg|paris\s+saint|lego|disney|arsenal|liverpool|chelsea|manchester|man\s+u\w*|juventus|real\s+madrid|barcelona|celtic|inter|ajax|bayern)\b", re.IGNORECASE)  # (their shoes are left over at half price)
 
 
 def _unknown_partner(title: str, said: Worn) -> str:
@@ -1097,7 +1102,8 @@ def _together(makers: Iterable[str]) -> bool:
 def edge(title: str, price: float | None = None, was: float | None = None, buyers: int | None = None) -> str:
     """Why this shoe or garment may sell for more than it costs, or "" when it is an ordinary one. It decides whether to look, never what it is worth.
 
-    ``buyers``: how many orders the checkout logs of the last two days have for it (``bought``). Nothing else tells as much, and it is free."""
+    ``buyers``: how many orders the checkout logs of the last two days have for it (``bought``). It is free and early, but no sign of a profit:
+    of the shoes ordered most from 22 to 28 Dec 2026 nearly all lost money after fees. It opens a search, nothing more."""
     kind = kind_of(title)
     if not kind or not_the_thing(title) or _SALE_RE.search(title):
         return ""
@@ -1121,9 +1127,9 @@ def edge(title: str, price: float | None = None, was: float | None = None, buyer
         if partner := _unknown_partner(title, said):
             return f"made with {_named([partner])}"
         if said.models & _HOT_MODELS and "football" not in said.versions:
-            return "a model that sells above the shop's price"
-        if "airforce1" in said.models and "kobe" in said.names:
-            return "a model that sells above the shop's price"
+            return _LOOKED_FOR
+        if _HOT_CODES.intersection(said.codes):
+            return "a scarce colour of its model"
         if "dunk" in said.models and "sb" in said.versions and any(w not in _DESCRIBES for w in said.names):
             return "a named SB Dunk"
         if any(m.startswith("oldskool") for m in said.models) and re.search(r"\b(?:lx|premium|otw)\b.*\b36\b|\b36\b.*\b(?:lx|premium|otw)\b", title, re.IGNORECASE):
