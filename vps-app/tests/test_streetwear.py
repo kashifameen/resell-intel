@@ -317,6 +317,9 @@ def test_four_times_the_price_needs_an_old_price_that_explains_it(app, launch, m
     ("The North Face 1996 Retro Nuptse Jacket - TNF Black", "The North Face 1996 Retro Nuptse Jacket Summit Gold / TNF Black Medium BNWT"), ("Nike Tech Fleece Joggers - Dark Grey Heather/Black", "Nike Tech Fleece Joggers Black/Black Mens L BNWT"),
     ("Air Jordan 11 Retro 'Legend Blue' 2024", "Nike Air Jordan 11 Retro Low Legend Blue UK 9 New in box"), ("Air Jordan 11 Low Bred", "Air Jordan 11 Bred UK 9 BNIB"), ("Air Jordan 1 Low Chicago", "Air Jordan 1 Chicago UK 9 BNIB"),
     ("Air Force 1 High '07 White", "Nike Air Force 1 07 White UK 9 BNIB"), ("Nike Air Max Plus Hyper Blue", "Nike Air Max Plus III 3 Hyper Blue UK 9 New"), ("adidas Samba OG Black White", "adidas Samba Classic Black White UK 9 BNIB"),
+    ("On Cloudmonster All Black", "On Cloudmonster 2 All Black Mens UK 9 New"), ("Nike Vaporfly 3 Hyper Pink", "Nike Alphafly 3 Hyper Pink UK 9 BNIB"), ("Kith x HOKA Clifton 9 Black", "Kith x HOKA Bondi 9 Black UK 9 BNIB"),
+    ("JJJJound x Saucony ProGrid Triumph 4", "JJJJound x Saucony ProGrid Triumph 5 UK 9"), ("Nike Mercurial Superfly 10 Elite FG Black", "Nike Mercurial Vapor 16 Elite FG Black UK 9"), ("Salomon Speedcross 3 Black", "Salomon Speedcross 6 Black UK 9"),
+    ("Nike Ja 2 Black", "Nike Sabrina 2 Black UK 9"), ("adidas Gazelle Indoor Pink", "adidas Gazelle Bold Pink UK 5"), ("Converse Run Star Hike Black", "Converse Run Star Motion Black UK 5"), ("Nike Air Foamposite One Black", "Nike Air Foamposite Pro Black UK 9"),
     ("Air Jordan 1 Retro High OG 'Chicago'", "Air Jordan 1 Retro High Off-White Chicago UK 9"), ("Nike Dunk Low Pine Green", "Nike Dunk Low Off White Pine Green UK 8 BNIB"),
     ("adidas Arsenal 25/26 Home Shirt", "Arsenal 2025/26 Away Shirt Adidas L BNWT"), ("Supreme Nylon Hooded Jacket Black", "Supreme Nylon Hoodie Black L BNWT")])
 def test_these_are_two_products(title, sale):
@@ -329,7 +332,10 @@ def test_these_are_two_products(title, sale):
     ("Balenciaga Triple S Sneakers Black", "Balenciaga Triple S Trainers Black Mens EU 43 New RRP £850"), ("C.P. Company x adidas Italia SPZL", "Adidas Italia SPZL CP Company UK 8 New BNIB"), ("Birkenstock Boston Suede Taupe", "Birkenstock Boston Suede Leather Taupe 43 BNIB"),
     ("The North Face 1996 Retro Nuptse Jacket Black", "The North Face Mens 1996 Retro Nuptse 700 Puffer Jacket Black Medium BNWT"), ("Barbour Ashby Wax Jacket - Olive", "Barbour Ashby Waxed Jacket Olive MWX0339OL71 Size M BNWT RRP £229"),
     ("Trapstar Decoded Hooded Puffer 2.0 Jacket - Black", "Trapstar Decoded 2.0 Puffer Jacket Hooded Black Size L New"), ("Corteiz Alcatraz Hoodie - Black", "CRTZ Corteiz Alcatraz Hoody Blk/White Large Brand New w/ bag"),
-    ("PUMA Manchester City 24/25 Fourth Shirt 'Definitely City' Oasis", "Man City Oasis Definitely City 4th Shirt 2024-25 Puma XL New With Tags"), ("Canada Goose Freestyle Gilet Men - Navy", "Canada Goose Mens Freestyle Vest Body Warmer Navy M BNWT")])
+    ("PUMA Manchester City 24/25 Fourth Shirt 'Definitely City' Oasis", "Man City Oasis Definitely City 4th Shirt 2024-25 Puma XL New With Tags"), ("Canada Goose Freestyle Gilet Men - Navy", "Canada Goose Mens Freestyle Vest Body Warmer Navy M BNWT"),
+    ("New Balance 530 White Silver Navy", "NB MR530SG White / Silver / Navy trainers UK 6 brand new"), ("HOKA Clifton 9 Black / White", "Hoka One One Clifton 9 Mens Trainers Black White 1127895-BWHT UK 9 BNIB"),
+    ("Dr. Martens 1460 Smooth Leather Lace Up Boots Black", "Doc Martens 1460 8 Eye Boot Black Smooth 11822006 UK 7 BNIB"), ("Arc'teryx Atom Hoody Men's Black Sapphire", "Arcteryx Atom Hooded Jacket Black Sapphire Mens Medium new tags"),
+    ("Stone Island 63051 Cotton Fleece Crewneck Sweatshirt Navy", "Stone Island Crew Neck Sweatshirt 63051 Navy Size M BNWT"), ("Reebok Club C 85 Vintage Chalk", "Reebok Club C 85 Vintage Chalk UK 9 BNIB")])
 def test_these_are_one_product_in_two_sellers_words(title, sale):
     assert streetwear.why_not(title, sale) == ""
 
@@ -386,7 +392,9 @@ def test_goods_with_a_word_that_is_also_a_shoes_name_stay_what_they_were(title):
 
 
 @pytest.mark.parametrize("title", ["Nike Dunk Low Retro Panda", "adidas Campus 00s Black", "adidas Superstar White UK 9", "Timberland 6 Inch Premium Boot Wheat", "Nike P-6000 Metallic Silver", "HOKA Bondi 8 Black",
-                                   "UGG Classic Mini II Boot Chestnut", "Nike Air Rift Black White", "Slam Jam x Nike Dunk Low", "Atmos x Nike Air Max 1 Elephant", "adidas Predator Elite FG Football Boots"])
+                                   "UGG Classic Mini II Boot Chestnut", "Nike Air Rift Black White", "Slam Jam x Nike Dunk Low", "Atmos x Nike Air Max 1 Elephant", "adidas Predator Elite FG Football Boots",
+                                   "MM6 Maison Margiela x Salomon Cross Low", "Reebok Club C 85 Vintage Chalk", "Veja V-10 White Black", "Autry Medalist Low White Green", "Mizuno Wave Rider 10 OG", "Merrell Hydro Moc 1TRL", "KEEN Jasper Rocks SP",
+                                   "Bad Bunny x adidas Ballerina 'Cream White'", "Air Rift Tabi 'Panda'", "Maison Mihara Yasuhiro Peterson OG Sole Black", "Rick Owens DRKSHDW Ramones Low", "Bape Sta Low M2 Green Camo", "Kith x Birkenstock Boston London Mocha"])
 def test_the_shoe_of_that_name_is_still_one(title):
     assert lane_of(title) == SNEAKERS
 

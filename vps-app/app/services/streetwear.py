@@ -39,7 +39,7 @@ _MAKERS: dict[str, str] = {
     "salomon": r"salomons?", "puma": r"puma", "reebok": r"reebok", "vans": r"vans(?:\s+vault)?", "converse": r"converse", "ugg": r"uggs?", "crocs": r"crocs",
     "birkenstock": r"birkenstocks?|birks?", "dr martens": r"(?:dr|doc|docs)\.?\s?martens?|dms", "timberland": r"timberlands?|timbs", "saucony": r"saucony", "hoka": r"hokas?(?:\s+one\s+one)?",
     "on": r"on\s+running|on\s+cloud\w*|on(?=\s+cloud)", "mizuno": r"mizuno", "diadora": r"diadora", "clarks": r"clarks(?:\s+originals)?", "under armour": r"under\s?armou?r|ua(?=\s+curry)",
-    "golden goose": r"golden\s+goose|ggdb", "alexander mcqueen": r"(?:alexander\s+)?mc\s?queen", "common projects": r"common\s+projects", "autry": r"autry",
+    "golden goose": r"golden\s+goose|ggdb", "alexander mcqueen": r"(?:alexander\s+)?mc\s?queen", "common projects": r"common\s+projects", "autry": r"autry", "veja": r"veja",
     "maison mihara": r"(?:maison\s+)?mihara(?:\s+yasuhiro)?|mmy", "vibram": r"vibram", "moon boot": r"moon\s?boots?", "hunter": r"hunter(?=.*\bboots?\b)", "merrell": r"merrell?", "keen": r"keen(?=\s)", "li ning": r"li[\s-]ning",
     # drops
     "supreme": r"(?<!gg\s)supreme(?:\s+new\s+york|\s+nyc)?(?!\s+(?:canvas|soft|comfort|quality|cotton|stretch|cushion|support|edition|leader|sherpa)\b)", "palace": r"(?<!crystal\s)palace(?:\s+skateboards)?(?!\s+(?:theatre|hotel|of|museum|f\.?c\.?)\b)", "corteiz": r"corteiz|cortiez|corteis|crtz(?:\s?rtw)?", "trapstar": r"trap\s?star", "stussy": r"stussy|stussey",
@@ -71,7 +71,8 @@ _MAKERS: dict[str, str] = {
 }
 _MAKER_RES = {name: _rx(words) for name, words in _MAKERS.items()}
 _SHOE_MAKERS = frozenset({"jordan", "nike", "yeezy", "adidas", "new balance", "asics", "salomon", "puma", "reebok", "vans", "converse", "ugg", "crocs", "birkenstock", "dr martens", "timberland", "saucony", "hoka", "on",
-                          "mizuno", "diadora", "clarks", "under armour", "golden goose", "alexander mcqueen", "common projects", "autry", "maison mihara", "vibram", "moon boot", "hunter", "merrell", "keen", "li ning", "nocta"})
+                          "mizuno", "diadora", "clarks", "under armour", "golden goose", "alexander mcqueen", "common projects", "autry", "maison mihara", "vibram", "moon boot", "hunter", "merrell", "keen", "li ning", "nocta", "veja"})
+_ONLY_SHOES = frozenset({"autry", "veja", "merrell", "maison mihara", "common projects", "golden goose", "hoka", "saucony", "birkenstock", "crocs", "ugg"})  # "Autry Medalist Low": nobody has to say that it is a shoe
 # Said by one seller and left out by the next: the second says it already
 _INCLUDED = {"jordan": {"nike"}, "yeezy": {"adidas"}, "nocta": {"nike", "drake"}, "syna world": {"central cee"}, "sp5der": {"young thug"}, "virgil abloh": {"off white"}, "travis scott": {"rockstar"}}
 
@@ -85,26 +86,27 @@ _MODELS: list[tuple[re.Pattern, str, str]] = [(_rx(words), name, maker) for word
     (r"(?:nike\s+)?air\s+force\s+(?:1|one)s?(?:'?s)?", "airforce1", "nike"), (r"af\s?-?\s?1s?", "airforce1", "nike"),
     (r"(?:nike\s+)?(?:air\s*max\s+(?:plus|tn)|tns?)\s+(3|iii|vii|7|drift|utility)(?=\s)", "airmaxplus{}", "nike"), (r"(?:nike\s+)?air\s*max\s+(?:plus|tn)(?:\s+tn)?", "airmaxplus", "nike"), (r"(?:nike\s+)?(?:air\s*max\s+)?tn(?:s|\s+air)?", "airmaxplus", "nike"),
     (r"(?:nike\s+)?air\s*max\s+(dn8?|\d{1,4})", "airmax{}", "nike"), (r"am\s?(1|90|95|97|98|720|270)", "airmax{}", "nike"),
-    (rf"kobe\s+{_NUMBER}", "kobe{}", "nike"), (rf"(?:lebron|lbj)\s+{_NUMBER}", "lebron{}", "nike"), (rf"kd\s?{_NUMBER}", "kd{}", "nike"), (r"(?:ja|gt\s+cut|book|sabrina|giannis\s+freak)\s+(\d)", "signature{}", "nike"),
+    (rf"kobe\s+{_NUMBER}", "kobe{}", "nike"), (rf"(?:lebron|lbj)\s+{_NUMBER}", "lebron{}", "nike"), (rf"kd\s?{_NUMBER}", "kd{}", "nike"), (r"(ja|gt\s+cut|book|sabrina|giannis\s+freak)\s+(\d)", "nike{}{}", "nike"),
     (r"(?:nike\s+)?mind\s+(\d{3})", "mind{}", "nike"), (r"(?:nike\s+)?shox\s+(r4|tl|nz|ride\s?2?|tw|r419|z)", "shox{}", "nike"), (r"zoom\s+vomero\s+(\d+)", "vomero{}", "nike"), (r"vomero\s+(\d+|plus|premium)", "vomero{}", "nike"),
-    (r"(?:air\s+)?foamposites?(?:\s+(?:one|pro))?", "foamposite", "nike"), (r"(?:nike\s+)?dunks?", "dunk", "nike"), (r"(?:nike\s+)?blazers?(?:\s+mid)?(?=\s+(?:77|low|mid|sb|jumbo))", "blazer", "nike"), (r"p-?\s?6000", "p6000", "nike"), (r"v2k(?:\s+run)?", "v2k", "nike"),
+    (r"(?:air\s+)?foamposites?(?:\s+(one|pro))?", "foamposite{}", "nike"), (r"(?:nike\s+)?dunks?", "dunk", "nike"), (r"(?:nike\s+)?blazers?(?:\s+mid)?(?=\s+(?:77|low|mid|sb|jumbo))", "blazer", "nike"), (r"p-?\s?6000", "p6000", "nike"), (r"v2k(?:\s+run)?", "v2k", "nike"),
     (r"(?:air\s+)?(?:more\s+)?uptempo(?:\s+'?96)?", "uptempo", "nike"), (r"vapor\s?max", "vapormax", "nike"), (r"(?:killshot)(?:\s+2)?", "killshot", "nike"), (r"cortez", "cortez", "nike"), (r"(?:total\s+90|t90)(?:\s+(?:iii|3))?(?:\s+t90)?", "total90", "nike"), (r"(?:air\s+)?rift", "rift", "nike"),
-    (r"(?:nike\s+)?acg\s+(?:air\s+)?(mowabb|goadome|terra|watercat|moc)", "acg{}", "nike"), (r"(?:nike\s+)?moon\s+shoe", "moonshoe", "nike"), (r"(?:vapor\s*fly|alpha\s*fly)(?:\s+(?:next)?\s*%?\s*\d)?", "racer", "nike"), (r"air\s+presto", "presto", "nike"), (r"cryo\s?shot(?:\s+zoom)?(?:\s+m9)?", "cryoshot", "nike"), (r"air\s*max\s+dolce", "airmaxdolce", "nike"), (r"air\s+trainer(?:\s+(?:1|sc|3|huarache))?", "airtrainer", "nike"), (r"air\s+(?:zoom\s+)?flight(?=\s)", "airflight", "nike"), (r"air\s+huarache", "huarache", "nike"),
-    (r"air\s+dt\s+(?:proto|max)(?:\s+'?\d\d)?", "airdt", "nike"), (r"air\s+(?:zoom\s+)?spiridon", "spiridon", "nike"), (r"air\s+footscape(?:\s+woven)?", "footscape", "nike"), (r"mercurial\s+(?:superfly|vapor)?(?:\s+(?:\d+|[ivx]+))?", "mercurial", "nike"),
+    (r"(?:nike\s+)?acg\s+(?:air\s+)?(mowabb|goadome|terra|watercat|moc)", "acg{}", "nike"), (r"(?:nike\s+)?moon\s+shoe", "moonshoe", "nike"), (r"(vapor|alpha)\s*fly(?:\s+(?:next)?\s*%?\s*(\d))?", "{}fly{}", "nike"), (r"air\s+presto", "presto", "nike"), (r"cryo\s?shot(?:\s+zoom)?(?:\s+m9)?", "cryoshot", "nike"), (r"air\s*max\s+dolce", "airmaxdolce", "nike"), (r"air\s+trainer(?:\s+(1|sc|3|huarache))?", "airtrainer{}", "nike"), (r"air\s+(?:zoom\s+)?flight(?=\s)", "airflight", "nike"), (r"air\s+huarache", "huarache", "nike"),
+    (r"air\s+dt\s+(?:proto|max)(?:\s+'?\d\d)?", "airdt", "nike"), (r"air\s+(?:zoom\s+)?spiridon", "spiridon", "nike"), (r"air\s+footscape(?:\s+woven)?", "footscape", "nike"), (r"mercurial\s+(superfly|vapor)?(?:\s*(\d+|[ivx]+)(?=\s))?", "mercurial{}{}", "nike"),
     (r"(?:adidas\s+)?yeezy\s+(?:boost\s+)?(350|380|450|500|700|750|slide|qntm)s?\s*(v\d|mnvn)?", "yeezy{}{}", "yeezy"), (r"(?:adidas\s+)?yeezy\s+(?:(?:wo)?men'?s\s+)?(?:basketball\s+)?quantum", "yeezyqntm", "yeezy"), (r"(?:adidas\s+)?(?:yeezy\s+)?foam\s+(?:runner|rnnr|rnr)s?", "yeezyfoamrunner", "yeezy"),
-    (r"samba\s+(?:classic|adv|team)", "sambaother", "adidas"), (r"samba(?:s|e|\s+og)?", "samba", "adidas"), (r"gazelles?(?:\s+(?:indoor|bold))?", "gazelle", "adidas"), (r"campus(?:\s+(?:00s?|80s?))?", "campus", "adidas"), (r"(?:handball\s+)?spezials?", "spezial", "adidas"), (r"superstars?", "superstar", "adidas"), (r"stan\s+smiths?", "stansmith", "adidas"),
-    (r"forum(?=\s+(?:low|mid|hi|84|exhibit|buckle|bunny))", "forum", "adidas"), (r"sl\s?-?72(?:\s+(?:og|rs))?", "sl72", "adidas"), (r"(?:adidas\s+)?ae\s?-?1", "ae1", "adidas"), (r"ultra\s*boost", "ultraboost", "adidas"), (r"nmd(?:\s+(?:r1|s1|hu|human\s+race))?", "nmd", "adidas"), (r"zx\s?(\d{3,5})", "zx{}", "adidas"),
-    (r"response\s+cl", "responsecl", "adidas"), (r"(?:adistar\s+)?jellyfish", "jellyfish", "adidas"), (r"adistar(?:\s+(?:cushion|control|hrmy)\s*\d?)?", "adistar", "adidas"), (r"adizero\s+(?:adios\s+)?(?:pro\s+)?(?:evo\s+)?(sl|\d)", "adizero{}", "adidas"), (r"tokyo(?=\s+(?:shoes|trainers|sneakers|w))", "tokyo", "adidas"), (r"jabbar", "jabbar", "adidas"), (r"predators?", "predator", "adidas"),
+    (r"samba\s+(?:classic|adv|team)", "sambaother", "adidas"), (r"samba(?:s|e|\s+og)?", "samba", "adidas"), (r"gazelles?(?:\s+(indoor|bold))?", "gazelle{}", "adidas"), (r"campus\s+80s?", "campus80s", "adidas"), (r"campus(?:\s+00s?)?", "campus", "adidas"), (r"(?:handball\s+)?spezials?", "spezial", "adidas"), (r"superstars?", "superstar", "adidas"), (r"stan\s+smiths?", "stansmith", "adidas"),
+    (r"forum(?=\s+(?:low|mid|hi|84|exhibit|buckle|bunny))", "forum", "adidas"), (r"sl\s?-?72(?:\s+(?:og|(rs)))?", "sl72{}", "adidas"), (r"taekwondo(?:\s+mei)?(?:\s+ballerinas?)?", "taekwondo", "adidas"), (r"(?:adidas\s+)?ae\s?-?1", "ae1", "adidas"), (r"ultra\s*boost", "ultraboost", "adidas"), (r"nmd(?:[\s_]+(r1|s1|hu|human\s+race))?", "nmd{}", "adidas"), (r"zx\s?(\d{3,5})", "zx{}", "adidas"),
+    (r"response\s+cl", "responsecl", "adidas"), (r"(?:adistar\s+)?jellyfish", "jellyfish", "adidas"), (r"adistar(?:\s+(cushion|control|hrmy)\s*\d?)?", "adistar{}", "adidas"), (r"adizero\s+(?:adios\s+)?(?:pro\s+)?(?:evo\s+)?(sl|\d)", "adizero{}", "adidas"), (r"tokyo(?=\s+(?:shoes|trainers|sneakers|w))", "tokyo", "adidas"), (r"jabbar", "jabbar", "adidas"), (r"predators?", "predator", "adidas"),
     (r"(?:new\s+balance\s+|nb\s*|m|u|w|bb|ml|mr|wl|ms|mt|ct)?\s*(990|991|992|993|997|998|1500)(?:\s*-?\s*v\s*(\d))?(?![\w.])", "nb{}v{}", "new balance"), (r"(?:new\s+balance\s+|nb\s*|m|u|w|bb|ml|mr|wl|ms|mt|ct)?\s*(2002r?|1906[rladn]?|1000|9060|860v?2?|530|550|574|327|740|725|650r?|480|2010|204l|1890|610|1080|580|5740|471|475)(?=\s|$)", "nb{}", "new balance"),
-    (r"gel[\s-]?kayano\s*(\d+)?", "kayano{}", "asics"), (r"gel[\s-]?(1130|2160|1090|nyc|lyte\s+iii|lyte\s+v|cumulus\s+\d+|nimbus\s+\d+|quantum\s+\d+|venture\s+\d+|terrain|sonoma)", "gel{}", "asics"), (r"gt[\s-]?2160", "gt2160", "asics"), (r"mexico\s+66(?:\s+(?:sd|sabot))?", "mexico66", "asics"),
-    (r"xt[\s-]?(6|4|quest|whisper|pathway|slate|wings)(?:\s+(?:og|2))?", "xt{}", "salomon"), (r"acs\s+pro", "acspro", "salomon"), (r"speed\s*cross\s*(?:3|4|5|6)?", "speedcross", "salomon"), (r"rx\s+(?:slide|moc)", "rxslide", "salomon"),
-    (r"speed\s?cats?(?:\s+og)?", "speedcat", "puma"), (r"rs-?x3?", "rsx", "puma"), (r"suedes?(?=\s+(?:classic|xl|crush))", "suede", "puma"), (r"palermo(?=.*\b(?:puma|trainers?|sneakers?|shoes?)\b)", "palermo", "puma"), (r"club\s+c(?:\s+85)?", "clubc", "reebok"), (r"(?:insta)?pump\s+fury", "pumpfury", "reebok"), (r"(?:puma\s+)?mb\.?\s?0?(\d)", "mb{}", "puma"), (r"old\s+skool(?:\s+36)?", "oldskool", "vans"), (r"era(?:\s+95)?(?=\s)", "era", "vans"), (r"sk8-?\s?hi", "sk8hi", "vans"), (r"knu\s+skool", "knuskool", "vans"), (r"(?:classic\s+)?slip-?\s?on(?=.*)", "slipon", ""),
-    (r"chuck\s+(?:taylor\s+)?(?:all\s*star\s+)?(?:hi\s+|high\s+)?(?:70s?|1970s?)", "chuck70", "converse"), (r"chuck\s+taylor(?:\s+all\s*star)?|all\s*star(?:s)?(?=\s+(?:hi|high|low|ox|lift|lugged))", "chucktaylor", "converse"), (r"run\s+star\s+(?:hike|motion|trainer)", "runstar", "converse"),
+    (r"gel[\s-]?kayano\s*(\d+)?", "kayano{}", "asics"), (r"gel[\s-]?(1130|2160|1090|nyc|lyte\s+iii|lyte\s+v|cumulus\s+\d+|nimbus\s+\d+|quantum\s+\d+|venture\s+\d+|terrain|sonoma)", "gel{}", "asics"), (r"gt[\s-]?2160", "gt2160", "asics"), (r"mexico\s+66(?:\s+(sd|sabot|paraty))?", "mexico66{}", "asics"),
+    (r"xt[\s-]?(6|4|quest|whisper|pathway|slate|wings)(?:\s+(?:og|(2)))?", "xt{}{}", "salomon"), (r"cross\s+low(?=.*\bsalomon)|(?<=salomon\s)cross\s+low", "crosslow", "salomon"), (r"acs\s+pro", "acspro", "salomon"), (r"speed\s*cross\s*([3-6])?", "speedcross{}", "salomon"), (r"rx\s+(?:slide|moc)", "rxslide", "salomon"),
+    (r"speed\s?cats?(?:\s+og)?", "speedcat", "puma"), (r"rs-?x3?", "rsx", "puma"), (r"suedes?(?=\s+(?:classic|xl|crush))", "suede", "puma"), (r"palermo(?=.*\b(?:puma|trainers?|sneakers?|shoes?)\b)", "palermo", "puma"), (r"club\s+c(?:\s+85)?", "clubc", "reebok"), (r"(?:insta)?pump\s+fury", "pumpfury", "reebok"), (r"(?:puma\s+)?mb\.?\s?0?(\d)", "mb{}", "puma"), (r"old\s+skool(?:\s+(36))?", "oldskool{}", "vans"), (r"era(?:\s+95)?(?=\s)", "era", "vans"), (r"sk8-?\s?hi", "sk8hi", "vans"), (r"knu\s+skool", "knuskool", "vans"), (r"(?:classic\s+)?slip-?\s?on(?=.*)", "slipon", ""),
+    (r"chuck\s+(?:taylor\s+)?(?:all\s*star\s+)?(?:hi\s+|high\s+)?(?:70s?|1970s?)", "chuck70", "converse"), (r"chuck\s+taylor(?:\s+all\s*star)?|all\s*star(?:s)?(?=\s+(?:hi|high|low|ox|lift|lugged))", "chucktaylor", "converse"), (r"run\s+star\s+(hike|motion|trainer)", "runstar{}", "converse"),
     (r"(?:classic\s+)?ultra\s+mini(?:\s+ii)?", "uggultramini", "ugg"), (r"(?:classic\s+)?mini\s+(?:ii|boots?)", "uggmini", "ugg"), (r"classic\s+(short|tall)(?:\s+(?:ii|2))?", "uggclassic{}", "ugg"), (r"classic\s+mini(?:\s+(?:ii|2))?", "uggmini", "ugg"), (r"tasmans?", "uggtasman", "ugg"), (r"(?<![\d.])(?:6|six)[\s-]*(?:inch|in|\")(?!\s*-?\s*1\b)", "timb6inch", "timberland"), (r"tazz", "uggtazz", "ugg"), (r"disquettes?", "uggdisquette", "ugg"), (r"lowmel", "ugglowmel", "ugg"), (r"neumel", "uggneumel", "ugg"), (r"goldenstar", "ugggoldenstar", "ugg"),
-    (r"bostons?(?=\s+(?:suede|clog|soft|shearling|big|taupe|mocha|mink|braided|eva)|.*\b(?:birkenstock|clog))", "boston", "birkenstock"), (r"triple\s*-?\s*s(?=\s|$)", "triples", "balenciaga"), (r"replicas?(?=.*\b(?:sneakers?|trainers?|gat|shoes?)\b)", "margielagat", "margiela"), (r"oversized\s+(?:sole\s+)?(?:sneakers?|trainers?)", "mcqueenoversized", "alexander mcqueen"), (r"arizonas?", "arizona", "birkenstock"),
+    (r"bostons?(?=\s+(?:suede|clog|soft|shearling|big|taupe|mocha|mink|braided|eva)|.*\b(?:birkenstock|clog))|(?<=birkenstock\s)bostons?", "boston", "birkenstock"), (r"triple\s*-?\s*s(?=\s|$)", "triples", "balenciaga"), (r"replicas?(?=.*\b(?:sneakers?|trainers?|gat|shoes?)\b)", "margielagat", "margiela"), (r"oversized\s+(?:sole\s+)?(?:sneakers?|trainers?)", "mcqueenoversized", "alexander mcqueen"), (r"arizonas?", "arizona", "birkenstock"),
     (r"1460", "docs1460", "dr martens"), (r"1461", "docs1461", "dr martens"), (r"2976", "docs2976", "dr martens"), (r"jadon", "docsjadon", "dr martens"), (r"7735", "docs7735", "dr martens"),
-    (r"wallabees?", "wallabee", "clarks"), (r"cloud\s?(tilt|monster|nova|surfer|boom|runner|\d|x)(?:\s+\d)?", "cloud{}", "on"), (r"(?:clifton|bondi|speedgoat|mafate|kaha|hopara)\s*(\d+)?", "hoka{}", "hoka"), (r"pro\s*grid\s+(omni|triumph)(?:\s+\d+)?", "progrid{}", "saucony"), (r"jazz(?=\s+(?:original|low|81))", "jazz", "saucony"),
-    (r"pollex", "pollex", "crocs"), (r"echo\s+(?:clog|slide|boot|storm|rmx|surge)", "crocsecho", "crocs"), (r"mega\s+crush", "crocsmegacrush", "crocs"),
+    (r"wallabees?", "wallabee", "clarks"), (r"cloud\s?(tilt|monster|nova|surfer|boom|runner|\d|x)(?:\s+(\d)(?=\s))?", "cloud{}{}", "on"), (r"(clifton|bondi|speedgoat|mafate|kaha|hopara)(?:\s+(?:speed|l))?\s*(\d+)?", "hoka{}{}", "hoka"), (r"wave\s+(rider|prophecy|mujin|inspire|sky)\s*(\d+)?", "wave{}{}", "mizuno"), (r"hydro\s+moc", "hydromoc", "merrell"), (r"(?<=keen\s)(jasper|uneek|newport|zionic|targhee)", "keen{}", "keen"), (r"ballerinas?", "ballerina", "adidas"),
+    (r"bape\s*sta", "bapesta", "bape"), (r"ramones(?=.*\b(?:rick\s+owens|drkshdw|low|high))", "ramones", "rick owens"), (r"peterson(?=.*\b(?:og|sole|low|high))", "peterson", "maison mihara"), (r"pro\s*grid\s+(omni|triumph)(?:\s+(\d+))?", "progrid{}{}", "saucony"), (r"jazz(?=\s+(?:original|low|81))", "jazz", "saucony"),
+    (r"pollex", "pollex", "crocs"), (r"echo\s+(clog|slide|boot|storm|rmx|surge)", "crocsecho{}", "crocs"), (r"mega\s+crush", "crocsmegacrush", "crocs"),
 )]
 _HEIGHT_RE = _rx(r"(low|lows|mid|mids|high|highs|hi)(?:\s*-?\s*top)?")
 # One of these on one side only: another shoe
@@ -118,7 +120,7 @@ _KINDS: list[tuple[str, re.Pattern]] = [(name, _rx(words)) for name, words in (
     ("deck", r"(?:skate\s?board\s+)?decks?"), ("glasses", r"sun\s?glasses|goggles?(?!\s+(?:\w+\s+){0,3}(?:jackets?|hood(?:ie|y|ed)|coats?|over\s?shirts?|knits?|jumpers?|sweat\w*|parkas?|gilets?|vests?|beanies?|fleeces?|bombers?))|shades|glasses|visor"), ("helmet", r"helmets?"), ("board", r"snow\s?boards?(?!\s+(?:jackets?|pants?|trousers|bibs?|goggles?))|surf\s?boards?"), ("socks", r"socks?"), ("gloves", r"gloves?|mitts?|mittens?"), ("scarf", r"scar(?:f|ves)|snoods?"), ("balaclava", r"balaclavas?|ski\s?masks?"),
     ("beanie", r"(?:watch\s+(?:hats?\s+)?)?beanies?(?:\s+hats?)?|toques?|skull\s?caps?(?:\s+beanies?)?|watch\s+(?:hats?|caps?)|bobble\s+hats?"), ("cap", r"(?:camp\s+)?caps?|snap\s?backs?|truckers?(?:\s+hat)?|bucket\s+hats?|59\s?fifty|5[\s-]?panel|6[\s-]?panel(?:\s+(?:caps?|hats?))?"), ("hat", r"hats?"), ("bag", r"back\s?packs?|(?:shoulder|messenger|cross\s?-?body|waist|side|duff(?:el|le)|tote|bum|sling)\s*bags?|(?:waist|fanny|bum)\s?packs?(?:\s+(?:bum\s*)?bags?)?|bags?|totes?|duff(?:el|le)s?|holdalls?|rucksacks?|pouch(?:es)?|satchels?"),
     ("wallet", r"wallets?|card\s?holders?|purses?"), ("belt", r"belts?"), ("boxers", r"boxers?|briefs|underwear|trunks"), ("swim", r"swim\s?(?:shorts|suits?|wear)|bikinis?"), ("trackpants", r"track\s?suit\s+(?:bottoms?|pants?|joggers?)"), ("tracksuit", r"(?:hood(?:ie|ed|y)\s+)?track\s?suits?|(?:full\s+)?sets?(?=\s+(?:tracksuit|hoodie))"),
-    ("trackpants", r"track\s*pants?|track(?:suit)?\s+bottoms?|warm\s?-?up\s+pants?"), ("trackjacket", r"track\s*(?:jackets?|tops?)|warm\s?-?up\s+(?:jackets?|tops?)"), ("snowpants", r"(?:snow(?:\s?board)?|ski)\s*(?:pants?|trousers|bibs?)"), ("jeans", r"jeans?|denim\s+(?:pants?|trousers)"), ("shorts", r"shorts|short(?!\s*(?:-|\s)\s*(?:sleeved?|down|puffer|puffa|padded|jackets?|coats?|parkas?|fit|length|boots?|zip|hood))"),
+    ("trackpants", r"track\s*pants?|track(?:suit)?\s+bottoms?|warm\s?-?up\s+pants?"), ("trackjacket", r"track\s*(?:jackets?|tops?)|warm\s?-?up\s+(?:jackets?|tops?)"), ("snowpants", r"(?:snow(?:\s?board)?|ski)\s*(?:pants?|trousers|bibs?)"), ("jeans", r"(?:flared?|carpenter|baggy|straight(?:\s+leg)?|wide\s+leg|selvedge|skinny|slim)\s+denim(?!\s+(?:jackets?|shirts?|overshirts?|shorts|tears))|jeans?|denim\s+(?:pants?|trousers)"), ("shorts", r"shorts|short(?!\s*(?:-|\s)\s*(?:sleeved?|down|puffer|puffa|padded|jackets?|coats?|parkas?|fit|length|boots?|zip|hood))"),
     ("gilet", r"gilets?|vests?|body\s?warmers?"), ("trousers", r"trousers?|pants?|joggers?|jogging\s+bottoms|sweat\s?pants?|cargos?|chinos?|leggings?|bottoms"), ("ziphood", r"(?:full\s+)?zip(?:ped|per)?\s*(?:-|\s)?\s*(?:up\s+|thru\s+|through\s+)?hood(?:ie|y|ed|ies)?(?:\s+sweatshirt)?|hood(?:ie|y|ed)\s+(?:full\s+)?zip(?:\s?-?up)?|zip\s?-?up"),
     ("hoodie", r"hood(?:ie|y|ies)(?:\s*sweat\s?(?:shirt|er)s?)?|hooded(?:\s+(?:sweat\s?(?:shirt|er)s?|jumper|top))|hood|hooded(?!\s+(?:\w+\s+){0,2}(?:jackets?|coats?|fleeces?|puffers?|puffas?|parkas?|gilets?|vests?|down|tracksuits?))"), ("puffer", r"puffers?|puffas?|down\s+(?:jackets?|coats?)|nuptse(?:\s+(?:jackets?|puffers?))?|baltoro(?:\s+(?:jackets?|puffers?))?|padded\s+(?:jackets?|coats?)"), ("fleece", r"fleeces?(?:\s+(?:jackets?|pull\s?overs?|half\s+zips?))?|denali|retro-?x|sherpa(?=\s+jacket)"),
     ("shell", r"(?:hard|soft)?\s?shells?(?:\s+(?:jackets?|coats?))?|rain\s?(?:jackets?|coats?)|anoraks?|wind\s?(?:breakers?|runners?|cheaters?)|cagoules?|(?:snow(?:\s?board)?|ski)\s+jackets?"), ("overshirt", r"over\s?shirts?|shackets?|shirt\s+jackets?"),
@@ -213,7 +215,7 @@ _LOT_RE = _rx(r"bundle|job\s?lot|joblot|wholesale|\d+\s?(?:x|×)\s?(?=[a-z])|x\s
 _PART_RE = _rx(r"box\s+only|empty\s+box|laces\s+only|insoles?|tags?\s+only|(?:shoe|jacket|dust)\s+bag\s+only|keyring|key\s?chain|hood\s+only|badge\s+only|patch(?:\s+only)?|replacement\s+(?:badge|laces|button|zip)|soles?\s+only|display|read(?:\s+desc\w*)|left\s+(?:shoe|foot)|right\s+(?:shoe|foot)|single\s+shoe|odd\s+(?:sizes?|shoes?)|mismatch\w*|steam|digital|nft")
 
 
-_ALWAYS_OPEN = frozenset({"yeezyslide", "yeezyslides", "yeezyfoamrunner", "uggtasman", "uggtazz", "uggdisquette", "boston", "arizona", "crocsecho", "crocsmegacrush", "pollex", "rxslide"})
+_ALWAYS_OPEN = frozenset({"yeezyslide", "yeezyslides", "yeezyfoamrunner", "uggtasman", "uggtazz", "uggdisquette", "boston", "arizona", "crocsechoclog", "crocsechoslide", "crocsechostorm", "crocsechormx", "crocsechosurge", "crocsmegacrush", "pollex", "rxslide"})
 
 
 class Worn(NamedTuple):
@@ -272,8 +274,8 @@ _OUTER_RE = _rx(r"jackets?|coats?|puffers?|puffas?|parkas?|gilets?|vests?|anorak
 _SPELLINGS = [(_rx(words), f" {one} ") for words, one in (
     (r"stone[\s-]+wash(?:ed)?", "stonewashed"), (r"wax", "waxed"), (r"p\*nk", "pnk"), (r"fourth", "4th"), (r"third", "3rd"), (r"man(?:chester)?\s+(?:utd|united)(?:\s+f\.?c\.?)?|mufc", "manchester united"),
     (r"man(?:chester)?\s+city(?:\s+f\.?c\.?)?|mcfc", "manchester city"), (r"f\.?c\.?(?=\s+(?:barcelona|bayern|porto|inter))|(?<=\w\s)f\.?c\.?(?=\s+(?:home|away|3rd|4th|third|fourth|shirt|kit|jersey))", " "), (r"spzl", "spezial"), (r"rain\s+cloud", "raincloud"), (r"fold\s+over", "foldover"),
-    (r"blk", "black"), (r"wht", "white"), (r"gry", "grey"), (r"brn", "brown"), (r"nvy", "navy"), (r"travis\s+scot", "travis scott"), (r"jaritos", "jarritos"), (r"doc\s+mart[ie]ns?", "dr martens"), (r"slip\s+on(?=.*\bmule)", " "),
-    (r"\d{2,3}(?:\s?-\s?\d{2,3})?\s?cm|(?:chest\s+)?c\s?\d{2}(?:\s?/\s?\d{2,3})?|v00\d\d|m[a-z]{2}\d{4}[a-z]{2}\d\d", " "))]
+    (r"blk", "black"), (r"wht", "white"), (r"gry", "grey"), (r"brn", "brown"), (r"nvy", "navy"), (r"travis\s+scot", "travis scott"), (r"jaritos", "jarritos"), (r"doc\s+mart[ie]ns?", "dr martens"), (r"slip\s+on(?=.*\bmule)", " "), (r"\d+\s*-?\s*eye(?:let)?s?(?=\s)", " "), (r"for\s+all\s+time", " "), (r"kill\s+bill", " "), (r"\d{7}\s?-\s?[a-z]{3,4}(?=\s)", " "), (r"tech\s+fleece\s+windrunner", "tech fleece"), (r"fleece(?=\s+(?:crew|sweat\s?shirt))", " "),
+    (r"\d{2,3}(?:\s?-\s?\d{2,3})?\s?cm|(?:chest\s+)?(?<!club\s)c\s?\d{2}(?:\s?/\s?\d{2,3})?|v00\d\d|m[a-z]{2}\d{4}[a-z]{2}\d\d", " "))]
 
 
 _ADDRESS_RE = re.compile(r"https?://\S+|\b[\w-]+\.(?:com|co\.uk)\b\S*", re.IGNORECASE)  # "boots.com" sells no boots by its name
@@ -281,20 +283,24 @@ _ADDRESS_RE = re.compile(r"https?://\S+|\b[\w-]+\.(?:com|co\.uk)\b\S*", re.IGNOR
 
 # Models that nothing else is called; every other name needs its maker, a word for shoes or a size beside it
 _UNMISTAKABLE_RE = re.compile(r"jordan|airforce1|airmax|yeezy|foamposite|hydro|nb|spezial|stansmith|oldskool|sk8hi|knuskool|chuck|shox|vomero|gel|kayano|moonshoe|speedcross|uggtasman|uggtazz|uggclassic|uggultramini|wallabee|total90|cryoshot|airdt|ultraboost")
-_SHOE_SIGN_RE = re.compile(rf"{_SHOE_WORD_RE.pattern}|\b(?:og|protro|qs|sb|gs)\b|\b(?:uk|eu)\s?\d{{1,2}}(?:\.5)?\b|\bdunks?\s+(?:low|high|mid)\b", re.IGNORECASE)
+_SHOE_SIGN_RE = re.compile(rf"{_SHOE_WORD_RE.pattern}|\b(?:og|protro|qs|sb|gs)\b|\b(?:uk|eu)\s?\d{{1,2}}(?:\.5)?\b|\bdunks?\s+(?:low|high|mid)\b|\bair\s+rift\b|\bbape\s*sta\b", re.IGNORECASE)
 # What else carries such a name, or a maker's among many: electronics, bottles, cards, lamps in the shape of a shoe
 _GADGET_RE = _rx(r"head\s?(?:sets?|phones?)|ear\s?buds?|laptops?|mac\s?book\w*|ipads?|kindle|tablets?|galaxy\s+(?:tab|s\d+|watch|book)|quadro|geforce|graphics\s+card|soundbar|speakers?|tv|oled|qled|set[\s-]top|top\s+box|sleeping\s+bags?|tents?|"
                  r"(?:night\s+|desk\s+|lava\s+|table\s+)?lamps?|night\s?lights?|wall\s+art|ornaments?|baubles?|clocks?|whisk(?:y|ey)|single\s+malt|\d+\s?cl|squishmallows?|vintage\s+collection|marvel\s+legends|elite\s+trainer|etbs?|paradox\s+rift|manga|"
-                 r"tanning|4k|ultra\s+hd|box\s?set\s+volumes?|cookie\s+jar|money\s?box|planters?|ice\s+cube|air\s+fryer|bikes?|scooters?|treadmill")
-_ONLY_OF = frozenset({"triples", "margielagat", "mcqueenoversized", "arizona"})  # plain words without their maker
+                 r"dewalt|makita|milwaukee|power\s+tools?|tool\s+bags?|combi\s+(?:drill|kit)|tanning|4k|ultra\s+hd|box\s?set\s+volumes?|cookie\s+jar|money\s?box|planters?|ice\s+cube|air\s+fryer|bikes?|scooters?|treadmill")
+# "NB MR530SG": the number stands in the code. (The 990's version does not: "M990GL6")
+_NB_CODE_RE = re.compile(r"(?<![A-Za-z0-9])(M|MR|U|W|WR|BB|ML|WL|MS|WS|MT|CT|GR|GS|PS)(530|550|574|2002R?|1906R?|9060|1000|327|740|610|650R?)[A-Z]{1,3}\d{0,2}(?![A-Za-z0-9])")
+_ONLY_OF = frozenset({"triples", "margielagat", "mcqueenoversized", "arizona", "ramones", "peterson", "ballerina"})  # plain words without their maker
 
 
 @lru_cache(8192)
 def read(title: str) -> Worn:
     """Take one title apart. What every seller words differently is gone afterwards: sizes, "BNIB", "with receipt"."""
     text = _plain(_ADDRESS_RE.sub(" ", title or ""))
+    if (m := _NB_CODE_RE.search(text)) and not re.search(rf"(?<!\w){m[2]}(?!\w)", text, re.IGNORECASE):
+        text = f"{text[:m.start()]}New Balance {m[2]} {text[m.start():]}"
     codes, text = _codes(text)
-    text = text.lower()
+    text = _NB_CODE_RE.sub(" ", text).lower()
     season = ""
     if m := _SEASON_RE.search(text):
         season = f"{'ss' if m[1][:2] in ('ss', 'sp', 'su') else 'fw'}{m[2]}"
@@ -372,7 +378,7 @@ def read(title: str) -> Worn:
         text = rx.sub(" ", text)
     text = _LAST_SIZE_RE.sub(" ", " ".join(text.split()).strip(" -–—|,/([") + " ")
     text = _MIDDLE_SIZE_RE.sub(" ", text)
-    shoes = bool(models) or (bool(makers & _SHOE_MAKERS) or not kind) and bool(_SHOE_WORD_RE.search(text))
+    shoes = bool(models) or (bool(makers & _SHOE_MAKERS) or not kind) and bool(_SHOE_WORD_RE.search(text)) or not kind and bool(makers & _ONLY_SHOES)
     if shoes and kind in ("boxers", "knit", "shell", "fleece", "top", "jersey", "crew", "gilet"):
         kind = ""  # "Air Max 95 Premium Fleece", "Dunk Low Jersey Mesh": what the shoe is made of
     if kind:
@@ -475,9 +481,14 @@ def _same_people(ours: Worn, theirs: Worn) -> bool:
     return women == theirs_too or ours.shoes and women  # women's clothes, and shoes the shop does not call women's, are their own product
 
 
+_HOODED_COATS = frozenset({"arcteryx", "canada goose", "patagonia"})
+
+
 def _same_kind(ours: Worn, theirs: Worn) -> bool:
     if ours.shoes != theirs.shoes:
         return False
+    if ours.makers & _HOODED_COATS and {ours.kind, theirs.kind} <= {"hoodie", "ziphood", "jacket", "puffer", "shell"} and "hoodie" in (ours.kind, theirs.kind):
+        return True  # "Atom Hoody" is the jacket with a hood; its name has to be in both anyway
     return ours.kind == theirs.kind or theirs.kind in _LOOSE.get(ours.kind, ()) or ours.kind in _LOOSE.get(theirs.kind, ())
 
 
@@ -706,6 +717,10 @@ def _model_words(model: str) -> list[str]:
         return [m[1]]
     if m := re.fullmatch(r"yeezy(\d+|slides?|qntm)(v\d|mnvn)?", model):
         return ["yeezy", m[1]]
+    if m := re.fullmatch(r"(hoka|cloud|wave|mercurial|progrid|adistar|gazelle|runstar|foamposite|airtrainer|mexico66|oldskool|sl72|crocsecho|nmd|nike)(?=[a-z\d])([a-z]*)(\d*)", model):
+        before = {"hoka": "", "nike": "", "mexico66": "mexico 66", "oldskool": "old skool", "sl72": "sl 72", "crocsecho": "crocs echo", "airtrainer": "air trainer", "runstar": "run star", "cloud": "", "progrid": "progrid"}.get(m[1], m[1])
+        joined = f"cloud{m[2]}" if m[1] == "cloud" else {"gtcut": "gt cut", "giannisfreak": "giannis freak", "humanrace": "human race"}.get(m[2], m[2])
+        return f"{before} {joined}{'' if m[1] == 'nmd' else ' '}{m[3]}".split()
     if m := re.fullmatch(r"airmax(\w+)", model):
         return ["air", "max", m[1]]
     return [w for w in re.split(r"(?<=[a-z])(?=\d)", model) if w]
@@ -779,7 +794,7 @@ _KEEPS = {
     0.65: frozenset({"nike", "jordan", "new balance", "asics", "salomon", "adidas", "yeezy", "carhartt", "represent", "trapstar", "fear of god", "syna world", "dr martens", "timberland", "on", "hoka", "clarks", "vans", "converse"}),
 }
 # Shoes whose colours keep a price near the shop's: a third off is already a profit
-_KEEPS_MODELS = _RETROS | _HOT_MODELS | {"jordan2", "jordan6", "jordan7", "jordan8", "jordan9", "jordan10", "jordan12", "jordan13", "jordan14", "jordan17", "nb990v3", "nb990v4", "nb991v1", "nb991v2", "nb992v", "nb993v", "foamposite", "jellyfish", "uggtasman", "uggtazz", "uggultramini"}
+_KEEPS_MODELS = _RETROS | _HOT_MODELS | {"jordan2", "jordan6", "jordan7", "jordan8", "jordan9", "jordan10", "jordan12", "jordan13", "jordan14", "jordan17", "nb990v3", "nb990v4", "nb991v1", "nb991v2", "nb992v", "nb993v", "foamposite", "foampositeone", "foampositepro", "jellyfish", "uggtasman", "uggtazz", "uggultramini"}
 _WORN_ALL_YEAR = frozenset({"airmaxplus", "airmaxplus3", "airmaxplusdrift", "airmax95", "airmaxdn", "airmaxdn8"})  # asked for in Britain in any colour
 _TECH_FLEECE_RE = re.compile(r"\btech\s+fleece\b", re.IGNORECASE)
 _PLAIN_WORTH = frozenset({"hoodie", "ziphood", "jersey", "puffer", "bomber", "tracksuit", "trackjacket"})
