@@ -13,8 +13,9 @@ from __future__ import annotations
 
 import re
 
-from app.services import card_games, edition_guard
+from app.services import card_games, edition_guard, streetwear
 from app.services.card_box import box_words, one_spelling, without_box_count
+from app.services.lanes import is_worn
 from app.services.lego import _NOT_THE_SET_RE, is_accessory, is_lego_set, number_in_post
 from app.services.model_check import _GAME_RE, model_numbers
 from app.services.normalizer import _CARD_PRODUCT_RE, is_second_hand, is_single_card, season_as_word
@@ -98,6 +99,8 @@ def _with_edition(key: str, edition: str) -> str:
 
 def product_key(title: str, url: str = "") -> str:
     """The product's key, or "" when the title does not pin down one product."""
+    if is_worn(title):
+        return "" if streetwear.not_the_thing(title) or is_second_hand(title) else streetwear.key(title)[:120]
     edition = edition_guard.key_words(title)  # "signed:hand", "ml:100": two editions never share a key
     title = _one_spelling(plain_title(title)[:300])
     if len(title) < 6 or not_comparable(edition_guard.one_thing(title)) or is_multi(title) or is_second_hand(title) or is_single_card(title):
@@ -135,6 +138,8 @@ def comparable(title: str, other: str) -> bool:
     """Same key, but is it really the same thing? A different version, language, size or accessory is not.
 
     It is asked both ways round: either title may be the accessory. When in doubt, no."""
+    if is_worn(title) or is_worn(other):
+        return streetwear.same(title, other) and streetwear.same(other, title)
     packs, other_packs = set(_PACKS_RE.findall(title or "")), set(_PACKS_RE.findall(other or ""))
     if packs and other_packs and packs != other_packs or other_version(title or "", other or ""):
         return False  # an 18-pack box is not a 36-pack box

@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 
 from app.services.card_box import box_min_roi, is_release_box
-from app.services.lanes import BOOK, JELLYCAT, POPMART, VINYL, WARHAMMER, lanes
+from app.services.lanes import BOOK, JELLYCAT, POPMART, VINYL, WARHAMMER, WORN, lanes
 
 LARGE_LETTER_GBP = 1.85
 MEDIUM_PARCEL_GBP = 6.50
@@ -66,6 +66,7 @@ _BATTLE_BOX_RE = re.compile(r"\b(?:leviathan|skaventide|indomitus|hivestorm|age\
 _BOX_SET_RE = re.compile(r"\b(?:box(?:ed)?\s?-?\s?sets?|(?:complete|full)\s+(?:set|series|collection)|(?:[4-9]|1\d)[\s-]+(?:books?|hardbacks?|volumes?))\b", re.IGNORECASE)
 _MANY_RECORDS_RE = re.compile(r"\b(?:[4-9]|1\d|2\d)\s?x?\s?-?\s?(?:lps?|vinyls?|records?|discs?)\b|\b(?:[4-9]|1\d)\s?x\s?(?:vinyl|12)", re.IGNORECASE)
 _LEGO_RE = re.compile(r"\blego\b", re.IGNORECASE)
+_BULKY_WEAR_RE = re.compile(r"\b(?:(?<!sneaker )boots?|helmets?|(?:snow|skate|surf)\s?-?boards?|decks?|puff(?:er|a)s?|parkas?|(?:down|snow|ski|padded)\s+(?:jackets?|coats?)|nuptse|baltoro|over\s?coats?|trench|back\s?packs?|duff(?:el|le)s?|holdalls?|luggage)\b", re.IGNORECASE)
 _NOT_THE_THING_RE = re.compile(r"\b(?:controller|charger|case\s+for|cover|stand|skin|screen\s+protector|game\s+for)\b",
                                re.IGNORECASE)
 
@@ -75,6 +76,8 @@ def _resell_size(title: str) -> str:
     if _HEAVY_RE.search(title) and not _SMALL_THING_RE.search(title) and not _LIGHT_PART_RE.search(_COMES_WITH_RE.split(title)[0]) and not re.search(r"\bblu-?ray\b|\bbook\b", title, re.IGNORECASE):
         return "large"
     which = lanes(title)
+    if which & set(WORN) and _BULKY_WEAR_RE.search(title):
+        return "medium"  # a shoe box and a folded hoodie go as a small parcel, these do not
     if JELLYCAT in which and re.search(r"\breally\s+(?:really\s+)?big\b", title, re.IGNORECASE):
         return "large"
     if WARHAMMER in which and _BATTLE_BOX_RE.search(title) and not re.search(r"\b(?:novel|book|codex|hardback|paperback|paints?)\b", title, re.IGNORECASE):

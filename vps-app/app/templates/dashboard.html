@@ -54,7 +54,7 @@
     <button type="button" id="feedClear" class="btn" disabled>Clear filters</button>
   </div>
   <div class="no-bar -mx-3 mt-2.5 flex items-center gap-2 overflow-x-auto px-3 sm:mx-0 sm:px-0">
-    {% for key, label in [("all", "Everything"), ("trading_cards", "Sealed TCG"), ("lego_toys", "LEGO & toys"), ("retail_tech", "Retail & tech"), ("clothes", "Clothes")] %}
+    {% for key, label in [("all", "Everything"), ("trading_cards", "Sealed TCG"), ("lego_toys", "LEGO & toys"), ("retail_tech", "Retail & tech"), ("clothes", "Clothes & shoes")] %}
     <a href="{{ address(category=key) }}" role="button" data-kind="{{ key }}" aria-pressed="{{ 'true' if active_category == key else 'false' }}" class="chip">{{ label }} <small>{{ cat_counts.get(key, 0) }}</small></a>
     {% endfor %}
     <span id="feedCount" class="ml-auto shrink-0 pl-3 text-[13px] text-slate-400" aria-live="polite">{{ deals|length }} deal{{ '' if deals|length == 1 else 's' }}</span>

@@ -149,7 +149,7 @@ def test_ingest_keeps_boots_retailer_channel_and_drops_footwear(client, test_set
               "content": "Adidas Predator football boots £39 https://www.jdsports.co.uk/p/123", "embeds": []},
         headers=headers,
     )
-    assert r_foot.json()["reason"] == "excluded_category"
+    assert r_foot.json()["reason"] == "ordinary_shoes"
 
     r_sneaker_channel = client.post(
         "/api/ingest",

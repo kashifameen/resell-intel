@@ -179,6 +179,9 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("uncapped", "BOOLEAN NOT NULL DEFAULT 0"),
             ("taken_off", "BOOLEAN NOT NULL DEFAULT 0"),
         ],
+        "drop_items": [
+            ("out_at", "VARCHAR(5) NOT NULL DEFAULT ''"),
+        ],
         "radar_runs": [
             ("cost_usd", "FLOAT NOT NULL DEFAULT 0"),
         ],
@@ -397,6 +400,7 @@ def init_db(engine: Engine, settings=None) -> int | None:
     _migrate_to_multi_user(engine, session_factory, admin_id)
     promote_extra_admins(session_factory, settings)
     _run_once(engine, "gems_v1", _backfill_gems)
+    _run_once(engine, "shoe_channels_v1", _open_shoe_channels)
     return admin_id
 
 
@@ -415,6 +419,16 @@ def _backfill_gems(conn) -> None:
     from app.services.research import SATURATION_HIGH
 
     conn.execute(text(GEM_BACKFILL_SQL), {"high": SATURATION_HIGH})
+
+
+SHOE_WORDS = {"sneakers", "trainers", "footwear", "shoes", "football-boots"}  # what the ignored list came with until 28 Dec 2026
+
+
+def _open_shoe_channels(conn) -> None:
+    """Take the shoe words out of the stored lists of ignored channels. What an admin added to them stays."""
+    for row_id, names in conn.execute(text("SELECT id, ignored_channels FROM app_settings")).all():
+        kept = [n.strip() for n in (names or "").split(",") if n.strip() and n.strip().lower() not in SHOE_WORDS]
+        conn.execute(text("UPDATE app_settings SET ignored_channels = :names WHERE id = :id"), {"names": ", ".join(kept), "id": row_id})
 
 
 def get_db_session(session_factory: sessionmaker[Session]) -> Generator[Session, None, None]:

@@ -146,6 +146,14 @@ _KNOWN = {
     "overclockers.co.uk": "Overclockers UK", "box.co.uk": "Box", "laptopsdirect.co.uk": "Laptops Direct", "cclonline.com": "CCL",
     "hughes.co.uk": "Hughes", "prodirectsport.com": "Pro:Direct", "nike.com": "Nike", "adidas.co.uk": "Adidas", "size.co.uk": "Size?",
     "endclothing.com": "END.", "hotukdeals.com": "HotUKDeals",
+    # Sneakers and streetwear (28 Dec 2026): labels' own shops and shops that sell at the shop's price. No resellers (Kick Game, StockX, Laced)
+    "palaceskateboards.com": "Palace", "supreme.com": "Supreme", "corteiz.com": "Corteiz", "crtz.xyz": "Corteiz", "doverstreetmarket.com": "Dover Street Market", "kith.com": "Kith",
+    "offspring.co.uk": "Offspring", "footpatrol.com": "Footpatrol", "office.co.uk": "Office", "schuh.co.uk": "Schuh", "footlocker.co.uk": "Foot Locker", "footasylum.com": "Footasylum",
+    "bstn.com": "BSTN", "sneakersnstuff.com": "Sneakersnstuff", "nakedcph.com": "Naked", "18montrose.com": "18 Montrose", "mrporter.com": "Mr Porter", "net-a-porter.com": "Net-a-Porter",
+    "newbalance.co.uk": "New Balance", "asics.com": "Asics", "ugg.com": "UGG", "saucony.com": "Saucony", "stoneisland.com": "Stone Island", "stussy.co.uk": "Stussy", "stussy.com": "Stussy",
+    "representclo.com": "Represent", "bape.com": "Bape", "thenorthface.co.uk": "The North Face", "arcteryx.com": "Arc'teryx", "slamcity.com": "Slam City Skates", "patta.nl": "Patta",
+    "prodirectbasketball.com": "Pro:Direct", "prodirectrunning.com": "Pro:Direct", "prodirectfit.com": "Pro:Direct", "adidas.com": "Adidas", "converse.com": "Converse", "vans.co.uk": "Vans",
+    "salomon.com": "Salomon", "birkenstock.com": "Birkenstock", "crocs.co.uk": "Crocs",
     # The resell lanes (24 Dec 2026). No marketplaces: there a stranger's price would pass for a shop's. One company has one name,
     # also where it has two addresses, because a price needs two *other* shops: Games Workshop's old addresses and Black Library's now
     # lead to warhammer.com, and Shark's and Ninja's to one shop. (brokenbinding.com is not The Broken Binding.)
@@ -177,6 +185,14 @@ _KNOWN_PLAIN = {_plain(name) for name in _KNOWN.values()} - {""}
 def is_known_name(name: str) -> bool:
     """Whether a name reads as one of the shops above: "Argos UK", "argos.co.uk"."""
     return _plain(name) in _KNOWN_PLAIN
+
+
+def sold_by_known_shop(url: str, retailer: str = "", seller: str = "") -> bool:
+    """The price is that shop's own: not a stranger's at Amazon's address, and not whatever merchant a HotUKDeals post links to."""
+    if not known_shop(url) or "amazon." in url and seller and "amazon" not in seller.lower():
+        return False
+    merchant, _, by_way_of = (retailer or "").partition(" (via ")
+    return is_known_name(merchant) if by_way_of else "hotukdeals." not in host_of(url)
 
 
 def only_an_address(shop: str) -> bool:

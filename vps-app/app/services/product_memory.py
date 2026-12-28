@@ -27,6 +27,7 @@ from app.services.alert_speed import parse_posted
 from app.services.edition_guard import by_name, priced_from_another, same_name, says_more, without_asides
 from app.services.fast_price import MAX_MARKUP
 from app.services.gems import is_gem
+from app.services.lanes import is_worn
 from app.services.lego import may_be_accessory
 from app.services.link_checker import unwrap_affiliate
 from app.services.monitor_embed import (branded_title, first_shop_url, names_brand, post_brand, read_monitor_post, retailer_name,
@@ -134,6 +135,8 @@ class Name:
 
     def is_same(self, other: "Name") -> bool:
         """The same product by the same maker. The maker's words are left out of the count, or two of its bracelets look alike."""
+        if is_worn(self.title) or is_worn(other.title):
+            return _says_the_same(self.title, other.title)  # one word more or less is another shoe
         both = bool(self.brand and other.brand)
         if not (same_product(self.own_words, other.own_words) if both else same_product(self.words, other.words)):
             return False

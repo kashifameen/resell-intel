@@ -708,7 +708,7 @@ class DealWorkerPool:
                     with self.session_factory() as db:
                         leave_for_others(db, lead)  # a proven channel may still search for the same offer, or a post that says more about it
                 heads_up, told = getattr(self, "new_release", None), ""
-                if heads_up is not None and not ours and lead.kind == "deal" and lead.not_priced in NO_ANSWER:
+                if heads_up is not None and not ours and lead.kind == "deal" and (lead.not_priced in NO_ANSWER or lead.unsettled):
                     told = await heads_up.consider(lead)
                     self.stats["new_release_told"] += bool(told)
                 if not told and not again_later and (lead.not_priced in UNPRICED or lead.too_few_sales or lead.seen_sales):

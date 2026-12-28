@@ -184,7 +184,12 @@ def _out(title: str, url: str = "https://www.zavvi.com/p/1/", more: str = "") ->
     return is_excluded_category(f"[Embed 1]\nTitle: {title}\nURL: {url}\nPrice: £40{more}", [url])
 
 
-@pytest.mark.parametrize("title", ["Vans x One Piece Old Skool", "Converse x Pokemon Chuck Taylor", "Puma x Pokemon RS-X", "adidas x LEGO Ultraboost DNA", "Reebok x Pokemon Club C", "Vans x LEGO Sk8-Hi"])
+@pytest.mark.parametrize("title", ["Vans x One Piece Old Skool", "Converse x Pokemon Chuck Taylor", "Puma x Pokemon RS-X", "Reebok x Pokemon Club C"])
+def test_a_collaboration_of_shoes_comes_in_since_28_dec(title):
+    assert not _out(title)
+
+
+@pytest.mark.parametrize("title", ["adidas x LEGO Ultraboost DNA", "Vans x LEGO Sk8-Hi"])
 def test_a_collaboration_that_names_only_the_shoe_stays_out(title):
     assert _out(title)
 

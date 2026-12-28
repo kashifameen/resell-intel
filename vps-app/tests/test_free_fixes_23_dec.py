@@ -289,7 +289,6 @@ def test_makers_with_everyday_or_odd_names_count_too(lane, maker, title, theirs,
     ("Nintendo", "Mario Kart World Switch 2 Game", "Mario Kart World Nintendo Switch 2 Game Sealed"), ("Nintendo", "Pokemon Legends Z-A Switch 2", "Pokemon Legends Z-A Switch 2 New Sealed"),
     ("Games Workshop", "Warhammer 40k Space Marines Battleforce", "Warhammer 40k Space Marines Battleforce New"),  # an ordinary box at full price is not searched for
     ("Wizards of the Coast", "Magic The Gathering Final Fantasy Play Booster Box", "Magic The Gathering Final Fantasy Play Booster Box Sealed"),
-    ("The North Face", "Men's Denali Fleece Jacket", "North Face Mens Denali Fleece Jacket Black L BNWT"),
     ("Jack And Jones", "Slim Glenn Stretch Jeans", "Jack & Jones Mens Slim Glenn Stretch Jeans"),
 ])
 def test_makers_nobody_writes_out_in_full(lane, maker, title, sale):

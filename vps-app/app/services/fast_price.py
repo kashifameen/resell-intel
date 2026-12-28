@@ -21,15 +21,15 @@ from app.services import ebay_uk
 from app.services.ebay_uk import fetch_ebay_uk_sold_comps_checked
 from app.services.edition_guard import leaves_out
 from app.services.lego import may_be_accessory, names_lego_set, names_two_sets, number_in_post, post_is_accessory
-from app.services.lanes import NO_EDGE, UNSAID, reduced_machine, why_not_worth
+from app.services.lanes import NO_EDGE, UNSAID, is_worn, reduced_machine, why_not_worth
 from app.services.model_check import model_numbers
 from app.services.monitor_embed import (MonitorPost, brand_words, first_shop_url, is_unbranded, names_brand, post_brand, read_monitor_post,
                                         retailer_name, sold_as, without_brand)
 from app.services.payouts import FeeConfig, compute_payout_matrix
 from app.services.postage import with_postage
-from app.services.prefilter import is_hype, old_price
+from app.services.prefilter import is_hype, old_price, told_was
 from app.services.price_basis import ASK_ESTIMATE, ASK_LABEL, VERIFIED, WIDE_SPREAD, classify_single, is_verified_url
-from app.services.product_key import plain_title
+from app.services.product_key import plain_title, product_key
 from app.services.said_elsewhere import full_title, other_height, told_height
 from app.services.same_item import (agreeing, is_multi, is_same_item, names_product, of_one_storage, of_several_kinds, same_count, same_items, search_words,
                                     title_tokens)  # noqa: F401
@@ -37,6 +37,8 @@ from app.services.research import LeadAnalysis, SaturationResult, calculate_uk_r
 from app.services.sales_speed import LABELS as SPEED_LABELS
 from app.services.sales_speed import count_text, rating, sold_in_30_days
 from app.services.search_guard import DEAD_END, OVER_CAP
+from app.services.shop_list import sold_by_known_shop
+from app.services.streetwear import considered, of_an_older_release
 from app.services.valuation import judge, put_on, value_sales
 
 logger = logging.getLogger("resell-intel.fast-price")
@@ -69,6 +71,11 @@ def read_plain_post(text: str, urls: list[str]) -> MonitorPost | None:
     shop = first_shop_url(text, urls)
     lines = (_EXTRAS_RE.sub(" ", line).strip(" -:|*#>") for line in (text or "").splitlines() if not _NOT_A_TITLE_RE.match(line))
     title = next((" ".join(line.split()) for line in lines if len(re.findall(r"[a-zA-Z]{3,}", line)) >= 2), "")
+    if len(found) == 2 and shop and is_worn(title):  # shoes and clothes: the old price is what makes them worth a look
+        was, title = told_was(next((line for line in (text or "").splitlines() if told_was(line)[0]), ""))
+        title = " ".join(_EXTRAS_RE.sub(" ", title).split()).strip(" -:|*#>()")
+        if was == max(found) and is_worn(title) and 3 <= len(title_tokens(title)) <= 16:
+            return MonitorPost(title=title[:300], product_url=shop, retailer=retailer_name(shop), price=min(found), was_price=was)
     if len(found) != 1 or not shop or not 3 <= len(title_tokens(title)) <= 16:
         return None
     return MonitorPost(title=title[:300], product_url=shop, retailer=retailer_name(shop), price=found.pop())
@@ -116,7 +123,7 @@ class FastPrice:
         maker = post_brand(text) if post is not None and not is_hype(post.title) and not model_numbers(post.title) else ""
         number = number_in_post(text, urls) if post is not None and names_lego_set(post.title) else ""
         if post is None or not (post.price and post.title and shop) or is_multi(post.title) or names_two_sets(post.title) \
-                or not (number or names_product(without_brand(post.title, maker))):  # "Ribbed Scarf" names nothing, whoever makes it
+                or not (number or names_product(post.title if is_worn(post.title) else without_brand(post.title, maker))):  # "Ribbed Scarf" names nothing, whoever makes it
             lead.not_priced = "not_priced_unclear_post"
             self.stats["not_priced_unclear_post"] += 1
             return None
@@ -170,7 +177,7 @@ class FastPrice:
             self.stats[OVER_CAP] += 1
             return None
         guard = self.guard if paid else None
-        product = query if number else " ".join(sorted(title_tokens(post.title)))
+        product = query if number else (is_worn(post.title) and product_key(post.title)) or " ".join(sorted(title_tokens(post.title)))
         # what one search alone found is a dead end for the posts that never get a second one, and for them only
         ends = [product, f"{product}|one search"] if guard is not None and guard.one_search_only(lead.channel_name, post.title, shop, reduced=reduced) else [product]
         known = ebay_uk.is_cached(query)
@@ -247,7 +254,8 @@ class FastPrice:
                 self.stats["second_search_helped"] += 1
                 comps, usable, matches, query = more, wider, found, shorter
                 lead.sold_query = query
-        same = [c.price_gbp for c in usable if is_same_item(post.title, c)]
+        same_ones = [c for c in usable if is_same_item(post.title, c)]
+        same = [c.price_gbp for c in same_ones]
         lead.seen_sales = matches
 
         def unsettled(reason: str) -> None:
@@ -266,6 +274,10 @@ class FastPrice:
                                             few=lead.few_sales if lead.too_few_sales and not lead.no_profit else None, seen=matches)
 
         two_agree = len(matches) == 2 and max(c.price_gbp for c in matches) <= min(c.price_gbp for c in matches) * 1.25
+        if len(matches) < MIN_MATCHES and not two_agree and is_worn(post.title) and len(same_ones) >= MIN_MATCHES:
+            lead.unsettled = same_ones  # a box logo hoodie, and nobody says of which year. No dead end: next week somebody may
+            unsettled("not_priced_odd_prices")
+            return None
         if len(matches) < MIN_MATCHES and not two_agree and of_several_kinds(post.title, usable):
             dead_end(UNSAID)  # enough was sold, so what other shops ask does not settle it either
             return None
@@ -273,7 +285,8 @@ class FastPrice:
             lead.too_few_sales, lead.few_sales = True, matches
             dead_end("not_priced_few_matches")
             return None
-        if len(matches) < AGREE_SHARE * min(len(same), 30):
+        counted = considered(post.title, same_ones) if is_worn(post.title) else same  # there some are left out on purpose: the dearer half, another year's release
+        if len(matches) < AGREE_SHARE * min(len(counted), 30):
             dead_end("not_priced_odd_prices")  # too many had to be left out for the rest to be trusted
             return None
         prices = [c.price_gbp for c in matches]
@@ -284,7 +297,12 @@ class FastPrice:
         if _too_spread(prices):
             dead_end("not_priced_odd_prices")
             return None
-        if value > post.price * MAX_MARKUP:  # depends on this post's price, so the product itself is not a dead end
+        cut = is_worn(post.title) and sold_by_known_shop(post.product_url, post.retailer, post.seller) and value <= (old_price(post, text) or 0) * 0.8  # House of Fraser: £16, was £155, sold for £62
+        if is_worn(post.title) and of_an_older_release(post.title, value, max(post.price, old_price(post, text) or 0), matches, comps):  # (all of them: what says "2020" is no longer among the usable)
+            lead.unsettled = same_ones
+            unsettled("not_priced_odd_prices")
+            return None
+        if value > post.price * MAX_MARKUP and not cut:  # depends on this post's price, so the product itself is not a dead end
             unsettled("not_priced_odd_prices")
             return None
         if number and value > post.price * DOUBT_MARKUP and may_be_accessory(post.title, shop):

@@ -183,7 +183,7 @@ def test_a_matching_post_alerts_even_from_a_channel_we_do_not_analyse(client, ap
     app.state.watchlist.notify = notify
     client.post("/watchlist", data={"term": "daily bugle"}, follow_redirects=False)
     payload = {
-        "guild_name": "G", "channel_name": "asos", "channel_id": "99", "category_name": "SNEAKER MONITORS HUB", "message_id": "1",
+        "guild_name": "G", "channel_name": "asos", "channel_id": "99", "category_name": "COMMUNITY CHAT", "message_id": "1",
         "content": "", "timestamp": "2026-12-20T10:00:00+00:00",
         "embeds": [{"title": "LEGO Marvel 76178 Daily Bugle", "url": "https://www.debenhams.com/product/lego-76178",
                     "fields": [{"name": "Price", "value": "£104.99"}]}],

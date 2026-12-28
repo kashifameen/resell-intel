@@ -23,7 +23,7 @@ from statistics import median
 from typing import Iterable, NamedTuple
 
 from app.services.card_box import kind_of_box
-from app.services.lanes import BEAUTY_TECH, BOOK, FRAGRANCE, GAME, JELLYCAT, POPMART, VINYL, WARHAMMER, lanes, other_goods
+from app.services.lanes import BEAUTY_TECH, BOOK, FRAGRANCE, GAME, JELLYCAT, POPMART, VINYL, WARHAMMER, WORN, lanes, other_goods
 from app.services.seller_words import FIRST_NAMES, misspelt, one_letter_off, without_chatter
 
 # Lanes where the name alone decides: every word of either title must be explained. Appliances, consoles and pads have model numbers and
@@ -524,6 +524,8 @@ def lanes_of(title: str) -> frozenset[str]:
     Not in ``lanes``: that one also decides how many paid searches a post may use."""
     title = (title or "")[:LONGEST]
     found = set(lanes(title))
+    if found & set(WORN):
+        return frozenset()  # shoes and clothes have an editions module of their own: streetwear.py
     if VINYL in found:
         found.discard(FRAGRANCE)  # Taylor Swift's "Sweat and Vanilla Perfume" pressing
     if {GAME, VINYL} <= found and re.search(r"\bcollector.*(?:\bw/|\bwith\b|\binc|\+).*\bvinyl\b", title, re.IGNORECASE):

@@ -86,7 +86,7 @@ def test_the_example_titles_are_in_their_lanes():
 
 def test_lane_caps_are_read_from_the_setting(app):
     assert read_lane_caps(app.state.settings.lane_search_caps) == {
-        "warhammer": (3, 6), "jellycat": (3, 5), "popmart": (3, 5), "beauty_tech": (3, 8), "book": (2, 4), "vinyl": (2, 3), "fragrance": (2, 4)}
+        "warhammer": (3, 6), "jellycat": (3, 5), "popmart": (3, 5), "beauty_tech": (3, 8), "book": (2, 4), "vinyl": (2, 3), "fragrance": (2, 4), "sneakers": (3, 7), "streetwear": (3, 7)}
     assert read_lane_caps("game:9/9, nonsense:1/1, vinyl:x, book: 1 / 2") == {"book": (1, 2)}  # games stay as they were
 
 
@@ -586,7 +586,7 @@ def test_a_draw_that_ebay_cannot_price_is_the_raffle_scanners(shop, a_raffle):
     ("waterstones", "", True), ("fragrance", "", True), ("perfume", "", True), ("games-workshop", "", True), ("black-library", "", True),
     ("goldsboro", "", True), ("illumicrate", "", True), ("shark-ninja", "", True), ("artist-merch-scraper", "CHAT", True),
     ("music", "", False), ("perfume", "CHAT", False), ("vinyl-singles", "", False), ("vinted-monitor", "", False), ("ticket-scraper", "", False),
-    ("sneaker-scraper", "GENERAL", False), ("artist-merch-scraper", "SNEAKERS", False), ("weekend-sales", "GENERAL CHAT", False),
+    ("sneaker-scraper", "GENERAL", True), ("artist-merch-scraper", "SNEAKERS", True), ("weekend-sales", "GENERAL CHAT", False),
     ("used-books", "", False), ("vinted-books", "", False), ("monitor-suggestions", "", False),
     ("vinyl", "MUSIC", True), ("vinyl-drops", "", True), ("40k", "WARHAMMER", True), ("books", "RESTOCKS", True), ("uk-books", "", True), ("rsd", "MUSIC", True), ("shark-vacuums", "HOME", True),
     ("world-records", "COMMUNITY", False), ("personal-records", "FITNESS", False), ("sold-records", "MEMBERS", False), ("shark-tank", "COMMUNITY", False), ("40k-members", "COMMUNITY", False),

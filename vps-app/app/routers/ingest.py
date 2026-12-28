@@ -16,8 +16,10 @@ from sqlalchemy import select
 
 from app.models import Raffle
 from app.schemas import ChannelCatalogue, ForwarderHeartbeat, IngestPayload
+from app.services.demand import is_order_log
 from app.services.shop_list import SHOP_GUILD, known_shop, shop_bucket
 from app.services.normalizer import (
+    ORDINARY_SHOES,
     claim_lead_if_new,
     dedup_with_price,
     forget_seen_lead,
@@ -28,6 +30,7 @@ from app.services.normalizer import (
     leave_for_others,
     normalize_ingest_payload,
     why_excluded,
+    worn_edge,
 )
 from app.services.raffles import _shop_page, draw_is_over, invitation_told, invite_lead, is_invite_text, raffle_lead
 from app.services.worker import get_or_create_runtime_settings
@@ -38,9 +41,11 @@ from app.services.alert_speed import parse_posted
 from app.services.card_box import is_release_box
 from app.services.claude_backlog import lead_priority
 from app.services.fast_price import read_plain_post
-from app.services.lanes import why_not_worth
+from app.services.lanes import is_worn, why_not_worth
 from app.services.lego import post_is_accessory
 from app.services.monitor_embed import read_monitor_post
+from app.services import drop_items
+from app.services.drop_day import still_to_come
 from app.services.new_release import is_announced_edition
 from app.services.prefilter import is_bulky, is_hyped_offer, no_margin_at_rrp, old_price
 from app.services.product_memory import post_title
@@ -161,8 +166,9 @@ def split_products(payload: IngestPayload) -> list[IngestPayload]:
     return [payload.model_copy(update={"embeds": [e], "attachments": []}) for e in products]
 
 
-def _announced(key: str) -> str:
-    return hashlib.sha256(f"announced|{key}".encode()).hexdigest()
+def _announced(key: str, at: str = "") -> str:
+    """``at``: the day and hour it was announced for. The same page with another one was moved, and that is no repeat."""
+    return hashlib.sha256(f"announced|{at}|{key}".encode() if at else f"announced|{key}".encode()).hexdigest()
 
 
 def _price_in_hash(payload: IngestPayload, lead, post) -> None:
@@ -182,10 +188,19 @@ def forget_shop_post(session_factory, payload: IngestPayload) -> None:
 
 async def handle_payload(app, payload: IngestPayload) -> dict:
     parts = split_products(payload)
-    if len(parts) == 1:
-        return await _handle_one(app, payload)
     results = [await _handle_one(app, part) for part in parts]  # every product is checked, not only the first
-    return next((r for r in results if r.get("status") != "ignored"), results[0])
+    result = next((r for r in results if r.get("status") != "ignored"), results[0])
+    _count_orders(app, payload, result)
+    return result
+
+
+def _count_orders(app, payload: IngestPayload, result: dict) -> None:
+    """A post of a checkout log counts, unless the owner switched that channel off by hand."""
+    if (demand := getattr(app.state, "demand", None)) is None:
+        return
+    if is_order_log(payload.channel_name) and result.get("reason") != "ignored_channel" \
+            and app.state.channel_picker.decide(payload.channel_id, payload.channel_name, payload.category_name)[1] != "skipped by admin":
+        demand.observe(payload)
 
 
 async def _handle_one(app, payload: IngestPayload) -> dict:
@@ -193,12 +208,12 @@ async def _handle_one(app, payload: IngestPayload) -> dict:
     deal-feed reader (services/deal_feeds.py). Records why a post was left out, per channel."""
     result = await _handle_payload(app, payload)
     sneaker_log = getattr(app.state, "sneaker_log", None)
-    if sneaker_log is not None and result.get("status") == "ignored":
-        sneaker_log.observe(payload)  # look-only count; footwear still never reaches the feed
+    if sneaker_log is not None:
+        sneaker_log.observe(payload)  # look-only count
     if result.get("status") == "ignored" and result.get("reason"):
         app.state.worker_pool.channels.record(payload.channel_id, payload.channel_name, f"skip:{result['reason']}")
         title = next((e.title for e in payload.embeds if e.title), "") or (payload.content or "")
-        why = why_excluded(*flatten_payload(payload), payload.channel_name) if result["reason"] == "excluded_category" else \
+        why = why_excluded(*flatten_payload(payload), payload.channel_name) if result["reason"] in ("excluded_category", ORDINARY_SHOES) else \
             f'it says "{nothing_left(flatten_payload(payload)[0])}"' if result["reason"] == "sold_out" else ""
         app.state.worker_pool.channels.note_left_out(payload.channel_id, payload.channel_name, result["reason"], title, why)
         app.state.worker_pool.blocked.add(payload.channel_name, result["reason"], title, flatten_payload(payload)[0], why)
@@ -208,6 +223,14 @@ async def _handle_one(app, payload: IngestPayload) -> dict:
 def nothing_left(text: str) -> str:
     """The words by which a post says that nobody can buy it now, or "". An invitation can be asked for all the same."""
     return "OOS" if is_sold_out(text) else "" if is_invite_text(text) and not draw_is_over(text) else none_left(text)
+
+
+def _title_of(text: str, urls: list[str]) -> str:
+    """What the post calls the goods, whether a monitor wrote it or a person."""
+    post = read_monitor_post(text, urls)
+    if post is None or not post.title:
+        post = read_plain_post(text, urls)
+    return post.title if post is not None else ""
 
 
 def _check_watchlist(app, payload: IngestPayload, *, draw: bool = False) -> None:
@@ -220,19 +243,26 @@ def _check_watchlist(app, payload: IngestPayload, *, draw: bool = False) -> None
         lead, reason = normalize_ingest_payload(payload)
         if lead is not None:
             text, urls = lead.unified_text, list(lead.urls or [])
-        elif reason == "no_price":
+        elif reason in ("no_price", ORDINARY_SHOES):
             text, urls = flatten_payload(payload)
         else:
-            return  # second-hand, single cards, footwear, chatter
+            return  # second-hand, single cards, tickets, chatter
         gone = is_sold_out(text) if draw else bool(nothing_left(text))
-        later = comes_back(text) if gone and not draw else ""  # worth knowing for who waits for it, as long as it does not read as "buy it now"
+        title = _title_of(text, urls)
+        coming = still_to_come(title, text, known=_announced_for(app, urls)) if not draw and is_worn(title) else None  # shoes and clothes: "Dropping Friday 11am"
+        later = coming.words if coming is not None else comes_back(text) if gone and not draw else ""  # worth knowing for who waits for it, as long as it does not read as "buy it now"
         if gone and not later:
             return  # nothing to buy yet, and a hit now would hide the one that says it is in stock
-        for hit in watch.check(text, urls, payload.channel_name, later=later):
+        for hit in watch.check(text, urls, payload.channel_name, later=later, shoes=reason == ORDINARY_SHOES):
             app.state.worker_pool.stats["watchlist_hit"] += 1
             asyncio.get_running_loop().create_task(watch.send(hit))
     except Exception as exc:  # a watchlist problem must never stop a post being analysed
         logger.debug("Watchlist check failed: %s", exc)
+
+
+def _announced_for(app, urls) -> str:
+    """The day and hour the page of this post was announced for, when it was."""
+    return next((at for url in list(urls or [])[:3] if (at := drop_items.opens_at(app.state.session_factory, url))), "")
 
 
 _running: set[asyncio.Task] = set()
@@ -260,7 +290,7 @@ def _too_weak(app, channel: str, lead, post, lane_room: bool) -> str:
     """Why a channel that has not proven itself gets no price check for this post on arrival, or "". The same for an ordinary post
     and for one with raffle words."""
     comps_api = getattr(app.state, "comps_api", None)
-    if is_clothing_post(lead.unified_text, list(lead.urls or [])):
+    if is_clothing_post(lead.unified_text, list(lead.urls or [])) and not worn_edge(lead.unified_text, list(lead.urls or [])):
         return "clothes_in_weak_channel"
     if comps_api is not None and comps_api.paid_plan and not comps_api.has_spare() and not lane_room and post is not None and lead_priority(
             channel, lead.unified_text[:800], post.price) < app.state.settings.backlog_min_priority:
@@ -393,12 +423,15 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
 
         # before the claim: the post that says it is in stock must not count as a repeat. (Our own shop watchers know what a shop has)
         post, early = read_monitor_post(lead.unified_text, list(lead.urls or [])), False
-        if is_sold_out(lead.unified_text) or not shop_post and nothing_left(lead.unified_text):
-            if shop_post or not is_announced_edition(post, lead.unified_text):
+        title = _title_of(lead.unified_text, list(lead.urls or []))
+        coming = still_to_come(title, lead.unified_text, known=_announced_for(app, [post.product_url] if post else lead.urls)) if not shop_post and is_worn(title) else None  # a shoe or garment: "Dropping today 11am"
+        if is_sold_out(lead.unified_text) or coming is not None or not shop_post and nothing_left(lead.unified_text):
+            if coming is None and (shop_post or not is_announced_edition(post, lead.unified_text)):
                 worker_pool.stats["ingest_sold_out"] += 1
                 return {"status": "ignored", "reason": "sold_out"}
             early = True
-            lead.dedup_hash, lead.extra_hashes = _announced(lead.dedup_hash), [_announced(h) for h in lead.extra_hashes]  # a notice of its own, and no repeat when it is there
+            at = coming.at if coming is not None else ""
+            lead.dedup_hash, lead.extra_hashes = _announced(lead.dedup_hash, at), [_announced(h, at) for h in lead.extra_hashes]  # a notice of its own, and no repeat when it is there
 
         if shop_post:
             _price_in_hash(payload, lead, post)

@@ -17,7 +17,7 @@ One burst of designer clothes used 200 searches in minutes, and #70-90-discount 
   the spare searches is set aside for them, so busy weak channels cannot use it all by breakfast. A shop that has
   produced winners is treated like any other proven channel.
 * The resell lanes (services/lanes.py): from a channel that has not proven itself, a Jellycat, Pop Mart, Warhammer, book, record,
-  fragrance or beauty tech post is held to its lane's few searches an hour and a day as well, one for each post, never from the
+  fragrance, beauty tech, sneaker or streetwear post is held to its lane's few searches an hour and a day as well, one for each post, never from the
   reserve. Most of them sell for what the shop asks. A small slice of the spare searches waits for them too. Games are no such lane.
   Nor is a Dyson, ghd, Shark, Oral-B or Ninja at 25% or more under the old price its post gives (``lanes.reduced_machine``): that is
   branded clearance, and it goes by the rules for any other post. ``reduced`` says so below; the caller knows the prices.
@@ -44,7 +44,7 @@ from app.schemas import SoldCompItem
 from app.services import ebay_uk
 from app.services.card_box import is_release_box
 from app.services.channel_picker import plain_channel_name
-from app.services.lanes import ALL as LANES, BEAUTY_TECH, GAME, held_lane
+from app.services.lanes import ALL as LANES, BEAUTY_TECH, GAME, SNEAKERS, STREETWEAR, WORN, has_edge, held_lane
 from app.services.prefilter import is_hype, opens_reserve
 from app.services.shop_list import SHOP_KINDS, SHOPS, shop_bucket
 
@@ -58,6 +58,11 @@ DISCORD, HOTUKDEALS, REDDIT = "discord-*", "hotukdeals-*", "reddit-*"  # whole s
 HOLDINGS = "holdings-check"  # held stock priced again out of what is left over (services/holdings.py)
 LEGO_HUNT = "claude-lego-hunt"  # finds of the daily LEGO list (services/claude_backlog.py): nobody posted them
 SECOND_LOOK_FLOOR = 0.2  # a proven channel's second search for one post leaves this part of the day for first ones
+# The newest lanes, when LANE_SEARCH_CAPS does not name them: an .env written before 28 Dec 2026 would leave the whole of the lanes' day to them
+NEW_LANES = {SNEAKERS: (3, 7), STREETWEAR: (3, 7)}
+WORN_CUTS = (2, 5)  # of those, for what is only reduced: ordinary trainers at half price come all day, and a Travis Scott pair or a Palace drop must find one left
+CUT = "cut"  # how such a search is marked
+WORN_TOGETHER = (3, 10)  # shoes and clothes between them: fifty channels post them, and the older lanes keep the rest of their six an hour
 OVER_CAP, RESERVED, DEAD_END = "search_cap_reached", "searches_kept_for_winners", "no_usable_sales_before"
 
 
@@ -96,7 +101,7 @@ class SearchGuard:
         self.settings, self.session_factory = settings, session_factory
         self.is_proven, self._clock = is_proven, clock
         self.caps = read_caps(settings.channel_search_caps)
-        self.lane_caps = read_lane_caps(settings.lane_search_caps)
+        self.lane_caps = {**NEW_LANES, **read_lane_caps(settings.lane_search_caps)}
         both = re.fullmatch(r"\s*(\d+)\s*/\s*(\d+)\s*", settings.lane_search_cap_all or "")
         self.lane_cap_all = (int(both[1]), int(both[2])) if both else (6, 24)
         self.path = Path(settings.version_file_path).with_name("search_guard.json")
@@ -108,6 +113,7 @@ class SearchGuard:
             self._data = {"day": "", "today": {}, "recent": []}
         self._data.setdefault("spare", 0)  # today's searches out of the part that is not reserved
         self._data.setdefault("lanes", {})  # today's searches of each resell lane by channels that have not proven themselves
+        self._data.setdefault("lanes_cuts", 0)  # ... of which for shoes and clothes that are only reduced
         self._data.setdefault("lanes_shops", 0)  # ... of which by our own shop watchers, who have a slice of their own
         if ebay_uk.COMPSAPI is not None:  # the day's share is let out there
             ebay_uk.COMPSAPI.lanes_aside, ebay_uk.COMPSAPI.lanes_now = self.lanes_aside, self.lanes_now
@@ -135,7 +141,7 @@ class SearchGuard:
         now = self._clock()
         day = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
         if self._data["day"] != day:
-            self._data.update(day=day, today={}, spare=0, lanes={}, lanes_shops=0)
+            self._data.update(day=day, today={}, spare=0, lanes={}, lanes_shops=0, lanes_cuts=0)
         self._data["recent"] = [r for r in self._data["recent"] if now - r[0] < 3600]
 
     def last_hour(self, channel: str) -> int:
@@ -164,10 +170,18 @@ class SearchGuard:
         """The lane whose few searches this post would use, or "": a proven channel's posts, new hobby boxes and reduced machines use none."""
         return "" if reduced or self._proven(channel) or is_release_box(title) else held_lane(title, url)
 
-    def _lane_full(self, lane: str, under_way: Counter | None = None) -> bool:
+    def _only_reduced(self, lane: str, title: str, url: str = "") -> bool:
+        """Shoes or clothes with nothing in their name to look for: only the price is good."""
+        return lane in WORN and not has_edge(title, url)
+
+    def _lane_full(self, lane: str, under_way: Counter | None = None, *, reduced: bool = False) -> bool:
         self._roll()
+        if reduced and (sum(r[3:] == [CUT] for r in self._data["recent"]) >= WORN_CUTS[0] or self._data["lanes_cuts"] >= WORN_CUTS[1]):
+            return True
         hour, sent = [r[2] for r in self._data["recent"] if len(r) > 2], under_way or Counter()
         of_its_own = self.lane_caps.get(lane, self.lane_cap_all)
+        if lane in WORN and (sum(hour.count(w) + sent[w] for w in WORN) >= WORN_TOGETHER[0] or sum(self._data["lanes"].get(w, 0) + sent[w] for w in WORN) >= WORN_TOGETHER[1]):
+            return True
         return hour.count(lane) + sent[lane] >= of_its_own[0] or self._data["lanes"].get(lane, 0) + sent[lane] >= of_its_own[1] \
             or len(hour) + sent.total() >= self.lane_cap_all[0] or sum(self._data["lanes"].values()) + sent.total() >= self.lane_cap_all[1]
 
@@ -181,7 +195,7 @@ class SearchGuard:
         """The lane of this product has had its searches for now, so whoever keeps a queue leaves it there and goes on with the next.
         ``under_way``: searches by lane that were asked for and are not counted yet."""
         lane = self.lane(channel, title, url)
-        return bool(lane) and self._lane_full(lane, under_way)
+        return bool(lane) and self._lane_full(lane, under_way, reduced=self._only_reduced(lane, title, url))
 
     def _lane_slice(self) -> tuple[int, int]:
         """(a day's searches kept for the lanes, how many of them are used). The shop watchers' own are paid from their slice."""
@@ -279,9 +293,10 @@ class SearchGuard:
     def spend(self, channel: str, title: str, *, second: bool = False, url: str = "", reduced: bool = False) -> str:
         """"" and the search is counted, or why this post may not have one. ``url``: the shop, which can say what lane it is."""
         name, why, comps, lane = bucket(channel), "", ebay_uk.COMPSAPI, self.lane(channel, title, url, reduced=reduced)
+        cut = self._only_reduced(lane, title, url)
         if self.last_hour(channel) >= self.cap(channel, title, url) or (second and self.one_search_only(channel, title, url, reduced=reduced)):
             why = OVER_CAP
-        elif lane and self._lane_full(lane):
+        elif lane and self._lane_full(lane, reduced=cut):
             why = OVER_CAP
             self.stats["lane_cap_reached"] += 1
         elif self._held(channel):
@@ -302,7 +317,8 @@ class SearchGuard:
         if why:
             self.stats[why if not second else "second_search_refused"] += 1
             return why
-        self._data["recent"].append([round(self._clock()), name, lane] if lane else [round(self._clock()), name])
+        self._data["recent"].append([round(self._clock()), name, *([lane] if lane else []), *([CUT] if cut else [])])
+        self._data["lanes_cuts"] += int(cut)
         self._count_lane(channel, lane, 1)
         self.note(channel, 1, spare=not self._favoured(channel, title, url))
         return ""
@@ -310,11 +326,13 @@ class SearchGuard:
     def refund(self, channel: str, title: str, *, url: str = "", reduced: bool = False) -> None:
         """That search got no answer, so it was not charged and does not count."""
         lane = self.lane(channel, title, url, reduced=reduced)
-        entry = [bucket(channel), lane] if lane else [bucket(channel)]
+        cut = self._only_reduced(lane, title, url)
+        entry = [bucket(channel), *([lane] if lane else []), *([CUT] if cut else [])]
         for i in range(len(self._data["recent"]) - 1, -1, -1):
             if self._data["recent"][i][1:] == entry:
                 del self._data["recent"][i]
                 self._count_lane(channel, lane, -1)
+                self._data["lanes_cuts"] = max(0, self._data["lanes_cuts"] - int(cut))
                 self.note(channel, -1, spare=not self._favoured(channel, title, url))
                 self.stats["given_back"] += 1
                 return

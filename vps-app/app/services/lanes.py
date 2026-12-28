@@ -1,7 +1,8 @@
-"""Which of the resell lanes a product belongs to: Jellycat, Pop Mart, Warhammer, books, vinyl, games, fragrance, beauty tech.
+"""Which of the resell lanes a product belongs to: Jellycat, Pop Mart, Warhammer, books, vinyl, games, fragrance, beauty tech, sneakers, streetwear.
 
 Asked in two places. ``edition_guard`` compares what sets two editions of one lane apart, and ``search_guard`` holds each lane to a few
 paid searches. A title says it best. The shop and the channel only help where the title does not (a book is seldom called a book).
+What is worn has a module of its own, streetwear.py: which one it is and whether it may sell for more. ``edition_guard`` knows nothing of it.
 """
 
 from __future__ import annotations
@@ -9,12 +10,15 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
+from app.services import streetwear
 from app.services.shop_list import host_of
 
-JELLYCAT, POPMART, WARHAMMER, BOOK, VINYL, GAME, FRAGRANCE, BEAUTY_TECH = ALL = (
+JELLYCAT, POPMART, WARHAMMER, BOOK, VINYL, GAME, FRAGRANCE, BEAUTY_TECH = _GOODS = (
     "jellycat", "popmart", "warhammer", "book", "vinyl", "game", "fragrance", "beauty_tech")
+SNEAKERS, STREETWEAR = WORN = streetwear.SNEAKERS, streetwear.CLOTHES
+ALL = (*_GOODS, *WORN)
 NAMES = {JELLYCAT: "Jellycat", POPMART: "Pop Mart", WARHAMMER: "Warhammer", BOOK: "Books", VINYL: "Vinyl", GAME: "Games",
-         FRAGRANCE: "Fragrance", BEAUTY_TECH: "Shark, Ninja, Dyson, Oral-B"}
+         FRAGRANCE: "Fragrance", BEAUTY_TECH: "Shark, Ninja, Dyson, Oral-B", SNEAKERS: "Sneakers", STREETWEAR: "Streetwear"}
 
 
 def _rx(words: str) -> re.Pattern:
@@ -72,8 +76,9 @@ def other_goods(title: str) -> bool:
 def lanes(title: str) -> frozenset[str]:
     """The lanes a title names by itself. Usually none or one."""
     text = (title or "").replace("’", "'")
+    worn = streetwear.kind_of(text)
     if other_goods(text):
-        return frozenset()
+        return frozenset({worn} if worn else ())  # "adidas x Pokémon Superstar", "Nike x LEGO Air Max"
     found = {lane for lane, words in _TITLE.items() if words.search(text)}
     if VINYL in found and (POPMART in found or _TOY_VINYL_RE.search(text) or (_POP_FIGURE_RE.search(text) and not _RECORD_WORD_RE.search(text))):
         found.discard(VINYL)
@@ -85,7 +90,12 @@ def lanes(title: str) -> frozenset[str]:
         found.discard(BEAUTY_TECH)
     if JELLYCAT in found or POPMART in found:
         found &= {JELLYCAT, POPMART}
-    return frozenset(found)
+    return frozenset(found or ({worn} if worn else ()))
+
+
+def is_worn(title: str) -> bool:
+    """A shoe or a garment of a maker the app knows."""
+    return bool(lanes(title) & set(WORN))
 
 
 def lane_of(title: str, url: str = "") -> str:
@@ -214,6 +224,8 @@ def has_edge(title: str, url: str = "") -> bool:
     text, lane = (title or "").replace("’", "'"), held_lane(title, url)
     if not lane or lane == BEAUTY_TECH:
         return False
+    if lane in WORN:
+        return bool(streetwear.edge(title))
     if lane == FRAGRANCE:
         return bool(_EDGES[lane].search(text))
     if _EDITION_RE.search(text) or (_COPY_NUMBER_RE.search(text) and (
@@ -269,6 +281,8 @@ def never_worth(title: str, price: float | None = None, url: str = "") -> str:
         return NEVER
     if not lane:
         return ""
+    if lane in WORN:
+        return {"copy": COPY, "part": PART}.get(streetwear.not_the_thing(title), "")
     if lane in (BOOK, WARHAMMER) and (_E_BOOK_RE.search(text) or (_PAPERBACK_RE.search(text) and not has_edge(title, url))):
         return NEVER
     if lane == JELLYCAT and _JELLYCAT_NEVER_RE.search(text):
@@ -303,6 +317,8 @@ def why_not_worth(title: str, price: float | None, was_price: float | None, url:
     """Why a post is not worth a paid search, or "". Free: it only reads the title and the two prices."""
     lane = held_lane(title, url)
     why = never_worth(title, price, url)
+    if lane in WORN and not why:
+        return "" if streetwear.edge(title, price, was_price) else NO_EDGE  # how far below the old price it has to be depends on the maker
     if why or not lane or lane == BEAUTY_TECH or has_edge(title, url):
         return why
     return "" if _well_under(lane, price, was_price) or _only_the_shop_says(title, url) else NO_EDGE

@@ -623,7 +623,7 @@ class SearchEvent(Base):
 
 
 class SneakerMention(Base):
-    """Look-only count of products mentioned in the sneaker channels (one-week study; nothing reaches the feed)."""
+    """Look-only count of products mentioned in the sneaker channels (one-week study, to 28 Dec 2026; services/demand.py counts orders)."""
 
     __tablename__ = "sneaker_mentions"
 
@@ -635,6 +635,26 @@ class SneakerMention(Base):
     count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class WearOrder(Base):
+    """Orders of one shoe or garment in the checkout logs on one day (services/demand.py). Names of goods only."""
+
+    __tablename__ = "wear_orders"
+
+    day: Mapped[str] = mapped_column(String(10), primary_key=True)
+    product_key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    title: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+class WearOrderPost(Base):
+    """Which posts of the checkout logs were counted already: the forwarder sends one again when the answer was late."""
+
+    __tablename__ = "wear_order_posts"
+
+    message_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    day: Mapped[str] = mapped_column(String(10), index=True, nullable=False)
 
 
 class WatchItem(Base):
@@ -942,6 +962,7 @@ class DropItem(Base):
     note: Mapped[str] = mapped_column(String(300), default="", nullable=False)  # what is known of its value
     pre_order: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     out_on: Mapped[str] = mapped_column(String(10), default="", nullable=False)  # released or sent out: "2027-03-12", "2027-03", or "" when not said
+    out_at: Mapped[str] = mapped_column(String(5), default="", nullable=False)  # the hour of ``out_on`` for shoes and clothes: "11:00"
     closes_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # when its vault closes
     in_stock: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)

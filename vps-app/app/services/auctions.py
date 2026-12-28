@@ -88,7 +88,7 @@ def why_left_out(title: str, condition: str = "", kind: str = "") -> str:
         return "used or opened"
     if is_single_card(title):
         return "a single card"
-    if why := why_excluded(title, []):
+    if why := why_excluded(title, [], any_shoes=False):
         return "footwear" if why == "looks like shoes" else "footwear or tickets"
     if _PART_RE.search(title) or is_accessory(title):
         return "an accessory or a part, not the item"

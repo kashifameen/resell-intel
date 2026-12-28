@@ -3,7 +3,7 @@
 A watch is a keyword ("prismatic evolutions etb"), a set or model number ("76178") or a product link, with an
 optional target price. Every post the forwarder or the deal feeds send in is checked against the active watches
 before any channel filter, so a watch reaches all the channels, not just the ones the AI budget covers.
-Second-hand, single-card and footwear posts are still left out.
+Second-hand and single-card posts are still left out. An ordinary shoe is told only to who named shoes or a maker of them (``shoes``).
 
 Entries the app added itself (services/auto_watch.py) carry a product key and are matched on that, title against title, so
 an accessory or another version never sets one off. They need a clear price and a shop link, because they say what profit to
@@ -39,6 +39,7 @@ from app.services.product_memory import post_title
 from app.services.safe_web import split_url
 from app.services.said_elsewhere import full_title
 from app.services.stacking import hit_line
+from app.services.streetwear import about_clothes
 
 logger = logging.getLogger("resell-intel.watchlist")
 
@@ -346,10 +347,12 @@ class Watchlist:
         return next((i.term for i in self._active() if i.user_id == user_id and not i.source and not i.product_key and term_matches(i.kind, i.term, title, title, [url])
                      and (i.target is None or price is not None and price <= i.target + 0.005) and (i.expires_at is None or i.expires_at > today)), "")
 
-    def check(self, text: str, urls: list[str], channel_name: str = "", *, only_targets: bool = False, not_for: Collection[int] = (), later: str = "") -> list[WatchHit]:
+    def check(self, text: str, urls: list[str], channel_name: str = "", *, only_targets: bool = False, not_for: Collection[int] = (), later: str = "",
+              shoes: bool = False) -> list[WatchHit]:
         """Hits for one post. Records each on its watch row (sets to hold: ``send`` does); the caller sends the alerts. ``only_targets``: "tell me about anything
         LEGO" says nothing about this one, and does not keep the app's own entry for it quiet either. ``not_for``: users who know already. ``later``: when it comes back, for a post that has nothing to
-        sell yet. Only an entry the user typed in tells that, and it is noted apart: the post that says it is in stock is told all the same."""
+        sell yet. Only an entry the user typed in tells that, and it is noted apart: the post that says it is in stock is told all the same.
+        ``shoes``: the post sells an ordinary pair, which "anything Pokémon" does not mean."""
         items = self._active()
         if not items:
             return []
@@ -376,6 +379,8 @@ class Watchlist:
         for item in sorted(items, key=lambda i: bool(i.source)):  # the user's own first
             title, price, was, url, shop = seen
             if only_targets and item.target is None or item.user_id in not_for or later and item.source:
+                continue
+            if shoes and item.kind == "keyword" and not item.product_key and not about_clothes(item.term):
                 continue
             if item.product_key:
                 if not product or item.product_key != product or not comparable(name, item.title):
@@ -447,6 +452,10 @@ class Watchlist:
         return {"active": len(items), "added_by_the_app": sum(1 for i in items if i.source), **self.stats}
 
 
+# What a notice without a price check says of itself, by its heading (services/new_release.py)
+_LIMITED_SAYS = {"LIMITED DROP": "It may sell out", "COMING DROP": "Nobody can buy it yet", "SELLING FAST": "Many bought it, which proves no profit", "COLLABORATION REDUCED": "Left over at a lower price"}
+
+
 def hit_alert(hit: WatchHit) -> tuple[str, str]:
     """(title, body) of the push for one hit: what, how much, against the target, where."""
     price = f"£{hit.price_gbp:.2f}" if hit.price_gbp is not None else "price not shown"
@@ -456,8 +465,8 @@ def hit_alert(hit: WatchHit) -> tuple[str, str]:
                                             codes_line(list(hit.codes)), f"Seen in #{hit.channel_name}") if line))
     if hit.source == "limited":  # services/new_release.py: no profit is named, because nobody knows it
         value, _, known = hit.note.partition("\n")  # then how many there are and when it is sent out, a line each
-        return (f"LIMITED EDITION: {hit.term[:70]} - {price}" + (f" at {hit.shop}" if hit.shop else ""),
-                "\n".join(line for line in (hit.term, known, f"{value}. A limited edition by its title: check what other sellers ask for it before you buy", price, hit_line(hit),
+        return (f"{hit.tag or 'LIMITED EDITION'}: {hit.term[:70]} - {price}" + (f" at {hit.shop}" if hit.shop else ""),
+                "\n".join(line for line in (hit.term, known, f"{value}. {_LIMITED_SAYS.get(hit.tag, 'A limited edition by its title')}: check what other sellers ask for it before you buy", price, hit_line(hit),
                                             codes_line(list(hit.codes)), f"Seen in #{hit.channel_name}") if line))
     if hit.source == "cut":  # services/price_cuts.py: nobody asked eBay, and it says so
         off = f"{(1 - hit.price_gbp / hit.was_price_gbp) * 100:.0f}% off" if hit.was_price_gbp and hit.was_price_gbp > hit.price_gbp else ""

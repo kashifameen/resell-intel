@@ -321,9 +321,9 @@ Analyze the following Discord monitor message from #{lead.channel_name} ({lead.g
 STRICT EXCLUSIONS — set "is_product_lead": false if the message is:
 - Non-product chatter, announcement, giveaway, or missing a concrete purchasable item
 - Event, concert, festival, theatre, show, or sports TICKETS (e.g. Ticketmaster, AXS, SeeTickets, Live Nation, StubHub, Viagogo)
-- Footwear of any kind (trainers, cleats, boots, running footwear)
+- An ordinary shoe that any shop sells (running shoes, work boots, school shoes, football boots). Limited or sought-after sneakers are fine: a collaboration, a retro Jordan, a Kobe
 
-Focus on physical arbitrage goods: trading cards (TCG), clothes & outerwear, LEGO & toys, collectibles, electronics, gaming hardware, home/kitchen, and clearance/price errors.
+Focus on physical arbitrage goods: trading cards (TCG), clothes & outerwear (category "clothes", limited sneakers too), LEGO & toys, collectibles, electronics, gaming hardware, home/kitchen, and clearance/price errors.
 {image_rules}
 {search_rules}
 Return ONLY a single raw JSON object (no markdown commentary outside the JSON) matching this exact schema:

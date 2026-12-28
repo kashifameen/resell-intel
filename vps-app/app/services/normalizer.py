@@ -13,9 +13,11 @@ from sqlalchemy.orm import Session
 
 from app.models import SeenLead
 from app.schemas import IngestPayload, NormalizedLead
-from app.services.lanes import JELLYCAT, POPMART, VINYL, held_lane, lanes
+from app.services import streetwear
+from app.services.lanes import JELLYCAT, POPMART, VINYL, held_lane, is_worn, lanes
 from app.services.lego import names_lego_set, number_in_post
-from app.services.monitor_embed import IN_HOUSE, branded_title, post_brand, read_price, without_brand
+from app.services.monitor_embed import IN_HOUSE, branded_title, post_brand, read_monitor_post, read_price, without_brand
+from app.services.prefilter import old_price
 
 URL_REGEX = re.compile(r"https?://[^\s<>()\[\]\"']+", re.IGNORECASE)
 PRICE_REGEX = re.compile(r"(?:£\s*\d+(?:[.,]\d{1,2})?|\b\d+(?:[.,]\d{1,2})?\s*gbp\b)", re.IGNORECASE)
@@ -127,7 +129,7 @@ def flatten_payload(payload: IngestPayload) -> tuple[str, list[str]]:
             embed_lines.append(f"Author: {embed.author_name}")
         if embed.title:  # the maker belongs in the name: every later step (search, matching, memory) reads this line
             in_house = IN_HOUSE in f"{embed.footer_text or ''} {payload.content or ''}"
-            title = without_web_codes(embed.title)
+            title = streetwear.titled(without_web_codes(embed.title), embed.url or "", [(field.name, field.value) for field in embed.fields])  # "Tri-Ferg Hood" at Palace's own shop
             embed_lines.append(f"Title: {branded_title(title, without_web_codes(embed.author_name)) if in_house else title}")
         if embed.url:
             embed_lines.append(f"URL: {embed.url}")
@@ -311,7 +313,7 @@ def channel_tokens(name: str) -> list[str]:
     return [t for t in CHANNEL_TOKEN_SPLIT_RE.split((name or "").lower()) if t]
 
 
-# Words that don't change what a channel is about: "#general-chat" is still "general", "#sneakers-uk" still "sneakers"
+# Words that don't change what a channel is about: "#general-chat" is still "general", "#events-uk" still "events"
 _NEUTRAL_SUFFIXES = {"chat", "talk", "talking", "discussion", "discuss", "lounge", "banter", "room", "hangout",
                      "uk", "gb", "eu", "us", "usa", "global", "intl"}
 
@@ -352,7 +354,7 @@ def is_ignored_channel(channel_name: str, ignored: set[str]) -> bool:
 
 CATEGORY_LABELS: dict[str, tuple[str, str]] = {
     "trading_cards": ("🃏", "Trading Cards"),
-    "clothes": ("🧥", "Clothes & Fashion"),
+    "clothes": ("🧥", "Clothes & Shoes"),
     "lego_toys": ("🧱", "LEGO & Toys"),
     "retail_tech": ("🏷️", "Retail & Tech"),
     "other": ("📦", "Other Flips"),
@@ -382,6 +384,8 @@ def classify_deal_category(
 
     source_platform = "vinted" if ("vinted.co.uk" in url_l or "vinted.com" in url_l or "vinted" in ch) else "retail"
 
+    if is_worn(title or ""):  # "adidas x Pokémon Superstar" is a shoe
+        return "clothes", source_platform
     if _CARDS_RE.search(txt):
         return "trading_cards", source_platform
     if _TOYS_RE.search(txt):
@@ -768,15 +772,22 @@ def _is_an_event(text: str) -> bool:
     return all(rx.search(title) for rx in (_EVENT_RE, _WEEKDAY_RE, _CLOCK_RE)) and not _NO_SEAT_RE.search(title)
 
 
-def why_excluded(unified_text: str, urls: list[str], channel: str = "") -> str:
-    """What marks this post as a ticket or footwear, or "" when nothing does."""
+_TICKET_RE = re.compile(r"\b(?:presale\s+code|ticketmaster|seetickets|(?:tour|concert|show)\s+tickets)\b", re.IGNORECASE)
+_SHOE_SHOPS = {"footpatrol.com", "size.co.uk", "offspring.co.uk"}  # of the addresses above, those that sell shoes at the shop's price. (Kick Game asks what collectors pay)
+TICKETS, SHOES = "tickets", "shoes"
+ORDINARY_SHOES = "ordinary_shoes"  # why a post was left out, as against "excluded_category" for tickets and events
+
+
+def _what_it_is(unified_text: str, urls: list[str], channel: str = "") -> tuple[str, str]:
+    """(what kind of thing the app does not deal in, or "", what says so)."""
     title = _title_line(unified_text)
     if _is_an_event(unified_text):
-        return "a seat at an event"
+        return TICKETS, "a seat at an event"
     toy = _is_toy(title)
     if _CARD_PRODUCT_RE.search(title) or _CARD_CHANNEL_RE.search(channel or ""):
         m = None if _LEGO_SET_RE.search(title[:300]) else EXCLUDED_TEXT_REGEX.search(title)
-        return f"title says {m.group(0)!r}" if m else "looks like shoes" if _by_a_shoe_maker(title) or _on_a_shoe_site(urls) else ""
+        why = f"title says {m.group(0)!r}" if m else "looks like shoes" if _by_a_shoe_maker(title) or _on_a_shoe_site(urls) else ""
+        return (TICKETS if m and _TICKET_RE.search(title) else SHOES if why else ""), why
     resale, shops = "", False
     for u in urls:
         try:
@@ -786,22 +797,47 @@ def why_excluded(unified_text: str, urls: list[str], channel: str = "") -> str:
         if host.startswith("www."):
             host = host[4:]
         if host in EXCLUDED_DOMAINS or _SHOE_SITE_RE.search(host) or "/snkrs" in u.lower():
-            return f"link to {host}"
+            return (TICKETS if host in EXCLUDED_DOMAINS - _SHOE_SHOPS else SHOES), f"link to {host}"
         if host in RESALE_LOOKUP_DOMAINS:
             resale = host
         elif host and not any(t in host for t in _NOT_A_SHOP_LINK):
             shops = True
     if resale and not shops:
-        return f"{resale} link and no shop link"
+        return TICKETS, f"{resale} link and no shop link"
+    if (m := _TICKET_RE.search(unified_text)):
+        return TICKETS, f"text says {m.group(0)!r}"
     if resale and not toy and (m := _FOOTWEAR_WITH_RESALE_RE.search(unified_text)):
-        return f"{resale} link with {m.group(0)!r}"
+        return SHOES, f"{resale} link with {m.group(0)!r}"
     if (m := EXCLUDED_TEXT_REGEX.search(unified_text)) and not (toy and _WORN_RE.fullmatch(m.group(0))):
-        return f"text says {m.group(0)!r}"
-    return "looks like shoes" if is_footwear_post(unified_text, urls) else ""
+        return SHOES, f"text says {m.group(0)!r}"
+    return (SHOES, "looks like shoes") if is_footwear_post(unified_text, urls) else ("", "")
+
+
+def worn_edge(unified_text: str, urls: list[str]) -> str:
+    """Why these shoes or clothes may sell for more than they cost, or "" when they are ordinary ones (services/streetwear.py)."""
+    from app.services.fast_price import read_plain_post
+
+    title = _title_line(unified_text)
+    if not is_worn(title):
+        return ""
+    post = read_monitor_post(unified_text, urls)
+    if (post is None or not post.title) and (typed := read_plain_post(unified_text, urls)) is not None and is_worn(typed.title):
+        post, title = typed, typed.title  # by a person: "Travis Scott x Air Jordan 1 Low - £139.99", and the link below
+    return streetwear.edge(title) if post is None else streetwear.edge(title, post.price, old_price(post, unified_text))
+
+
+def why_excluded(unified_text: str, urls: list[str], channel: str = "", *, any_shoes: bool = True) -> str:
+    """What marks this post as a ticket or as shoes that nobody pays more for, or "" when nothing does.
+
+    ``any_shoes`` False: shoes stay out whatever they sell for (the auctions, by the owner's rule of 25 Dec)."""
+    what, why = _what_it_is(unified_text, urls, channel)
+    if what == SHOES and any_shoes and "used shoes" not in why.lower() and worn_edge(unified_text, urls):
+        return ""
+    return why
 
 
 def is_excluded_category(unified_text: str, urls: list[str], channel: str = "") -> bool:
-    """Filter out show/event tickets and footwear leads."""
+    """Filter out show/event tickets, and shoes that sell for no more than the shop asks."""
     return bool(why_excluded(unified_text, urls, channel))
 
 
@@ -830,7 +866,7 @@ def normalize_ingest_payload(payload: IngestPayload) -> tuple[NormalizedLead | N
     """Normalize payload and return (NormalizedLead, None) or (None, ignore_reason)."""
     unified_text, urls = flatten_payload(payload)
     if is_excluded_category(unified_text, urls, payload.channel_name):
-        return None, "excluded_category"
+        return None, ORDINARY_SHOES if _what_it_is(unified_text, urls, payload.channel_name)[0] == SHOES else "excluded_category"
     if is_unsealed_lego(unified_text):
         return None, "unsealed_lego"
     if is_second_hand(unified_text, urls):

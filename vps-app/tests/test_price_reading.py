@@ -65,7 +65,7 @@ def no_ai(app, monkeypatch):
     app.state.settings.backlog_min_priority = 3
     app.state.claude_backlog.settings = app.state.settings
     app.state.worker_pool.settings = app.state.worker_pool.fast_price.settings = app.state.settings
-    monkeypatch.setattr(ebay_uk, "COMPSAPI", SimpleNamespace(has_spare=lambda: True, left_today=lambda: 300, on_pace=lambda: 50, paid_plan=True))
+    monkeypatch.setattr(ebay_uk, "COMPSAPI", SimpleNamespace(has_spare=lambda: True, left_today=lambda: 300, on_pace=lambda: 50, spare=lambda **k: 50, paid_plan=True))
     return app.state.worker_pool
 
 
@@ -272,7 +272,8 @@ QUICK_LINKS = "Sizes: One Size\nLinks: [StockX](https://stockx.com/search?s=x)\n
     ("PRIZM MARVEL VILLAINS -TRADING CARDS - (HOBBY BOX)", "shopify-restocks-online", ""),
     ("Fusion World FB14", "⚡┇dragonball-aio-scraper", ""),
     ("Nike Dunk Low Panda", "shopify-restocks-online", "stockx.com link with 'Nike'"),
-    ("Pokemon x Nike Dunks trainers", "shopify-restocks-online", "title says 'Nike Dunks'"),
+    ("Pokemon x Nike Dunks trainers", "shopify-restocks-online", ""),  # made with a partner: worth a look since 28 Dec
+    ("Nike Dunks trainers cards", "shopify-restocks-online", "stockx.com link with 'Nike'"),
 ])
 def test_card_products_are_never_taken_for_shoes(title, channel, why):
     from app.services.normalizer import why_excluded

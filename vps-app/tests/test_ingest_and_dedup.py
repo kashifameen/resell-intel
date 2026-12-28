@@ -79,7 +79,7 @@ def test_ingest_ignores_chatter_and_ignored_channels(client, test_settings):
         headers=headers,
     )
     assert r4.status_code == 202
-    assert r4.json()["reason"] == "excluded_category"
+    assert r4.json()["reason"] == "ordinary_shoes"  # no colour named, so nothing says that it sells above the shop's price
 
 
 def test_ingest_queues_product_lead_and_deduplicates_24h(client, test_settings):

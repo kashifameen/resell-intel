@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from app.services.lanes import BEAUTY_TECH, BOOK, FRAGRANCE, JELLYCAT, POPMART, VINYL, WARHAMMER, has_edge, held_lane
+from app.services.lanes import BEAUTY_TECH, BOOK, FRAGRANCE, JELLYCAT, POPMART, VINYL, WARHAMMER, WORN, has_edge, held_lane
 from app.services.monitor_embed import read_monitor_post
 from app.services.shop_list import known_shop
 
@@ -43,7 +43,10 @@ _SPECIAL_RE = re.compile(r"\b(?:pre-?\s?orders?|editions?|steelbook|amiibo|bundl
 
 
 def is_hyped_offer(title: str, url: str, text: str = "") -> bool:
-    """A hyped product by its name, or a pre-order or special edition at Nintendo's own UK shop, whose titles leave "Nintendo" out."""
+    """A hyped product by its name, a shoe or garment that may sell for more than the shop asks, or a pre-order or special edition at
+    Nintendo's own UK shop, whose titles leave "Nintendo" out."""
+    if held_lane(title, url) in WORN:
+        return has_edge(title, url)
     return is_hype(title) or bool(_WANTED_GPU_RE.search(title)) or (known_shop(url) == "Nintendo" and bool(_SPECIAL_RE.search(f"{title}\n{text}")))
 
 
@@ -70,6 +73,12 @@ _ASKED_RE = re.compile(r"(?<!save )(?<!saving )(?<!delivery )£\s*(\d[\d,]*(?:\.
 _NAME_RE = re.compile(r"(?<!at )(?<!from )(?<!via )\b(?:[A-Z][\w+'-]*|[\w+-]*\d[\w+-]*)")  # a word written like a name or a model number
 _NO_NAME = set("was rrp usually normally free great good best hot huge big massive lowest cheapest price prices deal deals sale drop dropped now only just new "
                "today back in stock black friday boxing day january clearance reduced offer gw games workshop list this these the it its is and for with code currently".split())
+
+
+def told_was(text: str) -> tuple[float, str]:
+    """(the old price a line gives, the line without it): "New Balance 650R £16 was £155"."""
+    m = _TOLD_WAS_RE.search(text or "")
+    return (float((m[1] or m[2]).replace(",", "")), f"{text[:m.start()]} {text[m.end():]}") if m else (0.0, text or "")
 
 
 def told_old_price(text: str, title: str, price: float) -> float | None:

@@ -198,7 +198,7 @@ def main() -> None:
         "DEFAULT_MIN_NET_PROFIT_GBP": "15.0",
         "DEFAULT_PLATFORM_FEE_PCT": "13.0",
         "DEFAULT_SHIPPING_GBP": "4.50",
-        "DEFAULT_IGNORED_CHANNELS": "general,chat,off-topic,success,feedback,sneakers,trainers,footwear,shoes,football-boots,tickets,concerts,shows,events",
+        "DEFAULT_IGNORED_CHANNELS": "general,chat,off-topic,success,feedback,tickets,concerts,shows,events",
         "FIREBASE_SERVICE_ACCOUNT_PATH": "/app/firebase-service-account.json",
         "NTFY_BASE_URL": "http://ntfy:80",
         "NTFY_PUBLIC_URL": "https://notify.kashjelly.vip",

@@ -32,8 +32,8 @@ AGAIN_DAYS = 14  # what is back after so long is news again
 KEEP_DAYS = 60  # after it sold out or was last seen, as long as an alert about it is kept (services/sent_alerts.py)
 MOST_SHOWN = 40  # items one alert can name in its address
 LABEL, SHOP, LIMITED, UNSOLD = "label", "shop", "limited", "unsold"  # who found it: a label's own shop, a record shop, services/new_release.py (two)
-_TEXTS = {"title": 300, "artist": 120, "about": 300, "shop": 160, "said": 200, "note": 300, "out_on": 10, "lane": 16, "source": 16, "edition": 12}
-_LEARNT = ("said", "note", "artist", "about", "image", "cart_url", "out_on", "run_size", "closes_at")  # nothing said this time does not undo what was
+_TEXTS = {"title": 300, "artist": 120, "about": 300, "shop": 160, "said": 200, "note": 300, "out_on": 10, "out_at": 5, "lane": 16, "source": 16, "edition": 12}
+_LEARNT = ("said", "note", "artist", "about", "image", "cart_url", "out_on", "out_at", "run_size", "closes_at")  # nothing said this time does not undo what was
 
 
 def aware(when: datetime | None) -> datetime | None:
@@ -146,6 +146,13 @@ def _keys_for(db: Session, f: dict[str, Any]) -> tuple[str, str]:
     return own.key if own is not None else page if not there else _named_key(page, f"{f['title']} {f.get('run_size') or ''} {_which(f['url'])}"), page
 
 
+def is_new(session_factory: sessionmaker[Session], number: int, hours: int = 24) -> bool:
+    """Was it first seen just now, and not days ago?"""
+    with session_factory() as db:
+        row = db.get(DropItem, number) if number else None
+        return row is not None and aware(row.first_seen) > datetime.now(timezone.utc) - timedelta(hours=hours)
+
+
 def put(session_factory: sessionmaker[Session], found: list[dict[str, Any]], now: datetime | None = None) -> dict[str, int]:
     """Store what was found, or bring what is known up to date. Returns page address -> its number; nothing for what could not be stored,
     which never stops an alert."""
@@ -253,6 +260,12 @@ def rows_of(session_factory: sessionmaker[Session], urls: Iterable[str]) -> dict
     except Exception as exc:
         logger.warning("Could not look up what is listed: %s", exc.__class__.__name__)
         return {}
+
+
+def opens_at(session_factory: sessionmaker[Session], url: str) -> str:
+    """The day and hour this page was announced for: "2027-01-01T11:00", or ""."""
+    row = rows_of(session_factory, [url]).get(url) if url else None
+    return f"{row.out_on}T{row.out_at or '11:00'}" if row is not None and len(row.out_on or "") == 10 else ""
 
 
 def told_users(session_factory: sessionmaker[Session], number: int) -> set[int]:
