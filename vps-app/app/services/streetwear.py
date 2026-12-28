@@ -650,7 +650,7 @@ def names_one(title: str) -> bool:
     own = [w for w in said.names if w not in _DESCRIBES]
     if said.shoes:
         return bool(said.models or len(own) >= 2) and bool(own or said.colours or len(said.makers) > 1)
-    return bool(said.kind and said.makers) and bool(own or len(said.makers) > 1 or said.kind == "scarf" and re.search(r"\bcheck\b", title, re.IGNORECASE))
+    return bool(said.kind and said.makers) and bool(own or said.kind in _GEAR and said.makers <= _WEEKLY_LABELS or len(said.makers) > 1 or said.kind == "scarf" and re.search(r"\bcheck\b", title, re.IGNORECASE))
 
 
 @lru_cache(8192)
@@ -675,20 +675,24 @@ def loosely(title: str) -> bool:
 
 
 _EU_SIZES = {38: 5, 38.5: 5.5, 39: 6, 40: 6, 40.5: 6.5, 41: 7, 42: 7.5, 42.5: 8, 43: 8.5, 44: 9, 44.5: 9.5, 45: 10, 45.5: 10.5, 46: 11, 47: 12, 47.5: 12, 48: 12.5, 48.5: 13, 49: 14}
-_WRITTEN_SIZES = [re.compile(words, re.IGNORECASE) for words in (
-    r"\buk\s*(?:size\s*)?(\d{1,2}(?:\.5)?)(?![\d.])|(?<![\d.])(\d{1,2}(?:\.5)?)\s*uk\b", r"\b(?:size|sz)\s*(\d{1,2}(?:\.5)?)(?![\d.]|\s*(?:us|eu)\b)",
-    r"\bus\s*(?:size\s*|m(?:en'?s)?\s*)?(\d{1,2}(?:\.5)?)(?![\d.]|\s*y\b)|(?<![\d.])(\d{1,2}(?:\.5)?)\s*us\b", r"\beu\s*(?:size\s*)?(\d\d(?:\.5)?)(?![\d.])|(?<![\d.])(\d\d(?:\.5)?)\s*eu\b")]
+_N = r"(\d{1,2}(?:\.5)?)(?![\d.])"
+# (what stands behind the word goes first: in "Jordan 4 UK 9" the 4 is no size)
+_WRITTEN_SIZES = {of: [re.compile(words, re.IGNORECASE) for words in rx] for of, rx in {
+    "uk": (rf"\buk\s*(?:size\s*|m(?:en'?s)?\s*)?{_N}", r"(?<![\w.])(\d{1,2}(?:\.5)?)\s*uk\b"), "": (rf"\b(?:size|sz)\s*{_N}(?!\s*(?:us|eu)\b)",),
+    "us": (rf"\bus\s*(?:size\s*|m(?:en'?s)?\s*)?{_N}(?!\s*y\b)", r"(?<![\w.])(\d{1,2}(?:\.5)?)\s*us\b"), "eu": (r"\beu\s*(?:size\s*)?(\d\d(?:\.5)?)(?![\d.])", r"(?<![\w.])(\d\d(?:\.5)?)\s*eu\b")}.items()}
+_A_MODEL_RE = re.compile(r"\b(?:jordan|aj|kobe|le\s?bron|max|kd|ja|book|sabrina|force|freak|gel|vomero|pegasus|yeezy|foamposite|shox|spizike|retro|og|sb|samba|spezial|old\s+skool|xt|cloud)\s*$", re.IGNORECASE)
 
 
 def _sizes_of(title: str) -> list[float]:
     """The British sizes a seller names, whichever way they are written: "UK 9", "9UK", "Size 9", "US 10", "EU 44"."""
-    for n, rx in enumerate(_WRITTEN_SIZES):
-        if sizes := [float(next(filter(None, m.groups()))) for m in rx.finditer(title)]:
-            if n < 2:
-                return sizes
-            if n == 2:
+    for of, some in _WRITTEN_SIZES.items():
+        for rx in some:
+            sizes = [float(m[1]) for m in rx.finditer(title) if not _A_MODEL_RE.search(title[:m.start()]) or not m[0][0].isdigit()]
+            if not sizes:
+                continue
+            if of == "us":
                 return [size - 2.5 if re.search(r"\bwom[ae]n|\bwmns\b", title, re.IGNORECASE) else size - (1 if size >= 7 else 0.5) for size in sizes]
-            return [float(_EU_SIZES.get(size, 3 if size < 38 else 14)) for size in sizes]
+            return [float(_EU_SIZES.get(size, 3 if size < 38 else 14)) for size in sizes] if of == "eu" else sizes
     return []
 
 
@@ -714,7 +718,7 @@ def every_season(title: str) -> bool:
     """A piece that Supreme or Palace bring out again every season under the same name: a box logo hoodie of 2016 is worth another price, and so is
     a waist bag of 2018."""
     said = read(title)
-    return bool(not said.shoes and said.makers and said.makers <= _WEEKLY_LABELS) and not set(own_words(said)) - (_EVERY_SEASON | _EVERY_BAG if said.kind in _GEAR else _EVERY_SEASON)
+    return bool(not said.shoes and said.makers and said.makers <= _WEEKLY_LABELS) and not {w for w in own_words(said) if not (said.kind in _GEAR and w.isdigit())} - (_EVERY_SEASON | _EVERY_BAG if said.kind in _GEAR else _EVERY_SEASON)
 
 
 def _by_age(season: str) -> tuple[int, int]:
@@ -735,7 +739,7 @@ def _code_of(title: str) -> str:
 
 
 # Style numbers that Nike goes on giving new colours to: DM7866 is Travis Scott's Jordan 1 Low since 2022, CT8012 the Jordan 11 since 2019
-_STYLES_IN_USE = frozenset("DM7866 DZ4137 DZ5485 BQ6817 DN3707 CT8012 CT8013 CT8529 CT8532 CZ0790 DD0587 DJ5982 DH6927 DD1391 DD1503 CW1590 CW2288 DV0788 DM0029".split())
+_STYLES_IN_USE = frozenset("DM7866 DZ4137 DZ5485 BQ6817 DN3707 CT8012 CT8013 CT8529 CT8532 CZ0790 DD0587 DJ5982 DH6927 DD1391 DD1503 CW1590 CW2288 DV0788 DM0029 553558 553560 554724 554725".split())
 _REISSUED = frozenset({"jordan1", "jordan2", "jordan3", "jordan4", "jordan5", "jordan6", "jordan7", "jordan8", "jordan9", "jordan10", "jordan11", "jordan12", "jordan13", "jordan14", "kobe4", "kobe5", "kobe6", "kobe8", "airmax95"})  # (whose old colours come back)
 _WHEN_RE = re.compile(rf"{_SEASON_RE.pattern}|{_YEAR_RE.pattern}", re.IGNORECASE)
 
@@ -766,19 +770,23 @@ def of_an_older_release(title: str, value: float, asked: float, counted: list, f
     codes = {code for c in counted if (code := _code_of(c.title))}
     if ours & codes or any((season := read(c.title).season) and not _old(season, today) for c in counted):
         return False  # they name this very release
+    if value < asked * 1.1:
+        return False  # not even the shop's full price: nobody pays that little for one of years ago
     again = said.shoes and not together and bool(said.models & _REISSUED)
-    if again and not ours and codes and all(code.isdigit() for code in codes):
+    if said.shoes and (again or together or any(m.startswith(("dunk", "foamposite")) for m in said.models)) and not ours and codes and all(code.isdigit() and _old_code(code) for code in codes):
         return True  # 840606-192 is the White Cement of 2016, whatever it sells for
-    if value < asked * 1.6:
+    dear = value >= asked * 1.6
+    if not dear and not again and not together:
         return False
     if again and not codes and value >= asked * 2 and _GOOD_NAMES.search(title):
         return True  # these come back every few years, a new pair does not sell for twice its price, and no sale says which one it is
-    if again and not ours and codes and all(_old_code(code) for code in codes):
+    if dear and again and not ours and codes and all(_old_code(code) for code in codes):
         return True
-    bare = _bare(title)
+    bare, young = _bare(title), bool(codes) and not any(map(_old_code, codes))
     for c in found:
         code, season = _code_of(c.title), read(c.title).season
-        sign = season and _old(season, today) or said.shoes and code and (code not in ours if ours else again and _old_code(code) and not codes - {code})
+        # ("2023" beside a style number of 2023 or later is the same shoe, in the shops again)
+        sign = season and _old(season, today) and not (young and said.shoes and _by_age(season)[0] >= 23) or said.shoes and code and (code not in ours and (dear or _old_code(code)) if ours else again and _old_code(code) and not codes - {code})
         if sign and c.price_gbp >= value * 0.5 and not (said.shoes and _childs(said, c.title)) and same(bare, _bare(c.title), "", today):
             return True
     return False
@@ -806,8 +814,10 @@ def considered(title: str, sales: list, today: date | None = None) -> list:
     middle = lambda some: median(c.price_gbp for c in some)  # noqa: E731
     if said.shoes and not colour_unsaid(title):
         releases: dict[str, list] = {}
+        ours, day = {style + colour for style, colour in said.codes if colour}, today or date.today()
         for c in kept:
-            if code := next((style + colour for style, colour in read(c.title).codes if colour), ""):
+            theirs = read(c.title)
+            if code := _code_of(c.title) or ("this year" if theirs.season and not _old(theirs.season, day) else ""):
                 releases.setdefault(code, []).append(c)
         most = max(releases.values(), key=len, default=[])
         usual = next((code for code, some in releases.items() if some is most), "")
@@ -816,8 +826,8 @@ def considered(title: str, sales: list, today: date | None = None) -> list:
             # release, and so may be what costs much less than half of the rest
             ids = {id(c) for c in some}
             rest = [c for c in kept if id(c) not in ids]
-            childs = all(_childs(said, c.title) for c in some) and sum(not _childs(said, c.title) for c in rest) >= 2 and middle(some) >= middle(rest) * 0.4
-            if childs or len(some) == 1 and len(most) >= 3 and not _newer(code, usual):
+            childs = code not in ours and all(_childs(said, c.title) for c in some) and sum(not _childs(said, c.title) for c in rest) >= 2 and middle(some) >= middle(rest) * 0.4
+            if childs or len(some) == 1 and len(most) >= 3 and "this year" not in (code, usual) and not _newer(code, usual):
                 kept = rest
                 del releases[code]
         if releases:
@@ -826,7 +836,7 @@ def considered(title: str, sales: list, today: date | None = None) -> list:
             coded = {id(c) for some in releases.values() for c in some}
             others = [c for c in kept if id(c) not in coded]
             # (a single pair with a code that went a little cheaper says nothing against the rest)
-            if len(coded) > 1 or others and middle(others) > cheapest * 1.6:
+            if len(coded) > 1 or others and middle(others) > cheapest * (1.3 if "this year" in releases else 1.45 if said.models & _REISSUED and not any(map(_old_code, releases)) else 1.6):
                 kept = [c for c in kept if id(c) not in dearer and (id(c) in coded or c.price_gbp <= cheapest * 1.3)]
     if every_season(title):
         seasons = {_by_age(season): season for c in kept if (season := read(c.title).season)}  # (an old one was no match at all)
@@ -877,7 +887,7 @@ def search_words(title: str, limit: int = 7, by_name: bool = False) -> str:
     """What to look for on eBay, where every word has to be in the listing's title. A name of its own ("Coals", "Travis Scott") finds the most,
     since only about half the sellers write the style code; that code comes first where the title has no such name. ``by_name``: the other of the two."""
     said = read(title)
-    own = [w for w in said.names if w not in _DESCRIBES and w not in _CUTS and len(w) > 1]
+    own = [w for w in said.names if (w not in _DESCRIBES or w == "neck" and said.kind == "bag") and w not in _CUTS and len(w) > 1]
     if by_name and not said.codes:
         own = own[:2]  # the wider of the two: every seller writes the first words of a name
     if said.codes and by_name == bool(said.models and own or len(said.makers - _SHOE_MAKERS) > (not said.shoes)):
@@ -885,14 +895,15 @@ def search_words(title: str, limit: int = 7, by_name: bool = False) -> str:
         return " ".join(w for w in (style.lower(), colour.lower()) if w)
     spelt = re.findall(r"[a-z0-9]+(?:'[a-z]+)?", _plain(title).lower())
     makers = [w for m in sorted(said.makers, key=lambda m: (m in _SHOE_MAKERS, m not in _HOT_LABELS, m)) if not (said.models and m in _SHOE_MAKERS and (own or said.colours or len(said.makers) > 1) and m != "ugg") for w in m.split()]
-    words = [*makers, *(w for model in sorted(said.models) for w in _model_words(model)), *(["sb"] if "sb" in said.versions else []), *(["protro"] if "protro" in said.versions else []), *sorted(said.heights),
-             *(["box", "logo"] if "boxlogo" in own else []), *(next((s for s in spelt if s == w or s.rstrip("s") == w), w) for w in own if w != "boxlogo")]
+    words = [*makers, *(w for model in sorted(said.models) for w in _model_words(model)), *(["sb"] if "sb" in said.versions else []), *(["protro"] if "protro" in said.versions else []), *(h for h in sorted(said.heights) if h in spelt or not any(_PLAIN_HEIGHTS.get(m) == h for m in said.models)),
+             *(["box", "logo"] if "boxlogo" in own else []), *(["tri", "ferg"] if "triferg" in own else []),
+             *(next((s for s in spelt if s == w or s.rstrip("s") == w or w in _BAG_TYPES and _BAG_TYPES[w].fullmatch(s)), w) for w in own if w not in ("boxlogo", "triferg"))]
     if said.models & _RETROS and (named := _GOOD_NAMES.search(_plain(title).lower())):  # "White Cement" is not the black one
         words = [*(w for w in words if w not in named[0]), *re.findall(r"[a-z0-9]+", named[0])]
     if not own or said.kind == "bag" and not set(own) - set(_BAG_TYPES):
         words += [next((s for s in spelt if _COLOUR_OF.get(s) == c), c) for c in said.colours[:2]]
-    kind = "shirt" if said.kind == "jersey" and "jersey" not in spelt else said.kind
-    words += _KIND_WORDS.get(kind, kind).split() if kind and not (kind == "bag" and {"backpack", "duffle", "tote"} & {*own}) else []
+    kind = "shirt" if said.kind == "jersey" and "jersey" not in spelt else "goggles" if said.kind == "glasses" and "goggles" in spelt else said.kind
+    words += _KIND_WORDS.get(kind, kind).split() if kind and not (kind == "bag" and {"backpack", "duffle", "tote", "pouch"} & {*own}) else []
     return " ".join([*dict.fromkeys(words)][:limit])
 
 

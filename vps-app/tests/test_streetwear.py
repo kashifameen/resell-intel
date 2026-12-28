@@ -937,3 +937,95 @@ def test_no_line_takes_long_to_read(line):
     start = time.process_time()
     still_to_come(TRAVIS, said(line), MONDAY), still_to_come(line, line, MONDAY)
     assert time.process_time() - start < 1.5
+
+
+OFFERS = ["Valid until Sunday 11:59pm", "Ending Sunday 11:59pm", "Reserve in store until Sunday 6pm", "Giveaway Sunday 8pm", "Voucher expires tomorrow 9am", "Pick up in store tomorrow 9am", "Held in basket until tomorrow 9am", "Must be ordered before tomorrow 5pm",
+          "Members only until Friday 9am", "Open today 10am - 6pm", "Stock checked today 11:15am", "Missed Friday's drop? Still sizes here", "Leftovers from Saturday's drop", "Still up from Saturday's 8am release", "Today's drop still has sizes",
+          "Dropped Saturday, still sizes", "Released on Saturday", "Launched Thursday", "Order now, arriving Wednesday 30 December", "Arriving tomorrow", "Order by 9pm, arriving tomorrow 11am"]
+
+
+@pytest.mark.parametrize("line", OFFERS)
+def test_an_offers_end_a_collection_or_the_last_drop_is_no_day_to_come(line):
+    from app.routers.ingest import _title_of
+    assert still_to_come(TRAVIS, said("Info: " + line), MONDAY) is None and still_to_come(TRAVIS, said(line), MONDAY) is None
+    for text in (f"Palace x Oakley Fleece Black Camo £198 {SIZE}\n{line}", f"Palace x Oakley Fleece Black Camo £198 {line} {SIZE}", f"Palace x Oakley Fleece Black Camo {line} £198 {SIZE}"):
+        assert still_to_come(_title_of(text, [SIZE]), text, MONDAY) is None
+
+
+@pytest.mark.parametrize("lines,at", [
+    ("Tomorrow's drop: 11am online", "2026-12-29T11:00"), ("Friday's 11am drop - be ready", "2027-01-01T11:00"), ("Live links for tomorrow's 8am drop", "2026-12-29T08:00"), ("Travis Scotts tonight 6pm, be ready", "2026-12-28T18:00"),
+    ("📅 31 December 2026\n⏰ 8AM", "2026-12-31T08:00"), ("🗓️ Friday 1st January\n⏰ 11AM GMT", "2027-01-01T11:00"), ("📅 Release Date: 31 December 2026", "2026-12-31T08:00"), ("⏰ 8AM GMT tomorrow", "2026-12-29T08:00"), ("📅 Today\n⏰ 11AM", "2026-12-28T11:00"),
+    ("Status: ACTIVE\nMethod: LEO\nLaunch Date: 30/12/2026 08:00", "2026-12-30T08:00"), ("Status: ACTIVE\nLaunch: <t:1798797600:F>", "2027-01-01T10:00"), ("Pre-orders open Friday 11am", "2027-01-01T11:00"), ("Info: Available to pre-order from Friday 11am", "2027-01-01T11:00"),
+    ("Release Date: 02/01/2027, 8:00:00 am", "2027-01-02T08:00"), ("Release Date: 2/1/2027, 8:00:00 AM", "2027-02-01T08:00"), ("Released this Friday", "2027-01-01T08:00"), ("Landing Thursday", "2026-12-31T08:00")])
+def test_and_these_are(lines, at):
+    coming = still_to_come(TRAVIS, said(lines), MONDAY)
+    assert coming is not None and coming.at == at
+
+
+@pytest.mark.parametrize("status", ["Status: Pre-order available", "Info: Available to pre-order", "Info: Pre-orders open", "Status: Preorder live", "Info: Open for pre-order", "Status: Available for pre-order"])
+def test_what_can_be_ordered_beforehand_is_for_sale(status):
+    assert still_to_come(TRAVIS, said(status, "Release Date: 26 February 2027"), MONDAY) is None
+
+
+def test_a_page_that_goes_up_a_minute_early_is_there_and_a_mere_count_before_the_day_is_not():
+    known, sizes = "2026-12-28T09:01", "Sizes: UK 6 / UK 7"
+    assert still_to_come(TRAVIS, said("Type: New Product", sizes), MONDAY, known=known) is None and still_to_come(TRAVIS, said("Type: New Product", sizes), MONDAY, known="2026-12-28T09:30") is not None
+    assert still_to_come(TRAVIS, said("Stock: 45", sizes), MONDAY, known="2027-01-01T11:00") is not None  # loaded beforehand
+
+
+def test_pieces_that_open_within_minutes_of_each_other_are_one_opening(app, launch, monkeypatch):  # noqa: F811
+    told, now = heard(app, monkeypatch), datetime.now(timezone.utc)
+    pieces = [(f"Palace - Men's Oakley {name}", DSM + f"p{n}", "£198.00") for n, name in enumerate(("Fleece - (Black Camo)", "Track Jacket - (Navy)", "Jacket - (White)"))]
+    for n, piece in enumerate(pieces):
+        launch([], post(*piece, n=n, Launch=f"<t:{int((now + timedelta(days=1, minutes=n)).timestamp())}:F>"))
+    later(app, 1, minutes=5)
+    for n, piece in enumerate(pieces):
+        launch([], post(*piece, n=10 + n, channel="monitor-2", Status="In Stock"))
+    assert [h.tag for h in told] == ["COMING DROP", "LIMITED DROP"]
+
+
+@pytest.mark.parametrize("sale,sizes", [
+    ("Nike Air Jordan 4 UK 9 White Cement", [9]), ("Nike Air Max 95 UK 9", [9]), ("JJJJound New Balance 990v3 UK 9 Brown", [9]), ("New Balance M990GL6 UK 10", [10]), ("Yeezy 350 V2 UK 9", [9]), ("Kobe 6 EU 44 UK 9", [9]), ("Kobe 6 US 12 UK 11", [11]),
+    ("Jordan 4 9.5UK", [9.5]), ("Air Jordan 4 UK stock", []), ("Kobe 6 US 10", [9]), ("Dunk Low Size 9", [9]), ("Jordan 1 EU 44", [9]), ("Jordan 4 GS 4.5 UK", [4.5])])
+def test_the_number_in_front_of_uk_is_no_size_where_one_stands_behind_it(sale, sizes):
+    assert streetwear._sizes_of(sale) == sizes
+
+
+CEMENT, WAS = "Air Jordan 4 Retro 'White Cement'", "£124.99"
+
+
+@pytest.mark.parametrize("title,price,was,sales,alert,note", [
+    # sizes: these are no children's pairs, and UK 9 is a usual one
+    (CEMENT, "£189.99", "", [(225, "Nike Air Jordan 4 UK 9 White Cement FV5029-100 BNIB"), (219, "Nike Air Jordan 4 UK 8.5 White Cement FV5029-100 New"), (345, "Air Jordan 4 Retro OG White Cement UK 9 DS"), (330, "Jordan 4 Retro White Cement UK 10 Brand New"), (350, "Air Jordan 4 Retro OG White Cement Size UK 8")], 0, None),
+    ("JJJJound x New Balance 990v3 Brown", "£249.99", "", [(335, "JJJJound x New Balance 990v3 UK 9 Brown New"), (330, "JJJJound New Balance 990v3 UK 8.5 Brown BNIB"), (338, "New Balance x JJJJound 990v3 UK 10 Brown"), (520, "New Balance 990v3 JJJJound Brown UK 13"), (510, "New Balance 990v3 JJJJound Brown UK 5"), (525, "New Balance 990v3 JJJJound Brown UK 12.5")], 0, None),
+    # one new pair, or pairs that say the year, beside the old ones that say nothing
+    (CEMENT, "£189.99", "", [(219, "Nike Air Jordan 4 UK 8.5 White Cement FV5029-100 New"), (345, "Air Jordan 4 Retro OG White Cement UK 9 DS"), (330, "Jordan 4 Retro White Cement UK 10 Brand New"), (350, "Air Jordan 4 Retro OG White Cement Size UK 8")], 0, "of another release"),
+    (CEMENT, "£189.99", "", [(222, "Air Jordan 4 Retro White Cement 2026 UK 8.5 New"), (320, "Air Jordan 4 Retro OG White Cement UK 9 DS"), (330, "Jordan 4 Retro White Cement UK 10 Brand New"), (325, "Air Jordan 4 OG White Cement UK 8 deadstock")], 0, "of another release"),
+    # Nike's old numbers that are still in use, and what sells below the shop's full price, are no treasure of years ago
+    ("Air Jordan 1 Low 'Reverse Black Toe'", "£65.00", WAS, [(108, "Nike Air Jordan 1 Low Reverse Black Toe 553558-163 UK 9 New"), (112, "Air Jordan 1 Low Reverse Black Toe UK 8 BNIB"), (110, "Jordan 1 Low Reverse Black Toe 553558-163 UK 10")], 1, ""),
+    ("Air Jordan 13 Retro 'Wolf Grey'", "£110.00", "£189.99", [(188, "Air Jordan 13 Retro Wolf Grey 414571-160 UK 9 New"), (190, "Jordan 13 Wolf Grey UK 8 BNIB"), (192, "Air Jordan 13 Wolf Grey 414571-160 UK 10")], 1, ""),
+    # but these are
+    ("Nike SB Dunk Low Pro 'Pigeon'", "£119.99", "", [(340, "Nike SB Dunk Low Pigeon 304292-011 UK 9"), (350, "Nike SB Dunk Low Pigeon 304292-011 UK 10 DS"), (345, "Nike Dunk Low Pro SB Pigeon UK 8 304292-011")], 0, "of another release"),
+    ("Travis Scott x Air Jordan 4 Retro 'Cactus Jack'", "£199.99", "", [(610, "Travis Scott Air Jordan 4 Cactus Jack 308497-406 UK 9"), (625, "Travis Scott x Air Jordan 4 Retro Cactus Jack UK 8 New"), (640, "Travis Scott Air Jordan 4 Cactus Jack 308497-406 UK 10 BNIB")], 0, "of another release"),
+    ("Air Jordan 1 Retro High OG 'Royal'", "£169.99", "", [(262, "Air Jordan 1 Retro High OG Royal 2017 555088-007 UK 9 DS"), (265, "Air Jordan 1 Retro High OG Royal UK 10 New"), (260, "Air Jordan 1 Retro High OG Royal UK 8 DS")], 0, "of another release"),
+    ("Supreme®/The North Face® Nuptse Jacket Black", "£398.00", "", [(620, "Supreme The North Face Nuptse Jacket Black L FW16"), (610, "Supreme The North Face Nuptse Jacket Black M BNWT"), (615, "Supreme The North Face Nuptse Black Jacket L New"), (625, "Supreme The North Face Nuptse Jacket Black XL")], 0, "of an earlier season"),
+    # a restock: the year it first came out, beside the number it still has
+    ("Nike Kobe 6 Protro 'Reverse Grinch'", "£179.99", "", [(295, "Nike Kobe 6 Protro Reverse Grinch FV4921-600 UK 9 New"), (300, "Nike Kobe 6 Protro Reverse Grinch FV4921-600 UK 10"), (290, "Kobe 6 Protro Reverse Grinch UK 8.5 BNIB"), (305, "Nike Kobe 6 Protro Reverse Grinch 2023 UK 9 New")], 1, ""),
+    # Supreme's and Palace's things without a name of their own, by this season's sales
+    ("Supreme Leather Wallet Black FW26", "£118.00", "", [(p, "Supreme Leather Wallet Black FW26 BNWT") for p in (200, 205, 210)], 1, ""),
+    ("Supreme Windstopper Gloves Black FW26", "£68.00", "", [(p, "Supreme Windstopper Gloves Black FW26 New") for p in (130, 132, 135)], 1, ""),
+    ("Palace Tri-Ferg Skateboard Deck 8.25", "£55.00", "", [(p, "Palace Tri-Ferg Skateboard Deck 8.25 New") for p in (98, 100, 105)], 0, "which season")])
+def test_what_the_last_look_at_the_prices_found(app, launch, monkeypatch, title, price, was, sales, alert, note):  # noqa: F811
+    heard(app, monkeypatch)
+    page = "https://uk.supreme.com/products/x" if "Supreme" in title else DSM + "x" if "Palace" in title else "https://www.footlocker.co.uk/en/product/x/1.html" if was else "https://www.size.co.uk/product/x/1/"
+    alerts = launch([sale(p, name, n) for n, (p, name) in enumerate(sales, 1)], post(title, page, price, was=was))[0]
+    assert len(alerts) == alert
+    if note:
+        assert note in drops(app)[0][3]
+
+
+@pytest.mark.parametrize("title,words", [
+    ("Palace Tri-Ferg Skateboard Deck 8.5 AW26", "palace tri ferg deck"), ("Supreme Neck Pouch Red FW26", "supreme neck pouch"), ("Supreme Duffel Bag Black FW26", "supreme duffel black"), ("Supreme Waist Bag Black", "supreme waist black bag"),
+    ("Supreme Ski Goggles Black FW26", "supreme black goggles"), ("Air Jordan 11 Retro 'Space Jam'", "jordan 11 space jam"), ("Air Jordan 11 Retro Low 'Space Jam'", "jordan 11 low space jam")])
+def test_only_words_that_sellers_write_are_searched_for(title, words):
+    assert search_words(title) == words

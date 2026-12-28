@@ -41,7 +41,7 @@ from app.schemas import NormalizedLead, SoldCompItem
 from app.services.alert_tier import HIGH
 from app.services.card_box import is_release_box
 from app.services.checkout import cart_link_in, voucher_codes
-from app.services.drop_day import still_to_come
+from app.services.drop_day import EARLY, still_to_come
 from app.services.edition_guard import _HARDWARE_RE
 from app.services.fast_price import read_plain_post
 from app.services.lanes import BOOK, GAME, JELLYCAT, POPMART, VINYL, WARHAMMER, is_worn, lane_of, never_worth
@@ -201,7 +201,7 @@ def _opens_now(promise: dict | None, number: int, now: str, told_at: float) -> s
         return None
     pieces, opened = promise.get("pieces", {}), promise.get("opened", [])
     for piece, at in pieces.items():
-        if at not in opened and (piece == str(number) or at and at <= now or not at and promise["at"] > told_at):
+        if at[:10] not in {told[:10] for told in opened} and (piece == str(number) or at and at <= now or not at and promise["at"] > told_at):
             return at
     return None
 
@@ -367,7 +367,7 @@ class NewReleaseAlert:
         self._limited = {k: v for k, v in self._limited.items() if time.time() - v["at"] < REMEMBERED_DAYS * 86400}
         key = f"worn|{collection}" + {"COMING DROP": "|soon", "COLLABORATION REDUCED": "|less"}.get(tag, "")  # neither keeps the drop itself quiet
         before, soon = self._limited.get(key), promise["at"] if promise else 0.0
-        opened = _opens_now(promise, number, f"{datetime.now(LONDON):%Y-%m-%dT%H:%M}", before["at"] if before else 0.0) if tag == "LIMITED DROP" else None
+        opened = _opens_now(promise, number, f"{datetime.now(LONDON) + EARLY:%Y-%m-%dT%H:%M}", before["at"] if before else 0.0) if tag == "LIMITED DROP" else None
         opening = opened is not None  # the day they were told of
         days = (time.time() - before["at"]) / 86400 if before else WORN_QUIET_DAYS
         told_today = sum(v.get("tag") == tag and v["day"] == today for v in self._limited.values())
