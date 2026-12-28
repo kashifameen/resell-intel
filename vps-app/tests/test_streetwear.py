@@ -17,6 +17,7 @@ from app.schemas import EmbedFieldPayload, EmbedPayload, IngestPayload, SoldComp
 from app.services import auctions, streetwear
 from app.services.channel_picker import score_channel
 from app.services.demand import KEEP_DAYS, Demand, is_order_log, order_name
+from app.services.drop_calendar import read_entry
 from app.services.lanes import NO_EDGE, SNEAKERS, STREETWEAR, lane_of, why_not_worth
 from app.services.model_check import caution
 from app.services.normalizer import classify_deal_category, normalize_ingest_payload, why_excluded
@@ -305,3 +306,19 @@ def test_a_watch_for_a_brand_hears_of_shoes_only_when_it_names_shoes(app, client
     body = post("adidas Samba OG Black", "https://www.size.co.uk/product/samba/", "£90.00").model_dump()
     assert client.post("/api/ingest", json=body, headers={"X-API-Key": app.state.settings.ingest_secret}).json()["reason"] == "ordinary_shoes"
     assert told == ["samba"]
+
+
+# ---- announced beforehand: the daily research list -------------------------------------------------------------------------------
+@pytest.mark.parametrize("lane,title,told", [
+    (SNEAKERS, "Corteiz x Nike Shox R419 Black Widow", True), (STREETWEAR, "Palace x Oakley Snow Collection", True), (STREETWEAR, "Supreme x The North Face Spring Collection", True),
+    (STREETWEAR, "Palace Winter 2026 Week 7", False), (SNEAKERS, "Nike Kobe Air Force 1 Low Protro 'Coals'", False), (SNEAKERS, "adidas Samba OG Black", None),
+])
+def test_a_drop_with_a_date_is_on_the_calendar_and_a_collaboration_is_told_before_it_opens(lane, title, told):
+    entry = {"lane": lane, "kind": "drop", "title": title, "edition": "", "opens": "2027-01-01T11:00", "url": "https://www.nike.com/gb/launch/t/x" if lane == SNEAKERS else "https://shop.palaceskateboards.com/", "price_gbp": None}
+    now = datetime(2026, 12, 28, 9, tzinfo=timezone.utc)
+    if told is None:
+        with pytest.raises(ValueError):
+            read_entry(entry, now)
+    else:
+        row = read_entry(entry, now)
+        assert row["alerts"] is told and row["lane"] == lane and row["opens_at_uk"] == "2027-01-01T11:00"

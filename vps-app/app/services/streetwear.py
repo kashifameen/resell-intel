@@ -730,6 +730,8 @@ def edge(title: str, price: float | None = None, was: float | None = None, buyer
             return f"made with {partner}"
         if said.models & _HOT_MODELS and "football" not in said.versions:
             return "a model that sells above the shop's price"
+        if "airforce1" in said.models and "kobe" in said.names:
+            return "a model that sells above the shop's price"
         if "dunk" in said.models and "sb" in said.versions and any(w not in _DESCRIBES for w in said.names):
             return "a named SB Dunk"
         if said.models & {"oldskool"} and re.search(r"\b(?:lx|premium|otw)\b.*\b36\b|\b36\b.*\b(?:lx|premium|otw)\b", title, re.IGNORECASE):

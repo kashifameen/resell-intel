@@ -52,7 +52,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import Settings
 from app.models import Drop, User
-from app.services import lanes
+from app.services import lanes, streetwear
 from app.services.normalizer import is_excluded_category, is_second_hand, is_single_card, is_unsealed_lego
 from app.services.price_history import page_key
 from app.services.raffles import LONDON
@@ -452,6 +452,8 @@ def read_entry(item: Any, now: datetime) -> dict[str, Any]:
             opens, stated = f"{opens}T{hour}", False
         if not url or host_of(url).endswith("warhammer-community.com"):  # their news page: no shop, but theirs
             url, shop, is_known = url or GAMES_WORKSHOP, "Warhammer", True
+    elif lane in lanes.WORN:  # two names of which people queue for one: "Palace x Oakley". A label's own weekly drop is only listed
+        wanted = ALERT if streetwear.is_collaboration(whole) and len(streetwear.read(whole).makers) > 1 else SHOW
     else:
         # A number in the title alone is often a series ("Porsche 911 #123/250"), and 30,000 copies of a hardback are no limit
         few = given <= MOST_RUN if given else LEAST_RUN <= int(stated_copies(f"{edition}. {scarce}").replace(",", "") or 0) <= MOST_RUN
