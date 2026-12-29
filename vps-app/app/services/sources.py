@@ -56,6 +56,8 @@ SOURCES: tuple[Source, ...] = (
            "One small list an hour. No searches.", group=DROPS),
     Source("drop_research_enabled", "Drops from the research list", "Dates the daily research finds, such as Black Library's special editions. Needs the release "
            "radar on. No searches.", group=DROPS),
+    Source("drop_topps_enabled", "Topps UK release dates", "The day a Topps release opens, from the Release Calendar posts in Discord, and the hour when a member "
+           "has typed it. A reminder the evening before and 15 minutes before. No searches.", group=DROPS),
     Source("reddit_enabled", "Reddit (official API)", "New posts in the subreddits you list. Needs your own free Reddit API keys.", "reddit_client_id,reddit_client_secret",
            channel=REDDIT),
     Source("affiliate_feeds_enabled", "Retailers' affiliate feeds", "The product files that Currys, Argos, John Lewis, Very, Zavvi and others give their "

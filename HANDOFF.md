@@ -1,6 +1,38 @@
 # Handover: Resell Intel
 
-_Last updated: 29 Dec 2026 (only hyped sneaker drops are shown, first section; the daily check of the posts blocked on 28 Dec, second section; Google's web searches are off, third section, and big price cuts are checked on eBay first, fourth section: live, pull request 24, merged at 09:33 UTC, `ad43d72`; the week of sneaker orders is priced: mostly not worth it, live since 28 Dec, 18:45 UTC, pull request 23, `8e896fd`; the daily check of the posts blocked on 27 Dec, second section: live, pull request 22, merged at 11:23 UTC, `a864ee5`; sneakers and streetwear are read and shown where they resell well: live, pull request 21, merged at 04:26 UTC on 28 Dec under the user's standing go-ahead; a post that says nothing is left to buy is no longer told as a deal: live, pull request 18, merged at 20:04 UTC on the user's word; the "BIG PRICE CUT" alert and the daily check of the posts blocked on 26 Dec are live: pull request 16, merged at 10:50 UTC on the user's word; "Limited Drops" and the vinyl scarcity filter are live: pull request 14, merged by the user on 26 Dec at 19:38 UTC; pull request 13, "Past alerts" and "Long-term holds", was merged the same day at 16:45 UTC). Update this file at the end of any session that changes things._
+_Last updated: 29 Dec 2026 (reminders for Topps UK's releases, first section; only hyped sneaker drops are shown, second section, and the daily check of the posts blocked on 28 Dec, third section: live, pull request 25, merged at 10:38 UTC, `41cafd1`; Google's web searches are off, fourth section, and big price cuts are checked on eBay first, fifth section: live, pull request 24, merged at 09:33 UTC, `ad43d72`; the week of sneaker orders is priced: mostly not worth it, live since 28 Dec, 18:45 UTC, pull request 23, `8e896fd`; the daily check of the posts blocked on 27 Dec, second section: live, pull request 22, merged at 11:23 UTC, `a864ee5`; sneakers and streetwear are read and shown where they resell well: live, pull request 21, merged at 04:26 UTC on 28 Dec under the user's standing go-ahead; a post that says nothing is left to buy is no longer told as a deal: live, pull request 18, merged at 20:04 UTC on the user's word; the "BIG PRICE CUT" alert and the daily check of the posts blocked on 26 Dec are live: pull request 16, merged at 10:50 UTC on the user's word; "Limited Drops" and the vinyl scarcity filter are live: pull request 14, merged by the user on 26 Dec at 19:38 UTC; pull request 13, "Past alerts" and "Long-term holds", was merged the same day at 16:45 UTC). Update this file at the end of any session that changes things._
+
+## Reminders for Topps UK's releases (29 Dec 2026)
+
+The user: **"yes, add the Topps reminders"**, after they had been told by hand that three Topps releases opened that day at 13:00, 14:00 and 15:00. The app saw those posts and had no use for them.
+
+| Post | What it gives |
+|---|---|
+| The monitor's "Topps UK Release Calendar" (`#topps-uk-scraper`) | The release's page and its day. Seldom the hour (`<t:...>`), never a price |
+| What a member types the day before in `#online-flips`: "Release Date - Tomorrow, 2pm" with a link to the same page | The hour. Two releases, two dates or another known shop's link in one post: not read, nobody can say what the hour is for |
+
+`services/topps_calendar.py` reads both and joins them by the page. The drop calendar keeps and tells them (table `drops`, source `topps`). uk.topps.com itself refuses automated readers and is not asked. No search, no AI.
+
+| When | What the phone gets |
+|---|---|
+| 18:00 the evening before | One message for all that open the next day. Not when it is first heard of, as for the other sources: that is a week or two ahead, several a day |
+| An hour learned after that | At once, and it is not called a new time. A day or hour that changes is told as "NEW TIME", 12 hours after the last message at the earliest. Neither rings between midnight and 08:00, unless it opens within four hours |
+| 15 minutes before; at 08:00 when nobody gave the hour (or when it is first heard of, until 18:00) | "OPENS AT 14:00", "OPENS TODAY" |
+
+- A page's pre-order and its release are two openings. A later date moves the one it is about. Members write "Release Date" of a pre-order too (Red Devils, 28 Dec), so theirs is filed under the page's opening of that day (`_keep`), and the calendar's name for it stays. A member's day more than ten days before the release the calendar names is its pre-order.
+- The link that is stored is built from the page's name, never the one that was posted: `https://other.site\@uk.topps.com/...` reads as Topps to Python and opens the other site in a browser.
+- "Next Thursday" gives no day: people mean this week's and the one after.
+- Collector kits, albums, stickers and Attax packets are listed without a message; Topps NOW (single cards) not at all.
+- The list is on `/raffles` under "Coming drops". `/drops` stays without cards, but the message opens the release there (`/drops?show=d12`).
+- Posts of the release calendar no longer reach the price check: reason `release_calendar` in the daily check, with what was kept of them. The user's watchlist is asked only when no reminder follows (a collector kit, "TBC").
+- At a start the calendar posts of the last fortnight are taken in (`first_fill`), so 4 January (Bowman's Best pre-order) and 6 January (Chrome Update Sapphire) are in it from the first day. Releases whose calendar post is older are missing, among them those of 30 and 31 December.
+- Switch: "Topps UK release dates" in Settings (`DROP_TOPPS_ENABLED`).
+
+**Known and left:** an hour that is changed by editing the Discord post (the forwarder passes on only edits that add a price, a link or a photo); labels other than "Release Date" and "Pre-Order Date"; a box that is also in the radar's pre-order list is told by both, and the radar's message is the one with the profit; a member's hour for a pre-order the calendar never named is lost when the calendar then posts the release weeks later (nothing tells that from a release that was put off).
+
+**How it was checked:** three independent readers ran posts and timelines through it and three more tried to refute what they found: 32 findings, 25 of them mended, each with a test, the others listed above or not worth it; two more rounds on the repairs found eight and four more, all mended but one.
+
+Tests: `tests/test_topps_calendar.py` (the real posts of 28 Dec).
 
 ## Only hyped sneaker drops are shown (29 Dec 2026)
 
@@ -44,7 +76,7 @@ Two leftovers of the last review of pull request 24 are mended too: a LEGO set w
 
 **How both were checked:** three independent readers ran both versions side by side (all 1,114 posts, the title benchmark, made-up shop titles): 27 findings, one of them bad, all mended or listed above, each with a test; then a second pair of readers on the repairs found 14 more, none of them bad; 13 mended, each with a test. Left: "Nike Air Force 1 x Street Souk" gets no price check, "Nike x Street Souk Air Force 1" does (a partner on no list, named behind the model). A last reader of those repairs found one more (a hyped shoe that pays by today's sales was not told because of a low price of months ago), mended too.
 
-**Ideas for the user, not built:** reminders for the times in "Topps UK Release Calendar" posts; reading the typed release sheets of `#online-flips` (the app does not see their times); a named LEGO set at 60% off searched before unbranded goods; a waiting list for posts refused for lack of searches.
+**Ideas for the user, not built:** reading the typed release sheets of `#online-flips` for other shops than Topps UK (first section); a named LEGO set at 60% off searched before unbranded goods; a waiting list for posts refused for lack of searches.
 
 ## Google's web searches are off (29 Dec 2026)
 
@@ -564,7 +596,7 @@ Six phases, asked for on 23 Dec. The user said yes to the merge on 24 Dec; the v
 - `READER_KEY` would close `/api/blocked`, `/api/channels` and `/api/backlog` (private Discord posts) to strangers, but the scheduled tasks could then not read them, as no key may go in a task's prompt.
 - If the ntfy topic is still the example `resell-deals-private`, change it: whoever knows it can read along.
 - ~~The photo reader, eBay reader and home forwarder call themselves Chrome~~: done on the branch above.
-- Ideas, not done: `SEARCH_RESERVE_SHARE` 0.6 → 0.75; blister packs as products of their own; the Topps UK release calendar in the radar.
+- Ideas, not done: `SEARCH_RESERVE_SHARE` 0.6 → 0.75; blister packs as products of their own. (The Topps UK release calendar is read since 29 Dec: first section.)
 - Ideas from the triage of 24 Dec, not done: **"Stock near you" posts (`#argos-instore`) never give a price, so a sealed Elite Trainer Box in stock at nine Argos shops is not shown.** The last price stored for the same page (`PriceHistory.recent`) could be used and named as such. A member's tip with a shop link, a price and "sells for £70+" but no product name could be shown as "member's tip, not checked". A record whose artist is only in the link ("Live at Third Man Records") could take it from there.
 
 **After the merge**

@@ -835,7 +835,8 @@ def test_the_admin_can_switch_each_source(app, client):
     assert "uk.creations.mattel.com" in app.state.link_checker.resting()
     group, = [g for g in source_status(app.state.settings, None, shops_paused(app.state)) if g["name"].startswith("Drop calendar")]
     assert [(s["key"], s["enabled"], bool(s["paused"]), s["searches"]) for s in group["sources"]] == [
-        ("drop_superrare_enabled", False, False, None), ("drop_mattel_enabled", True, True, None), ("drop_research_enabled", True, False, None)]
+        ("drop_superrare_enabled", False, False, None), ("drop_mattel_enabled", True, True, None), ("drop_research_enabled", True, False, None),
+        ("drop_topps_enabled", True, False, None)]
 
 
 def test_a_drop_message_goes_out_like_the_others_but_never_as_high_priority(app, monkeypatch):

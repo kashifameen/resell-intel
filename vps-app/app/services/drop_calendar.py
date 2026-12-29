@@ -68,6 +68,8 @@ logger = logging.getLogger("resell-intel.drop-calendar")
 USER_AGENT = "shop-stock-reader/1.0 (personal stock tracker; one small list per shop per hour)"
 PACIFIC = ZoneInfo("America/Los_Angeles")
 RESEARCH = "research"
+TOPPS = "topps"  # what Discord posts say of Topps UK's releases (services/topps_calendar.py)
+CARDS = "cards"
 GAP_SECONDS = 8 * 60  # between two requests to one shop: robots.txt, the list and five pages fit in the hour
 LIST_SECONDS, ROBOTS_SECONDS = 3600, 24 * 3600
 PAGES_A_ROUND = 5
@@ -87,7 +89,7 @@ LEAST_RUN, MOST_RUN = 50, 10_000  # copies the words of a research entry must na
 EVENING, MORNING, NOON = 18, 8, 12  # the evening before; a day without an hour is told at 08:00, and no more from 12:00
 LISTED = 8  # drops named in one message
 
-LANE_NAMES = {**lanes.NAMES, "diecast": "Hot Wheels", "doll": "Collector dolls", "collectible": "Collectibles"}
+LANE_NAMES = {**lanes.NAMES, "diecast": "Hot Wheels", "doll": "Collector dolls", "collectible": "Collectibles", CARDS: "Trading cards"}
 
 
 # ---- the shops ------------------------------------------------------------------------------------------------
@@ -213,7 +215,7 @@ DROP_SHOPS = (
     DropShop("superrare", "Super Rare Games", "https://superraregames.com", "drop_superrare_enabled", wants_superrare, read_superrare, lambda title: lanes.GAME),
     DropShop("mattel", "Mattel Creations", "https://uk.creations.mattel.com", "drop_mattel_enabled", wants_mattel, read_mattel, _mattel_lane),
 )
-SETTINGS = {**{shop.key: shop.setting for shop in DROP_SHOPS}, RESEARCH: "drop_research_enabled"}
+SETTINGS = {**{shop.key: shop.setting for shop in DROP_SHOPS}, RESEARCH: "drop_research_enabled", TOPPS: "drop_topps_enabled"}
 
 
 # ---- robots.txt -----------------------------------------------------------------------------------------------
@@ -426,7 +428,7 @@ def read_entry(item: Any, now: datetime) -> dict[str, Any]:
     named, scarce, lane, url = _words(item, "shop", 80), _words(item, "limited_words", 200), item.get("lane"), item.get("url")
     if len(title) < 3:
         raise _Unfit("title")
-    if not isinstance(lane, str) or lane not in LANE_NAMES:
+    if not isinstance(lane, str) or lane not in LANE_NAMES or lane == CARDS:  # (the research list has a part of its own for card boxes)
         raise _Unfit("lane")
     if url in (None, ""):
         url = ""
@@ -482,12 +484,21 @@ def _evening_before(opens: str) -> datetime:
 
 
 def first_due(drop: Drop, now: datetime) -> bool:
-    """Time for the first message: it was only just learned, or it is the evening before. Never when it opens within two hours."""
-    opens = moment(drop.opens_at_uk)
-    if drop.told_for == drop.opens_at_uk or opens - now <= TOO_CLOSE or (drop.told_at and now - _aware(drop.told_at) < RETELL):
+    """Time for the first message: it was only just learned, or it is the evening before. Never when it opens within two hours.
+
+    Topps names several releases a day, a week or two ahead: those wait for the evening before, all in one message, also one that was put off
+    and told so earlier. The hour is often known only after that, and is news at once. None of it is worth a ring in the night."""
+    opens, evening = moment(drop.opens_at_uk), _evening_before(drop.opens_at_uk)
+    hour_learned = drop.source == TOPPS and drop.told_for == drop.opens_at_uk[:10]
+    if drop.source == TOPPS and opens - now > TOO_CLOSE:
+        if now.astimezone(LONDON).hour < MORNING and ("T" not in drop.opens_at_uk or opens - now > 2 * TOO_CLOSE):
+            return False
+        if drop.told_at and _aware(drop.told_at) + RETELL <= evening <= now:
+            return True
+    if drop.told_for == drop.opens_at_uk or opens - now <= TOO_CLOSE or (drop.told_at and now - _aware(drop.told_at) < RETELL and not hour_learned):
         return False
-    just_known = now - _aware(drop.dated_at) < FRESH and (opens - now <= timedelta(days=SHOWN_DAYS) or bool(drop.told_for))
-    return just_known or now >= _evening_before(drop.opens_at_uk)
+    just_known = now - _aware(drop.dated_at) < FRESH and (drop.source != TOPPS and opens - now <= timedelta(days=SHOWN_DAYS) or bool(drop.told_for))
+    return just_known or now >= evening
 
 
 def soon_due(drop: Drop, now: datetime) -> bool:
@@ -496,8 +507,14 @@ def soon_due(drop: Drop, now: datetime) -> bool:
     if drop.soon_for == drop.opens_at_uk:
         return False
     if "T" not in drop.opens_at_uk:
-        return opens <= now < opens + timedelta(hours=NOON - MORNING)
-    return opens - SOON <= now <= opens + TOO_LATE
+        return opens <= now < _last_call(drop)
+    return opens - SOON <= now <= _last_call(drop)
+
+
+def _last_call(drop: Drop) -> datetime:
+    """How late the second message still helps. Topps opens in the afternoon, so there a day without an hour is told until the evening."""
+    opens = moment(drop.opens_at_uk)
+    return opens + (TOO_LATE if "T" in drop.opens_at_uk else timedelta(hours=(EVENING if drop.source == TOPPS else NOON) - MORNING))
 
 
 def when_label(opens: str) -> str:
@@ -538,8 +555,14 @@ def terms(drop: Drop) -> list[str]:
 
 def _hour_note(drop: Drop) -> str:
     if "T" not in drop.opens_at_uk:
-        return "The hour is not known"
+        return "The hour is not known" + (" yet. You are told when one of your groups posts it" if drop.source == TOPPS else "")
     return "" if drop.time_stated else "That is the usual hour, not a stated one: look a little earlier"
+
+
+def _moved_from(drop: Drop, before: dict[int, str] | None) -> str:
+    """The time a user was told earlier, when this is another one. The hour of a day they know of is no new time."""
+    was = (before or {}).get(drop.id, "")
+    return "" if drop.opens_at_uk.startswith(was) else was
 
 
 NO_PROMISE = "Resale value not checked. New, so there may be no eBay sales yet"
@@ -549,8 +572,7 @@ def message(drops: list[Drop], now: datetime, *, soon: bool, before: dict[int, s
     """(title, body) for one drop, or for all that are due at once. ``before``: the time a user was told earlier, by drop."""
     first = drops[0]
     if len(drops) == 1:
-        opens, name = first.opens_at_uk, full_name(first)
-        was = (before or {}).get(first.id, "")
+        opens, name, was = first.opens_at_uk, full_name(first), _moved_from(first, before)
         if not soon:
             head = f"{'NEW TIME' if was else 'OPENS'} {when_label(opens).upper()}"
         elif "T" not in opens:
@@ -563,11 +585,11 @@ def message(drops: list[Drop], now: datetime, *, soon: bool, before: dict[int, s
         return f"{head}: {short_name(first, 70)}" + (f" - {_price(first)}" if first.price_gbp else ""), "\n".join(line for line in lines if line)
     times = {d.opens_at_uk for d in drops}
     if soon:
-        title = f"{len(drops)} DROPS " + (f"OPEN AT {first.opens_at_uk[11:]}" if len(times) == 1 and "T" in first.opens_at_uk else "OPEN NOW OR SOON")
+        title = f"{len(drops)} DROPS OPEN " + ("NOW OR SOON" if len(times) > 1 else f"AT {first.opens_at_uk[11:]}" if "T" in first.opens_at_uk else "TODAY")
     else:
         title = f"{len(drops)} DROPS COMING, THE FIRST {when_label(first.opens_at_uk).upper()}"
-    lines = [("New time, " if not soon and (before or {}).get(d.id) else "") + when_label(d.opens_at_uk)
-             + ("" if d.time_stated or "T" not in d.opens_at_uk else " (usual hour)") + ": "
+    lines = [("New time, " if not soon and _moved_from(d, before) else "") + when_label(d.opens_at_uk)
+             + (" (hour not known)" if "T" not in d.opens_at_uk else "" if d.time_stated else " (usual hour)") + ": "
              + ", ".join([short_name(d, 110), *([_price(d)] if d.price_gbp else []), *terms(d)]) for d in drops[:LISTED]]
     more = [f"and {len(drops) - LISTED} more"] if len(drops) > LISTED else []
     return title, "\n".join([*lines, *more, NO_PROMISE])
@@ -627,6 +649,9 @@ class DropCalendar:
             fresh.replace(self.path)
         except OSError as exc:
             logger.warning("Could not save what the drop calendar knows: %s", exc)
+
+    def now(self) -> datetime:
+        return self._now()
 
     def is_on(self, source: str) -> bool:
         return bool(getattr(self.settings, SETTINGS.get(source, ""), False))
@@ -855,8 +880,10 @@ class DropCalendar:
                     opens, stated = row.opens_at_uk, True  # a list that does not name the hour does not undo one that did
                 if opens != row.opens_at_uk:
                     outcome, row.dated_at = "moved", now
-                    if moment(row.opens_at_uk) < now:  # that sale is over: this is another one, not a new time for it
+                    over = moment(row.opens_at_uk) < now if "T" in row.opens_at_uk else row.opens_at_uk < now.astimezone(LONDON).date().isoformat()
+                    if over:  # this is another sale, not a new time for that one
                         row.told_for = row.soon_for = ""
+                        row.told_at = None if row.source == TOPPS else row.told_at
             row.opens_at_uk, row.time_stated, row.checked_at = opens, stated, now
             if row.alerts and (row.run_size or row.numbered) and found["source"] == row.source == RESEARCH and (not found["url"] or known_shop(found["url"])):
                 found = {**found, "alerts": True}  # today's list leaves out the words that said so yesterday
@@ -877,6 +904,8 @@ class DropCalendar:
         """By its page when a shop's own reader is on one side, else by its name. Two entries of the research list may share one page:
         Games Workshop's list of pre-orders. A row that this very list names as well is another drop, however alike the names. So is one
         whose time is nearer to that of another entry for the same product's page: the early opening and the general one."""
+        if found["source"] == TOPPS:  # one page has two openings, the pre-order and the release
+            return db.execute(select(Drop).where(Drop.key == found["key"])).scalar_one_or_none()
         today = now.astimezone(LONDON).date().isoformat()
         rows = db.execute(select(Drop).where(or_(Drop.key == found["key"], Drop.opens_at_uk >= today))).scalars().all()
         page = page_key(found["url"])
@@ -962,7 +991,7 @@ class DropCalendar:
         rows = [r for r in rows if r.opens_at_uk == late.opens[r.id]]
         if not late.soon:
             return [r for r in rows if moment(r.opens_at_uk) - now > TOO_CLOSE]
-        return [r for r in rows if now <= moment(r.opens_at_uk) + (TOO_LATE if "T" in r.opens_at_uk else timedelta(hours=NOON - MORNING))]
+        return [r for r in rows if now <= _last_call(r)]
 
     async def _send(self, drops: list[Drop], who: list[int], now: datetime, *, soon: bool, again: _Late | None = None) -> int:
         """Written down before it is sent, and taken back when it reached nobody: a restart in between must not send it twice.

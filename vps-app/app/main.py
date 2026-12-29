@@ -326,6 +326,7 @@ def create_app(
     worker_pool.ask_estimator = worker_pool.fast_price.asks = AskEstimator(app_settings, price_history)
     shop_watch = ShopWatch(app_settings, _feed_handle, watchlist=watchlist, known_which=worker_pool.product_memory.knows_which,
                            guard=search_guard, history=price_history, forget=lambda payload: forget_shop_post(session_factory, payload))
+    from app.services import topps_calendar
     from app.services.drop_calendar import DropCalendar
 
     drop_calendar = release_radar.drops = DropCalendar(app_settings, session_factory, _drop_alert)
@@ -505,6 +506,10 @@ def create_app(
         await topps_launches.start()
         await retiring_lego.start()
         await lego_facts.start()
+        try:
+            topps_calendar.first_fill(session_factory, drop_calendar)
+        except Exception as exc:  # they come again with their next post
+            logging.getLogger("resell-intel.main").warning("Could not take in the kept Topps dates: %s", exc)
         await drop_calendar.start()
         await merchant_feeds.start()
         await shop_watch.start()

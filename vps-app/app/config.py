@@ -251,6 +251,7 @@ class Settings(BaseSettings):
     drop_superrare_enabled: bool = True  # Super Rare Games' numbered games: one small list an hour, and the pages of new ones
     drop_mattel_enabled: bool = True  # Mattel Creations UK: RLC, Skullector, Elite 64 and what is rationed per customer
     drop_research_enabled: bool = True  # the "drops" list in the release radar's research JSON (needs radar_feed_enabled)
+    drop_topps_enabled: bool = True  # Topps UK's releases by the day and hour Discord posts give (services/topps_calendar.py)
     # A well-known make far under its old price is told, also without an eBay check when no search is left for it, and so is
     # what makes less than the profit bar when nothing limits it to one each (services/price_cuts.py)
     price_cut_alerts_per_day: int = 6  # 0 = off
