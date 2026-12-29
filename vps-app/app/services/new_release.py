@@ -393,7 +393,7 @@ class NewReleaseAlert:
             return ""
         if not (who := self._who_wants(title, post.product_url, number, any_record=True, since=soon if coming is None else 0.0)):
             return ""
-        if value and not (who := self._not_at_a_loss(who, title, post.price, value)):
+        if value and not (maybe or two_pay) and not (who := self._not_at_a_loss(who, title, post.price, value)):
             return ""
         self._limited[key] = {"title": title, "at": time.time(), "day": today, "capped": False, "soon": coming is not None, "worn": True, "tag": tag}  # before the first await
         if coming is not None:

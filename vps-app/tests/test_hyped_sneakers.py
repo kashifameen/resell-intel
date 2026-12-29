@@ -174,3 +174,11 @@ def test_what_ebay_showed_just_now_goes_before_what_was_found_a_month_ago(app, l
     with app.state.session_factory() as db:
         note = db.query(DropItem).one().note
     assert "£60 to £260" in note and "checked last" not in note and len(told) == 1
+
+
+@pytest.mark.parametrize("title", ["Travis Scott x Air Jordan 1 Low OG 'Shy Pink'", "Palace x Oakley Fleece Black"])
+def test_nor_does_a_low_price_of_months_ago_silence_what_pays_today(app, launch, monkeypatch, title):  # noqa: F811
+    told = heard(app, monkeypatch)
+    monkeypatch.setattr(app.state.worker_pool.new_release, "_sold_for", lambda title: 100.0)
+    launch([sale(p, f"{title} UK 9 New" if "Jordan" in title else f"{title} Size L New", n) for n, p in enumerate((190, 260), 1)], post(title, SIZE, "£110.00"))
+    assert len(told) == 1
