@@ -13,6 +13,9 @@ AI_FOUND = "ai_found"  # sales an AI says it found, which the app has not opened
 ASK_ESTIMATE = "ask_estimate"  # too few eBay sales: what other UK shops ask (services/ask_estimate.py)
 ASK_LABEL = "Retail Ask Estimate (Low eBay Comps)"
 
+ONE_SALE_NOTE = "Priced from only 1 eBay UK sale"
+ONE_EACH_NOTE = "from only 1 eBay UK sale each"
+NO_SALE_NOTE = "No eBay UK sale could be used, so there is no price"
 MIN_VERIFIED_FOR_PRICE = 2
 
 
@@ -82,6 +85,8 @@ def classify_single(comps: list[Any], *, query: str, model: str) -> tuple[str, s
         )
     q = f"“{query}”" if query else "the item"
     cap = model[:1].upper() + model[1:]
+    if real_prices and not model:  # nobody searched the web for more
+        return MIXED, f"{ONE_SALE_NOTE} ({_money(real_prices[0])}). Check eBay's sold listings before buying."
     if real_prices:
         return MIXED, (
             f"Only 1 sale could be verified ({_money(real_prices[0])} on {_marketplaces(real)}). The rest is an AI estimate: "
@@ -90,6 +95,8 @@ def classify_single(comps: list[Any], *, query: str, model: str) -> tuple[str, s
                f"{'don' if len(un_prices) != 1 else 'doesn'}'t link to a listing we could open."
                if un_prices else "a typical price without listing links.")
         )
+    if not un_prices and not model:
+        return AI_ESTIMATE, f"{NO_SALE_NOTE}. Check eBay's sold listings before buying."
     if un_prices:
         return AI_ESTIMATE, (
             f"AI estimate. {cap} searched Google for {q} and reported {len(un_prices)} recent sale"
@@ -104,7 +111,8 @@ def classify_single(comps: list[Any], *, query: str, model: str) -> tuple[str, s
     )
 
 
-def classify_bundle(items: list[Any]) -> tuple[str, str]:
+def classify_bundle(items: list[Any], *, web: bool = True) -> tuple[str, str]:
+    """``web``: an AI may have searched the web for what eBay's own sales did not settle."""
     priced_real = [i for i in items if _get(i, "price_source") == "ebay_sold"]
     ai = [i for i in items if _get(i, "price_source") == "ai_estimate"]
     none = [i for i in items if not _get(i, "price_source")]
@@ -116,10 +124,10 @@ def classify_bundle(items: list[Any]) -> tuple[str, str]:
     if priced_real:
         parts.append(f"{len(priced_real)} of {total} items from real eBay UK sales")
     if ai:
-        parts.append(f"{len(ai)} AI estimate{'s' if len(ai) != 1 else ''} from web search ({names(ai)})")
+        parts.append(f"{len(ai)} {'from a single sale or an AI estimate' if web else ONE_EACH_NOTE} ({names(ai)})")
     if none:
         parts.append(f"{len(none)} with no price found, counted as £0 ({names(none)})")
-    basis = MIXED if priced_real else AI_ESTIMATE
+    basis = MIXED if priced_real or not web else AI_ESTIMATE
     return basis, "Each item priced separately and added up: " + "; ".join(parts) + "."
 
 
@@ -163,4 +171,10 @@ def price_basis(deal: Any) -> dict[str, str]:
     label, tone = LABELS.get(basis, LABELS[AI_ESTIMATE])
     if basis == VERIFIED and 0 < (sales := sales_behind(deal)) < 3:
         label = f"Real sales (only {sales})"
+    elif basis == MIXED and note.startswith(ONE_SALE_NOTE):
+        label = "Only 1 real sale"
+    elif basis == MIXED and ONE_EACH_NOTE in note:
+        label = "Few real sales"
+    elif note.startswith(NO_SALE_NOTE):
+        label = "No price"
     return {"basis": basis, "label": label, "tone": tone, "note": note}

@@ -226,14 +226,15 @@ def test_a_result_for_a_post_pushed_out_of_the_queue_still_counts(app):
     assert result == {"deals": 0, "skipped": 2, "ignored": 1}
 
 
-@pytest.mark.parametrize("title,proven,spare,outcome", [
-    ("Nike France 2025 Dri-FIT Match Home Shirt", False, True, "clothes_in_weak_channel"),
-    ("Nike France 2025 Dri-FIT Match Home Shirt", True, True, "queued"),
-    ("Wahl Self Clip 360 Hair Clipper", False, True, "queued"),
-    ("Wahl Self Clip 360 Hair Clipper", False, False, "searches_kept_for_better_posts"),
-    ("LEGO Botanicals Wreath 10340", False, False, "queued"),
+@pytest.mark.parametrize("title,was,proven,spare,outcome", [
+    ("Nike France 2025 Dri-FIT Match Home Shirt", 120, False, True, "clothes_in_weak_channel"),
+    ("Nike France 2025 Dri-FIT Match Home Shirt", 120, True, True, "queued"),
+    ("Wahl Self Clip 360 Hair Clipper", 100, False, True, "queued"),
+    ("Wahl Self Clip 360 Hair Clipper", 100, False, False, "searches_kept_for_better_posts"),
+    ("Wahl Self Clip 360 Hair Clipper", 120, False, False, "queued"),  # 73% off a known make: eBay is asked before it is told (test_price_cut_check.py)
+    ("LEGO Botanicals Wreath 10340", 120, False, False, "queued"),
 ])
-def test_unproven_channels_cannot_use_up_the_searches(app, client, no_ai, monkeypatch, title, proven, spare, outcome):
+def test_unproven_channels_cannot_use_up_the_searches(app, client, no_ai, monkeypatch, title, was, proven, spare, outcome):
     from types import SimpleNamespace
 
     picker = app.state.channel_picker
@@ -245,7 +246,7 @@ def test_unproven_channels_cannot_use_up_the_searches(app, client, no_ai, monkey
     reply = client.post("/api/ingest", headers={"X-API-Key": app.state.settings.ingest_secret}, json={
         "guild_name": "G", "channel_name": "70-90-discount", "channel_id": "9", "timestamp": "2026-12-22T00:00:00Z",
         "embeds": [{"title": title, "url": UK, "fields": [{"name": "Current Price", "value": "£32.00"},
-                                                          {"name": "Was", "value": "~~£120.00~~"}]}]}).json()
+                                                          {"name": "Was", "value": f"~~£{was}.00~~"}]}]}).json()
     assert outcome in (reply["status"], reply.get("reason"))
 
 

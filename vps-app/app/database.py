@@ -67,7 +67,7 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("dismissed", "BOOLEAN NOT NULL DEFAULT 0"),
             ("auctions_checked_at", "DATETIME"),
         ],
-        "search_misses": [("few_json", "TEXT"), ("seen_json", "TEXT")],
+        "search_misses": [("few_json", "TEXT"), ("seen_json", "TEXT"), ("best_is_dearest", "BOOLEAN NOT NULL DEFAULT 0")],
         "deals": [
             ("posted_at", "DATETIME"),
             ("also_at_json", "TEXT NOT NULL DEFAULT '[]'"),

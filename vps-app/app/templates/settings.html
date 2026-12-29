@@ -215,7 +215,7 @@
     <div class="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 pt-4">
       <div class="font-mono text-[11px] text-slate-500">
         Models: extraction <span class="text-slate-300">{{ env_settings.gemini_extraction_model }}</span>,
-        research (Google Search) <span class="text-emerald-300">{{ env_settings.gemini_research_model }}</span>
+        research (Google Search) <span class="text-emerald-300">{% if env_settings.ai_web_search_enabled %}{{ env_settings.gemini_research_model }}{% else %}off{% endif %}</span>
       </div>
       <button
         type="submit"
@@ -583,6 +583,8 @@ Your watchlist is empty. Add products to it and their searches appear here.
         <span class="font-bold text-slate-300">Gemini spend (estimate)</span>
         {% if ab.paused %}
         <span class="rounded-full border border-rose-500/50 bg-rose-500/15 px-2 py-0.5 font-semibold text-rose-300">Paused until next hour</span>
+        {% elif not ab.web_search %}
+        <span class="rounded-full border border-slate-600 bg-slate-800/60 px-2 py-0.5 font-semibold text-slate-300" data-web-search="off">Google searches off</span>
         {% elif ab.searches_paused %}
         <span class="rounded-full border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-200">Searches paused for now</span>
         {% else %}
@@ -595,7 +597,7 @@ Your watchlist is empty. Add products to it and their searches appear here.
         Today ${{ '%.3f'|format(ab.spent_usd_today) }}{% if ab.allowance_usd_today is not none %} of ${{ '%.3f'|format(ab.allowance_usd_today) }} (released hourly, ${{ '%.3f'|format(ab.allowance_usd_so_far) }} so far){% endif %}:
         {{ ab.calls_today }} AI call{{ 's' if ab.calls_today != 1 }}, {{ ab.searches_today }} Google search{{ 'es' if ab.searches_today != 1 }}{% if ab.blocked_today %}, {{ ab.blocked_today }} skipped over budget{% endif %}.
       </p>
-      <p class="mt-1">Searches are only used when eBay's own sold listings can't price an item. Change the cap with AI_MONTHLY_BUDGET_USD. Your AI Studio Spend page is the exact figure.</p>
+      <p class="mt-1">{% if ab.web_search %}Searches are only used when eBay's own sold listings can't price an item.{% else %}The AI only reads Scan photos, order emails and draw posts. Prices come from eBay sales.{% endif %} Change the cap with AI_MONTHLY_BUDGET_USD. Your AI Studio Spend page is the exact figure.</p>
     </div>
     {% endif %}
     {% if current_user.is_admin %}

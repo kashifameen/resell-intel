@@ -30,7 +30,7 @@ from app.services.normalizer import (
 )
 from app.services import ebay_uk
 from app.services.notifier import send_deal_notifications
-from app.services.ai_budget import AIBudgetExceeded
+from app.services.ai_budget import AIBudgetExceeded, NoSalesFound
 from app.services.blocked_log import BlockedLog
 from app.services.alert_speed import AlertSpeed, parse_posted, seconds_left, still_buyable
 from app.services.alert_tier import HIGH, alert_tier
@@ -368,7 +368,10 @@ async def reanalyze_deal(
         owner_user_id = deal.owner_user_id
         runtime = snapshot_settings(get_or_create_runtime_settings(db, env_settings, owner_user_id))
 
-    analysis = await research_engine.analyze_lead(lead, runtime)
+    try:
+        analysis = await research_engine.analyze_lead(lead, runtime)
+    except NoSalesFound as exc:
+        return False, f"{exc.why[0].upper()}{exc.why[1:]}, so nothing was changed."
     if analysis is None:
         return False, "Research couldn't identify a priced product from this listing any more."
 
@@ -611,6 +614,7 @@ class DealWorkerPool:
         self.queue: asyncio.LifoQueue[NormalizedLead] = asyncio.LifoQueue(maxsize=1000)
         self._tasks: list[asyncio.Task] = []
         self._draw_pages: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+        self._one_cut = asyncio.Lock()  # one big price cut at a time (process_lead)
         self._running = False
         # Since boot: ingest outcomes + analysis results, shown on /health (no log access needed)
         self.stats: Counter = Counter()
@@ -659,7 +663,14 @@ class DealWorkerPool:
         """Analyze one lead, persist Deal + SoldComps, then dispatch per-user instant alerts."""
         deal = None
         try:
-            deal = await self._process_lead(lead)
+            cuts = getattr(self, "price_cuts", None)
+            lead.big_cut = cuts is not None and lead.kind == "deal" and not self.settings.deal_ai_enabled and cuts.worth_a_look(lead)
+            if lead.big_cut:
+                async with self._one_cut:  # two channels post one offer in the same second: the second one waits, and finds what the first one found
+                    lead.big_cut = cuts.worth_a_look(lead)  # (not when it was told meanwhile)
+                    deal = await self._process_lead(lead)
+            else:
+                deal = await self._process_lead(lead)
             return deal
         finally:
             if self.search_log is not None:  # what its searches bought, noted once the alert is out
@@ -696,7 +707,7 @@ class DealWorkerPool:
             self.stats["priced_from_shops"] += int(analysis is not None)
         if analysis is None and not self.settings.deal_ai_enabled:
             if lead.lookup_failed and not lead.retried:
-                again = lead.model_copy(update={"retried": True, "lookup_failed": False, "searches": 0})
+                again = lead.model_copy(update={"retried": True, "lookup_failed": False, "searches": 0, "cut_search": False})
                 asyncio.get_running_loop().call_later(RETRY_SECONDS, self.enqueue_nowait, again)
                 self.stats["lookup_retried"] += 1
             elif not lead.no_profit:
@@ -711,8 +722,9 @@ class DealWorkerPool:
                 if heads_up is not None and not ours and lead.kind == "deal" and (lead.not_priced in NO_ANSWER or lead.unsettled):
                     told = await heads_up.consider(lead)
                     self.stats["new_release_told"] += bool(told)
-                if not told and not again_later and (lead.not_priced in UNPRICED or lead.too_few_sales or lead.seen_sales):
-                    told = await self._tell_price_cut(lead)  # "too cheap": nothing under £10 gets a search, and the YETI mug was £8
+                if not told and not again_later and (lead.not_priced in UNPRICED or lead.too_few_sales or lead.seen_sales
+                                                      or lead.big_cut and not lead.searched and lead.not_priced in (UNSAID, NO_EDGE)):  # (a perfume that does not say its size)
+                    told = await self._tell_price_cut(lead)  # no search was left for it, or eBay did not settle it
                 if lead.not_priced and (told or lead.not_priced != "not_priced_too_cheap" and not ours):
                     self.blocked.add(lead.channel_name, lead.not_priced, post_title(lead.unified_text), lead.unified_text,
                                      f"told the user, {told}" if told else
@@ -724,7 +736,10 @@ class DealWorkerPool:
             return None
         if analysis is None:
             started = time.monotonic()
-            analysis = await self.research_engine.analyze_lead(lead, settings_snapshot)
+            try:
+                analysis = await self.research_engine.analyze_lead(lead, settings_snapshot)
+            except NoSalesFound:  # as without the AI
+                self._leave_for_claude(lead)
             self.speed.record_stage("ai_check", time.monotonic() - started)
         if analysis is None:
             return None
@@ -761,6 +776,7 @@ class DealWorkerPool:
             db.commit()
             db.refresh(deal)
             _ = deal.comps  # eager-load before detaching
+        deal.cut_search = lead.cut_search  # not a column: its last look (market_check.py) is counted where its search was
 
         logger.info(
             "Analyzed deal %s [%s/%s] (%s) | Buy £%.2f -> Sold £%.2f | Net £%.2f (%.1f%% ROI) | Best %s £%s | %s | Qualified=%s",
@@ -881,6 +897,9 @@ class DealWorkerPool:
             saved = lead.twin.saved_sales
             if saved is not None and scanner is not None and (not lead.repeat_price or scanner.worth_entering(saved)):  # (no second card to say "a loss")
                 deal = saved
+        if scanner is not None and lead.repeat_price and (
+                lead.twin is not None and lead.twin.not_priced in SALES_SAY_NO if deal is None else deal.net_profit_gbp < scanner.profit_bar()):
+            scanner.said_no_since(lead)
         if scanner is not None and lead.repeat_price and deal is None:
             if lead.twin is None or lead.twin.not_priced not in SALES_SAY_NO and not lead.twin.lookup_failed:  # (eBay is asked again in 30 seconds)
                 await scanner.price_known(lead)
@@ -910,7 +929,10 @@ class DealWorkerPool:
             else:
                 deal = await self.process_lead(lead)
             if scanner is not None:
-                await scanner.priced_later(lead, deal or lead.saved_sales)
+                found = deal or lead.saved_sales
+                await scanner.priced_later(lead, found)
+                if lead.repeat_price and (lead.not_priced in SALES_SAY_NO if found is None else found.net_profit_gbp < scanner.profit_bar()):
+                    scanner.said_no_since(lead)
                 if lead.repeat_price and deal is None and lead.not_priced not in (REPEAT_DRAW, *SALES_SAY_NO):
                     await scanner.price_known(lead)  # no sales there after all
         return deal

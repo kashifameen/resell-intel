@@ -442,7 +442,8 @@ class ProductMemory:
             age = datetime.now(timezone.utc) - _aware(known.ingested_at)
             if not roi.qualified:
                 self.stats["known_loser"] += 1
-                lead.not_priced = KNOWN_LOSER
+                # (a draw is no loser for making too few percent: where its profit rests on no real sales, it stays unknown)
+                lead.not_priced = KNOWN_LOSER if not draw or known.price_basis == VERIFIED or roi.net_profit_gbp < max(0.01, runtime.min_net_profit_gbp or 0) else ""
                 if draw and known.price_basis == VERIFIED and (age < timedelta(hours=LOSER_HOURS) or roi.net_profit_gbp >= max(0.01, runtime.min_net_profit_gbp or 0)):
                     # entering ties up no money, so the £ bar alone decides (raffles.tell_priced), and real sales of these days go before an AI's guess.
                     # No card of it in this memory: it would hide older stock

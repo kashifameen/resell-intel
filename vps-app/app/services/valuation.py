@@ -300,7 +300,7 @@ def judge(title: str, price: float, basis: str, comps: Sequence[Any], *, bundle:
 
     if bundle:
         v = Valuation(confidence=MEDIUM if basis == VERIFIED else LOW, score=55 if basis == VERIFIED else 25,
-                      reasons=["a bundle, priced item by item"] if basis == VERIFIED else ["some items in the bundle have no real sales"])
+                      reasons=["a bundle, priced item by item"] if basis == VERIFIED else ["some items in the bundle have too few real sales"])
         return v
     if basis == ASK_ESTIMATE:
         return no_sales("priced from what other UK shops ask, not from eBay sales", 25)
@@ -314,7 +314,7 @@ def judge(title: str, price: float, basis: str, comps: Sequence[Any], *, bundle:
         v.reasons = ["Claude looked these sales up and the app has not opened them, so open them before buying", *v.reasons]
     if basis == MIXED:
         v.confidence, v.score = LOW, min(v.score, 30)
-        v.reasons = ["only 1 sale could be checked, the rest is an AI estimate", *[r for r in v.reasons if not r.startswith("only")]]
+        v.reasons = ["only 1 sale could be checked", *[r for r in v.reasons if not r.startswith("only")]]
     if price and v.price and price < v.price * 0.98:  # priced below its sales on purpose (a cap, or a cautious estimate)
         v.low, v.market = min(v.low, price), min(v.market, price)
     return v

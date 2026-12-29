@@ -33,7 +33,7 @@ from google.genai import types
 from app.config import Settings
 from app.models import AppSettings
 from app.services.same_item import adds_something
-from app.services.ai_budget import AIBudget, AIBudgetExceeded
+from app.services.ai_budget import AIBudget, NoSalesFound, SearchesOff
 from app.schemas import BundleItem, ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
 from app.services import ebay_uk
 from app.services import lego
@@ -45,6 +45,7 @@ from app.services.payouts import FeeConfig, PayoutMatrix, compute_payout_matrix
 from app.services.price_basis import classify_bundle, classify_single, realistic_of, verified_median
 
 logger = logging.getLogger("resell-intel.research")
+SCAN_SEARCHES = 5  # paid eBay searches for one photo of several things
 ANSWER_WITHIN = 180  # seconds: a call whose connection has died would hold its worker for ever
 
 JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
@@ -266,10 +267,12 @@ class MarketResearchEngine:
         return self._client
 
     def can_search(self) -> bool:
-        return self.budget is None or self.budget.can_call(search=True)
+        return self.settings.ai_web_search_enabled and (self.budget is None or self.budget.can_call(search=True))
 
     async def _call_model(self, *, model: str, contents: Any, use_search: bool = False) -> Any:
         """Every Gemini request goes through here: budget check first, estimated cost recorded after."""
+        if use_search and not self.settings.ai_web_search_enabled:
+            raise SearchesOff
         if self.budget is not None:
             self.budget.check(search=use_search)
         client = self._get_client()
@@ -699,6 +702,7 @@ Return ONLY a single raw JSON object with this exact schema:
         if number and not extracted.is_bundle and lego.is_lego_set(extracted.title, extracted.brand) \
                 and not lego.is_accessory(extracted.title) and not lego.post_is_accessory(lead.unified_text):
             extracted.search_query = f"lego {number}"
+        self._no_lego_price(extracted, number or (lego.number_in(f"LEGO {extracted.sku}", extracted.title) if extracted.used_image else ""), lead.unified_text)
         analysis = await self.analyze_extracted(extracted, runtime_settings, images=images)
         # a number the post doesn't give was guessed, unless it was read from the listing's photos
         said = None if extracted.used_image and not number else lead.unified_text
@@ -718,8 +722,14 @@ Return ONLY a single raw JSON object with this exact schema:
         number = lego.number_in(f"LEGO {extracted.sku}", extracted.title)
         if number and lego.is_lego_set(extracted.title, extracted.brand) and not lego.is_accessory(extracted.title):
             extracted.search_query = f"lego {number}"
+        self._no_lego_price(extracted, number)
         analysis = await self.analyze_extracted(extracted, runtime_settings, force_saturation_fallback=True, images=photo)
         return lego.enforce(analysis, runtime_settings)
+
+    def _no_lego_price(self, extracted: ExtractedLead, number: str, post: str = "") -> None:
+        """Before any search: a LEGO set without its number has no price, and without a web search there is nothing else to say about it."""
+        if not self.settings.ai_web_search_enabled and not extracted.is_bundle and (why := lego.not_priced_here(extracted.title, extracted.brand, number, post)):
+            raise NoSalesFound(extracted.title, why)
 
     async def analyze_extracted(
         self,
@@ -730,16 +740,16 @@ Return ONLY a single raw JSON object with this exact schema:
         images: list[ListingImage] | None = None,
     ) -> LeadAnalysis:
         if extracted.is_bundle:
-            return await self.analyze_bundle(extracted, runtime_settings, images=images)
+            return await self.analyze_bundle(extracted, runtime_settings, images=images, scan=force_saturation_fallback)
         from app.services.postage import with_postage
 
         # postage sized to the item: a booster pack goes as a large letter, an Ultra Premium Collection as a parcel
         runtime_settings = with_postage(runtime_settings, extracted.title, extracted.buy_price_gbp, extracted.category)
         ebay_query = extracted.search_query or f"{extracted.brand} {extracted.title} {extracted.sku}".strip()
         # The Apify allowance (real sold prices when home can't read eBay) goes on leads worth checking
-        ebay_comps = await fetch_ebay_uk_sold_comps(
-            ebay_query, paid_fallback=(extracted.buy_price_gbp or 0) >= self.settings.apify_min_buy_gbp,
-        )
+        no_search_scan = force_saturation_fallback and not self.settings.ai_web_search_enabled  # a cheap thing in a photo: there is nobody else to ask
+        paid = no_search_scan or (extracted.buy_price_gbp or 0) >= self.settings.apify_min_buy_gbp
+        ebay_comps = await fetch_ebay_uk_sold_comps(ebay_query, paid_fallback=paid)
         if self._cannot_reach_bar(extracted, ebay_comps, runtime_settings):
             # Even the dearest eBay sale wouldn't clear the profit bar: price it from eBay and stop, no more AI calls
             ebay_comps, rejected = ebay_comps, 0
@@ -755,7 +765,8 @@ Return ONLY a single raw JSON object with this exact schema:
         elif ebay_comps:
             tier1_result = self.result_from_ebay_comps(extracted, ebay_comps, from_photo=bool(images))
         else:
-            raise AIBudgetExceeded("search")
+            raise NoSalesFound(extracted.title, ebay_uk.no_sales_why(
+                ebay_query, unasked="" if paid else f"what costs under £{self.settings.apify_min_buy_gbp:.0f} is not looked up on eBay here"))
         roi = calculate_uk_roi(
             buy_price_gbp=extracted.buy_price_gbp,
             avg_sold_price_gbp=tier1_result.avg_sold_price_gbp,
@@ -820,7 +831,7 @@ Return ONLY a single raw JSON object with this exact schema:
             cashback_pct=getattr(runtime_settings, "default_cashback_pct", 0.0) or 0.0,
             )
         final_result.price_basis, final_result.price_basis_note = classify_single(
-            final_result.comps, query=ebay_query, model="Gemini"
+            final_result.comps, query=ebay_query, model="Gemini" if self.settings.ai_web_search_enabled else ""
         )
         final_result.comps_rejected = rejected
         if rejected:
@@ -837,23 +848,28 @@ Return ONLY a single raw JSON object with this exact schema:
         )
         return LeadAnalysis(extracted, final_result, roi, payout, saturation)
 
-    async def research_bundle(self, extracted: ExtractedLead, images: list[ListingImage] | None = None) -> MarketResearchResult:
-        """Price every item in a bundle on its own: eBay UK sold scrape per item + one grounded Gemini pass."""
+    async def research_bundle(self, extracted: ExtractedLead, images: list[ListingImage] | None = None, *, scan: bool = False) -> MarketResearchResult:
+        """Price every item in a bundle on its own: eBay UK sold scrape per item + one grounded Gemini pass.
+        ``scan``: a photo somebody took, so its first few items get a paid eBay search each when there is no web search to ask."""
         items = [i.model_copy(deep=True) for i in extracted.items[: max(1, self.settings.bundle_max_items)]]
         for item in items:
             number = lego.number_in(f"LEGO {item.identifier}", item.name)
             if number and lego.is_lego_set(item.name, item.brand) and not lego.is_accessory(item.name):
                 item.search_query = f"lego {number}"
+            if scan and not self.settings.ai_web_search_enabled and (why := lego.not_priced_here(item.name, item.brand, number)):
+                raise NoSalesFound(extracted.title, f"{why} ({item.name})")
+        if scan and not self.settings.ai_web_search_enabled and len(items) > SCAN_SEARCHES:  # before the first search: without a price for each there is none
+            raise NoSalesFound(extracted.title, f"there are more than {SCAN_SEARCHES} things in the photo: take them a few at a time")
         sem = asyncio.Semaphore(3)  # polite to eBay
 
-        async def _scrape(item: BundleItem) -> list[SoldCompItem]:
+        async def _scrape(item: BundleItem, paid: bool) -> list[SoldCompItem]:
             async with sem:
                 try:
-                    return await fetch_ebay_uk_sold_comps(item.search_query, max_items=6)
+                    return await fetch_ebay_uk_sold_comps(item.search_query, max_items=6, paid_fallback=paid)
                 except Exception:
                     return []
 
-        scraped = await asyncio.gather(*(_scrape(i) for i in items))
+        scraped = await asyncio.gather(*(_scrape(i, scan and not self.settings.ai_web_search_enabled) for i in items))
 
         async def _relevant(item: BundleItem, comps: list[SoldCompItem]) -> tuple[list[SoldCompItem], int]:
             async with sem:
@@ -956,10 +972,14 @@ Return ONLY a single raw JSON object:
         )
 
     async def analyze_bundle(
-        self, extracted: ExtractedLead, runtime_settings: AppSettings, images: list[ListingImage] | None = None
+        self, extracted: ExtractedLead, runtime_settings: AppSettings, images: list[ListingImage] | None = None, *, scan: bool = False
     ) -> LeadAnalysis:
         """Bundle: resale value = sum of each item's own UK sold price; ROI against the single bundle price."""
-        result = await self.research_bundle(extracted, images=images)
+        result = await self.research_bundle(extracted, images=images, scan=scan)
+        if not self.settings.ai_web_search_enabled and not all(i.est_price_gbp > 0 for i in result.bundle_items):
+            unpriced = [i.search_query for i in result.bundle_items if i.est_price_gbp <= 0]
+            raise NoSalesFound(extracted.title, ebay_uk.no_sales_why(  # counted as £0 they would make a loss of it
+                *unpriced, unasked="" if scan else "several things sold together are not looked up on eBay here"))
         roi = calculate_uk_roi(
             buy_price_gbp=extracted.buy_price_gbp,
             avg_sold_price_gbp=result.avg_sold_price_gbp,
@@ -983,7 +1003,7 @@ Return ONLY a single raw JSON object:
         for comp, url in zip(flat + result.comps, verified):
             comp.url = url
         result.comps.sort(key=lambda c: 0 if c.url else 1)
-        result.price_basis, result.price_basis_note = classify_bundle(result.bundle_items)
+        result.price_basis, result.price_basis_note = classify_bundle(result.bundle_items, web=self.settings.ai_web_search_enabled)
         if result.comps_rejected:
             result.price_basis_note += (
                 f" {result.comps_rejected} eBay result{'s' if result.comps_rejected != 1 else ''} that didn't match "

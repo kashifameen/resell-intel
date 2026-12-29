@@ -163,7 +163,7 @@
   <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
     <div>
       <h2 class="text-[15px] font-bold text-white">UK Net Payout Matrix (4 Exit Platforms)</h2>
-      <p class="mt-1 text-xs text-slate-400">Deterministic net £ and ROI % after each platform's fees &amp; postage, sold at {% if pb.tone == 'verified' %}the verified sold price{% elif pb.tone == 'ask' %}the price estimated from other shops{% else %}the AI-estimated sold price{% endif %} of £{{ "%.2f"|format(deal.avg_sold_price_gbp) }}.</p>
+      <p class="mt-1 text-xs text-slate-400">Deterministic net £ and ROI % after each platform's fees &amp; postage, sold at {% if pb.tone == 'verified' %}the verified sold price{% elif pb.tone == 'ask' %}the price estimated from other shops{% elif 'AI' in pb.label %}the AI-estimated sold price{% else %}a sold price{% endif %} of £{{ "%.2f"|format(deal.avg_sold_price_gbp) }}.</p>
     </div>
     <label class="flex items-center gap-2 text-xs font-semibold text-slate-300">
       Cashback / Voucher %
@@ -321,7 +321,7 @@
     <h2 class="text-[15px] font-bold text-white">📦 Bundle breakdown · {{ bundle | sum(attribute='quantity') }} items</h2>
     <p class="text-xs text-slate-400">Bundle price £{{ "%.2f"|format(deal.buy_price_gbp) }} · sold separately ≈ <strong class="text-white">£{{ "%.2f"|format(deal.avg_sold_price_gbp) }}</strong></p>
   </div>
-  <p class="mt-1 text-xs text-slate-500">Each item is searched on eBay UK sold on its own. <span class="text-emerald-300">Green</span> = median of real eBay UK sales; <span class="text-amber-200">amber</span> = AI estimate, so check it. Profit assumes one parcel per distinct item{% if bundle|length %} (£{{ "%.2f"|format(deal.shipping_gbp / bundle|length) }} each{% if deal.category == 'trading_cards' %}, large letter{% endif %}){% endif %}.</p>
+  <p class="mt-1 text-xs text-slate-500">Each item is searched on eBay UK sold on its own. <span class="text-emerald-300">Green</span> = median of real eBay UK sales; <span class="text-amber-200">amber</span> = one sale or an AI estimate, so check it. Profit assumes one parcel per distinct item{% if bundle|length %} (£{{ "%.2f"|format(deal.shipping_gbp / bundle|length) }} each{% if deal.category == 'trading_cards' %}, large letter{% endif %}){% endif %}.</p>
 
   <div class="mt-4 space-y-2 sm:hidden">
     {% for item in bundle %}
@@ -334,7 +334,7 @@
         {% if item.identifier %}<span class="font-mono">{{ item.identifier }}</span>{% endif %}
         {% if item.condition %}<span>{{ item.condition }}</span>{% endif %}
         {% if item.quantity > 1 and item.est_price_gbp %}<span>£{{ "%.2f"|format(item.est_price_gbp) }} each</span>{% endif %}
-        <span>{% if item.price_source == 'ebay_sold' %}eBay sold median{% elif item.price_source %}AI estimate{% else %}No price found{% endif %}{% if item.verified_sales %} · {{ item.verified_sales }} sale{{ 's' if item.verified_sales != 1 }}{% endif %}</span>
+        <span>{% if item.price_source == 'ebay_sold' %}eBay sold median{% elif item.price_source %}One sale or AI estimate{% else %}No price found{% endif %}{% if item.verified_sales %} · {{ item.verified_sales }} sale{{ 's' if item.verified_sales != 1 }}{% endif %}</span>
         <a href="{{ ebay_sold_query_url(item.search_query or item.name, item.est_price_gbp) }}" target="_blank" rel="noopener noreferrer" class="font-semibold text-cyan-300 hover:text-cyan-200">eBay sold ↗</a>
       </div>
     </div>
@@ -353,7 +353,7 @@
           <td class="py-2.5 pr-3 font-mono text-slate-300">{{ item.quantity }}</td>
           <td class="py-2.5 pr-3 text-right font-mono text-slate-300">{% if item.est_price_gbp %}£{{ "%.2f"|format(item.est_price_gbp) }}{% else %}—{% endif %}</td>
           <td class="py-2.5 pr-3 text-right font-mono font-bold {% if item.price_source == 'ebay_sold' %}text-emerald-300{% else %}text-amber-200{% endif %}">{% if item.subtotal_gbp %}£{{ "%.2f"|format(item.subtotal_gbp) }}{% else %}—{% endif %}</td>
-          <td class="py-2.5 pr-3 text-xs text-slate-400">{% if item.price_source == 'ebay_sold' %}eBay sold median{% elif item.price_source %}AI estimate{% else %}No price found{% endif %}{% if item.verified_sales %} · {{ item.verified_sales }} sale{{ 's' if item.verified_sales != 1 }}{% endif %}</td>
+          <td class="py-2.5 pr-3 text-xs text-slate-400">{% if item.price_source == 'ebay_sold' %}eBay sold median{% elif item.price_source %}One sale or AI estimate{% else %}No price found{% endif %}{% if item.verified_sales %} · {{ item.verified_sales }} sale{{ 's' if item.verified_sales != 1 }}{% endif %}</td>
           <td class="py-2.5 text-right"><a href="{{ ebay_sold_query_url(item.search_query or item.name, item.est_price_gbp) }}" target="_blank" rel="noopener noreferrer" class="whitespace-nowrap text-xs font-semibold text-cyan-300 hover:text-cyan-200">eBay sold ↗</a></td>
         </tr>
         {% endfor %}

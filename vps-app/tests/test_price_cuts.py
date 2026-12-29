@@ -245,6 +245,7 @@ def test_the_post_that_was_dropped_now_reaches_the_phone_and_stays_in_the_app(ap
     monkeypatch.setattr(app.state.channel_picker, "should_watch", lambda *a: True)
     monkeypatch.setattr(app.state.free_screener, "submit", lambda lead: False)
     monkeypatch.setattr(app.state, "comps_api", SimpleNamespace(paid_plan=True, has_spare=lambda: False, left_today=lambda: 90, on_pace=lambda: 0))
+    app.state.settings.price_cut_searches_per_day = 0  # and so are those kept for such a cut (tests/test_price_cut_check.py)
     payload = {"guild_name": "House of Resell", "channel_name": "70-90-discount", "channel_id": "9", "message_id": "1", "timestamp": "", "content": "", "embeds": [{
         "title": "Rambler 35oz Stainless-Steel Straw Mug 994ml", "url": MUG_URL, "author_name": "YETI", "description": "", "footer_text": "House of Resell In-House",
         "fields": [{"name": "Current Price", "value": "£8.00"}, {"name": "Was", "value": "~~£42.00~~"}, {"name": "Saving", "value": "£34.00 (81% off)"}]}]}

@@ -229,6 +229,15 @@ def is_cached(query: str) -> bool:
     return hit is not None and time.time() - hit[0] <= (SOLD_CACHE_TTL if hit[1] else SOLD_CACHE_EMPTY_TTL)
 
 
+def no_sales_why(*queries: str, unasked: str = "") -> str:
+    """Why these have no price: eBay has no sales of them, or it could not be asked (no searches left today, no answer). An empty answer is remembered too.
+    ``unasked``: why no search was tried for them at all."""
+    from app.services.lego import set_query
+
+    return "no recent eBay UK sales were found to price it from" if all(is_cached(set_query(q.strip())[0]) for q in queries) else \
+        unasked or "its eBay UK sales could not be looked up this time (no answer, or today's searches are used up)"
+
+
 def was_all(query: str) -> bool:
     """The answer to this search, still in memory, is known to hold every sale there was: the page was not full."""
     return is_cached(query) and _cache_key(query) in _WHOLE_ANSWERS

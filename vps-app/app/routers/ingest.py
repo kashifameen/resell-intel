@@ -274,6 +274,13 @@ def _in_background(work) -> None:
     task.add_done_callback(_running.discard)
 
 
+def _ask_ebay_first(worker_pool, settings, comps_api, lead) -> bool:
+    """A big price cut about to be told with a guess (services/price_cuts.py), and searches for such are left today. (A channel that never gets one: told at once.)"""
+    cuts, guard = getattr(worker_pool, "price_cuts", None), worker_pool.fast_price.guard
+    return cuts is not None and guard is not None and lead.kind == "deal" and not settings.deal_ai_enabled and comps_api is not None and comps_api.paid_plan \
+        and guard.cut_searches_left() > 0 and not worker_pool.fast_price.never(lead.channel_name) and cuts.worth_a_look(lead)
+
+
 async def _tell_price_cut(worker_pool, lead) -> None:
     if told := await worker_pool.price_cuts.consider(lead):
         worker_pool.stats["price_cut_told"] += 1
@@ -500,13 +507,16 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
         # to the worker: if it may not be searched for now, that is written down and the hourly check gets it
         free_only = ""
         worker_pool.stats["ingest_weak_channel_checked_now"] += 1
+    if free_only and _ask_ebay_first(worker_pool, settings, comps_api, lead):
+        free_only = ""  # the worker asks eBay, and tells it as before when no search may be had
+        worker_pool.stats["ingest_big_cut_checked_first"] += 1
     if free_only:
         with session_factory() as db:
             leave_for_others(db, lead)  # no real price check here: a proven channel's post of the same offer still gets one
         screener = app.state.free_screener
         started = settings.free_screen_per_hour > 0 and screener.submit(lead)
         if getattr(worker_pool, "price_cuts", None) is not None:
-            _in_background(_tell_price_cut(worker_pool, lead))  # it gets no eBay search: a very deep cut is told without one
+            _in_background(_tell_price_cut(worker_pool, lead))  # no search is left for it: a very deep cut is told without one
         worker_pool.stats[f"ingest_free_screen_{free_only}" if started else f"ingest_skipped_{free_only}"] += 1
         return {"status": "screening" if started else "ignored", "reason": free_only}
 

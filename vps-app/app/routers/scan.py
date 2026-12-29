@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+from urllib.parse import quote_plus
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from app.auth import get_current_user, login_redirect
+from app.services.ai_budget import NoSalesFound
 from app.services.worker import build_deal_from_analysis, get_or_create_runtime_settings, snapshot_settings
 
 logger = logging.getLogger("resell-intel.scan")
@@ -64,16 +66,18 @@ async def scan_shelf_photo(request: Request, image: UploadFile = File(...)):
     with request.app.state.session_factory() as db:
         runtime = snapshot_settings(get_or_create_runtime_settings(db, settings, user.id))
 
+    msg = "Couldn't identify a priced product in that photo. Try a closer shot of the shelf label."
     try:
         analysis = await request.app.state.research_engine.analyze_image(data, mime, runtime)
+    except NoSalesFound as exc:
+        analysis, msg = None, f"That looks like {exc.title[:120]}, but {exc.why}."
     except Exception as exc:
         logger.warning("Shelf scan failed for user %s: %s", user.id, exc)
         analysis = None
     if analysis is None:
-        msg = "Couldn't identify a priced product in that photo. Try a closer shot of the shelf label."
         if wants_json:
             return JSONResponse({"status": "not_found", "detail": msg}, status_code=422)
-        return RedirectResponse(url=f"/scan?error={msg.replace(' ', '+')}", status_code=303)
+        return RedirectResponse(url=f"/scan?error={quote_plus(msg)}", status_code=303)
 
     deal = build_deal_from_analysis(
         analysis,

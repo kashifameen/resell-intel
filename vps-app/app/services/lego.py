@@ -210,6 +210,13 @@ def set_query(query: str) -> tuple[str, str]:
     return (f"lego {number}", number) if number else (query, "")
 
 
+def not_priced_here(title: str, brand: str, number: str, post: str = "") -> str:
+    """Why a LEGO product has no price, in words for the user: ``enforce`` would call it worth £0. "" for a set with its number, and for anything else."""
+    if not is_lego_set(title, brand):
+        return ""
+    return "things made for a LEGO set are not priced here" if is_accessory(title) or post_is_accessory(post) else "" if number else "a LEGO set needs its number, and none could be read"
+
+
 def enforce(analysis, runtime, post_text: str | None = None, urls: list[str] | None = None):
     """Hold a finished valuation to the set number, whoever made it (AI, photo or Claude). Returns the same analysis.
 
@@ -249,7 +256,8 @@ def enforce(analysis, runtime, post_text: str | None = None, urls: list[str] | N
         guessed = number_in(ext.title)
         if guessed and guessed != number:
             ext.title = ext.title.replace(guessed, number)
-    res.price_basis, res.price_basis_note = classify_single(kept, query=ext.search_query, model="LEGO set number check")
+    res.price_basis, res.price_basis_note = classify_single(
+        kept, query=ext.search_query, model="" if res.model_used.startswith("eBay UK sold listings") else "LEGO set number check")
     if dropped:
         res.price_basis_note += f" {dropped} sale{'s' if dropped != 1 else ''} " + \
             ("left out." if accessory else "without this set number left out.")

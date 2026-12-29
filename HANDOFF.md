@@ -1,6 +1,57 @@
 # Handover: Resell Intel
 
-_Last updated: 28 Dec 2026, evening (the week of sneaker orders is priced, first section: mostly not worth it; the daily check of the posts blocked on 27 Dec, second section: live, pull request 22, merged at 11:23 UTC, `a864ee5`; sneakers and streetwear are read and shown where they resell well: live, pull request 21, merged at 04:26 UTC on 28 Dec under the user's standing go-ahead; a post that says nothing is left to buy is no longer told as a deal: live, pull request 18, merged at 20:04 UTC on the user's word; the "BIG PRICE CUT" alert and the daily check of the posts blocked on 26 Dec are live: pull request 16, merged at 10:50 UTC on the user's word; "Limited Drops" and the vinyl scarcity filter are live: pull request 14, merged by the user on 26 Dec at 19:38 UTC; pull request 13, "Past alerts" and "Long-term holds", was merged the same day at 16:45 UTC). Update this file at the end of any session that changes things._
+_Last updated: 29 Dec 2026, morning (Google's web searches are off, first section; big price cuts are checked on eBay first, second section; the week of sneaker orders is priced, third section: mostly not worth it, live since 28 Dec, 18:45 UTC, pull request 23, `8e896fd`; the daily check of the posts blocked on 27 Dec, second section: live, pull request 22, merged at 11:23 UTC, `a864ee5`; sneakers and streetwear are read and shown where they resell well: live, pull request 21, merged at 04:26 UTC on 28 Dec under the user's standing go-ahead; a post that says nothing is left to buy is no longer told as a deal: live, pull request 18, merged at 20:04 UTC on the user's word; the "BIG PRICE CUT" alert and the daily check of the posts blocked on 26 Dec are live: pull request 16, merged at 10:50 UTC on the user's word; "Limited Drops" and the vinyl scarcity filter are live: pull request 14, merged by the user on 26 Dec at 19:38 UTC; pull request 13, "Past alerts" and "Long-term holds", was merged the same day at 16:45 UTC). Update this file at the end of any session that changes things._
+
+## Google's web searches are off (29 Dec 2026)
+
+The user: "What are we using Google ai for in terms of the app can we do without it?", and "Yes" to switching its web searches off and keeping it for reading Scan photos, order e-mails and draw posts. Deals have been priced without AI since 21 Dec. By then nearly all that Google still cost ($0.18 to $0.29 a day, of the $6 a month) went to estimates for draws and Amazon invitations. **`AI_WEB_SEARCH_ENABLED=true` in the VPS `.env` switches it on again.** The $6 cap stays as it is; never set it to 0, which means no cap.
+
+| Where | Now |
+|---|---|
+| A draw or invitation with no price from eBay's sales | New state `unpriced`: "Profit unknown: it could not be priced from eBay UK sales". An invitation for something hyped is told as "profit unknown", as before. **A shop's draw is not told, it waits on `/raffles`** (before, a good guess by Google had it told: Topps McLaren 1K on 23 Dec). Nothing is asked again later. Cards that waited for an estimate move to it at the first quarter-hourly round |
+| Real sales come later and say no | The card says Skip instead of "profit unknown". So does the card of an invitation told on an earlier day. A product whose dearest eBay sale left no profit (the dead-end memory, `SearchGuard.all_lost`; new column `search_misses.best_is_dearest`) is a no for its next invitation too; one whose sales only disagreed, or whose saved price rests on no real sales and would leave enough, stays unknown. **For draws and invitations only the pounds count, not the 25%:** £73 on a £299.99 set was called "too little profit". The memory itself is always written and read by the purchase rule, or a ballot would close a product to a later, cheaper restock |
+| Scan | Priced from eBay's sales, one is enough ("Only 1 real sale"), also under £10. Several things in one photo: 5 at most, a paid search each, and all must have a price. Else "That looks like X, but …" and why: no sales found, or eBay could not be asked (no answer, or the day's searches are used up). A LEGO set without its number, or a thing made for one, gets no search and says that (it was £0.00, "an AI estimate" and a loss of the whole price) |
+| "Re-run research" | The same without extra searches; without a price the deal stays as it was, and the answer says why (under £10, several things in one lot, LEGO without a number, no sales) |
+| Settings, `/raffles`, `/health` -> `ai_budget.web_search` | Say that searches are off, and never that they are "paused to stay within the budget" |
+| The built-in radar (`RADAR_ENABLED`) | Needs both switches: it is a web search. The daily Claude research fills that list, as before |
+
+Replay of the 19 draws of 22 to 29 Dec: 3 were priced from real sales, 2 refused by them; of the 11 invitations with only a guess or none, 8 were told anyway. So about two more "profit unknown" alerts a week, and Google's warning about likely losers is gone.
+
+**Tried and taken out again:** telling a hyped shop's draw as "profit unknown" too. The review showed it would have told ticket competitions, closed ballots, furniture and unknown shops, the same draw every day, and draws eBay finds a loss for 30 seconds later. Whoever wants it needs the checks of `invite_lead`, a week without repeats, and to wait for the second lookup.
+
+**Known and left:** a draw post whose price our reader cannot make out ("Retail 299.99", two prices) is never looked up on eBay; Google's estimate used to fill that gap. It stays quiet unless it is an invitation.
+
+Also left: the same product named twice in one photo is searched for twice; one low sale is enough to call an invitation a loss (older rule).
+
+**"INVITE ONLY" in a title is how it is sold, not its name** (`product_key._BY_INVITE_RE`): on 28 Dec three of four such posts of `#pokemon-aio-scraper` were searched for as "flowing fists elite trainer box invite", two paid searches each, and could only end as "profit unknown".
+
+**How it was checked:** four rounds of two reviewers each, every finding with a scenario that was run on `main` too: 13, 11, 7 and 3 faults, all mended but the ones above. Two tests that hung on the date (the sneaker log ended on 28 Dec) are mended in `conftest.py`.
+
+Tests: `tests/test_no_web_search.py`. All older tests run with searches on (`conftest.py`), so that route stays tested.
+
+## Big price cuts are checked on eBay before they are told (29 Dec 2026)
+
+The user, about "BIG PRICE CUT: KITCHENAID 5KBGR100BM Cordless Coffee Grinder - £41.97 (was £149) … Not checked on eBay": "Why did this not go via eBay to check price", and to the offer: **"yes, check big price cuts on eBay first"**.
+
+Why it had not: 94 of the day's 137 searches were left at 07:45 UTC, but weaker channels get theirs hour by hour, and had used the 11 let out by then.
+
+| Step | Now |
+|---|---|
+| A post that would be told as a big cut with a guess (`PriceCuts.worth_a_look`) | Goes to the worker (`ingest_big_cut_checked_first`) with `lead.big_cut`. The ordinary rules (`SearchGuard.spend`, unchanged) are asked first |
+| Where they leave it no search | `SearchGuard.spend_on_cut` may give one: also under £10, also before the clock has let one out. `PRICE_CUT_SEARCHES_PER_DAY=8`, asked anew before each search and always booked on the weaker channels' 40% of the day, also for a hyped product or a proven channel. Never the 60% reserve, nor what is kept for shops, lanes, hobby boxes and proven channels. **Each channel's cap an hour holds** (2 for `70-90-discount`) |
+| Two channels post it in the same second | One big cut at a time (`DealWorkerPool._one_cut`): the second waits, and finds what the first one found. One look, one alert |
+| The last look before an alert (2 more, as for every winner) | Counted towards the 8 and the 40% as well. So a winner uses 3, and a day can end on 10 |
+| Second search | Such a post may have the shorter one too, also from a channel that has one search a post: the YETI mug's full name finds nothing |
+| A profit over the bar | An ordinary deal alert with the real price |
+| £8 and 50% or more, under the bar | "BIG PRICE CUT" with its real price and how many sold in 30 days |
+| Sells for too little, or both searches found no sale | Not told |
+| No search may be had, eBay does not answer, the second search has to wait, or the post leaves out what the price hangs on (a perfume's size or strength) | Told as before, with "Not checked on eBay" or "eBay could not settle what it sells for" |
+
+Replay of the 5,738 posts in the blocked log of 23 to 29 Dec: 9 big cuts, and each gets its search. So one or two a day. `/health` -> `search_guard.big_price_cuts` shows how many of the 8 are used. Tests: `tests/test_price_cut_check.py`.
+
+**Known and left:** a post with raffle words that is no raffle after all is still told without the check. A big cut whose eBay lookup failed waits 30 seconds for its second try, in memory only: an update of the app in that half minute loses it, like any other post.
+
+**How it was checked:** the first version put the exceptions inside `spend`. A reviewer who ran the real `CompsApi` and `SearchGuard` found that it took searches from the reserve, passed its own limit (12 of 8), used up the shops' slice and told one offer twice. Hence the separate door above. **Do not fold the two together again.** The last check found four small ones, all mended: our own shop watchers' channels never use that door (`never_early`), a search refused now falls back on what an earlier one found, and a second try starts with a clean `cut_search`.
 
 ## Is reselling sneakers worth it? The week of 22 to 28 Dec, priced (28 Dec 2026, evening)
 

@@ -37,6 +37,21 @@ class AIBudgetExceeded(RuntimeError):
         super().__init__(f"AI budget reached for today ({kind})")
 
 
+class NoSalesFound(AIBudgetExceeded):
+    """There are no eBay sales to price a product from, and no web search to ask instead. ``why``: in words for the user."""
+
+    def __init__(self, title: str, why: str) -> None:
+        super().__init__("search")
+        self.title, self.why = title, why
+
+
+class SearchesOff(AIBudgetExceeded):
+    """A Google search was asked for while they are switched off (AI_WEB_SEARCH_ENABLED)."""
+
+    def __init__(self) -> None:
+        super().__init__("search")
+
+
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -279,6 +294,7 @@ class AIBudget:
             "input_tokens_today": self._today.input_tokens,
             "output_tokens_today": self._today.output_tokens,
             "blocked_today": self._today.blocked,
-            "searches_paused": not self.can_call(search=True),
+            "web_search": bool(self.settings.ai_web_search_enabled),
+            "searches_paused": bool(self.settings.ai_web_search_enabled) and not self.can_call(search=True),
             "paused": not self.can_call(search=False),
         }

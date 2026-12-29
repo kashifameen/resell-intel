@@ -214,6 +214,8 @@ The forwarder doesn't poll: it holds a live Discord connection and forwards each
 Both models use `GEMINI_API_KEY` (Google AI Studio). The old `GEMINI_MODEL` / `GEMINI_REPORT_MODEL` names still work as fallbacks; `gemini-4-neon` is refused and the default used.
 
 ### Gemini cost control (target: under $10 a month)
+**Since 29 Dec 2026 the AI makes no web searches** (`AI_WEB_SEARCH_ENABLED`, off). It reads Scan photos, order e-mails and draw posts, for pennies a month; what a thing sells for comes from eBay's sales alone, and where there are none the app says so. The rules on searches below hold when it is switched on again.
+
 Tokens are cheap. **Google Search grounding is billed per search** and was the whole bill. Now:
 - **Free pre-filter:** posts with no buy price anywhere (no `£`, `GBP`, `Price: 12.50`, `12.99`, `% off`) never reach Gemini (`/health` → `pipeline.ingest_no_price`). Photo posts with deal wording still go through, since the price can be on the sticker.
 - **eBay first:** when at least `SKIP_SEARCH_MIN_COMPS` (2) eBay UK sold listings match the photo, the price is their median and **no search is made**. Search is only used when eBay can't price the item.
@@ -235,9 +237,9 @@ A gem is a shared-feed deal that is qualified (clears the £30 bar and ROI gate)
 Shop raffles, ballots and launch draws are picked up from watched channels before the no-price filter (tickets and ordinary shoes stay excluded; Discord giveaways are ignored). Each raffle is a **new release, so no sold prices exist and none are looked up**. Instead:
 1. `GEMINI_EXTRACTION_MODEL` reads title, retailer, retail price, close time and entry link.
 2. Free hint: eBay UK *Buy It Now asking prices* (pre-orders / in-hand), shown as asking prices, never as sales.
-3. One grounded `GEMINI_RESEARCH_MODEL` call per raffle estimates a resale range and hype from pre-order asks, sell-out speed and how the brand's past releases resold.
+3. Only with `AI_WEB_SEARCH_ENABLED=true`: one grounded `GEMINI_RESEARCH_MODEL` call per raffle estimates a resale range and hype from pre-order asks, sell-out speed and how the brand's past releases resold.
 
-Est. profit uses the low end of the range after fees and postage. When search is paused for budget the raffle shows as "valued later" and is researched when allowance is released (every 15 min). `/raffles` lists open raffles by est. profit with a close countdown and entry button; raffles past their close time or older than 7 days are hidden. Users whose profit bar is met get a "🎟️ Raffle: … closes 18:00, ~£45 profit" push. `/health` → `raffles`.
+Without that search (the default) a draw eBay has no sales for shows "profit unknown"; only an invitation to buy something hyped is told as such, a shop's draw waits on the page. Est. profit uses the low end of the range after fees and postage. When search is paused for budget the raffle shows as "valued later" and is researched when allowance is released (every 15 min). `/raffles` lists open raffles by est. profit with a close countdown and entry button; raffles past their close time or older than 7 days are hidden. Users whose profit bar is met get a "🎟️ Raffle: … closes 18:00, ~£45 profit" push. `/health` → `raffles`.
 
 ### 💷 eBay prices, as cheaply as possible
 

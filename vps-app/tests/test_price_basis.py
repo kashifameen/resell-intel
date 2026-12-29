@@ -37,7 +37,7 @@ def test_classify_bundle():
     items = [{"name": "ETB", "price_source": "ebay_sold"}, {"name": "Charizard", "price_source": "ai_estimate"}, {"name": "Tin", "price_source": ""}]
     basis, note = classify_bundle(items)
     assert basis == MIXED
-    assert "1 of 3 items from real eBay UK sales" in note and "1 AI estimate from web search (Charizard)" in note and "Tin" in note
+    assert "1 of 3 items from real eBay UK sales" in note and "1 from a single sale or an AI estimate (Charizard)" in note and "Tin" in note
     assert classify_bundle([{"name": "a", "price_source": "ebay_sold"}])[0] == VERIFIED
 
 
