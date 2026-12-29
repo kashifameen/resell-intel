@@ -918,7 +918,7 @@ class Drop(Base):
     per_customer: Mapped[int | None] = mapped_column(Integer, nullable=True)
     members_only: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     alerts: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)  # False: on the page, but no message about it
-    source: Mapped[str] = mapped_column(String(16), default="", nullable=False)  # superrare / mattel / research
+    source: Mapped[str] = mapped_column(String(16), default="", nullable=False)  # superrare / mattel / research / topps
     first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     dated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)  # when this opening time was learned
     checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)  # when its page or the list last said so

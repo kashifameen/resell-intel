@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 from app.models import Drop, DropItem, Raffle
 from app.services import lanes, streetwear
 from app.services.card_box import is_card_product
-from app.services.drop_calendar import LANE_NAMES as CALENDAR_NAMES, full_name, moment, terms, when_label
+from app.services.drop_calendar import CARDS, LANE_NAMES as CALENDAR_NAMES, full_name, moment, terms, when_label
 from app.services.drop_items import MOST_SHOWN, aware, is_ordinary_shoe, was_told
 from app.services.normalizer import _CARDS_RE, _LEGO_WORD_RE
 from app.services.raffles import is_invite_text, preorder_label
@@ -44,7 +44,7 @@ A_FEW = 12  # of what has gone, under the list; the rest are one tap away
 
 CAPPED_ONLY, COMING, VAULTS, GONE = "capped", "coming", "vault", "gone"
 KINDS = {CAPPED_ONLY: "Numbered / Capped", COMING: "Coming up", VAULTS: "Open vaults"}  # how scarce or how soon, never what it is
-LANE_NAMES = {**CALENDAR_NAMES, "cards": "Trading cards", "film": "Films"}
+LANE_NAMES = {**CALENDAR_NAMES, "film": "Films"}
 NO_ALERT, RELEASE = "Listed only, no alert", "Upcoming release"
 
 
@@ -186,7 +186,7 @@ def _of_drop(row: Drop, user_id: int, artists: list[str], now: datetime) -> Card
     artist = artist_in(row.title) if vinyl else ""
     return Card(
         id=f"d{row.id}", lane=LANE_NAMES.get(row.lane, row.lane), title=name, shop=row.shop, price=row.price_gbp, url=row.url, image=row.image,
-        badge="Numbered / Capped" if capped else "Run not stated", tone="capped" if capped else "", run=f"/{row.run_size:,}" if row.run_size else "",
+        badge="Numbered / Capped" if capped else row.edition or "New release" if row.lane == CARDS else "Run not stated", tone="capped" if capped else "", run=f"/{row.run_size:,}" if row.run_size else "",
         facts=[*(["Numbered"] if row.numbered else []), *(t for t in terms(row) if not t.endswith(" copies"))], when=when, artist=artist,
         listed=vinyl and bool(on_list(artists, artist, row.title)), can_list=vinyl and bool(artist), told=told,
         silent="" if told or row.alerts and is_told(row, artists) else _why_silent("", vinyl and row.alerts), buy="Open shop page",
@@ -274,7 +274,7 @@ def everything(db: Session, user_id: int, artists: list[str], now: datetime | No
     here = _each_once(here)
     upcoming = select(Drop).where(Drop.opens_at_uk >= (today - timedelta(days=GONE_DAYS)).isoformat(), Drop.opens_at_uk < (today + timedelta(days=AHEAD_DAYS)).isoformat())
     for row in db.execute(upcoming).scalars():
-        if calendar_on is None or calendar_on(row.source):
+        if row.lane != CARDS and (calendar_on is None or calendar_on(row.source)):  # (cards stand on /raffles; an alert about one opens it here all the same)
             card = _of_drop(row, user_id, artists, now)
             (past if card.gone else here).append(card)
     ended = or_(Raffle.closes_at >= since, and_(Raffle.closes_at.is_(None), Raffle.created_at >= since - timedelta(days=7)))  # (without a time it is closed after a week)

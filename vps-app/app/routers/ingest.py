@@ -44,7 +44,8 @@ from app.services.fast_price import read_plain_post
 from app.services.lanes import is_worn, why_not_worth
 from app.services.lego import post_is_accessory
 from app.services.monitor_embed import read_monitor_post
-from app.services import drop_items
+from app.services import drop_items, topps_calendar
+from app.services.drop_calendar import TOPPS
 from app.services.drop_day import still_to_come
 from app.services.new_release import is_announced_edition
 from app.services.prefilter import is_bulky, is_hyped_offer, no_margin_at_rrp, old_price
@@ -214,7 +215,7 @@ async def _handle_one(app, payload: IngestPayload) -> dict:
         app.state.worker_pool.channels.record(payload.channel_id, payload.channel_name, f"skip:{result['reason']}")
         title = next((e.title for e in payload.embeds if e.title), "") or (payload.content or "")
         why = why_excluded(*flatten_payload(payload), payload.channel_name) if result["reason"] in ("excluded_category", ORDINARY_SHOES) else \
-            f'it says "{nothing_left(flatten_payload(payload)[0])}"' if result["reason"] == "sold_out" else ""
+            f'it says "{nothing_left(flatten_payload(payload)[0])}"' if result["reason"] == "sold_out" else result.get("why", "")
         app.state.worker_pool.channels.note_left_out(payload.channel_id, payload.channel_name, result["reason"], title, why)
         app.state.worker_pool.blocked.add(payload.channel_name, result["reason"], title, flatten_payload(payload)[0], why)
     return result
@@ -233,9 +234,9 @@ def _title_of(text: str, urls: list[str]) -> str:
     return post.title if post is not None else ""
 
 
-def _check_watchlist(app, payload: IngestPayload, *, draw: bool = False) -> None:
+def _check_watchlist(app, payload: IngestPayload, *, draw: bool = False, announced: str = "") -> None:
     """Alert users whose watchlist this post matches. No AI, no lookups; brand-new retail posts only. ``draw``: a raffle or an invitation,
-    which can be entered whatever its stock."""
+    which can be entered whatever its stock. ``announced``: when it comes, for what nobody can buy yet."""
     watch = getattr(app.state, "watchlist", None)
     if watch is None or not getattr(app.state.settings, "watchlist_enabled", True):
         return
@@ -251,6 +252,7 @@ def _check_watchlist(app, payload: IngestPayload, *, draw: bool = False) -> None
         title = _title_of(text, urls)
         coming = still_to_come(title, text, known=_announced_for(app, urls)) if not draw and is_worn(title) else None  # shoes and clothes: "Dropping Friday 11am"
         later = coming.words if coming is not None else comes_back(text) if gone and not draw else ""  # worth knowing for who waits for it, as long as it does not read as "buy it now"
+        later = later or announced
         if gone and not later:
             return  # nothing to buy yet, and a hit now would hide the one that says it is in stock
         for hit in watch.check(text, urls, payload.channel_name, later=later, shoes=reason == ORDINARY_SHOES):
@@ -258,6 +260,28 @@ def _check_watchlist(app, payload: IngestPayload, *, draw: bool = False) -> None
             asyncio.get_running_loop().create_task(watch.send(hit))
     except Exception as exc:  # a watchlist problem must never stop a post being analysed
         logger.debug("Watchlist check failed: %s", exc)
+
+
+def _topps_dates(app, payload: IngestPayload) -> str:
+    """Keeps the day and hour a Topps UK release is announced for (services/topps_calendar.py). For a post of the release calendar, which offers
+    nothing: what was kept of it. Any other post goes on as before, and gets ""."""
+    calendar = getattr(app.state, "drop_calendar", None)
+    if calendar is None or not calendar.is_on(TOPPS):
+        return ""
+    try:
+        text, urls = flatten_payload(payload)
+        if topps_calendar.HOST not in text:
+            return ""
+        _, why = app.state.channel_picker.decide(payload.channel_id, payload.channel_name, payload.category_name)
+        if why.startswith("skip"):
+            return ""
+        is_calendar, kept, told = topps_calendar.take(calendar, payload.content or "", text, urls, parse_posted(payload.timestamp, calendar.now()))
+        if is_calendar and not told:  # no reminder follows, and somebody may wait for just this
+            _check_watchlist(app, payload, announced=kept.replace("listed: ", "") if kept.startswith("listed") else "")
+        return kept if is_calendar else ""
+    except Exception as exc:  # a reminder that cannot be kept must never stop a post being analysed
+        logger.warning("Could not keep the date of a Topps release: %s", exc)
+        return ""
 
 
 def _announced_for(app, urls) -> str:
@@ -377,6 +401,9 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
     raffle = None if shop_post else raffle_lead(payload) or invite_lead(payload)
     if raffle is not None and draw_is_over(raffle.unified_text) and none_left(raffle.unified_text):
         raffle = None  # "The ballot has ended", "register your interest to hear when it is back", and nothing to buy: neither a draw nor an offer
+    if not shop_post and (kept := _topps_dates(app, payload)):  # before the watchlist: nobody can buy it yet
+        worker_pool.stats["ingest_release_calendar"] += 1
+        return {"status": "ignored", "reason": "release_calendar", "why": kept}
     if not shop_post:  # they check the watchlist themselves
         _check_watchlist(app, payload, draw=raffle is not None)
     with session_factory() as db:
