@@ -702,10 +702,11 @@ Return ONLY a single raw JSON object with this exact schema:
         if number and not extracted.is_bundle and lego.is_lego_set(extracted.title, extracted.brand) \
                 and not lego.is_accessory(extracted.title) and not lego.post_is_accessory(lead.unified_text):
             extracted.search_query = f"lego {number}"
-        self._no_lego_price(extracted, number or (lego.number_in(f"LEGO {extracted.sku}", extracted.title) if extracted.used_image else ""), lead.unified_text)
-        analysis = await self.analyze_extracted(extracted, runtime_settings, images=images)
-        # a number the post doesn't give was guessed, unless it was read from the listing's photos
+        # a number the post doesn't give was guessed, unless it was read from the listing's photos (then the photo says what it is, and of the post only its title)
         said = None if extracted.used_image and not number else lead.unified_text
+        about = said if said is not None else next((line for line in lead.unified_text.splitlines() if line.lstrip(" *").startswith("Title:")), lego._named_line(lead.unified_text).split("£")[0])
+        self._no_lego_price(extracted, number or (lego.number_in(f"LEGO {extracted.sku}", extracted.title) if extracted.used_image else ""), about)
+        analysis = await self.analyze_extracted(extracted, runtime_settings, images=images)
         return lego.enforce(analysis, runtime_settings, said, lead.urls)
 
     async def analyze_image(

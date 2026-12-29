@@ -68,6 +68,7 @@ def old_price(post, text: str = "") -> float | None:
 # "usually £599", "RRP £599.99", "RRP of £599", "£599 RRP", "(was £599)", "down from £599"
 _TOLD_WAS_RE = re.compile(r"(?<!\w)(?:was|(?:rrp|list\s+price)(?:\s+(?:of|is|was))?|usually|normally|(?:down|reduced)\s+from|instead\s+of)[\s:*_~]*£\s*(\d[\d,]*(?:\.\d{1,2})?)|"
                           r"£\s*(\d[\d,]*(?:\.\d{1,2})?)\s*rrp\b(?!\W*(?:(?:of|is|was)\s*)?£)", re.IGNORECASE)
+_DOWN_TO_RE = re.compile(r"\b(?:down|reduced|dropped)\s+to\s+£\s*(\d[\d,]*(?:\.\d{1,2})?)\s+from\s+£\s*(\d[\d,]*(?:\.\d{1,2})?)", re.IGNORECASE)
 # Any other price, but not "save £270", "£20 off" or "£4.99 delivery"
 _ASKED_RE = re.compile(r"(?<!save )(?<!saving )(?<!delivery )£\s*(\d[\d,]*(?:\.\d{1,2})?)(?![\d.,]*\d)(?!\s*(?:off|saving|delivery|postage|cashback|voucher))", re.IGNORECASE)
 _NAME_RE = re.compile(r"(?<!at )(?<!from )(?<!via )\b(?:[A-Z][\w+'-]*|[\w+-]*\d[\w+-]*)")  # a word written like a name or a model number
@@ -85,6 +86,12 @@ def told_old_price(text: str, title: str, price: float) -> float | None:
     """The first price the title, the description or the message above calls the old one, when it is this product's: nothing between it and
     this post's own price (or the start of its sentence) names something else, and the price it goes with is this post's."""
     ours = {word.lower() for word in re.findall(r"[\w+'-]+", title or "")} | _NO_NAME
+    for m in _DOWN_TO_RE.finditer((text or "")[:4000]):  # "down to £47 from £170", when £47 is what this post asks
+        now, before = (float(n.replace(",", "")) for n in m.groups())
+        named = {w.lower() for w in _NAME_RE.findall(re.sub(r"£\s?[\d.,]+|\d+\s?%", " ", re.split(r"[.!?|]\s|\n|(?:Title|Description):", (text or "")[:m.start()])[-1]))} - _NO_NAME
+        other = any(re.search(r"\d", word) for word in named - ours)  # "The GEL-Kayano 14 is also down to £47 from £170", under a GEL-1130
+        if now == price < before and (len(named & ours) > 1 and not other or not named - ours):  # (and its sentence is about this product)
+            return before
     message, _, first = (text or "")[:4000].partition("[Embed 1]")
     for in_post, part in ((False, message if first else ""), (True, (first or message).partition("[Embed 2]")[0])):
         for line in part.splitlines():
@@ -154,7 +161,7 @@ _BULKY_RE = re.compile(
 _BIG_SCREEN_RE = re.compile(r"(?<![\d.])\b(?:4\d|[5-9]\d|1\d\d)[\s-]*(?:\"|”|''|in(?:ch(?:es)?)?\b)", re.IGNORECASE)
 _SCREEN_RE = re.compile(r"\b(?:tv|television|oled|qled|monitor|soundbar)\b", re.IGNORECASE)
 # Toy and model versions of big things are small boxes.
-_SMALL_VERSION_RE = re.compile(r"\b(?:lego|pok[eé]mon|funko|playmobil|sylvanian|hot\s+wheels|barbie|dolls?\s*house|miniature|"
+_SMALL_VERSION_RE = re.compile(r"\b(?:lego|pok[eé]mon|funko|playmobil|sylvanian|hot\s+wheels|barbie|monster\s+high|dolls?\s*house|miniature|"
                                r"model\s+kit|scalextric|die-?cast|trading\s+card|tcg|board\s+game|jigsaw|puzzle)\b", re.IGNORECASE)
 
 

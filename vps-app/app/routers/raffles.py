@@ -11,6 +11,7 @@ from sqlalchemy import or_, select
 from app.auth import get_current_user, login_redirect
 from app.models import Raffle
 from app.routers.ingest import _require_api_key
+from app.services.drop_board import is_ordinary_draw
 from app.services.raffles import is_invite_text, LONDON, preorder_label
 
 router = APIRouter(tags=["raffles"])
@@ -53,7 +54,7 @@ async def raffles_page(request: Request, radar: str = "", show: str = ""):
         for raffle in rows:
             closes = _aware(raffle.closes_at)
             closed = raffle.status != "open" or closes is not None and closes <= now  # the scanner's close sweep will mark it closed
-            if closed and raffle.id != show:
+            if raffle.id != show and (closed or is_ordinary_draw(raffle)):
                 continue
             (over if closed else items).append(
                 {

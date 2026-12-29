@@ -256,6 +256,11 @@ def test_a_perfume_that_does_not_say_its_strength_is_told_as_before(app, cuts, e
     assert ebay.asked == [] and "Not checked on eBay" in cuts.heard[0].note
 
 
+def test_but_not_when_our_own_shop_watcher_found_it(app, cuts, ebay):  # noqa: F811
+    ebay.run(text_of("Tom Ford Oud Wood 50ml", 50, 190, CURRYS, maker="Tom Ford"), CURRYS, channel="shop-jadlam")
+    assert ebay.asked == [] and cuts.heard == []
+
+
 def test_without_its_maker_line_it_gets_no_ordinary_search(app, cuts, ebay):  # noqa: F811
     """The name of a House of Resell post without one fits other makers' goods. A big cut names a known make, and may have one of the eight; no other."""
     ebay.api.open, ebay.guard._data["cuts"] = 5, 8

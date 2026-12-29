@@ -64,7 +64,7 @@ _TALK_RE = re.compile("|".join((
     r"shipping))\b",
     r"\btracked\s+(?:24|48)\b", r"\bsigned\s+for\b", r"\b100\s?%\s*(?=(?:genuine|authentic|original|real|new|official|legit|brand|sealed|uk)\b)",
     r"\bproof\s+of\s+(?:purchase|postage)\b", r"\bbatch\s+codes?\b", r"\b(?:qr|scratch)\s+(?:code\s+)?(?:verified|code)\b",
-    r"\b(?:\d|one|two|max(?:imum)?\s+\d)\s+per\s+(?:person|customer|household|order)\b", r"\b\d\s?(?:yr|year)s?\s+(?:warranty|guarantee)\b",
+    r"\b(?:\d|one|two|max(?:imum)?\.?\s+\d)\s+per\s+(?:person|customer|household|order)\b", r"\b\d\s?(?:yr|year)s?\s+(?:warranty|guarantee)\b",
     r"\bpre\s?-?\s?(?:orders?|sale)\b(?!\s*(?:bonus|dlc|gift))(?:\s+confirmed)?", r"\((?:released?|releasing|out|due|ships?)\b[^()]{0,30}\)",
     r"\b(?:new\s+(?:&\s*|with\s+|and\s+)?|with\s+)(?:all\s+)?(?:original\s+)?tags?\b(?:\s+attached)?",
     r"\b(?:(?:great|perfect|ideal|lovely|nice|new|baby|christmas|xmas|birthday|genuine|shower|valentine'?s?|mother'?s|father'?s|day|unique)\s+){0,2}"

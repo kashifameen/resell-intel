@@ -144,7 +144,7 @@ _SHOP_TALK_RE = re.compile(
     r"|(?:\b(?:full|game)[\s-]+|(?<=switch 2 )|(?<=switch 2\) )|(?<=switch 2 - ))key[\s-]*card\b(?:\s+game\b)?"
     r"|\(\s*(?:assorted\b[^()]{0,30}|trade\s*/\s*import)\)|(?:(?<=\bbox )|(?<=\bpack )|(?<=\bbundle )|(?<=\btin )|(?<=\bblister )|(?<=\betb )|(?<=\bcollection )|(?<=\bdeck )|(?<=\bpacks )|(?<=\bboxes )|(?<=\btins )|(?<=\bbundles )|(?<=\btrove )|(?<=\bdisplay )|(?<=\bdoorbell plus ))\(\s*\d{1,2}\s*\)\s*$|\bno\s+subscription(?:\s+fees?)?\b"
     r"|\b(?:very\s+)?limited\s+stock\b(?:\s+available\b)?|\bpegi\s+\d+\b"
-    r"|\b(?:one|two|max(?:imum)?\s+\d|limit(?:ed\s+to)?\s+\d|\d)\s+per\s+(?:person|customer|household)\b"
+    r"|\b(?:one|two|max(?:imum)?\.?\s+\d|limit(?:ed\s+to)?\s+\d|\d)\s+per\s+(?:person|customer|household)\b"
     r"|\bnow\s+(?:£\s*\d[\d.,]*|\d+\.\d\d)!*|£\s*\d[\d.,]*"
     r"|\bfactory\s+sealed\b|\bpre-?\s?sale\b|\b(?:(?:now|back|uk)\s+)?in[\s-](?:hand|stock)\b|\buk\s+stock\b|\bpre-?\s?orders?\s+confirmed\b"
     r"|[-–|,(]\s*(?:£\s*\d[\d.,]*\s+)?(?:at\s+checkout|(?:in\s+)?clearance|collection\s+only|limited\s+locations)\b" + _TALK
@@ -420,7 +420,19 @@ def _wired(text: str) -> bool | None:
     return cable if cable != none else None
 
 
+_PARTNER_AFTER_RE = re.compile(r"(?<=\w)[\s-]+(\d{1,3})(?:\s+['’]07)?\s+[x×]\s+(?=[A-Za-z])", re.IGNORECASE)
+
+
+def _one_collaboration(title: str) -> str:
+    """"Air Force 1 x Stussy" without the "x": the number is the shoe's, not a count. "Bundle 2 x Nike Dunk" stays two."""
+    m = _PARTNER_AFTER_RE.search(title)
+    if m and (is_worn(title) or "lego" in title.lower()) and any(model.rstrip("v").endswith(m[1]) for model in streetwear.read(title[:m.end(1)]).models):
+        return f"{title[:m.end()].rstrip(' xX×')} and {title[m.end():]}"
+    return title
+
+
 def is_multi(title: str) -> bool:
+    title = _one_collaboration(title or "")
     return bool(_MULTI_RE.search(title or "")) and bool(_MULTI_RE.search(edition_guard.one_thing(title)))
 
 

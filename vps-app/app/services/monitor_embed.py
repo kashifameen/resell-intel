@@ -32,7 +32,7 @@ _STOCK_RE = re.compile(r"^\s*Stock\s*:\s*(\d+)", re.IGNORECASE | re.MULTILINE)
 _ASIN_RE = re.compile(r"^\s*ASIN\s*:\s*([A-Z0-9]{10})\b", re.MULTILINE)
 _SELLER_RE = re.compile(r"^\s*Seller\s*:\s*([^\n]+)", re.IGNORECASE | re.MULTILINE)
 _AMAZON_DP_RE = re.compile(r"/(?:dp|gp/product)/([A-Z0-9]{10})", re.IGNORECASE)
-_CART_RE = re.compile(r"/cart/|/checkout|/gp/aws/cart|addtobasket|add-to-cart|/basket", re.IGNORECASE)
+_CART_RE = re.compile(r"/cart/|/checkout|/gp/aws/cart|addtobasket|add-to-cart|/basket(?!ball)", re.IGNORECASE)
 _RETAILER_LINE_RE = re.compile(r"^\s*Retailer\s*:\s*([^\n]+)", re.IGNORECASE | re.MULTILINE)
 _SOLD_POST_RE = re.compile(r"\bSOLD\s*!", re.IGNORECASE)
 
@@ -129,13 +129,14 @@ _NUM = r"(\d[\d,]*(?:\.\d{1,2})?)(?![\d.])"
 _LOOSE_PRICE_RE = re.compile(_LABEL + rf"(?=£|GBP|[\d,.]+\s*(?:GBP|£))(?:£|GBP)?\s*{_NUM}", re.IGNORECASE | re.MULTILINE)
 _BARE_PRICE_RE = re.compile(_LABEL + r"(\d[\d,]*\.\d{2})(?![\d.])(?!\s*(?:[$€¥%]|[a-z]{3}\b))", re.IGNORECASE | re.MULTILINE)
 _CHANGE_RE = re.compile(_LABEL + rf"(?:£|GBP)\s*{_NUM}[\s*_`]*(?:→|➜|➡️?|⇒|->|=>|>|to)[\s*_`]*(?:£|GBP)\s*{_NUM}", re.IGNORECASE | re.MULTILINE)
+_POUNDS_LAST_RE = re.compile(_LABEL + rf"{_NUM}\s*-{{1,2}}>\s*{_NUM}\s*GBP\b", re.IGNORECASE | re.MULTILINE)  # "Price: 130.0 --> 71.5 GBP"
 _STRUCK_RE = re.compile(r"~~[^~\n]*~~")
 _UK_URL_RE = re.compile(r"https?://(?:[^/\s]+\.uk(?=[/:?\s]|$)|uk\.|[^\s]*/en-gb\b)", re.IGNORECASE)
 
 
 def read_price(text: str, shop_url: str = "") -> tuple[float | None, float | None]:
     """(price now, price before the change) from the post's labelled price. Pounds only; a bare number needs a UK shop."""
-    m = _CHANGE_RE.search(text)  # "Price: £20 -> £12"
+    m = _CHANGE_RE.search(text) or _POUNDS_LAST_RE.search(text)  # "Price: £20 -> £12"
     if m:
         return _num(m.group(2)), _num(m.group(1))
     m = _PRICE_RE.search(text)
@@ -184,7 +185,7 @@ _OWN_LINES = {brand: re.compile(rf"\b(?:{lines})\b", re.IGNORECASE) for brand, l
     "nintendo": r"switch\s*(?:2|oled|lite|console)|pok[eé]mon|mario|zelda", "sony": r"play\s?station|ps\s?[45]|dualsense", "microsoft": "xbox",
     "games workshop": "warhammer", "wizards of the coast": _MAGIC, "hasbro": _MAGIC, "the pokemon company": r"pok[eé]mon", "bandai": _GUNDAM,
     "konami": r"yu-?gi-?oh", "mattel": r"hot\s+wheels|barbie", "valve": r"steam\s+deck", "meta": "quest", "ravensburger": "lorcana",
-    "pop mart": "labubu"}.items()}
+    "pop mart": "labubu", **dict.fromkeys(("comme des garcons", "comme des garcons play", "comme des garçons", "comme des garçons play"), "cdg")}.items()}
 _SEALED_CARDS_RE = re.compile(r"\b(?:etb|elite\s+trainer|booster\s+(?:box|bundle|pack|display))\b", re.IGNORECASE)
 
 
