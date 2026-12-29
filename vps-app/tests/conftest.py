@@ -60,6 +60,8 @@ def test_settings(tmp_path: Path) -> Settings:
         radar_feed_issue=0,  # never poll GitHub from tests
         backlog_min_priority=0,  # older tests queue plain sample posts
         fast_price_enabled=False,  # tests of the AI route; the fast lane has its own tests
+        sneaker_log_until="2099-12-31",  # the live log stopped on 28 Dec 2026, and its tests would have with it
+        ai_web_search_enabled=True,  # off in production too (29 Dec); tests/test_no_web_search.py has the app without it
         deal_ai_enabled=True,  # the AI route still exists, but is off for channel posts in production
         alert_stock_check_enabled=False,  # no live shop requests from tests
         deal_feeds_enabled=False,  # no live feed reads from tests

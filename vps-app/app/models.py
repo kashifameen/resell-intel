@@ -602,6 +602,7 @@ class SearchMiss(Base):
     title: Mapped[str] = mapped_column(String(200), default="", nullable=False)
     until: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
     best_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # dearest sale, when even that made no profit; else the cheapest, when that made none
+    best_is_dearest: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     few_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # its clean sales, when they were only too few (JSON list)
     seen_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # its clean sales whatever the reason, for services/price_cuts.py
 
@@ -873,7 +874,7 @@ class Raffle(Base):
     sources_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     ask_count: Mapped[int | None] = mapped_column(Integer, nullable=True)  # eBay active listings (asking, not sold)
     ask_median_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
-    valuation_state: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)  # pending/valued/retry/retry2/failed
+    valuation_state: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)  # pending/valued/retry/retry2/failed/unpriced
     source: Mapped[str] = mapped_column(String(16), default="discord", nullable=False, index=True)  # discord / radar
     recommendation: Mapped[str] = mapped_column(String(8), default="", nullable=False)  # enter / maybe / skip / restock
     status: Mapped[str] = mapped_column(String(16), default="open", nullable=False, index=True)  # open / closed

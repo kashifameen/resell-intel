@@ -114,6 +114,7 @@ class SearchGuard:
         self._data.setdefault("spare", 0)  # today's searches out of the part that is not reserved
         self._data.setdefault("lanes", {})  # today's searches of each resell lane by channels that have not proven themselves
         self._data.setdefault("lanes_cuts", 0)  # ... of which for shoes and clothes that are only reduced
+        self._data.setdefault("cuts", 0)  # today's searches made before a big price cut is told
         self._data.setdefault("lanes_shops", 0)  # ... of which by our own shop watchers, who have a slice of their own
         if ebay_uk.COMPSAPI is not None:  # the day's share is let out there
             ebay_uk.COMPSAPI.lanes_aside, ebay_uk.COMPSAPI.lanes_now = self.lanes_aside, self.lanes_now
@@ -141,7 +142,7 @@ class SearchGuard:
         now = self._clock()
         day = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%d")
         if self._data["day"] != day:
-            self._data.update(day=day, today={}, spare=0, lanes={}, lanes_shops=0, lanes_cuts=0)
+            self._data.update(day=day, today={}, spare=0, lanes={}, lanes_shops=0, lanes_cuts=0, cuts=0)
         self._data["recent"] = [r for r in self._data["recent"] if now - r[0] < 3600]
 
     def last_hour(self, channel: str) -> int:
@@ -218,6 +219,10 @@ class SearchGuard:
         return bool(lane) and comps is not None and comps.paid_plan and not self._lane_full(lane) and comps.spare(for_lane=True) > 0
 
     # ---- new shops and the weekly check ----------------------------------------------------------------------
+    def never_early(self, channel: str) -> bool:
+        """The unproven shops live from a slice of their own: no search out of the few for big price cuts, so nothing is different for them."""
+        return self._held(channel)
+
     def _held(self, channel: str) -> bool:
         name = bucket(channel)
         return is_strict(channel) and not (name != WEEKLY_CHECK and any(self.is_proven(f"{name}-{kind}") for kind in SHOP_KINDS))
@@ -290,9 +295,29 @@ class SearchGuard:
         """A post like this never gets a second search, however many are left."""
         return bool(bucket(channel) in self.caps or self._held(channel) or self.lane(channel, title, url, reduced=reduced))
 
+    def cut_searches_left(self) -> int:
+        """How many searches big price cuts may still have today (services/price_cuts.py)."""
+        self._roll()
+        return max(0, self.settings.price_cut_searches_per_day - self._data["cuts"])
+
+    def spend_on_cut(self, channel: str, title: str, *, url: str = "", reduced: bool = False) -> bool:
+        """The ordinary rules (``spend``) leave no search now for what is about to be told as a big price cut. It may have one of the few a day that
+        are taken early from the weaker channels' part of the whole day: never from the reserve, nor from what the shops, the lanes, the hobby
+        boxes and the proven channels have for themselves. The channel's cap an hour and the lanes' caps hold."""
+        comps, own, lane = ebay_uk.COMPSAPI, self.settings, self.lane(channel, title, url, reduced=reduced)
+        cut, total, kept = self._only_reduced(lane, title, url), comps.day_total(), self.set_aside() + self.lanes_aside()
+        if self.cut_searches_left() <= 0 or self._held(channel) or self.last_hour(channel) >= self.cap(channel, title, url) or lane and self._lane_full(lane, reduced=cut) \
+                or (1 - own.search_reserve_share) * total - kept - self.spare_used() < 1 \
+                or comps.left_today() - own.search_keep_for_boxes - own.search_keep_for_proven * total - kept < 1:
+            return False
+        self._book(channel, lane, cut)
+        self.note(channel, 1, big_cut=True)
+        self.stats["big_cut_searches"] += 1
+        return True
+
     def spend(self, channel: str, title: str, *, second: bool = False, url: str = "", reduced: bool = False) -> str:
         """"" and the search is counted, or why this post may not have one. ``url``: the shop, which can say what lane it is."""
-        name, why, comps, lane = bucket(channel), "", ebay_uk.COMPSAPI, self.lane(channel, title, url, reduced=reduced)
+        why, comps, lane = "", ebay_uk.COMPSAPI, self.lane(channel, title, url, reduced=reduced)
         cut = self._only_reduced(lane, title, url)
         if self.last_hour(channel) >= self.cap(channel, title, url) or (second and self.one_search_only(channel, title, url, reduced=reduced)):
             why = OVER_CAP
@@ -317,14 +342,17 @@ class SearchGuard:
         if why:
             self.stats[why if not second else "second_search_refused"] += 1
             return why
-        self._data["recent"].append([round(self._clock()), name, *([lane] if lane else []), *([CUT] if cut else [])])
-        self._data["lanes_cuts"] += int(cut)
-        self._count_lane(channel, lane, 1)
+        self._book(channel, lane, cut)
         self.note(channel, 1, spare=not self._favoured(channel, title, url))
         return ""
 
-    def refund(self, channel: str, title: str, *, url: str = "", reduced: bool = False) -> None:
-        """That search got no answer, so it was not charged and does not count."""
+    def _book(self, channel: str, lane: str, cut: bool) -> None:
+        self._data["recent"].append([round(self._clock()), bucket(channel), *([lane] if lane else []), *([CUT] if cut else [])])
+        self._data["lanes_cuts"] += int(cut)
+        self._count_lane(channel, lane, 1)
+
+    def refund(self, channel: str, title: str, *, url: str = "", reduced: bool = False, big_cut: bool = False) -> None:
+        """That search got no answer, so it was not charged and does not count. ``big_cut``: ``spend_on_cut`` had given it."""
         lane = self.lane(channel, title, url, reduced=reduced)
         cut = self._only_reduced(lane, title, url)
         entry = [bucket(channel), *([lane] if lane else []), *([CUT] if cut else [])]
@@ -333,7 +361,7 @@ class SearchGuard:
                 del self._data["recent"][i]
                 self._count_lane(channel, lane, -1)
                 self._data["lanes_cuts"] = max(0, self._data["lanes_cuts"] - int(cut))
-                self.note(channel, -1, spare=not self._favoured(channel, title, url))
+                self.note(channel, -1, spare=not self._favoured(channel, title, url), big_cut=big_cut)
                 self.stats["given_back"] += 1
                 return
 
@@ -343,15 +371,17 @@ class SearchGuard:
             self._data["lanes"][lane] = max(0, self._data["lanes"].get(lane, 0) + searches)
             self._data["lanes_shops"] = max(0, self._data["lanes_shops"] + (searches if self._held(channel) else 0))
 
-    def note(self, channel: str, searches: int, *, spare: bool | None = None, title: str = "", url: str = "") -> None:
+    def note(self, channel: str, searches: int, *, spare: bool | None = None, title: str = "", url: str = "", big_cut: bool = False) -> None:
         """Count searches towards the channel's day. The last look at a winner (services/market_check.py) adds its own here,
         with its ``title``: a lane's winner uses its lane's searches of the day too. Not a machine: nearly every one that wins is a
-        reduced one, and a sale day's would leave the Jellycats and records none."""
+        reduced one, and a sale day's would leave the Jellycats and records none. ``big_cut``: one of the few for those, out of the weaker channels' part."""
         self._roll()
         lane = self.lane(channel, title, url) if title else ""
         self._count_lane(channel, "" if lane == BEAUTY_TECH else lane, searches)
         name = bucket(channel)
-        if self._held(channel) if spare is None else spare:
+        if big_cut:
+            self._data["cuts"] = max(0, self._data["cuts"] + searches)
+        if big_cut or (self._held(channel) if spare is None else spare):
             self._data["spare"] = max(0, self._data["spare"] + searches)
         self._data["today"][name] = max(0, self._data["today"].get(name, 0) + searches)
         try:
@@ -387,10 +417,17 @@ class SearchGuard:
             row = db.get(SearchMiss, self._key(product))
             return [SoldCompItem(**sale) for sale in json.loads(row.seen_json or "[]")] if row is not None else []
 
+    def all_lost(self, product: str, pays) -> bool:
+        """Not even the best of its sales leaves a profit at this price. False when that is not known: the sales only disagreed."""
+        with self.session_factory() as db:
+            row = db.get(SearchMiss, self._key(product))
+            return row is not None and row.best_is_dearest and row.best_gbp is not None and not pays(row.best_gbp)
+
     def remember_dead_end(self, product: str, channel: str, title: str, *, thorough: bool = True,
-                          best: float | None = None, few: list[SoldCompItem] | None = None, seen: list[SoldCompItem] | None = None) -> None:
+                          best: float | None = None, few: list[SoldCompItem] | None = None, seen: list[SoldCompItem] | None = None, dearest: bool = False) -> None:
         """``thorough``: every search was tried. If one was held back, the product gets another go tomorrow. So does a hyped
-        one, whoever looked: a shop that saw it on release day must not close it to every other channel for a week."""
+        one, whoever looked: a shop that saw it on release day must not close it to every other channel for a week.
+        ``dearest``: ``best`` is the dearest sale there was, else the cheapest."""
         # An ordinary product from a proven channel: three days. (On 26 Dec nine of #frasers-discount's first twelve searches were repeats
         # of earlier days'; but a launch that no list knows yet gains sales within days, and those channels are where it is posted.)
         soon = not thorough or is_hype(title) or opens_reserve(title) or is_release_box(title)
@@ -399,7 +436,7 @@ class SearchGuard:
         with self.session_factory() as db:
             db.execute(delete(SearchMiss).where(SearchMiss.until < now))
             db.merge(SearchMiss(key=self._key(product), title=title[:200], until=now + timedelta(days=days),
-                                best_gbp=best, few_json=None if few is None else json.dumps([sale.model_dump() for sale in few]),
+                                best_gbp=best, best_is_dearest=dearest, few_json=None if few is None else json.dumps([sale.model_dump() for sale in few]),
                                 seen_json=json.dumps([sale.model_dump() for sale in seen]) if seen else None))
             db.commit()
         self.stats["dead_ends_noted"] += 1
@@ -417,5 +454,6 @@ class SearchGuard:
                 "lane_caps": {lane: f"{hour}/{day}" for lane, (hour, day) in self.lane_caps.items()},
                 "lane_cap_all": f"{self.lane_cap_all[0]}/{self.lane_cap_all[1]}",
                 "set_aside_for_lanes": self.lanes_aside() if paid else 0,
+                "big_price_cuts": f"{self._data['cuts']}/{self.settings.price_cut_searches_per_day}",
                 "weaker_channels_today": self.spare_used(), "weaker_channels_may_use_now": ebay_uk.COMPSAPI.spare() if paid else 0,
                 "all_but_proven_may_use_now": ebay_uk.COMPSAPI.on_pace() if paid else 0}

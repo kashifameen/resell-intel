@@ -468,7 +468,7 @@ def hit_alert(hit: WatchHit) -> tuple[str, str]:
         return (f"{hit.tag or 'LIMITED EDITION'}: {hit.term[:70]} - {price}" + (f" at {hit.shop}" if hit.shop else ""),
                 "\n".join(line for line in (hit.term, known, f"{value}. {_LIMITED_SAYS.get(hit.tag, 'A limited edition by its title')}: check what other sellers ask for it before you buy", price, hit_line(hit),
                                             codes_line(list(hit.codes)), f"Seen in #{hit.channel_name}") if line))
-    if hit.source == "cut":  # services/price_cuts.py: nobody asked eBay, and it says so
+    if hit.source == "cut":  # services/price_cuts.py: it says what eBay's sales were, or that nobody could ask
         off = f"{(1 - hit.price_gbp / hit.was_price_gbp) * 100:.0f}% off" if hit.was_price_gbp and hit.was_price_gbp > hit.price_gbp else ""
         return (f"{hit.tag or 'BIG PRICE CUT'}: {hit.term[:60]} - {price}" + (f", {off}" if off else "") + (f" at {hit.shop}" if hit.shop else ""),
                 "\n".join(line for line in (f"{price}, was £{hit.was_price_gbp:.2f} ({off})" if off else price, hit.note, hit.term if len(hit.term) > 60 else "",  # a phone shows 240 letters

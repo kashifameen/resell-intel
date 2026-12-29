@@ -506,8 +506,13 @@ Return ONLY a raw JSON object:
                 logger.warning("Radar feed poll failed: %s", exc)
             await asyncio.sleep(max(60, int(self.settings.radar_feed_poll_seconds)))
 
+    @property
+    def on(self) -> bool:
+        """The built-in search. It is a web search, so it needs both switches."""
+        return self.settings.radar_enabled and self.settings.ai_web_search_enabled
+
     async def start(self) -> None:
-        if self.settings.radar_enabled and self._task is None:
+        if self.on and self._task is None:
             self._task = asyncio.create_task(self._loop(), name="release-radar")
         if self.settings.radar_feed_issue and self._feed_task is None:
             self._feed_task = asyncio.create_task(self._feed_loop(), name="release-radar-feed")
@@ -525,11 +530,11 @@ Return ONLY a raw JSON object:
         with self.session_factory() as db:
             upcoming = len(db.execute(select(Raffle.id).where(Raffle.source == "radar", Raffle.status == "open")).all())
         next_run = None
-        if ok is not None and self.settings.radar_enabled:
+        if ok is not None and self.on:
             next_run = (_aware(ok.ran_at) + timedelta(hours=self.interval_hours())).isoformat()
         return {
-            "enabled": self.settings.radar_enabled,
-            "mode": "gemini" if self.settings.radar_enabled else "import",
+            "enabled": self.on,
+            "mode": "gemini" if self.on else "import",
             "last_run": last.ran_at.isoformat() if last else None,
             "last_status": last.status if last else None,
             "upcoming": upcoming,

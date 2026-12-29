@@ -182,6 +182,9 @@ class Settings(BaseSettings):
     apify_auctions_enabled: bool = False
     apify_auction_actor: str = "topapi~ebay-listings-scraper"
     auctions_enabled: bool = True  # match, score and announce the auctions that come in by e-mail
+    # Google searches made by the AI, billed one by one (user, 29 Dec: off). It still reads Scan photos, order e-mails and draw posts, for
+    # next to nothing; what a thing sells for comes from eBay's sales alone. True = search again, inside the month's budget
+    ai_web_search_enabled: bool = False
     deal_ai_enabled: bool = False  # channel posts are priced from eBay sales alone (user, 21 Dec); True = AI for the rest
     # eBay's robots.txt closes its search pages to robots, so they are left alone. True reads them again, through home
     ebay_page_reads: bool = False
@@ -248,10 +251,13 @@ class Settings(BaseSettings):
     drop_superrare_enabled: bool = True  # Super Rare Games' numbered games: one small list an hour, and the pages of new ones
     drop_mattel_enabled: bool = True  # Mattel Creations UK: RLC, Skullector, Elite 64 and what is rationed per customer
     drop_research_enabled: bool = True  # the "drops" list in the release radar's research JSON (needs radar_feed_enabled)
-    # A well-known make far under its old price is told without an eBay check when no search is left for it, and so is
+    # A well-known make far under its old price is told, also without an eBay check when no search is left for it, and so is
     # what makes less than the profit bar when nothing limits it to one each (services/price_cuts.py)
     price_cut_alerts_per_day: int = 6  # 0 = off
     price_cut_min_off_pct: float = 70.0
+    # Before such a cut is told, eBay is asked what it sells for (user, 29 Dec 2026). Out of the weaker channels' part of the day, also when the
+    # clock has not let it out yet; never out of the reserve, and within each channel's own cap an hour
+    price_cut_searches_per_day: int = 8
     deal_feeds_enabled: bool = True
     deal_feed_trending: bool = True  # also read the site-wide "trending" feed (community-voted deals)
     deal_feed_tags: str = (

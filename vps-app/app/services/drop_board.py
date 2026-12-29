@@ -213,7 +213,7 @@ def _of_raffle(row: Raffle, user_id: int, now: datetime) -> Card:
         long_wait=row.preorder_state == "open" and day is not None and is_long_wait(day.isoformat(), today),
         closes=f"{'Closed' if closed else 'Closes'} {_clock(closes)}" if closes and not radar else "",  # (of a release it is the end of its day, for the radar's own use)
         told=was_told(row, user_id), gone=("Released" if radar else "Closed") if closed else "",
-        buy="Where to buy" if radar else "Enter", more_url=f"/raffles?show={row.id}#raffle-{row.id}", more="The estimate", added=aware(row.created_at), at=_release_day(row))
+        buy="Where to buy" if radar else "Enter", more_url=f"/raffles?show={row.id}#raffle-{row.id}", more="The estimate" if row.est_profit_gbp is not None else "Details", added=aware(row.created_at), at=_release_day(row))
 
 
 def _ids(show: str) -> list[str]:

@@ -29,7 +29,7 @@ class IntegrationField:
 
 
 INTEGRATION_FIELDS: tuple[IntegrationField, ...] = (
-    IntegrationField("gemini_api_key", "Gemini API key", True, "Google AI Studio → Get API key. Powers research, scans and receipt reading."),
+    IntegrationField("gemini_api_key", "Gemini API key", True, "Google AI Studio → Get API key. It reads Scan photos, order emails and draw posts."),
     IntegrationField("ms_client_id", "Microsoft app (client) ID", False, "Entra app registration → Overview → Application (client) ID."),
     IntegrationField("ms_client_secret", "Microsoft client secret", True, "Entra app → Certificates & secrets → New client secret → copy the Value."),
     IntegrationField("ms_redirect_uri", "Microsoft redirect URI", False, "Must match the Web redirect URI registered in Entra exactly."),

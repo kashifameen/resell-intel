@@ -73,12 +73,17 @@ def _storage(title: str) -> set[str]:
     return {f"{float(n):g}{unit.lower()}" for n, unit in _STORAGE_RE.findall(title or "")}
 
 
+# "Elite Trainer Box - INVITE ONLY": how it is sold, not what it is. No sale on eBay has those words, so none was ever found
+_BY_INVITE_RE = re.compile(r"[\s\-–—|:,(\[]{1,6}(?:by\s{1,3})?invit(?:e|ation)s?[\s-]{1,3}only[\s)\]!.]{0,6}$", re.IGNORECASE)
+
+
 def plain_title(title: str) -> str:
     """The title without trade marks, a leading "1 ×" and, for a boxed product, its pack count: "Booster Box (36x Packs)" is one
     box, not 36 things."""
     if re.match(r"\W*shark\b", title or "", re.IGNORECASE):
         title = _THE_DUPE_RE.sub("", title)
-    return without_pack_count(card_games.plain(without_box_count(just_one(re.sub(r"[®™©]", " ", title or "")))))
+    title = _BY_INVITE_RE.sub("", title or "")
+    return without_pack_count(card_games.plain(without_box_count(just_one(re.sub(r"[®™©]", " ", title)))))
 
 
 def set_code(title: str) -> str:

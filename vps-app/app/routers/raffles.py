@@ -99,6 +99,7 @@ async def raffles_page(request: Request, radar: str = "", show: str = ""):
                  and i["r"].recommendation != "skip"], key=lambda i: i["r"].preorder_state),
             "radar_status": radar_engine.status() if radar_engine is not None else None,
             "radar_message": RADAR_MESSAGES.get(radar, ""),
+            "web_search": request.app.state.settings.ai_web_search_enabled,
             "is_admin": bool(user and user.is_admin),
             "current_user": user,
             "is_guest": user is None,
@@ -136,7 +137,7 @@ async def run_radar(request: Request):
     if not user.is_admin:
         return RedirectResponse("/raffles", status_code=303)
     radar = request.app.state.release_radar
-    if not radar.settings.radar_enabled:
+    if not radar.on:
         return RedirectResponse("/raffles?radar=off", status_code=303)
     if radar._lock.locked():
         return RedirectResponse("/raffles?radar=busy", status_code=303)

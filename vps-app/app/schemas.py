@@ -109,6 +109,8 @@ class NormalizedLead(BaseModel):
     few_sales: list["SoldCompItem"] = Field(default_factory=list)  # those one or two sales
     unsettled: list["SoldCompItem"] = Field(default_factory=list)  # sales enough, which do not say of which season or release they are (streetwear.py)
     seen_sales: list["SoldCompItem"] = Field(default_factory=list)  # every clean sale eBay showed, also when they settled no price or no profit (price_cuts.py)
+    big_cut: bool = False  # a known make far under its old price, about to be told with a guess: eBay is asked first (price_cuts.py)
+    cut_search: bool = False  # ... and got one of the few searches a day kept for those
     far_below: bool = False  # its few sales, or the other shops, are at over four times its price: a price error or another product
     lookup_failed: bool = False  # set by the fast lane: eBay could not be reached
     no_profit: bool = False  # set when it cannot make money even at the best matching sale: nothing left to check

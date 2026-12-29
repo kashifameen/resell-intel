@@ -4,6 +4,10 @@ The user, 27 Dec, about a YETI straw mug for £8 at Selfridges (it was £42): "g
 in the app". The app had read that post and dropped it: the day's spare eBay searches were being kept for posts more likely to pay.
 A cut this deep says enough by itself. So where a post gets no search, this looks at it for free: no eBay search and no AI.
 
+Since 29 Dec eBay is asked before such a cut is told (``worth_a_look``; config.price_cut_searches_per_day): the worker prices it as any other
+post, and where the ordinary rules leave it no search it gets one of a few a day (search_guard.spend_on_cut): also under £10 and before the clock
+has let one out, but within its channel's own cap an hour and never out of the reserve. A profit over the bar is an ordinary deal alert, a loss is not told. The guess below is for when no search may be had.
+
 It has to be all of these: a shop the app knows, the old price given by the post, 70% off or more, a make that people look for by name
 on eBay (services/makes.py; an old price alone proves nothing: "was £69.99" stood on ten screws), and still worth the trouble when it sells for only 60% of
 the old price, for the lowest price another UK shop asks, or for what its eBay sales made (the least of one or two,
@@ -158,24 +162,49 @@ class PriceCuts:
             logger.warning("Could not look at a price cut: %s", exc)
             return ""
 
-    async def _consider(self, lead: NormalizedLead, known: Known | None) -> str:
+    def worth_a_look(self, lead: NormalizedLead) -> bool:
+        """A big price cut that would be told now with a guess of what it sells for: eBay is asked first (the user, 29 Dec 2026, about a coffee
+        grinder: "Why did this not go via eBay to check price", and "yes, check big price cuts on eBay first"). Never raises."""
+        try:
+            if self.settings.price_cut_searches_per_day <= 0 or (found := self._new(lead, None)) is None or not found[2]:
+                return False
+            post, title, _ = found
+            return bool(self._who(title, post, min(self._guesses(title, post)), one=one_each(f"{post.title} {title}", lead.unified_text, lead.channel_name)))
+        except Exception as exc:
+            logger.warning("Could not tell whether a price cut is worth a search: %s", exc)
+            return False
+
+    def _guesses(self, title: str, post: MonitorPost) -> list[float]:
+        """What it may sell for when eBay was not asked: a part of its old price, or what another shop asks for it."""
+        asks = [a["price"] for a in self.history.asks(title, post.retailer or "") if a.get("shop") != "HotUKDeals"] if self.history is not None else []
+        return [post.was_price * SELLS_FOR, *asks]
+
+    def _new(self, lead: NormalizedLead, known: Known | None) -> tuple[MonitorPost, str, bool] | None:
+        """The offer, its name and whether it is a big cut, when it is one to tell of and was not told yet."""
         most, text, urls = self.settings.price_cut_alerts_per_day, lead.unified_text, list(lead.urls or [])
         post = read_monitor_post(text, urls) or read_plain_post(text, urls) if most > 0 else None  # or typed by a person
         if post is None:
-            return ""
+            return None
         cut = is_great_cut(post, text, urls, self.settings.price_cut_min_off_pct)
         if not cut and not (known is not None and known.sells and _can_be_sold_on(post, text, urls)):
-            return ""
+            return None
         title = plain_title(full_title(post.title, text, post.product_url))
         if not title or no_goods(title):
-            return ""  # the post contradicts itself ("100ml", then "Size: 30ml"), or its fields say "Strap only"
+            return None  # the post contradicts itself ("100ml", then "Size: 30ml"), or its fields say "Strap only"
         today, now = datetime.now(LONDON).date().isoformat(), time.time()
         self._told = [t for t in self._told if now - t["at"] < REMEMBERED_DAYS * 86400]
         of_today = [t for t in self._told if t["day"] == today]
         if len(of_today) >= most or not cut and sum(not t["cut"] for t in of_today) >= most // 2:  # half the places are kept for the big cuts
-            return ""
+            return None
         if any(post.price > t["price"] * CHEAPER and self._same(title, t["title"], post.price, t["price"], post.product_url, t["url"]) for t in self._told):
+            return None
+        return post, title, cut
+
+    async def _consider(self, lead: NormalizedLead, known: Known | None) -> str:
+        if (found := self._new(lead, known)) is None:
             return ""
+        (post, title, cut), text = found, lead.unified_text
+        today, now = datetime.now(LONDON).date().isoformat(), time.time()
         sales = sorted(s.price_gbp for s in lead.seen_sales or lead.few_sales if s.price_gbp > 0)
         if known is None and lead.too_few_sales and not sales:
             return ""  # eBay was asked and nobody has sold one: hardly a make people look for
@@ -185,13 +214,13 @@ class PriceCuts:
             checked = "Not a price the app saw people pay on eBay UK: look at what it sells for before you buy several" if not known.real else \
                 "" if count is None else f"{count} sold on eBay UK in the last 30 days"
         else:
-            asks = [a["price"] for a in self.history.asks(title, post.retailer or "") if a.get("shop") != "HotUKDeals"] if self.history is not None else []
+            guess, *asks = self._guesses(title, post)
             made = [] if not sales else [min(sales) if len(sales) < 3 else median_low(sales)]  # of ten sales at £14 to £41, six made £16 or less
-            value = min([post.was_price * SELLS_FOR, *asks, *made])
+            value = min([guess, *asks, *made])
             basis = ("what the cheapest of its few eBay sales made" if len(sales) < 3 else f"what at least half of its {len(sales)} eBay sales made") if value in made else \
                 "the lowest price another UK shop asks" if value in asks else f"{SELLS_FOR * 100:.0f}% of its old price"
             checked = (f"Only {len(sales)} eBay UK sale{'' if len(sales) == 1 else 's'} found" if 0 < len(sales) < 3 else f"{len(sales)} eBay UK sales seen, £{sales[0]:.0f} to £{sales[-1]:.0f}" if sales
-                       else "Not checked on eBay") + ": look at what it sells for before you buy several"
+                       else "eBay could not settle what it sells for" if lead.searched else "Not checked on eBay") + ": look at what it sells for before you buy several"
         doubtful = known is None and value > post.price * MAX_MARKUP  # a £34 speaker that "was £260" never was: the maker asks £55 for it
         doubt = "Its old price looks too high to be true, so no profit is named here" if not sales or median_low(sales) <= post.price * MAX_MARKUP else \
             f"It seems to sell for over {MAX_MARKUP:.0f} times this price: make sure it is the same thing. No profit is named here"
