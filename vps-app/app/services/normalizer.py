@@ -540,6 +540,20 @@ def _said_like_new(text: str) -> bool:
 _THE_BAND_RE = re.compile(r"\b(?:The Used|THE USED)\b|(?<=[/_+-])the[_+-]used(?=[/?#&._+-]|\s|$)")  # in the shop's link too
 
 
+# "Includes game-worn patches", of a sealed box of cards: about a card inside it. A match-worn shirt stays second-hand, and so does a card pulled from a box
+_CARD_MAKER_RE = re.compile(r"\b(?:topps|panini|upper\s+deck|trading\s+cards?)\b", re.IGNORECASE)
+_CARD_BOX_RE = re.compile(r"\b(?:hobby|jumbo|blaster|booster|mega|value)\s+(?:box|case)(?:es)?\b", re.IGNORECASE)
+_OUT_OF_A_BOX_RE = re.compile(r"\b(?:from|out\s+of|pulled|hit)\b[^.\n]{0,40}\b(?:hobby|jumbo|blaster|booster|mega|value)\s+(?:box|case)|\b(?:hobby|jumbo|blaster|booster|mega|value)\s+(?:box|case)(?:es)?\s+(?:pulls?|hits?|breaks?|exclusives?)\b|(?<![\w/])/\s?\d{1,3}\b|\b1\s?(?:/|of)\s?1\b", re.IGNORECASE)
+_WORN_PATCH_RE = re.compile(r"\b(?:game|player|match|race|event)[\s-]+(?:worn|used)\b(?!\s+(?:shirts?|jerseys?|boots?|kits?|gloves?|helmets?|suits?)\b(?!\s+(?:cards?|relics?|patch(?:es)?|swatch(?:es)?|per\s+box)\b))", re.IGNORECASE)
+
+
+def _is_box_of_cards(text: str) -> bool:
+    """The box is what is sold: it stands in the title, or heads a line of its own."""
+    lines = [line.strip(" *_#•-") for line in text.splitlines() if line.strip()]
+    title = next((line for line in lines if line.startswith("Title:")), lines[0] if lines else "")
+    return bool(_CARD_MAKER_RE.search(text)) and not _OUT_OF_A_BOX_RE.search(title if _CARD_BOX_RE.search(title) else text) and (bool(_CARD_BOX_RE.search(title)) or any(map(_CARD_BOX_RE.match, lines)))
+
+
 def is_second_hand(text: str, urls: list[str] | None = None) -> bool:
     """A second-hand listing (Vinted, Depop, used/pre-owned/refurbished...). Only brand-new stock is tracked."""
     text = text or ""
@@ -550,6 +564,8 @@ def is_second_hand(text: str, urls: list[str] | None = None) -> bool:
         if any(h in low for h in SECOND_HAND_HOSTS):
             return True
     text = _NOT_ABOUT_IT_RE.sub(" ", text)
+    if _is_box_of_cards(text):
+        text = _WORN_PATCH_RE.sub(" ", text)
     if _SECOND_HAND_RE.search(text) or _said_like_new(text) or _AMAZON_USED_RE.search(text) and _sold_by_amazon_resale(text):
         return True
     first = text.strip().split("\n", 1)[0]

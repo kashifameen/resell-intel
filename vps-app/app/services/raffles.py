@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.config import Settings
 from app.models import AppSettings, Raffle, User
 from app.schemas import IngestPayload, NormalizedLead
+from app.services import streetwear
 from app.services.ai_budget import AIBudgetExceeded
 from app.services.blocked_log import tidy
 from app.services.ebay_uk import fetch_ebay_uk_active_asks
@@ -379,6 +380,8 @@ def free_to_ask(raffle: Raffle) -> bool:
     asking costs nothing and is over soon, so it is told all the same."""
     if raffle.est_profit_gbp is not None or raffle.recommendation == "skip" or (raffle.source or "") == "radar" or not is_invite_text(raffle.raw_text):
         return False
+    if streetwear.is_ordinary_shoe(raffle.title or "") and streetwear.bought(raffle.title) < streetwear.MANY_BUY:
+        return False  # 29 Dec 2026: of shoes the hyped ones only
     return raffle.hype == "high" if raffle.valuation_state == "valued" else is_hyped_offer(raffle.title or "", raffle.entry_url or "", raffle.raw_text or "")
 
 

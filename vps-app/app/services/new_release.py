@@ -15,7 +15,8 @@ Every one of them is put on /drops first (services/drop_items.py), and its alert
 capped or signed, or by an artist on the user's A-List; the others are only listed (services/scarcity.py).
 
 Shoes and clothes that may sell for more than they cost (services/streetwear.py) are gone before their first sale too: Palace and Oakley's
-33 pieces of 26 Dec 2026 sold out in seven minutes. Every one that a shop has and eBay cannot price yet goes on /drops. The user is told
+33 pieces of 26 Dec 2026 sold out in seven minutes. Every such garment that a shop has and eBay cannot price yet goes on /drops, and of the shoes
+the hyped ones (streetwear.is_hyped, many orders, or sales that would pay). The user is told
 of a collaboration, or of what the checkout logs are full of: once per collection, not once per hoodie, and a few a day at most. A drop
 that is still to come (services/drop_day.py) is told as that, and the day it opens it is told again whatever else that day had.
 """
@@ -127,7 +128,7 @@ _GAMES_SHOPS = {"Nintendo", "GAME", "HMV", "ShopTo", "The Game Collection", "Pla
 # Cards have a rule of their own, and these are ordinary goods with an edition's name on them
 _OTHER_GOODS_RE = re.compile(
     r"\b(?:tcg|trading\s+cards?|booster|elite\s+trainer|topps|panini|lego|funko|monopoly|jigsaw|puzzle|t-?shirts?|hoodies?|mugs?|posters?|key\s?rings?|gift\s?cards?|"
-    r"(?:download|digital)\s+(?:codes?|keys?|copy|edition|version)|(?:carry(?:ing)?|travel|protective|phone)\s+cases?|skins?|grips?|chargers?|cables?|mouse\s?mats?|guide\s?books?|strategy\s+guide|official\s+guide)\b", re.IGNORECASE)
+    r"(?:download|digital)\s+(?:codes?|keys?|copy|version|edition(?!\s+console))|(?:carry(?:ing)?|travel|protective|phone)\s+cases?|skins?|grips?|chargers?|cables?|mouse\s?mats?|guide\s?books?|strategy\s+guide|official\s+guide)\b", re.IGNORECASE)
 
 
 # More goods with an edition's name on them, that stand in every shop all year (found by the review of 25 Dec 2026)
@@ -354,18 +355,27 @@ class NewReleaseAlert:
         sold = sorted(s.price_gbp for s in lead.unsettled)
         if sold:
             said = f"Sold for £{sold[0]:.0f} to £{sold[-1]:.0f} on eBay UK, {streetwear.why_unsettled(title, lead.unsettled)}: value unknown"
+        few = sorted(s.price_gbp for s in lead.few_sales) if lead.too_few_sales and not sold else []
         maybe = bool(sold) and self._makes(None, title, post.price, sold[0]) >= MAYBE_WORTH  # even the cheapest would pay
         orders = streetwear.bought(title)
         ordered = f"{orders} orders in the group's checkout logs since yesterday" if orders >= streetwear.MANY_BUY else ""
         coming = still_to_come(post.title, lead.unified_text, known=drop_items.opens_at(self.session_factory, post.product_url))
         opens = "" if coming is None else f"The shop says: {coming.words}" if coming.words != "Coming soon" else "Coming soon"
         reduced = f"Reduced from £{post.was_price:.2f} ({(1 - post.price / post.was_price) * 100:.0f}% off)" if post.was_price and post.price < post.was_price * 0.95 else ""
+        two_pay = len(few) > 1 and self._makes(None, title, post.price, few[0]) >= MAYBE_WORTH
         value = self._sold_for(title)
-        lost = f"Sold for about £{value:.0f} on eBay UK when it was checked last, which leaves nothing at this price" if value and self._makes(None, title, post.price, value) <= 0 else ""
+        left = self._makes(None, title, post.price, value) if value else 0.0
+        once = value and left >= MAYBE_WORTH and not sold and not few  # what eBay showed just now goes first
+        lost = f"Sold for about £{value:.0f} on eBay UK when it was checked last, which leaves nothing at this price" if value and left <= 0 and not maybe and not two_pay else ""
+        if few and len(few) > 1:
+            said = f"Sold for £{few[0]:.0f} to £{few[-1]:.0f} on eBay UK, only {len(few)} sales so far: value unknown"
+        elif once:
+            said = f"Sold for about £{value:.0f} on eBay UK when it was checked last"
+        quiet = streetwear.is_ordinary_shoe(title) and not (ordered or maybe or two_pay or once)  # not every drop: the user wants the hyped ones. Listed all the same, off the page
         number = self._list(lead, post, drop_items.LIMITED, lane_of(title, post.product_url), title, ". ".join(line for line in (opens, reduced, lost or said, f"{why[:1].upper()}{why[1:]}") if line)[:300],
                             {"out_on": coming.day, "out_at": coming.at[11:], "hour_said": coming.hour_said, "pre_order": True} if coming is not None and coming.day else None)
         collection, today, together = streetwear.collection(title), datetime.now(LONDON).date().isoformat(), streetwear.is_collaboration(title)
-        if not (together or ordered or maybe) or not collection:
+        if quiet or not (together or ordered or maybe) or not collection:
             return ""
         promise = self._limited.get(f"worn|{collection}|soon")
         if coming is not None and promise is not None and number:  # told of already with another piece, and this one's day counts too
@@ -383,7 +393,7 @@ class NewReleaseAlert:
             return ""
         if not (who := self._who_wants(title, post.product_url, number, any_record=True, since=soon if coming is None else 0.0)):
             return ""
-        if value and not (who := self._not_at_a_loss(who, title, post.price, value)):
+        if value and not (maybe or two_pay) and not (who := self._not_at_a_loss(who, title, post.price, value)):
             return ""
         self._limited[key] = {"title": title, "at": time.time(), "day": today, "capped": False, "soon": coming is not None, "worn": True, "tag": tag}  # before the first await
         if coming is not None:

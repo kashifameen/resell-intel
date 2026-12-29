@@ -38,6 +38,7 @@ NOT_FOUND_HOURS = 24  # a tag that answered 404 is not asked for again until the
 FIRST_RUN_HOURS = 6  # on start, only posts from the last few hours (older ones are usually expired)
 _TAG_RE = re.compile(r"^[a-z0-9-]{2,40}$")
 _PRICE_RE = re.compile(r"£\s*(\d[\d,]*(?:\.\d{1,2})?)")
+_THRESHOLD_RE = re.compile(r"(?<!pre-)(?<!pre )\b(?:spend|orders?|purchases?)\s+(?:over\s+|above\s+|of\s+)?£\s*\d[\d,]*(?:\.\d+)?\+?|£\s*\d[\d,]*(?:\.\d+)?\+?\s+(?:min(?:imum)?\s+)?spend\b(?!\s+(?:£|over\b|at\s+least\b|of\b))", re.IGNORECASE)  # "Free delivery with £15 spend"
 _WAS_RE = re.compile(r"(?:\bwas|\bRRP|reduced\s+from|down\s+from|instead\s+of|normally|usually)\s*:?\s*£\s*(\d[\d,]*(?:\.\d{1,2})?)",
                      re.IGNORECASE)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
@@ -80,7 +81,7 @@ def parse_feed(xml_text: str) -> list[dict[str, Any]]:
                 except (TypeError, ValueError):
                     pass
         if not row["price"]:
-            m = _PRICE_RE.search(row["description"]) or _PRICE_RE.search(row["title"])
+            m = next(filter(None, (_PRICE_RE.search(_THRESHOLD_RE.sub(" ", row[part])) for part in ("description", "title"))), None)
             row["price"] = float(m.group(1).replace(",", "")) if m else None
         was = _WAS_RE.search(row["description"]) or _WAS_RE.search(row["title"])
         if was and row["price"]:

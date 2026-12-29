@@ -723,7 +723,7 @@ class DealWorkerPool:
                     told = await heads_up.consider(lead)
                     self.stats["new_release_told"] += bool(told)
                 if not told and not again_later and (lead.not_priced in UNPRICED or lead.too_few_sales or lead.seen_sales
-                                                      or lead.big_cut and not lead.searched and lead.not_priced in (UNSAID, NO_EDGE)):  # (a perfume that does not say its size)
+                                                      or lead.big_cut and not ours and not lead.searched and lead.not_priced in (UNSAID, NO_EDGE)):  # (a perfume that does not say its size)
                     told = await self._tell_price_cut(lead)  # no search was left for it, or eBay did not settle it
                 if lead.not_priced and (told or lead.not_priced != "not_priced_too_cheap" and not ours):
                     self.blocked.add(lead.channel_name, lead.not_priced, post_title(lead.unified_text), lead.unified_text,
@@ -834,7 +834,8 @@ class DealWorkerPool:
             return
         from app.services.free_screen import parse_price, search_phrase
 
-        buy, query = parse_price(lead.unified_text), search_phrase(lead.unified_text)
+        post = read_monitor_post(lead.unified_text, list(lead.urls or []))  # it knows which is the new price in "£189.99 → £115.00"
+        buy, query = post and post.price or parse_price(lead.unified_text), search_phrase(lead.unified_text)
         if buy and buy >= self.settings.backlog_unscreened_min_buy_gbp and len(query) >= 6 \
                 and backlog.offer(lead, buy_price=buy, query=query, est_profit=None):
             self.stats["left_for_claude"] += 1

@@ -29,7 +29,7 @@ from app.models import Drop, DropItem, Raffle
 from app.services import lanes, streetwear
 from app.services.card_box import is_card_product
 from app.services.drop_calendar import LANE_NAMES as CALENDAR_NAMES, full_name, moment, terms, when_label
-from app.services.drop_items import MOST_SHOWN, aware, was_told
+from app.services.drop_items import MOST_SHOWN, aware, is_ordinary_shoe, was_told
 from app.services.normalizer import _CARDS_RE, _LEGO_WORD_RE
 from app.services.raffles import is_invite_text, preorder_label
 from app.services.scarcity import CAPPED, LONDON, UNSTATED, VAULT, artist_in, is_long_wait, is_numbered, last_day, on_list, wait_days
@@ -99,6 +99,11 @@ def is_told(drop: Drop, artists: list[str]) -> bool:
 
 def _is_capped(drop: Drop) -> bool:
     return bool(drop.run_size or drop.numbered or not drop.uncapped and is_numbered(full_name(drop)))  # (the name, for what the version before stored)
+
+
+def is_ordinary_draw(row: Raffle) -> bool:
+    """A draw for a shoe nobody queues for, that not many order and that is not known to pay. (One that a phone was told of stays)"""
+    return (row.est_profit_gbp or 0) <= 0 and not (row.told_to or row.notified_at) and streetwear.is_ordinary_shoe(row.title) and streetwear.bought(row.title) < streetwear.MANY_BUY
 
 
 def is_lego_or_cards(title: str, url: str = "") -> bool:
@@ -260,6 +265,8 @@ def everything(db: Session, user_id: int, artists: list[str], now: datetime | No
     past: list[Card] = []
     rows = db.execute(select(DropItem).where(or_(DropItem.in_stock.is_(True), DropItem.changed_at >= since))).scalars()
     for row in rows:
+        if is_ordinary_shoe(row):
+            continue
         card = _of_item(row, user_id, artists, now)
         if card.gone and ((aware(row.closes_at) or now) < since or row.in_stock and aware(row.seen_at) < since - timedelta(days=STALE_DAYS)):
             continue
@@ -273,7 +280,7 @@ def everything(db: Session, user_id: int, artists: list[str], now: datetime | No
     ended = or_(Raffle.closes_at >= since, and_(Raffle.closes_at.is_(None), Raffle.created_at >= since - timedelta(days=7)))  # (without a time it is closed after a week)
     for row in db.execute(select(Raffle).where(or_(Raffle.status == "open", ended))).scalars():
         told = bool(row.told_to or row.notified_at or row.preorder_alert_at)
-        if is_lego_or_cards(row.title, row.entry_url) or row.recommendation == "skip" and not told:
+        if is_lego_or_cards(row.title, row.entry_url) or row.recommendation == "skip" and not told or is_ordinary_draw(row):
             continue
         card = _of_raffle(row, user_id, now)
         if card.gone and not told and (row.source == "radar" or row.closes_at is None):  # it is out, or another monitor's post of a draw that is listed

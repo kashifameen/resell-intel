@@ -15,7 +15,7 @@ from app.models import Deal, Raffle, SearchMiss
 from app.services.ai_budget import AIBudget, AIBudgetExceeded
 from app.services import ebay_uk
 from app.services.product_key import plain_title
-from app.services.research import MarketResearchEngine
+from app.services.research import ListingImage, MarketResearchEngine
 from app.services.same_item import search_words
 from app.services.search_guard import SearchGuard
 from app.services.worker import reanalyze_deal
@@ -401,3 +401,43 @@ def test_a_light_kits_new_try_leaves_the_deal_alone(app, test_settings, monkeypa
     engine = MarketResearchEngine(test_settings, genai_client=Model({**SHELF, "category": "lego", "title": LEGO, "brand": "LEGO", "buy_price_gbp": 40.0}))
     done, words = asyncio.run(reanalyze_deal(engine, app.state.session_factory, test_settings, "kit"))
     assert not done and asked == [] and "things made for a LEGO set are not priced here" in words.replace("Things", "things")
+
+
+@pytest.mark.parametrize("post", ["LEGO Orient Express £250 will look great in a display cabinet https://www.smythstoys.com/x", "Title: LEGO Ideas Orient Express\nPrice: £250\nDescription: Batteries for the LEGO set are not included"])
+def test_a_set_whose_number_is_only_on_its_photo_is_priced_whatever_else_the_post_says(app, test_settings, monkeypatch, post):
+    done, words, asked = again_from_its_photo(app, test_settings, monkeypatch, post)
+    assert done and "£441.00" in words and asked == ["lego 21344"]
+
+
+@pytest.mark.parametrize("post", ["Title: Light Kit for LEGO Ideas Orient Express\nPrice: £40", "Title: Display Case for LEGO Ideas Orient Express\nPrice: £40", "**Title:** Light Kit for LEGO Ideas Orient Express\nPrice: £40",
+                                  "LEGO Orient Express light kit £40 https://www.example.com/p/1", "Display case for LEGO Orient Express £40"])
+def test_but_not_what_its_own_title_calls_a_thing_made_for_the_set(app, test_settings, monkeypatch, post):
+    done, words, asked = again_from_its_photo(app, test_settings, monkeypatch, post)
+    assert not done and asked == []
+
+
+def again_from_its_photo(app, test_settings, monkeypatch, post):
+    """"Re-run research" on a deal whose photo alone shows the set's number: (done, what the user is told, the searches)."""
+    title = "LEGO Ideas Orient Express 21344"
+    asked = ebay_sells(monkeypatch, lambda _q: sales(title, 440, 441, 442))
+
+    async def photos(*a, **k):
+        return [ListingImage(url="https://example.com/1.jpg", data=b"x", mime_type="image/jpeg")]
+
+    async def read(**_k):
+        return json.dumps({**SHELF, "category": "lego", "title": title, "brand": "LEGO", "sku": "21344", "buy_price_gbp": 250.0, "search_query": "lego orient express 21344"})
+
+    async def counts(*a, **k):
+        return None, None
+
+    monkeypatch.setattr("app.services.research.fetch_listing_images", photos)
+    monkeypatch.setattr("app.services.research.fetch_ebay_uk_listing_counts", counts)
+    test_settings.ai_web_search_enabled, test_settings.vision_enabled = False, True
+    with app.state.session_factory() as db:
+        db.add(Deal(id="photo", title="LEGO Orient Express", raw_text=post, image_url="https://example.com/1.jpg", buy_price_gbp=250, avg_sold_price_gbp=400, net_profit_gbp=80, net_roi_pct=20, fee_pct_used=0,
+                    fee_amount_gbp=0, shipping_gbp=4, qualified=True, buy_url=SMYTHS))
+        db.commit()
+    engine = MarketResearchEngine(test_settings, genai_client=Model())
+    monkeypatch.setattr(engine, "_generate_with_images", read)
+    done, words = asyncio.run(reanalyze_deal(engine, app.state.session_factory, test_settings, "photo"))
+    return done, words, asked

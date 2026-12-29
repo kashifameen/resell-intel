@@ -32,6 +32,7 @@ logger = logging.getLogger("resell-intel.drop-items")
 AGAIN_DAYS = 14  # what is back after so long is news again
 KEEP_DAYS = 60  # after it sold out or was last seen, as long as an alert about it is kept (services/sent_alerts.py)
 MOST_SHOWN = 40  # items one alert can name in its address
+AFTER_FEES, POSTAGE, WORTH_SHOWING = 0.87, 5, 14  # about what new_release.py asks for (MAYBE_WORTH), whose sum has the user's own fees
 LABEL, SHOP, LIMITED, UNSOLD = "label", "shop", "limited", "unsold"  # who found it: a label's own shop, a record shop, services/new_release.py (two)
 _TEXTS = {"title": 300, "artist": 120, "about": 300, "shop": 160, "said": 200, "note": 300, "out_on": 10, "out_at": 5, "lane": 16, "source": 16, "edition": 12}
 _LEARNT = ("said", "note", "artist", "about", "image", "cart_url", "out_on", "out_at", "run_size", "closes_at")  # nothing said this time does not undo what was
@@ -359,6 +360,15 @@ def note_alerted(session_factory: sessionmaker[Session], number: int, url: str, 
             db.commit()
     except Exception as exc:
         logger.warning("Could not note who was told: %s", exc.__class__.__name__)
+
+
+def is_ordinary_shoe(row: DropItem) -> bool:
+    """Not for the page: a shoe nobody queues for, that not many order and whose sales do not pay. The user, 29 Dec 2026: "only be showing hyped sneaker
+    drops not every drop". It is kept, because its day has to be known, an alert about it still opens it, and the orders may come later."""
+    if row.source != LIMITED or not streetwear.is_ordinary_shoe(row.title) or streetwear.bought(row.title) >= streetwear.MANY_BUY:
+        return False
+    sold = re.search(r"\bSold for (?:about )?£(\d+)", row.note or "")
+    return sold is None or int(sold[1]) * AFTER_FEES - POSTAGE - (row.price_gbp or 0) < WORTH_SHOWING
 
 
 _ONCE_CLAIMED = "A model that sells above the shop's price"

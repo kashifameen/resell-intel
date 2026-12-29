@@ -48,6 +48,9 @@ def is_card_game(title: str) -> bool:
     return bool(_GAME_RE.search(title or "")) and not _NOT_A_GAME_RE.search(title or "")
 
 
+_A_FORM_RE = re.compile(r"\bex\s+box|\bblisters?\b|\btins?\b|\btrainer\b|\betbs?\b|\bbooster\b|\bbundle\b|\bbinder\b|\bposter\b|\bsticker\b|\bdeck\b|\bpremium\b", re.IGNORECASE)
+
+
 def one_name(text: str) -> str:
     """A card game's title (in lower case) with one spelling for the game, the set's code and the kind of box."""
     if not is_card_game(text):
@@ -56,6 +59,8 @@ def one_name(text: str) -> str:
     if "riftbound" in text:  # "Riftbound: League of Legends": sellers leave the second half out
         text = re.sub(r"[-–|:(]?\s*\bleague\s+of\s+legends\b\s*\)?", " ", text)
     text = re.sub(r"\b30th\s+anniversary\b(?!\s+celebration)", "30th celebration", text)  # what sellers call that set
+    if _A_FORM_RE.search(text):  # and Waitrose: "ex Box Greninja 30th Collection Cards". Alone, "30th Collection Box" is a kind of box of its own
+        text = re.sub(r"\b30th\s+collection\b(?!\s+(?:celebration|box))", "30th celebration", text)
     t = _MAGIC_RE.sub("mtg", _PUBLISHER_RE.sub(" ", text) if _CARDS_RE.search(text) else text)
     t = _YUGIOH_RE.sub("yugioh", t if _OTHER_GAME_RE.search(t) else _JUST_MAGIC_RE.sub("mtg", t))
     t = re.sub(r"\betbs?\b", "elite trainer box", re.sub(r"\bupcs?\b", "ultra premium collection", t))
