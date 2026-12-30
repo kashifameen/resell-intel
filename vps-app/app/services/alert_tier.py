@@ -82,6 +82,10 @@ def is_sniper(deal: Any, runtime_settings: Any = None) -> bool:
 
     net = deal.best_exit_net_gbp if getattr(deal, "best_exit_net_gbp", None) is not None else deal.net_profit_gbp
     roi = deal.best_exit_roi_pct if getattr(deal, "best_exit_roi_pct", None) is not None else deal.net_roi_pct
+    buy, inside, counted = float(getattr(deal, "buy_price_gbp", 0) or 0), float(getattr(deal, "cashback_gbp", 0) or 0), _discount(deal)
+    if inside or counted:
+        net = (net or 0.0) - inside + counted
+        roi = net / max(buy - counted, 0.01) * 100.0
     if (net or 0.0) < min_profit or (roi or 0.0) < min_roi:
         return False
     sold_30d = getattr(deal, "sold_30d_count", None)
@@ -92,7 +96,7 @@ def is_sniper(deal: Any, runtime_settings: Any = None) -> bool:
         return False
     if sure.level == LOW:
         return False
-    if floor_net(deal) < min_profit * FLOOR_SHARE:
+    if floor_net(deal) - inside + counted < min_profit * FLOOR_SHARE:
         return False
     return True
 
@@ -175,10 +179,8 @@ def alert_tier(deal: Any) -> Tier:
             return Tier(WATCH, [f"only £{floor:.0f} profit at the cautious price", *reasons])
         if reasons:
             return Tier(HIGH, reasons, sniper=sniper_hit)
-        return Tier(WATCH, ["strong margin, but only one source and under 3 sold prices"])
-    if sniper_hit:
-        return Tier(HIGH, ["sniper instant-buy", *reasons], sniper=True)
-    return Tier(WATCH, reasons or ["moderate margin"])
+        return Tier(WATCH, ["strong margin, but only one source and under 3 sold prices"], sniper=sniper_hit)
+    return Tier(WATCH, reasons or ["moderate margin"], sniper=sniper_hit)
 
 
 def rrp_of(deal: Any) -> float | None:

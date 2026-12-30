@@ -388,14 +388,16 @@ def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High R
     price_line = f"Buy £{deal.buy_price_gbp:.2f} at {deal.retailer}"
     if rrp:
         price_line += f" · RRP £{rrp:.2f} ({(1 - deal.buy_price_gbp / rrp) * 100:.0f}% off)"
-    if sniper:
-        summary_line = f"Buy £{deal.buy_price_gbp:.2f} -> eBay Median £{deal.avg_sold_price_gbp:.2f} -> Net +£{net:.2f} ({roi:.0f}% ROI)"
-    else:
-        summary_line = (f"Raw profit £{net:.2f} ({roi:.0f}% ROI) · {stacked}" if (stacked := stack_line(deal, user_id)) else f"Est. profit £{net:.2f} ({roi:.0f}% ROI)") + f" · sells about £{deal.avg_sold_price_gbp:.2f} on eBay UK"
+    profit_line = (
+        f"Raw profit £{net:.2f} ({roi:.0f}% ROI) · {stacked}"
+        if (stacked := stack_line(deal, user_id))
+        else f"Est. profit £{net:.2f} ({roi:.0f}% ROI)"
+    ) + f" · sells about £{deal.avg_sold_price_gbp:.2f} on eBay UK"
     lines = [
         deal.title[:120],
         price_line,
-        summary_line,
+        *([f"Buy £{deal.buy_price_gbp:.2f} -> eBay Median £{deal.avg_sold_price_gbp:.2f} -> Net +£{net:.2f} ({roi:.0f}% ROI)"] if sniper else []),
+        profit_line,
         f"Stock: {_stock_line(deal)}" + (f" · posted {age_text(deal.posted_at)}" if deal.posted_at else "") + (f" · {tier.why}" if tier.why else ""),
     ]
     if worth := range_line(deal):
