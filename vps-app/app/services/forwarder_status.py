@@ -1,4 +1,6 @@
-"""Is the Discord forwarder alive? Heartbeats + ingest activity, and an admin alert when it goes quiet."""
+"""Is the Discord forwarder alive, and does it still see anything? Heartbeats + ingest activity, and an admin alert when not.
+
+On 30 Dec 2026 its Discord account lost the main server. It stayed online and connected, so for two hours nothing said that no post came in."""
 
 from __future__ import annotations
 
@@ -12,7 +14,15 @@ logger = logging.getLogger("resell-intel.forwarder")
 
 STALE_AFTER = timedelta(minutes=5)  # shown red in Settings
 ALERT_AFTER = timedelta(minutes=15)  # push the admin
+NO_CHANNELS_AFTER = timedelta(minutes=10)  # online, but without a single channel: not a server that is just loading
+NO_POSTS_AFTER = timedelta(hours=2)  # the monitors post several times a minute, day and night
 CHECK_EVERY_SECONDS = 60
+
+SEES_NOTHING = {
+    "no_channels": ("Discord reader sees no channels", "It is online, but its Discord account can no longer see the server, so no posts come in. Open Discord with that account: "
+                    "is the server still in its list, and can you see the channels? The membership may have ended, or the account may have been removed."),
+    "no_posts": ("No Discord posts for 2 hours", "The Discord reader is online, but no post has come in. Open Discord with its account and look whether the monitor channels still show new posts."),
+}
 
 AlertFn = Callable[[str, str], Awaitable[Any]]
 
@@ -42,6 +52,9 @@ class ForwarderMonitor:
         self.last_ingest_at: datetime | None = None
         self._ingests: deque[datetime] = deque()
         self.offline_alerted = False
+        self.blind_alerted = False
+        self._first_heartbeat_at: datetime | None = None
+        self._no_channels_since: datetime | None = None
         self._task: asyncio.Task | None = None
 
     # ---------------------------------------------------------------- inputs
@@ -50,6 +63,11 @@ class ForwarderMonitor:
         allowed = ("connected", "guild", "channels_watched", "last_message_at", "forwarded_1h", "last_catch_up",
                    "ebay_fetches_1h", "ebay_paused_seconds", "ebay_last_status", "second")
         self.heartbeat = {k: payload.get(k) for k in allowed}
+        self._first_heartbeat_at = self._first_heartbeat_at or self.last_heartbeat_at
+        if payload.get("connected") and payload.get("channels_watched") == 0:
+            self._no_channels_since = self._no_channels_since or self.last_heartbeat_at
+        else:
+            self._no_channels_since = None
 
     def record_ingest(self, now: datetime | None = None) -> None:
         now = now or _utcnow()
@@ -62,6 +80,16 @@ class ForwarderMonitor:
             self._ingests.popleft()
 
     # ---------------------------------------------------------------- outputs
+    def sees_nothing(self, now: datetime | None = None) -> str:
+        """Why no post can come in although the forwarder is online: a key of SEES_NOTHING, or "". """
+        now = now or _utcnow()
+        if self.last_heartbeat_at is None or now - self.last_heartbeat_at > STALE_AFTER or not self.heartbeat.get("connected"):
+            return ""
+        if self._no_channels_since is not None and now - self._no_channels_since >= NO_CHANNELS_AFTER:
+            return "no_channels"
+        last = max(filter(None, (self.last_ingest_at, self._first_heartbeat_at)))
+        return "no_posts" if now - last >= NO_POSTS_AFTER else ""
+
     def status(self, now: datetime | None = None) -> dict[str, Any]:
         now = now or _utcnow()
         self._trim(now)
@@ -69,6 +97,7 @@ class ForwarderMonitor:
         healthy = bool(beat_age is not None and beat_age <= STALE_AFTER and self.heartbeat.get("connected"))
         return {
             "connected": healthy,
+            "sees_nothing": self.sees_nothing(now),
             "last_heartbeat_at": self.last_heartbeat_at.isoformat() if self.last_heartbeat_at else None,
             "last_heartbeat_ago": _ago(beat_age) if beat_age is not None else None,
             "guild": self.heartbeat.get("guild") or "",
@@ -87,7 +116,7 @@ class ForwarderMonitor:
         }
 
     async def check(self, now: datetime | None = None) -> str | None:
-        """Alert once when heartbeats stop for ALERT_AFTER, once more when they resume.
+        """Alert once when heartbeats stop for ALERT_AFTER, once more when they resume. The same when it is online but sees nothing.
 
         Never alerts before the first heartbeat since boot, so a forwarder that predates heartbeats stays quiet.
         """
@@ -107,6 +136,12 @@ class ForwarderMonitor:
             self.offline_alerted = False
             event = "recovered"
             title, body = "Discord forwarder back online", "Heartbeats resumed; it catches up on missed messages automatically."
+        elif (why := self.sees_nothing(now)) and not self.blind_alerted:
+            self.blind_alerted = True
+            event, (title, body) = why, SEES_NOTHING[why]
+        elif self.blind_alerted and not why and silent < STALE_AFTER and self.last_ingest_at is not None and now - self.last_ingest_at < STALE_AFTER:
+            self.blind_alerted = False
+            event, title, body = "seeing", "Discord posts are coming in again", "The Discord reader sees the server's channels again."
         if event:
             logger.warning("Forwarder %s", event)
             if self.alert is not None:

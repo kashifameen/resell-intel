@@ -9,7 +9,8 @@ Not who wrote it, and not its words.
 An OFFER is a shop's page, or the same product at the same shop. Posted again within a day it goes on, posted again within three days
 it is no news, on either server. Whether both had it, and who was first, is settled as the posts come in, so what is kept of the main
 server can go after three days. The first three days count for nothing, since nobody knows what the main server had posted before; the
-same after a break of a day. While the second server is silent the main one is not counted either.
+same after a break of a day of either server. While one of them is silent the other is not counted: when the main one is lost, everything
+would be "only on the second".
 
 Posts wait in memory and are counted by a thread every few seconds, so none of the main server's waits for this.
 """
@@ -52,6 +53,7 @@ KEEP = {MAIN: RECENT, OWN: RECENT, SECOND: timedelta(days=60)}
 GOES_ON = timedelta(hours=24)
 SETTLING = RECENT
 SILENT = timedelta(hours=24)
+MAIN_SILENT = timedelta(hours=2)  # its monitors post several times a minute, day and night
 FIRST_WITHIN = 12 * 60  # minutes. Two servers that repeat an offer for days start again at different times, which says nothing about who is faster
 LATE = timedelta(minutes=20)  # (longer than the reader's EDIT_WINDOW, or every edit would be late.) The reader caught up on it after a break. It does so for the main server only, so it tells nothing about who was first
 ELSEWHERE, THIS_OFFER = 1, 2  # what the main server had: the product at another shop, or this very offer
@@ -241,7 +243,11 @@ class ServerCompare:
                     if span is None or now - _aware(span.last_at) > SILENT:  # its first post, or the first after a break: what the main server had before is not known
                         db.add(span := ServerSpan(server=self._mark(SECOND), counts_from=now + SETTLING, last_at=now))
                     span.last_at = max(_aware(span.last_at), now)
-                counts = channel is not None and not late and span is not None and now >= _aware(span.counts_from) and now - _aware(span.last_at) <= SILENT
+                elif server == MAIN and span is not None:
+                    if span.main_at is not None and now - _aware(span.main_at) > SILENT and now - _aware(span.last_at) <= SILENT:
+                        db.add(span := ServerSpan(server=self._mark(SECOND), counts_from=now + SETTLING, last_at=span.last_at))
+                    span.main_at = max(_aware(span.main_at), now) if span.main_at else now
+                counts = channel is not None and not late and span is not None and now >= _aware(span.counts_from) and self._both(span, now)
                 unclear = all(one is None for one, _ in found) and any(why in ("no_price", "no_shop_page") for _, why in found)
                 if counts:
                     before = messages.get(payload.message_id) if payload.message_id else None
@@ -260,6 +266,10 @@ class ServerCompare:
             db.commit()
         self.stats.update(told)
         self._messages = dict(list(messages.items())[-1000:])
+
+    @staticmethod
+    def _both(span: ServerSpan, now: datetime) -> bool:
+        return now - _aware(span.last_at) <= SILENT and span.main_at is not None and now - _aware(span.main_at) <= MAIN_SILENT
 
     def _keep(self, db, server: str, found: dict[str, Any], channel: int, at: datetime, late: bool, counts: bool) -> bool:
         """Note the product. True when this server had not posted the offer in the last three days."""
@@ -355,15 +365,17 @@ class ServerCompare:
         leads, per_channel, alone, totals, winners = [], defaultdict(Counter), {}, Counter(), Counter()
         with self.session_factory() as db:
             mark = self._mark(SECOND)
-            spans = [(_aware(s.counts_from), _aware(s.last_at)) for s in db.execute(select(ServerSpan).where(ServerSpan.server == mark).order_by(ServerSpan.id)).scalars()]
+            heard = db.execute(select(ServerSpan).where(ServerSpan.server == mark).order_by(ServerSpan.id)).scalars().all()
+            spans = [(_aware(s.counts_from), min(_aware(s.last_at), _aware(s.main_at or s.counts_from))) for s in heard]  # as long as both were heard
+            main_silent = bool(heard) and (heard[-1].main_at is None or now - _aware(heard[-1].main_at) > MAIN_SILENT)
             channels = db.execute(select(ServerChannel).where(ServerChannel.server == mark).order_by(ServerChannel.different.desc(), ServerChannel.posts.desc(), ServerChannel.id)).scalars().all()
-            silent = bool(spans) and now - spans[-1][1] > SILENT
-            if spans and not silent:
+            silent = bool(heard) and now - _aware(heard[-1].last_at) > SILENT
+            if heard and self._both(heard[-1], now):
                 spans[-1] = (spans[-1][0], now)
             counted = [(begun, until) for begun, until in spans if until >= begun]
             start = counted[0][0] if counted else spans[-1][0] if spans else None
             if not counted:
-                return {"on": True, "since": start.isoformat() if start and not silent else None, "silent_since": spans[-1][1].isoformat() if silent else None, "counting": False, "channels": [self._row(c, Counter()) for c in channels]}
+                return {"on": True, "since": start.isoformat() if start and not silent else None, "silent_since": _aware(heard[-1].last_at).isoformat() if silent else None, "main_silent": main_silent, "counting": False, "channels": [self._row(c, Counter()) for c in channels]}
             main = db.execute(select(ServerChannel.channel_id, ServerChannel.name, ServerChannel.different).where(ServerChannel.server == self._mark(MAIN))).all()
             deals = db.execute(select(Deal.title, Deal.buy_url, Deal.buy_price_gbp, Deal.net_profit_gbp, Deal.qualified, Deal.channel_id, Deal.channel_name, Deal.ingested_at)
                                .where(Deal.ingested_at >= start - KEEP[SECOND], Deal.avg_sold_price_gbp > 0).order_by(Deal.ingested_at.desc())).all()
@@ -399,7 +411,7 @@ class ServerCompare:
         winners["found_on_main"] = sum(1 for d in deals if d.qualified and any(a <= _aware(d.ingested_at) <= b for a, b in counted) and (d.channel_id in ids if d.channel_id else d.channel_name in called))
         return {
             "on": True, "since": start.isoformat(), "counting": True, "days": round(sum((b - a).total_seconds() for a, b in counted) / 86400, 1),
-            "silent_since": spans[-1][1].isoformat() if silent else None, "settling_until": spans[-1][0].isoformat() if spans[-1][0] > now and not silent else None,
+            "silent_since": _aware(heard[-1].last_at).isoformat() if silent else None, "main_silent": main_silent, "settling_until": spans[-1][0].isoformat() if spans[-1][0] > now and not silent else None,
             "products": {"main": sum(c.different for c in main), **{k: totals[k] for k in ("second", "on_both", "other_shop", "in_app", "only_second", "still_open")}},
             "who_is_first": {"second": sum(1 for x in leads if x > 0), "main": sum(1 for x in leads if x <= 0),
                              "minutes_second_is_ahead": round(statistics.median(leads), 1) if leads else None},

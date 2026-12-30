@@ -44,12 +44,13 @@ def heard(compare, which, now=NOW, **kw):
     return taken
 
 
-def begin(compare, when, until=None):
-    """The second server is heard for the first time, and somebody chats there until ``until``. The count starts three days later."""
+def begin(compare, when, until=None, servers=(SECOND, MAIN)):
+    """The second server is heard for the first time, and somebody chats on both until ``until``. The count starts three days later."""
     while True:
-        chat = post(at=when, channel="chat")
-        chat["embeds"], chat["content"] = [], "good morning"
-        assert compare.hear(SECOND, IngestPayload(**chat), now=when)
+        for server in servers:
+            chat = post(at=when, channel="chat", **({"server": "Main"} if server == MAIN else {}))
+            chat["embeds"], chat["content"] = [], "good morning"
+            assert compare.hear(server, IngestPayload(**chat), now=when)
         compare.flush(when)
         if until is None or when >= until:
             return
@@ -176,6 +177,37 @@ def test_a_break_before_the_count_began_starts_it_anew(session_factory):
     assert (r["counting"], r["since"], r["silent_since"]) == (False, None, ago(days=5).isoformat())
     begin(compare, ago(days=3), ago(days=1))
     assert (r := compare.report(ago(days=1)))["counting"] is False and r["since"] == NOW.isoformat()
+
+
+def test_without_the_main_server_nothing_is_only_on_the_second(session_factory):
+    """30 Dec 2026: the reader's account lost the main server. Counted on, the second one would have won everything."""
+    compare = ServerCompare(session_factory, SimpleNamespace(second_server="Second Test Server"))
+    begin(compare, ago(days=8), ago(days=2))
+    begin(compare, ago(days=2), ago(hours=1), servers=(SECOND,))
+    heard(compare, SECOND, ago(days=2) + timedelta(hours=1), **LEGO)
+    for hours, one in ((40, {}), (20, DYSON)):
+        heard(compare, SECOND, ago(hours=hours), **one)
+    r = compare.report(NOW)
+    assert (r["products"]["second"], r["products"]["only_second"], r["days"], r["main_silent"], r["silent_since"]) == (1, 1, 3.0, True, None)
+    begin(compare, NOW, NOW + timedelta(days=4))  # back after two days: what it had posted meanwhile is not known
+    heard(compare, SECOND, NOW + timedelta(days=1), **DYSON)
+    r = compare.report(NOW + timedelta(days=1))
+    assert (r["products"]["second"], r["days"], r["main_silent"], r["settling_until"]) == (1, 3.0, False, (NOW + timedelta(days=3)).isoformat())
+    heard(compare, SECOND, NOW + timedelta(days=4), **DYSON)
+    r = compare.report(NOW + timedelta(days=4))
+    assert (r["products"]["second"], r["days"], r["settling_until"]) == (2, 4.0, None)
+
+
+def test_a_short_break_of_the_main_server_is_left_out_and_starts_nothing_anew(session_factory):
+    compare = ServerCompare(session_factory, SimpleNamespace(second_server="Second Test Server"))
+    begin(compare, ago(days=5), ago(hours=8))
+    begin(compare, ago(hours=8), ago(hours=1), servers=(SECOND,))
+    heard(compare, SECOND, ago(hours=5), **DYSON)
+    assert compare.report(ago(hours=4))["main_silent"] is True and counts(compare, ago(hours=4)) == {}
+    begin(compare, ago(minutes=5), servers=(MAIN,))
+    heard(compare, SECOND, ago(minutes=2), **LEGO)
+    r = compare.report(NOW)
+    assert (r["products"]["only_second"], r["main_silent"], r["settling_until"], r["days"]) == (1, False, None, 2.0)
 
 
 def test_leads_of_more_than_half_a_day_say_nothing(compare):
@@ -386,7 +418,7 @@ def test_another_server_starts_afresh_and_the_first_is_found_again(compare):
     compare.settings.second_server = "Another One"
     assert heard(compare, SECOND, NOW, **LEGO) is False  # the reader still sends the old one's posts for a moment
     assert compare.store_channels([{"id": "1", "name": "x"}], "Second Test Server") == 0
-    assert compare.report(NOW) == {"on": True, "since": None, "silent_since": None, "counting": False, "channels": []}
+    assert compare.report(NOW) == {"on": True, "since": None, "silent_since": None, "main_silent": False, "counting": False, "channels": []}
     compare.settings.second_server = " second  test SERVER "
     assert counts(compare) == {"second": 1, "only_second": 1}
 
@@ -651,6 +683,21 @@ async def test_the_main_servers_posts_go_the_same_way_as_ever(second):
     await reader(main, guild(2, "Second Test Server"), http=http, second=second).on_message(message(main))
     await asyncio.sleep(0.05)
     assert [url for url, *_ in http.sent] == ["https://deals.example.com/api/ingest"]
+
+
+@pytest.mark.asyncio
+async def test_back_in_the_main_server_it_fetches_what_it_missed():
+    main, other = guild(1, "Main"), guild(2, "Second Test Server")
+    client, fetched = reader(main, other), []
+
+    async def catch_up(g, **kw):
+        fetched.append(g.name)
+
+    client.catch_up = catch_up
+    for joined in (other, main):
+        await client.on_guild_join(joined)
+    await asyncio.sleep(0)
+    assert fetched == ["Main"]
 
 
 @pytest.mark.asyncio

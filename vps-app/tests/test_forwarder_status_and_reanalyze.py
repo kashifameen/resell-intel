@@ -60,6 +60,61 @@ def test_offline_alert_once_then_recovery():
     assert alerts == ["Discord forwarder offline", "Discord forwarder back online"]
 
 
+def _beats(mon, minutes, channels):
+    """A heartbeat every five minutes up to ``minutes`` after T0, with a check after each: what was told, and when."""
+    async def go():
+        told = []
+        for m in range(0, minutes + 1, 5):
+            now = T0 + timedelta(minutes=m)
+            mon.record_heartbeat({"connected": True, "channels_watched": channels(m)}, now=now)
+            if event := await mon.check(now):
+                told.append((m, event))
+        return told
+
+    return asyncio.run(go())
+
+
+def test_a_reader_that_lost_its_server_is_told_although_it_is_online():
+    """30 Dec 2026, 16:46 UTC: 0 channels, "connected", and two hours without a post or a word about it."""
+    alerts = []
+
+    async def alert(title, body):
+        alerts.append((title, body))
+
+    mon = ForwarderMonitor(alert=alert)
+    mon.record_ingest(now=T0)
+    assert _beats(mon, 300, lambda m: 484 if m < 20 or m >= 200 else 0) == [(30, "no_channels")]  # once, and not "back" before a post comes in
+    assert "still in its list" in alerts[0][1]
+    assert mon.status(T0 + timedelta(minutes=300))["connected"] is True and mon.status(T0 + timedelta(minutes=300))["sees_nothing"] == "no_posts"
+    mon.record_ingest(now=T0 + timedelta(minutes=301))
+    assert asyncio.run(mon.check(T0 + timedelta(minutes=302))) == "seeing"
+    assert [title for title, _ in alerts] == ["Discord reader sees no channels", "Discord posts are coming in again"]
+
+
+def test_no_post_for_two_hours_is_told_too():
+    mon = ForwarderMonitor()
+    mon.record_ingest(now=T0 - timedelta(minutes=30))
+    assert _beats(mon, 240, lambda m: 484) == [(120, "no_posts")]  # two hours after the app first heard the reader, or after the last post
+
+
+def test_a_reader_that_is_loading_or_posting_is_not_told():
+    mon = ForwarderMonitor()
+    assert _beats(mon, 110, lambda m: 0 if m < 10 else 484) == []  # just started: the server's channels come a moment later
+    old = ForwarderMonitor()
+    assert _beats(old, 60, lambda m: None) == []  # a reader that does not say how many
+    mon.record_ingest(now=T0 + timedelta(minutes=115))
+    assert mon.sees_nothing(T0 + timedelta(minutes=112)) == ""
+
+
+def test_the_settings_page_says_that_the_reader_sees_nothing(client: TestClient, app):
+    mon, now = app.state.forwarder_monitor, datetime.now(timezone.utc)
+    for minutes in (12, 0):
+        mon.record_heartbeat({"connected": True, "channels_watched": 0}, now=now - timedelta(minutes=minutes))
+    page = client.get("/settings").text
+    assert "Online, but it sees no channels" in page and "● Connected" not in page
+    assert client.get("/health").json()["discord"]["sees_nothing"] == "no_channels"
+
+
 # ---------------------------------------------------------------- re-run research
 
 def _seed_deal(app) -> int:

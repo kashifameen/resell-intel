@@ -15,6 +15,9 @@
     <p class="mt-1 text-xs text-slate-500">Name one in Settings → Integrations, under "Second Discord server to compare".</p>
     {% endif %}
   </div>
+  {% if report.main_silent %}
+  <div class="glass-card rounded-2xl border border-amber-500/40 p-4 text-sm text-amber-200">Nothing has come from the main server for two hours or more, so nothing is counted: everything would look as if only the second one had it. Look at "Discord forwarder" in Settings.</div>
+  {% endif %}
   {% if report.silent_since and not report.counting %}
   <div class="glass-card rounded-2xl border border-slate-800/90 p-4 text-sm text-slate-300">Nothing came from the second server for more than a day. The count starts three days after it is back.</div>
   {% elif report.since and not report.counting %}
@@ -23,7 +26,7 @@
   <div class="glass-card rounded-2xl border border-slate-800/90 p-4 space-y-3">
     <h2 class="text-[15px] font-bold text-white">After {{ report.days }} days</h2>
     {% if report.silent_since %}<p class="text-xs text-amber-300">Nothing came from the second server for more than a day, so neither server is counted until it is back.</p>
-    {% elif report.settling_until %}<p class="text-xs text-amber-300">The second server was silent for a while. The count goes on three days after it came back.</p>{% endif %}
+    {% elif report.settling_until %}<p class="text-xs text-amber-300">One of the servers was silent for a day. The count goes on three days after it came back.</p>{% endif %}
     <div class="grid grid-cols-2 gap-2 text-center text-xs sm:grid-cols-3">
       {{ tile("Offers, main server", report.products.main) }}{{ tile("Offers, second server", report.products.second) }}{{ tile("Only on the second", report.products.only_second) }}
       {{ tile("On both", report.products.on_both) }}{{ tile("Main had it at another shop", report.products.other_shop) }}{{ tile("The app found it itself", report.products.in_app) }}

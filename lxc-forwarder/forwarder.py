@@ -460,6 +460,12 @@ class ReadOnlyForwarderClient(discord.Client):
             self._second_times.popleft()
         return {"found": guild is not None, "several": len(self._fits_second()) > 1, "channels": len(getattr(guild, "text_channels", []) or []) if guild is not None else 0, "sent_1h": len(self._second_times)}
 
+    async def on_guild_join(self, guild: Any) -> None:
+        """The account is back in the main server: fetch what was posted in the last hours, as after a reconnect."""
+        if self.target_guild_id and int(getattr(guild, "id", 0)) == self.target_guild_id:
+            logger.info("Back in the target guild: catching up")
+            asyncio.create_task(self.catch_up(guild))
+
     async def on_message(self, message: discord.Message) -> None:
         if self._of_second(message):
             asyncio.create_task(self.send_second(build_payload(message)))
