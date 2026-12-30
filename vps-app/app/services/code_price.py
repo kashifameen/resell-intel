@@ -40,7 +40,6 @@ def needs_unposted_code(deal) -> bool:
     if not _is_argos(deal):
         return False
     from app.services.checkout import codes_of
-    from app.services.monitor_embed import read_monitor_post
 
     if codes_of(deal):
         return False
@@ -48,10 +47,6 @@ def needs_unposted_code(deal) -> bool:
     if price_without_code(price):
         return True
     if _DISCOUNT_CHANNEL_RE.search(getattr(deal, "channel_name", "") or ""):
-        return True
-    post = read_monitor_post(getattr(deal, "raw_text", "") or "")
-    was = post.was_price if post is not None else None
-    if was and price > 0 and (was - price) / was >= 0.25:
         return True
     return False
 
