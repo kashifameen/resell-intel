@@ -60,15 +60,13 @@ def _narrowed(query, user: User, *, active_filter: str, active_category: str, so
     if active_filter == "high_roi":
         query = query.where(Deal.qualified.is_(True))
     elif active_filter == "high_value":
-        from app.services.alert_tier import HIGH_MIN_PROFIT_GBP, HIGH_MIN_ROI_PCT
+        from app.services.alert_tier import HIGH_MIN_PROFIT_GBP
         from app.services.sales_speed import STEADY_FROM
 
         eff_net = func.coalesce(Deal.best_exit_net_gbp, Deal.net_profit_gbp, 0.0)
-        eff_roi = func.coalesce(Deal.best_exit_roi_pct, Deal.net_roi_pct, 0.0)
         query = query.where(
             Deal.qualified.is_(True),
             eff_net >= HIGH_MIN_PROFIT_GBP,
-            eff_roi >= HIGH_MIN_ROI_PCT,
             func.coalesce(Deal.sold_30d_count, 0) >= STEADY_FROM,
         )
     elif active_filter == "gems":

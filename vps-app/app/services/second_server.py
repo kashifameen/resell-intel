@@ -516,9 +516,7 @@ class ServerCompare:
                 continue
             winners["found_on_main"] += 1
             d_net = float(d.best_exit_net_gbp if d.best_exit_net_gbp is not None else (d.net_profit_gbp or 0.0))
-            d_buy = float(d.buy_price_gbp or 0.0)
-            d_roi = (d_net / d_buy * 100.0) if d_buy > 0 else 0.0
-            d_high_fast = d_net >= HIGH_VALUE_PROFIT_GBP and d_roi >= HIGH_VALUE_ROI_PCT and (d.sold_30d_count or 0) >= STEADY_FROM
+            d_high_fast = d_net >= HIGH_VALUE_PROFIT_GBP and (d.sold_30d_count or 0) >= STEADY_FROM
             winners["high_fast_main"] += d_high_fast
             d_cat = d.category if d.category in CATEGORY_LABELS else "other"
             cat_counts[d_cat]["main_deals"] += 1
@@ -685,7 +683,7 @@ class ServerCompare:
                 priced += 1
                 if roi.qualified:
                     wins += 1
-                    if profit_gbp >= HIGH_VALUE_PROFIT_GBP and roi.net_roi_pct >= HIGH_VALUE_ROI_PCT and (sold_30d or 0) >= STEADY_FROM:
+                    if profit_gbp >= HIGH_VALUE_PROFIT_GBP and (sold_30d or 0) >= STEADY_FROM:
                         hv_fast += 1
             with self.session_factory() as db:
                 row = db.get(ServerPost, row_id)
@@ -714,7 +712,7 @@ class ServerCompare:
                 "only_here": count["only_here"], "first": count["first"]}
 
     @staticmethod
-    def _worth(deals, bar: tuple[float, float], high_bar: tuple[float, float] = (HIGH_VALUE_PROFIT_GBP, HIGH_VALUE_ROI_PCT)):
+    def _worth(deals, bar: tuple[float, float], high_profit: float = HIGH_VALUE_PROFIT_GBP):
         """What an offer would earn at ITS price, from the newest sales the app had looked up already (or a capped sample):
         (profit, passes_bar, high_value_fast, sold_30d)."""
         known: dict[str, tuple[float, float, int | None]] = {}
@@ -738,7 +736,7 @@ class ServerCompare:
                 return None, False, False, getattr(row, "sampled_sold_30d", None)
             roi = profit / row.price_gbp * 100.0
             pays = profit >= bar[0] and roi >= bar[1]
-            high_fast = pays and profit >= high_bar[0] and roi >= high_bar[1] and (sold_30d is not None and sold_30d >= STEADY_FROM)
+            high_fast = pays and profit >= high_profit and (sold_30d is not None and sold_30d >= STEADY_FROM)
             return profit, pays, high_fast, sold_30d
 
         return worth

@@ -184,6 +184,8 @@ def test_dashboard_high_value_filter_and_value_sort(app, client):
     with sf() as db:
         db.add(_deal(title="Fast Big Flip Pokemon ETB", buy=50.0, sold=120.0, net=45.0, roi=90.0, sold_30d=15,
                      url="https://www.smythstoys.com/uk/en-gb/p/1", ingested_at=now - timedelta(minutes=10)))
+        db.add(_deal(title="High Ticket Console £35 Profit", buy=150.0, sold=215.0, net=35.0, roi=23.3, sold_30d=10,
+                     url="https://www.smythstoys.com/uk/en-gb/p/4", ingested_at=now - timedelta(minutes=8)))
         db.add(_deal(title="Slow Big Flip Collector Box", buy=50.0, sold=130.0, net=50.0, roi=100.0, sold_30d=1,
                      url="https://www.smythstoys.com/uk/en-gb/p/2", ingested_at=now - timedelta(minutes=5)))
         db.add(_deal(title="Fast Small Flip Booster Pack", buy=20.0, sold=45.0, net=18.0, roi=90.0, sold_30d=25,
@@ -193,6 +195,7 @@ def test_dashboard_high_value_filter_and_value_sort(app, client):
     r_hv = client.get("/?filter=high_value")
     assert r_hv.status_code == 200
     assert "Fast Big Flip Pokemon ETB" in r_hv.text
+    assert "High Ticket Console £35 Profit" in r_hv.text  # £30+ net & 3+ sold/30d qualifies even under 40% ROI
     assert "Slow Big Flip Collector Box" not in r_hv.text
     assert "Fast Small Flip Booster Pack" not in r_hv.text
 
