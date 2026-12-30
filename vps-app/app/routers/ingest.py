@@ -15,7 +15,7 @@ from fastapi import APIRouter, Header, HTTPException, Request, status
 from sqlalchemy import select
 
 from app.models import Raffle
-from app.schemas import ChannelCatalogue, ForwarderHeartbeat, IngestPayload
+from app.schemas import ChannelCatalogue, ForwarderHeartbeat, IngestPayload, SecondCatalogue
 from app.services.demand import is_order_log
 from app.services.shop_list import SHOP_GUILD, known_shop, shop_bucket
 from app.services.normalizer import (
@@ -51,6 +51,7 @@ from app.services.drop_day import still_to_come
 from app.services.new_release import is_announced_edition
 from app.services.prefilter import is_bulky, is_hyped_offer, no_margin_at_rrp, old_price
 from app.services.product_memory import post_title
+from app.services.second_server import MAIN, SECOND
 from app.services.said_elsewhere import full_title
 from app.services.stock_words import comes_back, is_sold_out, none_left, says_on_sale
 
@@ -79,7 +80,22 @@ async def forwarder_heartbeat(
     broker = request.app.state.remote_fetch
     broker.paused_until = time.monotonic() + max(0, min(payload.ebay_paused_seconds, 3600))
     await monitor.check()  # sends the "back online" alert straight away
-    return {"status": "ok"}
+    compare = request.app.state.server_compare
+    return {"status": "ok", "second_server": compare.wanted if compare.on else ""}
+
+
+@router.post("/forwarder/second", status_code=status.HTTP_202_ACCEPTED)
+async def second_server_post(payload: IngestPayload, request: Request, x_api_key: str | None = Header(default=None, alias="X-API-Key")) -> dict:
+    """A post of the second Discord server. It is counted, and goes nowhere else."""
+    _require_api_key(request, x_api_key)
+    return {"status": "counted" if request.app.state.server_compare.hear(SECOND, payload) else "off"}
+
+
+@router.post("/forwarder/second/channels", status_code=status.HTTP_202_ACCEPTED)
+async def second_server_channels(catalogue: SecondCatalogue, request: Request, x_api_key: str | None = Header(default=None, alias="X-API-Key")) -> dict:
+    _require_api_key(request, x_api_key)
+    stored = await asyncio.to_thread(request.app.state.server_compare.store_channels, [c.model_dump() for c in catalogue.channels], catalogue.guild)
+    return {"status": "ok", "stored": stored}
 
 
 MAX_RESULT_BYTES = 4 * 1024 * 1024
@@ -157,6 +173,7 @@ async def ingest_discord_message(
     if not request.app.state.settings.discord_posts_enabled:  # switched off on the Settings page
         request.app.state.worker_pool.stats["ingest_discord_switched_off"] += 1
         return {"status": "ignored", "reason": "switched_off"}
+    request.app.state.server_compare.hear(MAIN, payload)  # kept for the count, which a thread does. Nothing while no second server is named
     return await handle_payload(request.app, payload)
 
 

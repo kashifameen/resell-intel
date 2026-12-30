@@ -37,6 +37,7 @@ INTEGRATION_FIELDS: tuple[IntegrationField, ...] = (
     IntegrationField("telegram_bot_token", "Telegram bot token", True, "Optional alerts in Telegram: message @BotFather, send /newbot, and paste the token it gives you."),
     IntegrationField("telegram_chat_id", "Telegram chat ID", False, "Your chat with the bot (send it a message first, then look up your id with @userinfobot)."),
     IntegrationField("discord_webhook_url", "Discord webhook for alerts", True, "Optional alerts in your own Discord server: channel → Edit → Integrations → Webhooks → New webhook → Copy URL."),
+    IntegrationField("second_server", "Second Discord server to compare", False, "The name of a second server your Discord reader's account has joined. Its posts are only counted and compared with the main one: no deals, no alerts, no searches. Another name starts a new count. Clear it to stop."),
     IntegrationField("reddit_client_id", "Reddit app ID", False, "Optional Reddit deals: reddit.com/prefs/apps → create app → type 'script'. The ID is under the app's name."),
     IntegrationField("reddit_client_secret", "Reddit app secret", True, "The 'secret' shown on the same Reddit app. Reddit is only read once both are set."),
     IntegrationField("affiliate_feed_urls", "Affiliate product feed addresses", True, "Optional: Awin → Toolbox → Create-a-Feed → pick the shop, CSV, gzip, and tick merchant_deep_link and "

@@ -1,0 +1,439 @@
+"""Is a second Discord server worth its money? Its posts are counted here and compared with the main one's. Nothing else.
+
+No deal, no alert, no search and no AI comes of a post of the second server. Which server it is stands in Settings > Integrations
+("Second Discord server to compare"), never in the code; the home forwarder is told in the answer to its heartbeat. While it is set,
+the products of the main server (all its channels, also those the app leaves out) and of the app's other sources are noted as well,
+by the same rules: a new product that can be bought, on a shop's page. Kept is what the product is, where and when it was posted.
+Not who wrote it, and not its words.
+
+An OFFER is a shop's page, or the same product at the same shop. Posted again within a day it goes on, posted again within three days
+it is no news, on either server. Whether both had it, and who was first, is settled as the posts come in, so what is kept of the main
+server can go after three days. The first three days count for nothing, since nobody knows what the main server had posted before; the
+same after a break of a day. While the second server is silent the main one is not counted either.
+
+Posts wait in memory and are counted by a thread every few seconds, so none of the main server's waits for this.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+import re
+import statistics
+import threading
+import time
+from collections import Counter, defaultdict, deque
+from datetime import datetime, timedelta, timezone
+from typing import Any
+from urllib.parse import parse_qsl
+
+from sqlalchemy import and_, delete, or_, select
+from sqlalchemy.exc import OperationalError
+
+from app.models import AppSettings, Deal, ServerChannel, ServerPost, ServerSpan
+from app.services.blocked_log import tidy
+from app.services.fast_price import read_plain_post
+from app.services.link_checker import unwrap_affiliate
+from app.services.monitor_embed import read_monitor_post
+from app.services.normalizer import normalize_ingest_payload
+from app.services.one_card import page_of
+from app.services.prefilter import is_bulky
+from app.services.product_key import product_key
+from app.services.safe_web import split_url
+from app.services.shop_list import known_shop
+from app.services.worker import get_admin_user_id
+
+logger = logging.getLogger(__name__)
+
+MAIN, SECOND, OWN = "main", "second", "own"  # own: shops and feeds the app reads by itself
+RECENT = timedelta(days=3)
+KEEP = {MAIN: RECENT, OWN: RECENT, SECOND: timedelta(days=60)}
+GOES_ON = timedelta(hours=24)
+SETTLING = RECENT
+SILENT = timedelta(hours=24)
+FIRST_WITHIN = 12 * 60  # minutes. Two servers that repeat an offer for days start again at different times, which says nothing about who is faster
+LATE = timedelta(minutes=20)  # (longer than the reader's EDIT_WINDOW, or every edit would be late.) The reader caught up on it after a break. It does so for the main server only, so it tells nothing about who was first
+ELSEWHERE, THIS_OFFER = 1, 2  # what the main server had: the product at another shop, or this very offer
+LISTED, WAITING, AT_ONCE = 200, 2_000, 50
+FLUSH_SECONDS, REPORT_SECONDS, STOP_SECONDS = 5, 300, 2
+
+_FOREIGN_RE = re.compile(r"[$€¥]\s?\d|\d\s?(?:[$€¥]|(?:usd|eur|cad|aud|jpy)\b)", re.IGNORECASE)
+_PASSES_TO = {"u", "url", "link", "target", "to", "dest", "destination", "redirect", "redirect_url", "goto", "out", "murl"}
+_SEARCH_RE = re.compile(r"//(?:www\.)?(?:google|bing)\.|/search(?:[/?]|$)", re.IGNORECASE)
+
+
+def _aware(at: datetime) -> datetime:
+    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+
+
+def _posted(payload, now: datetime) -> datetime:
+    try:
+        at = _aware(datetime.fromisoformat((payload.timestamp or "").replace("Z", "+00:00"))).astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return now
+    return at if now - timedelta(days=2) < at <= now else now
+
+
+def _real(url: str) -> str:
+    """The shop's page behind a monitor's link tool ("https://tool.example/redirect?u=https://www.argos.co.uk/product/1"): without it all
+    its products would be one page. A search is no page of a product."""
+    url = unwrap_affiliate(url)
+    if not known_shop(url):
+        carried = {name.lower(): value for name, value in parse_qsl(split_url(url).query) if re.match(r"https?://|www\.", value, re.IGNORECASE)}
+        if carried:
+            shop = next((value for name, value in carried.items() if name in _PASSES_TO), "")
+            url = shop if not shop or "://" in shop else f"https://{shop}"
+    return "" if _SEARCH_RE.search(url) else url
+
+
+def _shop(url: str, page) -> str:
+    host = page.host if page is not None else ""
+    return known_shop("https://www.amazon.co.uk") if re.fullmatch(r"amzn\.\w+|a\.co", host) else (known_shop(url) or host)[:80]
+
+
+def product_in(payload) -> tuple[dict[str, Any] | None, str]:
+    """The product a post offers, or None and why it is none."""
+    from app.routers.ingest import nothing_left  # (it imports this module)
+
+    lead, reason = normalize_ingest_payload(payload)
+    if lead is None:
+        return None, reason or "no_product"
+    text, urls = lead.unified_text, list(lead.urls or [])
+    if nothing_left(text):
+        return None, "sold_out"
+    post = read_monitor_post(text, urls)
+    if post is None or not (post.title and post.price):
+        post = read_plain_post(text, urls) or post
+    if post is None or not post.title:
+        return None, "no_product"
+    if is_bulky(post.title):
+        return None, "bulky"
+    if not post.price and "£" not in text and _FOREIGN_RE.search(text):
+        return None, "foreign"
+    if not post.product_url:
+        return None, "no_shop_page"
+    url = _real(post.product_url)
+    page, product = page_of(url), product_key(post.title, url)
+    own = page.id if page is not None and not page.passes_on else ""
+    if not own and not product:
+        return None, "no_shop_page"  # nothing to know it by when it comes again
+    return {"title": " ".join(tidy(post.title).split())[:200], "price": post.price, "shop": _shop(url or post.product_url, page), "page": own, "product": product}, ""
+
+
+def products_in(payload) -> list[tuple[dict[str, Any] | None, str]]:
+    from app.routers.ingest import split_products
+
+    return [product_in(part) for part in split_products(payload)]
+
+
+def _nearest(at: datetime, *others: datetime | None) -> datetime | None:
+    return min((_aware(o) for o in others if o), key=lambda other: abs(other - at), default=None)
+
+
+class ServerCompare:
+    def __init__(self, session_factory, settings) -> None:
+        self.session_factory, self.settings = session_factory, settings
+        self.stats: Counter = Counter()
+        self._waiting: deque = deque(maxlen=WAITING)
+        self._writing, self._reporting = threading.Lock(), threading.Lock()
+        self._task: asyncio.Task | None = None
+        self._cleaned = ""
+        self._stopping = False
+        self._messages: dict[str, tuple[bool, int]] = {}  # the last posts: counted as unreadable, or with how many products. A price is often filled in by an edit
+        self._report: tuple[str, float, dict[str, Any]] = ("", 0.0, {})
+
+    @property
+    def wanted(self) -> str:
+        return " ".join((getattr(self.settings, "second_server", "") or "").split())[:100]
+
+    @property
+    def on(self) -> bool:
+        """With the main server's posts switched off everything would be "only on the second"."""
+        return bool(self.wanted) and bool(getattr(self.settings, "discord_posts_enabled", True))
+
+    def _mark(self, server: str) -> str:
+        """Each second server has a count of its own, and so has the main one beside it. Naming the same one again finds it as it was."""
+        return f"{server[0]}{hashlib.sha1(self.wanted.casefold().encode()).hexdigest()[:9]}"
+
+    def _is_it(self, guild: str) -> bool:
+        """Just after another one was named, the reader still sends the old one's posts for up to a minute. (A number says nothing here.)"""
+        wanted = self.wanted.casefold()
+        return wanted.isdigit() or wanted in " ".join((guild or "").casefold().split())
+
+    # ---- what comes in ------------------------------------------------------------------------------------------
+    async def start(self) -> None:
+        self._stopping = False
+        self._task = asyncio.create_task(self._run())
+
+    async def stop(self) -> None:
+        self._stopping = True
+        if self._task is not None:
+            self._task.cancel()
+            self._task = None
+        await asyncio.to_thread(self.flush, None, time.monotonic() + STOP_SECONDS)  # what is still waiting then is lost: a few posts of either server
+
+    async def _run(self) -> None:
+        while True:
+            await asyncio.sleep(FLUSH_SECONDS)
+            await asyncio.to_thread(self.flush)
+
+    def hear(self, server: str, payload, now: datetime | None = None) -> bool:
+        """Keep a post to be counted. Costs nothing: the main server's posts pass here on their way to a deal."""
+        if not self.on or server == SECOND and not self._is_it(payload.guild_name):
+            return False
+        self._waiting.append((server, payload, now or datetime.now(timezone.utc), self._mark(SECOND)))
+        return True
+
+    def flush(self, now: datetime | None = None, until: float | None = None) -> None:
+        """Count what is waiting, up to ``until`` at the end of the app. Never raises."""
+        if not self._writing.acquire(timeout=-1 if until is None else max(0.0, until - time.monotonic())):
+            return
+        try:
+            try:
+                self._clean(now or datetime.now(timezone.utc))
+            except OperationalError:
+                raise
+            except Exception as exc:
+                logger.warning("Could not clear old rows of the comparison of servers: %s", exc)
+            while self._waiting and (not self._stopping if until is None else time.monotonic() < until):
+                batch = [self._waiting.popleft() for _ in range(min(AT_ONCE, len(self._waiting)))]
+                try:
+                    self._count_all(batch)
+                except OperationalError:
+                    self._waiting.extendleft(reversed(batch))  # somebody else holds the database: in a few seconds again
+                    raise
+        except Exception as exc:
+            logger.warning("Could not count posts for the comparison of servers: %s", exc)
+        finally:
+            self._writing.release()
+
+    def _count_all(self, batch: list[tuple]) -> None:
+        read = []
+        for server, payload, at, mark in batch:
+            try:  # reading takes the time, so it is done before the database is held
+                if self.wanted and mark == self._mark(SECOND):  # another one was named in the last seconds
+                    read.append((server, payload, at, products_in(payload)))
+            except Exception as exc:
+                logger.warning("Could not read a post for the comparison of servers: %s", exc)
+        try:
+            self._count(read)
+        except OperationalError:
+            raise
+        except Exception:
+            for one in read:  # nothing of them was written; one bad post must not take the others with it
+                try:
+                    self._count([one])
+                except OperationalError:
+                    raise
+                except Exception as exc:
+                    logger.warning("Could not count a post for the comparison of servers: %s", exc)
+
+    def _count(self, read: list[tuple]) -> None:
+        told, messages = Counter(), dict(self._messages)
+        with self.session_factory() as db:
+            span = db.execute(select(ServerSpan).where(ServerSpan.server == self._mark(SECOND)).order_by(ServerSpan.id.desc()).limit(1)).scalar_one_or_none()
+            for server, payload, now, found in read:
+                posted = _posted(payload, now)
+                late = now - posted > LATE
+                channel = None if server == OWN else self._channel(db, server, payload.channel_id or payload.channel_name, payload.channel_name, payload.category_name)
+                if server == SECOND:
+                    if span is None or now - _aware(span.last_at) > SILENT:  # its first post, or the first after a break: what the main server had before is not known
+                        db.add(span := ServerSpan(server=self._mark(SECOND), counts_from=now + SETTLING, last_at=now))
+                    span.last_at = max(_aware(span.last_at), now)
+                counts = channel is not None and not late and span is not None and now >= _aware(span.counts_from) and now - _aware(span.last_at) <= SILENT
+                unclear = all(one is None for one, _ in found) and any(why in ("no_price", "no_shop_page") for _, why in found)
+                if counts:
+                    before = messages.get(payload.message_id) if payload.message_id else None
+                    was_unclear, had = before or (False, 0)
+                    has = sum(1 for one, _ in found if one is not None)
+                    channel.posts += before is None
+                    channel.unclear += unclear - was_unclear
+                    channel.products += max(0, has - had)
+                    messages[payload.message_id] = (unclear, max(has, had))
+                for one, why in found:
+                    told[f"{server}:{why or 'product'}"] += 1
+                    if one is not None:
+                        news = self._keep(db, server, one, channel.id if channel is not None else 0, posted, late, counts)
+                        if counts:
+                            channel.different += news
+            db.commit()
+        self.stats.update(told)
+        self._messages = dict(list(messages.items())[-1000:])
+
+    def _keep(self, db, server: str, found: dict[str, Any], channel: int, at: datetime, late: bool, counts: bool) -> bool:
+        """Note the product. True when this server had not posted the offer in the last three days."""
+        key, product, shop = found["page"] or found["product"], found["product"], found["shop"]
+        this_offer = [ServerPost.key == key] + ([and_(ServerPost.product == product, ServerPost.shop == shop)] if product else [])
+        anywhere = [ServerPost.key == key] + ([ServerPost.product == product] if product else [])
+
+        def rows(of: str, which: list) -> list[ServerPost]:
+            return list(db.execute(select(ServerPost).where(ServerPost.server == self._mark(of), or_(*which), ServerPost.last_at > at - RECENT, ServerPost.first_at < at + GOES_ON)
+                                   .order_by(ServerPost.last_at.desc()).limit(50)).scalars())
+
+        def same(row: ServerPost) -> bool:
+            return row.key == key or bool(product) and row.product == product and row.shop == shop
+
+        before = rows(server, this_offer)
+        row = next((r for r in before if _aware(r.last_at) > at - GOES_ON), None)
+        if row is None:
+            db.add(row := ServerPost(server=self._mark(server), channel=channel, key=key, product=product, title=found["title"], shop=shop, price_gbp=found["price"],
+                                     first_at=at, last_at=at, news=not before, counts=counts, settles=not late, on_main=0, in_app=False))
+        else:
+            row.last_at, row.product = max(_aware(row.last_at), at), row.product or product
+            if at < _aware(row.first_at):
+                row.first_at, row.channel, row.settles = at, channel, row.settles and not late
+            if found["price"] and (not row.price_gbp or found["price"] < row.price_gbp):
+                row.price_gbp = found["price"]
+        if server == SECOND:
+            mains = rows(MAIN, anywhere)
+            row.on_main = max([row.on_main] + [THIS_OFFER if same(m) else ELSEWHERE for m in mains])
+            row.main_at = _nearest(_aware(row.first_at), row.main_at, *(m.first_at for m in mains if same(m) and m.settles and _aware(m.last_at) > at - GOES_ON))
+            row.in_app = row.in_app or bool(rows(OWN, anywhere))
+        else:
+            for twin in rows(SECOND, anywhere):
+                if server == OWN:
+                    twin.in_app = True
+                    continue
+                twin.on_main = max(twin.on_main, THIS_OFFER if same(twin) else ELSEWHERE)
+                if same(twin) and late and twin.main_at is not None and at < max(_aware(twin.main_at), _aware(twin.first_at)):
+                    twin.main_at = None  # the main server had it at an hour nobody knew then
+                elif same(twin) and row.settles and _aware(twin.last_at) > at - GOES_ON:
+                    twin.main_at = _nearest(_aware(twin.first_at), twin.main_at, row.first_at)
+        db.flush()
+        return not before
+
+    def store_channels(self, channels: list[dict[str, Any]], guild: str = "") -> int:
+        """The second server's channels, also those where nothing has been posted yet."""
+        if not self.on or guild and not self._is_it(guild):
+            return 0
+        with self._writing, self.session_factory() as db:
+            for c in channels:
+                if c.get("id"):
+                    self._channel(db, SECOND, str(c["id"]), c.get("name") or "", c.get("category") or "")
+            db.commit()
+        return len(channels)
+
+    def _channel(self, db, server: str, channel_id: str, name: str, category: str) -> ServerChannel:
+        mark = self._mark(server)
+        row = db.execute(select(ServerChannel).where(ServerChannel.server == mark, ServerChannel.channel_id == channel_id[:120])).scalar_one_or_none()
+        if row is None:
+            db.add(row := ServerChannel(server=mark, channel_id=channel_id[:120], posts=0, products=0, unclear=0, different=0))
+        if (name := name[:120]) != row.name:
+            row.name = name
+        if category and (category := category[:120]) != row.category:
+            row.category = category
+        db.flush()
+        return row
+
+    def _clean(self, now: datetime) -> None:
+        if self._cleaned != (day := now.strftime("%Y-%m-%d")):
+            with self.session_factory() as db:
+                for server, keep in KEEP.items():
+                    db.execute(delete(ServerPost).where(ServerPost.server.startswith(server[0]), ServerPost.last_at < now - keep))
+                db.commit()
+            self._cleaned = day
+
+    # ---- what it shows ------------------------------------------------------------------------------------------
+    def status(self) -> dict[str, Any]:
+        return {"on": self.on, "waiting": len(self._waiting), "since_restart": dict(self.stats)}
+
+    def report(self, now: datetime | None = None) -> dict[str, Any]:
+        """Both servers side by side. Worked out anew every five minutes at most, and by one reader at a time."""
+        if not self.wanted:
+            return {"on": False, "since": None, "counting": False, "channels": []}
+        with self._reporting:
+            mark, made, report = self._report
+            if now is not None or mark != self._mark(SECOND) or not report.get("counting") or time.monotonic() - made > REPORT_SECONDS:
+                report = self._work_out(now or datetime.now(timezone.utc))
+                self._report = (self._mark(SECOND), time.monotonic(), report)
+            return report
+
+    def _work_out(self, now: datetime) -> dict[str, Any]:
+        columns = (ServerPost.id, ServerPost.key, ServerPost.product, ServerPost.shop, ServerPost.channel, ServerPost.price_gbp, ServerPost.first_at, ServerPost.main_at,
+                   ServerPost.on_main, ServerPost.in_app, ServerPost.news)
+        leads, per_channel, alone, totals, winners = [], defaultdict(Counter), {}, Counter(), Counter()
+        with self.session_factory() as db:
+            mark = self._mark(SECOND)
+            spans = [(_aware(s.counts_from), _aware(s.last_at)) for s in db.execute(select(ServerSpan).where(ServerSpan.server == mark).order_by(ServerSpan.id)).scalars()]
+            channels = db.execute(select(ServerChannel).where(ServerChannel.server == mark).order_by(ServerChannel.different.desc(), ServerChannel.posts.desc(), ServerChannel.id)).scalars().all()
+            silent = bool(spans) and now - spans[-1][1] > SILENT
+            if spans and not silent:
+                spans[-1] = (spans[-1][0], now)
+            counted = [(begun, until) for begun, until in spans if until >= begun]
+            start = counted[0][0] if counted else spans[-1][0] if spans else None
+            if not counted:
+                return {"on": True, "since": start.isoformat() if start and not silent else None, "silent_since": spans[-1][1].isoformat() if silent else None, "counting": False, "channels": [self._row(c, Counter()) for c in channels]}
+            main = db.execute(select(ServerChannel.channel_id, ServerChannel.name, ServerChannel.different).where(ServerChannel.server == self._mark(MAIN))).all()
+            deals = db.execute(select(Deal.title, Deal.buy_url, Deal.buy_price_gbp, Deal.net_profit_gbp, Deal.qualified, Deal.channel_id, Deal.channel_name, Deal.ingested_at)
+                               .where(Deal.ingested_at >= start - KEEP[SECOND], Deal.avg_sold_price_gbp > 0).order_by(Deal.ingested_at.desc())).all()
+            bar = db.execute(select(AppSettings.min_net_profit_gbp, AppSettings.min_roi_pct).where(AppSettings.user_id == get_admin_user_id(db))).first() or (15.0, 25.0)
+            worth = self._worth(deals, bar)
+            rows = select(*columns).where(ServerPost.server == mark, ServerPost.counts.is_(True)).order_by(ServerPost.first_at.desc()).execution_options(yield_per=1000)
+            for r in db.execute(rows):  # a thousand at a time: there may be tens of thousands
+                count = per_channel[r.channel]
+                ahead = r.main_at is not None and (_aware(r.main_at) - _aware(r.first_at)).total_seconds() / 60  # above 0: the second server was first
+                if r.main_at is not None and abs(ahead) <= FIRST_WITHIN:
+                    leads.append(ahead)
+                    count["first"] += ahead > 0
+                if not r.news:
+                    continue
+                profit, pays = worth(r)
+                where = "on_both" if r.on_main == THIS_OFFER else "other_shop" if r.on_main else "in_app" if r.in_app else "only_second"
+                totals["second"] += 1
+                totals[where] += 1
+                winners["on_second"] += pays
+                winners["second_first"] += pays and r.main_at is not None and 0 < ahead <= FIRST_WITHIN
+                if where == "only_second":
+                    count["only_here"] += 1
+                    totals["still_open"] += _aware(r.first_at) > now - RECENT
+                    winners["only_second"] += pays
+                    one = alone.setdefault(r.product or r.key, [r.id, None, 0, set()])  # of the newest one, or of the one that pays best
+                    if profit is not None and (one[1] is None or profit > one[1]):
+                        one[0], one[1] = r.id, profit
+                    one[2] += 1
+                    one[3] |= {r.shop} - {""}
+            listed = sorted(alone.values(), key=lambda one: -(one[1] if one[1] is not None else -1e9))[:LISTED]  # of equal ones the newest first
+            shown = {p.id: p for p in db.execute(select(ServerPost).where(ServerPost.id.in_([one[0] for one in listed]))).scalars()}
+        names, ids, called = {c.id: c.name for c in channels}, {c.channel_id for c in main}, {c.name for c in main}
+        winners["found_on_main"] = sum(1 for d in deals if d.qualified and any(a <= _aware(d.ingested_at) <= b for a, b in counted) and (d.channel_id in ids if d.channel_id else d.channel_name in called))
+        return {
+            "on": True, "since": start.isoformat(), "counting": True, "days": round(sum((b - a).total_seconds() for a, b in counted) / 86400, 1),
+            "silent_since": spans[-1][1].isoformat() if silent else None, "settling_until": spans[-1][0].isoformat() if spans[-1][0] > now and not silent else None,
+            "products": {"main": sum(c.different for c in main), **{k: totals[k] for k in ("second", "on_both", "other_shop", "in_app", "only_second", "still_open")}},
+            "who_is_first": {"second": sum(1 for x in leads if x > 0), "main": sum(1 for x in leads if x <= 0),
+                             "minutes_second_is_ahead": round(statistics.median(leads), 1) if leads else None},
+            "winners": {k: winners[k] for k in ("found_on_main", "on_second", "only_second", "second_first")},
+            "unclear": sum(c.unclear for c in channels),
+            "channels": [self._row(c, per_channel[c.id]) for c in channels],
+            "only_second": [{"title": p.title, "shops": sorted(shops), "price_gbp": p.price_gbp, "channel": names.get(p.channel, ""), "at": _aware(p.first_at).isoformat(), "times": times,
+                             "profit_gbp": None if profit is None else round(profit, 2)} for i, profit, times, shops in listed if (p := shown.get(i))],
+        }
+
+    def public(self) -> dict[str, Any]:
+        """The numbers alone, for the reader without an account: no product, no price and no name. A channel has the number it has on the page."""
+        report = self.report()
+        return {**{k: v for k, v in report.items() if k != "only_second"},
+                "channels": [{k: v for k, v in c.items() if k not in ("name", "category")} for c in report["channels"]]}
+
+    @staticmethod
+    def _row(c: ServerChannel, count: Counter) -> dict[str, Any]:
+        return {"number": c.id, "name": c.name, "category": c.category, "posts": c.posts, "products": c.products, "unclear": c.unclear, "different": c.different,
+                "only_here": count["only_here"], "first": count["first"]}
+
+    @staticmethod
+    def _worth(deals, bar: tuple[float, float]):
+        """What an offer would earn at ITS price, from the newest sales the app had looked up already: (profit, passes the bar)."""
+        known: dict[str, tuple[float, float]] = {}
+        for d in deals:  # the newest first
+            page = page_of(url := _real(d.buy_url or ""))
+            for key in filter(None, (page.id if page is not None and not page.passes_on else "", product_key(d.title or "", url))):
+                known.setdefault(key, (d.buy_price_gbp or 0.0, d.net_profit_gbp or 0.0))
+
+        def worth(row) -> tuple[float | None, bool]:
+            if (deal := known.get(row.key) or known.get(row.product)) is None or not row.price_gbp:
+                return None, False
+            profit = deal[1] + deal[0] - row.price_gbp
+            return profit, profit >= bar[0] and profit / row.price_gbp * 100 >= bar[1]
+
+        return worth

@@ -3,7 +3,8 @@
 Connects to Discord using a secondary burner user token via discord.py-self,
 listens to messages in a single target guild (and optional channel allowlist),
 extracts plain text + full rich embeds, and POSTs JSON payloads to the VPS
-deal-ingestion endpoint.
+deal-ingestion endpoint. A second guild can be named in the app's settings: its
+posts go to another address, where they are only counted and compared.
 
 NEVER sends messages, adds reactions, or modifies presence.
 """
@@ -144,6 +145,7 @@ CATCH_UP_PACE_SECONDS = 1.0
 EDIT_WINDOW = timedelta(minutes=15)  # monitors fill in price / photo shortly after posting
 HEARTBEAT_SECONDS = 60
 CATALOGUE_SECONDS = 6 * 3600  # re-send the channel list so new/renamed channels are picked up
+SECOND_RETRY_SECONDS = 5.0  # a post of the second server is tried twice: a missing one only makes the count one short
 
 # eBay sold searches done from this (home) connection for the VPS, which eBay blocks as a datacenter
 EBAY_ALLOWED_HOSTS = ("www.ebay.co.uk",)
@@ -266,6 +268,7 @@ class ReadOnlyForwarderClient(discord.Client):
         catch_up_pace: float = CATCH_UP_PACE_SECONDS,
         jobs_url: str = "",
         channels_url: str = "",
+        second_url: str = "",
         ebay_per_hour: int = 20,
         ebay_http_client: httpx.AsyncClient | None = None,
         ebay_min_gap: float = EBAY_MIN_GAP_SECONDS,
@@ -275,6 +278,10 @@ class ReadOnlyForwarderClient(discord.Client):
         self.jobs_url = jobs_url
         self.channels_url = channels_url
         self._catalogue_sent_at: float = 0.0
+        self.second_url = second_url
+        self.second_name = ""  # the second server, by name or ID: the app says so in its answer to the heartbeat, "" = none
+        self._second_times: deque[float] = deque()
+        self._second_catalogue_at: float = 0.0
         self.ebay_per_hour = max(0, ebay_per_hour)
         self.ebay_min_gap = ebay_min_gap
         self._ebay: httpx.AsyncClient | None = ebay_http_client
@@ -399,7 +406,64 @@ class ReadOnlyForwarderClient(discord.Client):
                 logger.info("Caught up on %d message(s) missed while disconnected", forwarded)
             return forwarded
 
+    # ---------------------------------------------------------------- a second server, only counted and compared
+    def _fits_second(self) -> list[Any]:
+        """The servers of this account that the wanted name fits: by ID, by the whole name, else by a part of it. Never the main one."""
+        wanted = self.second_name
+        if not wanted or not self.second_url:
+            return []
+        others = [g for g in getattr(self, "guilds", None) or [] if int(getattr(g, "id", 0)) != self.target_guild_id]
+        names = [(g, " ".join(str(getattr(g, "name", "") or "").casefold().split())) for g in others]
+        return [g for g in others if str(getattr(g, "id", "")) == wanted] or [g for g, name in names if name == wanted] or [g for g, name in names if wanted in name]
+
+    def second_guild(self) -> Any | None:
+        """The server the app wants compared, when this account is in it and the name fits no other."""
+        fits = self._fits_second()
+        return fits[0] if len(fits) == 1 else None
+
+    def _of_second(self, message: Any) -> bool:
+        guild = self.second_guild()
+        return guild is not None and should_forward_message(message, int(guild.id), set())
+
+    async def send_second(self, body: dict[str, Any], what: str = "") -> bool:
+        if self._http is None or not self.second_url:
+            return False
+        for attempt in (1, 2):
+            try:
+                resp = await self._http.post(self.second_url + what, json=body, headers={"X-API-Key": self.ingest_secret, "Content-Type": "application/json"})
+                if 200 <= resp.status_code < 300:
+                    if not what:
+                        self._second_times.append(time.monotonic())
+                    return True
+                if resp.status_code in NON_RETRYABLE_STATUS:
+                    return False
+            except httpx.HTTPError as exc:
+                logger.debug("Second server: %s", exc)
+            if attempt == 1:
+                await asyncio.sleep(SECOND_RETRY_SECONDS)
+        return False
+
+    def listen_also(self, name: Any) -> None:
+        name = " ".join(str(name or "").casefold().split())
+        name = name if len(name) >= 3 else ""
+        if name != self.second_name:
+            logger.info("Second server to compare: %s", "changed" if name else "none")
+            self.second_name, self._second_catalogue_at = name, 0.0
+            self._second_times.clear()
+
+    def second_status(self) -> dict[str, Any]:
+        """Sent with the heartbeat. {} when no second server is wanted."""
+        if not self.second_name:
+            return {}
+        guild, cutoff = self.second_guild(), time.monotonic() - 3600
+        while self._second_times and self._second_times[0] < cutoff:
+            self._second_times.popleft()
+        return {"found": guild is not None, "several": len(self._fits_second()) > 1, "channels": len(getattr(guild, "text_channels", []) or []) if guild is not None else 0, "sent_1h": len(self._second_times)}
+
     async def on_message(self, message: discord.Message) -> None:
+        if self._of_second(message):
+            asyncio.create_task(self.send_second(build_payload(message)))
+            return
         if not should_forward_message(message, self.target_guild_id, self.watch_channel_ids):
             return
 
@@ -409,7 +473,8 @@ class ReadOnlyForwarderClient(discord.Client):
 
     async def on_message_edit(self, before: discord.Message, after: discord.Message) -> None:
         """Monitors often post first and edit in the price / photo / link: forward those edits (VPS dedups)."""
-        if not should_forward_message(after, self.target_guild_id, self.watch_channel_ids):
+        second = self._of_second(after)
+        if not second and not should_forward_message(after, self.target_guild_id, self.watch_channel_ids):
             return
         created = _as_utc(getattr(after, "created_at", None))
         if created and datetime.now(timezone.utc) - created > EDIT_WINDOW:
@@ -417,7 +482,7 @@ class ReadOnlyForwarderClient(discord.Client):
         if not edit_adds_deal_info(before, after):
             return
         logger.debug("Forwarding edited message %s in #%s", getattr(after, "id", "?"), getattr(after.channel, "name", "?"))
-        asyncio.create_task(self.forward_payload(build_payload(after)))
+        asyncio.create_task((self.send_second if second else self.forward_payload)(build_payload(after)))
 
     def heartbeat_payload(self) -> dict[str, Any]:
         cutoff = time.monotonic() - 3600
@@ -435,6 +500,7 @@ class ReadOnlyForwarderClient(discord.Client):
             "ebay_fetches_1h": self._ebay_count_1h(),
             "ebay_paused_seconds": max(0, int(self.ebay_paused_until - time.monotonic())),
             "ebay_last_status": self.ebay_last_status,
+            "second": self.second_status(),
         }
 
     # ---------------------------------------------------------------- eBay jobs for the VPS
@@ -543,10 +609,18 @@ class ReadOnlyForwarderClient(discord.Client):
                 self.heartbeat_url, json=self.heartbeat_payload(),
                 headers={"X-API-Key": self.ingest_secret, "Content-Type": "application/json"},
             )
-            return 200 <= resp.status_code < 300
+            if not 200 <= resp.status_code < 300:
+                return False
         except httpx.HTTPError as exc:
             logger.debug("Heartbeat failed: %s", exc)
             return False
+        try:
+            answer = resp.json()
+        except ValueError:
+            return True
+        if isinstance(answer, dict) and "second_server" in answer:
+            self.listen_also(answer["second_server"])
+        return True
 
     async def send_channel_catalogue(self) -> bool:
         """POST the channel list to the VPS (on start-up, then every 6 h; cheap, one request)."""
@@ -572,6 +646,9 @@ class ReadOnlyForwarderClient(discord.Client):
             if not self._catalogue_sent_at or time.monotonic() - self._catalogue_sent_at > CATALOGUE_SECONDS:
                 await self.send_channel_catalogue()
             await self.send_heartbeat()
+            if (second := self.second_guild()) is not None and (not self._second_catalogue_at or time.monotonic() - self._second_catalogue_at > CATALOGUE_SECONDS):
+                if await self.send_second({"guild": str(getattr(second, "name", "") or "")[:200], "channels": channel_catalogue(second)}, "/channels"):
+                    self._second_catalogue_at = time.monotonic()
             self.state.save()  # debounced persistence of last forwarded ids
             await asyncio.sleep(HEARTBEAT_SECONDS)
 
@@ -663,6 +740,12 @@ def default_channels_url(ingest_url: str) -> str:
     return base[: -len("/ingest")] + "/forwarder/channels" if base.endswith("/ingest") else ""
 
 
+def default_second_url(ingest_url: str) -> str:
+    """https://deals.example/api/ingest -> https://deals.example/api/forwarder/second"""
+    base = ingest_url.rstrip("/")
+    return base[: -len("/ingest")] + "/forwarder/second" if base.endswith("/ingest") else ""
+
+
 def default_jobs_url(ingest_url: str) -> str:
     """https://deals.example/api/ingest -> https://deals.example/api/forwarder/jobs"""
     base = ingest_url.rstrip("/")
@@ -693,6 +776,7 @@ def main() -> None:
         state_path=state_path,
         heartbeat_url=os.getenv("VPS_HEARTBEAT_URL", "").strip() or default_heartbeat_url(vps_ingest_url),
         channels_url=default_channels_url(vps_ingest_url),
+        second_url=default_second_url(vps_ingest_url),
         jobs_url=default_jobs_url(vps_ingest_url) if os.getenv("EBAY_VIA_HOME", "true").strip().lower() not in ("0", "false", "no") else "",
         ebay_per_hour=int(os.getenv("EBAY_FETCH_PER_HOUR", "20") or 20),
     )

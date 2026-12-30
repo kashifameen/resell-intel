@@ -77,6 +77,11 @@ class ChannelCatalogue(BaseModel):
     channels: list[CatalogueChannel] = Field(default_factory=list, max_length=3000)
 
 
+class SecondCatalogue(BaseModel):
+    guild: str = Field(default="", max_length=200)
+    channels: list[CatalogueChannel] = Field(default_factory=list, max_length=3000)
+
+
 class ForwarderHeartbeat(BaseModel):
     connected: bool = False
     guild: str = Field(default="", max_length=200)
@@ -87,6 +92,7 @@ class ForwarderHeartbeat(BaseModel):
     ebay_fetches_1h: int = 0
     ebay_paused_seconds: int = 0  # >0 while eBay served the home connection a captcha
     ebay_last_status: int | None = None  # HTTP status of the home connection's last eBay page (403 = blocked)
+    second: dict[str, Any] = Field(default_factory=dict)  # the second server (services/second_server.py): found, channels, sent_1h
 
 
 class NormalizedLead(BaseModel):

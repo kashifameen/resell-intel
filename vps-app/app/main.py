@@ -302,6 +302,7 @@ def create_app(
     from app.services.deal_feeds import DealFeeds
 
     async def _feed_handle(payload):
+        application.state.server_compare.hear(OWN, payload)
         return await handle_payload(application, payload)
 
     deal_feeds = DealFeeds(app_settings, _feed_handle)
@@ -502,6 +503,7 @@ def create_app(
         await release_radar.start()
         await claude_backlog.start()
         await forwarder_monitor.start()
+        await application.state.server_compare.start()
         await deal_feeds.start()
         await topps_launches.start()
         await retiring_lego.start()
@@ -550,6 +552,7 @@ def create_app(
             await comps_api.stop()
             worker_pool.channels.flush()
             search_log.flush()
+            await application.state.server_compare.stop()
             await link_checker.stop()
             await raffle_scanner.stop()
             await release_radar.stop()
@@ -590,6 +593,9 @@ def create_app(
     from app.services.sneaker_log import SneakerLog
 
     application.state.sneaker_log = SneakerLog(session_factory, app_settings)
+    from app.services.second_server import OWN, ServerCompare
+
+    application.state.server_compare = ServerCompare(session_factory, app_settings)
     from app.services import demand, streetwear
 
     application.state.demand = demand.Demand(session_factory)
@@ -717,6 +723,7 @@ def create_app(
             "flip_notes": application.state.flip_notes.status(),
             "shop_watch": shop_watch.status(),
             "reddit": reddit_feed.status(),
+            "second_server": application.state.server_compare.status(),
             "ai_budget": ai_budget.status(),
             "channels": channel_picker.summary(),
             "free_screen": free_screener.status(),

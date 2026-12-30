@@ -321,6 +321,7 @@ class Settings(BaseSettings):
     # Look-only log of the sneaker channels; stops by itself after this UTC date ("" = off). What the app itself uses of them is in services/demand.py.
     sneaker_log_until: str = "2026-12-28"
     reddit_enabled: bool = False  # parked (user, 20 Dec): low signal next to Discord + HotUKDeals
+    second_server: str = ""  # a Discord server whose posts are only counted and compared (services/second_server.py); named on the Settings page
     reddit_client_id: str = ""
     reddit_client_secret: str = ""
     reddit_subreddits: str = "hotukdeals,UKDeals,GameDealsUK,legodeal,PokemonTCGDeals"
