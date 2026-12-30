@@ -125,7 +125,7 @@ MACHINES_FROM, NO_PART_FROM = 60.0, 150.0  # £; no part costs more than the sec
 
 _PLAYER_RE = _rx(r"turn\s?tables?|record\s+players?")  # "Audio-Technica AT-LP60 Vinyl Turntable" is a machine, not a record
 _EDITION_RE = _rx(
-    r"(?:limited|ltd|special|collector'?s?|exclusive)\s+(?:\w+\s+)?ed(?:itio)?ns?|limited\s+(?:pressing|run|vinyl|(?:\d\s?x?\s?)?lps?|to\s+\d[\d,]*)|"
+    r"(?:limited|ltd|special|collector'?s?|exclusive)[\s-]+(?:\w+\s+)?ed(?:itio)?ns?|limited\s+(?:pressing|run|vinyl|(?:\d\s?x?\s?)?lps?|to\s+\d[\d,]*)|"
     r"(?:hand[\s-]?)?signed|autographed|numbered|"
     r"exclusives?(?!\s+(?:offers?|deals?|prices?|discounts?|codes?|access|drops?|restocks?|sales?|savings?))")
 _COPY_NUMBER_RE = re.compile(r"(?<![\d/.])(?!20\d\d/20\d\d)\d{1,5}\s?/\s?[1-9]\d{2,4}(?![\d/])")  # "No. 123/500"
@@ -147,7 +147,7 @@ _LISTED_RE = re.compile(r"(?:(?<!\w)(?:with|w/|incl?\w*|plus|and)|[+&,(|])\s*(?:
 _COMES_WITH_RE = re.compile(r"(?:(?<!\w)(?:with|w/|incl?\w*|plus)|[+&])\s*[(\[]?(?:(?:an?|the|free|bonus|mp3|digital|full|\d{1,4}\s?x?)\s+){0,3}$", re.IGNORECASE)
 _DIGITAL_RE = _rx(
     r"(?:steam|epic(?:\s+games)?|gog|ubisoft|uplay|battle\.?net|xbox(?:\s+(?:live|one|series\s+[xs/| ]+))?|psn|playstation|ps[45]|nintendo|switch(?:\s?2)?|e-?shop|"
-    r"microsoft|windows|pc|mac|game|activation|licen[cs]e|product|cd|instant)\s+(?:(?:digital|download|activation|game|product|redeem)\s+)?"
+    r"microsoft|windows|pc|mac|game|activation|licen[cs]e|product|cd|album|instant)\s+(?:(?:digital|download|activation|game|product|redeem)\s+)?"
     r"(?:keys?(?!\s*-?\s*cards?)|codes?|downloads?)|"
     r"digital\s+(?:downloads?|codes?|keys?|deluxe|copy|game)|download\s+(?:codes?|keys?)|e-?gift\s+(?:cards?|codes?)|windows\s+1\d\s+(?:\w+\s+){1,2}keys?")
 # A membership comes as a code as well: "Xbox Game Pass Essentials - 3 Months". Only where the title begins with it: "PlayStation Portal - 3 Months PlayStation Plus"

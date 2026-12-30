@@ -346,11 +346,16 @@ def _priced_twin(app, db, payload: IngestPayload, runtime):
         if is_bulky(post.title) or is_sold_out(text) or no_margin_at_rrp(text, urls, runtime, payload.channel_name):
             return None
         memory, channel = getattr(app.state.worker_pool, "product_memory", None), payload.channel_name
-        if not app.state.settings.deal_ai_enabled and not app.state.channel_picker.is_proven(channel) and not is_release_box(post.title) \
+        if not app.state.settings.deal_ai_enabled and not app.state.channel_picker.is_proven(channel) and not is_release_box(full_title(post.title, text, post.product_url)) \
                 and not (memory is not None and memory.knows(text)) and _too_weak(app, channel, lead, post, _lane_room(app.state.worker_pool, channel, post, text)):
             return None
     lead.dedup_hash, *lead.extra_hashes = _as_draw(lead, claim=True)  # the same page open to everybody a few hours later is news, not a repeat
     return lead if claim_lead_if_new(db, lead) else None
+
+
+def _release_box(post, text: str) -> bool:
+    """A new hobby box, also one whose own shop leaves "Hobby Box" out."""
+    return post is not None and is_release_box(full_title(post.title, text, post.product_url))
 
 
 def _under_the_draw(db, lead, post) -> bool:
@@ -479,7 +484,7 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             return {"status": "ignored", "reason": "duplicate_24h"}
         account, lane_room = getattr(app.state, "comps_api", None), _lane_room(worker_pool, payload.channel_name, post, lead.unified_text)
         waits = account is not None and account.paid_plan and account.on_pace() <= 0 and not picker.is_proven(payload.channel_name) and not lane_room \
-            and not is_release_box(post.title if post is not None else "")
+            and not _release_box(post, lead.unified_text)
         if not shop_post and (waits or worker_pool.fast_price.never(payload.channel_name)):
             leave_for_others(db, lead)  # no search here just now, and monitors post to several channels in the same second
 
@@ -528,7 +533,7 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
         free_only = free_only or weak
     if free_only and not settings.deal_ai_enabled and comps_api is not None and (
             comps_api.has_spare() or lane_room
-            or (post is not None and (is_hyped_offer(post.title, post.product_url or "", lead.unified_text) or is_release_box(post.title))
+            or (post is not None and (is_hyped_offer(post.title, post.product_url or "", lead.unified_text) or _release_box(post, lead.unified_text))
                 and comps_api.paid_plan)):
         # weaker channels are priced on arrival too, while the searches let out so far today allow it. A hyped post always goes
         # to the worker: if it may not be searched for now, that is written down and the hourly check gets it

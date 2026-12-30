@@ -139,10 +139,16 @@ _DATE_NUM_RE = re.compile(r"\b(?P<d>\d{1,2})[/.](?P<mo>\d{1,2})(?:[/.](?P<y>\d{2
 _DATE_TXT_RE = re.compile(r"\b(?P<d>\d{1,2})(?:st|nd|rd|th)?\s+(?P<mon>[a-z]{3})[a-z]*\b", re.IGNORECASE)
 
 
+# The monitors' own way: "Raffle End: <t:1798563600>"
+_CLOSE_STAMP_RE = re.compile(r"\b(?:ends?|clos(?:es?|ing))\b[^\n<\w]{0,12}<t:(\d{9,11})(?::[a-z])?>", re.IGNORECASE)
+
+
 def parse_closes_at(text: str, now: datetime | None = None) -> datetime | None:
     """Close time from phrases like "closes 18:00", "ends tomorrow 9am", "entries close 15/12 23:59",
     "closing Friday 10am", "closes 14 Dec 6pm". UK local time, returned in UTC. None if not stated."""
     now = (now or datetime.now(timezone.utc)).astimezone(LONDON)
+    if stamp := _CLOSE_STAMP_RE.search(text or ""):
+        return datetime.fromtimestamp(int(stamp[1]), timezone.utc)
     m = _CLOSE_RE.search(text or "")
     if not m:
         return None
