@@ -90,7 +90,7 @@ def create_app(
     async def _forwarder_alert(title: str, body: str) -> None:
         await send_admin_alert(app_settings, session_factory, title=title, body=body)
 
-    forwarder_monitor = ForwarderMonitor(alert=_forwarder_alert)
+    forwarder_monitor = ForwarderMonitor(alert=_forwarder_alert, path=Path(app_settings.version_file_path).with_name("forwarder_status.json") if app_settings.version_file_path else None)
     from app.services.backups import Backups
 
     backups = Backups(app_settings, alert=lambda title, body: send_admin_alert(app_settings, session_factory, title=title, body=body))

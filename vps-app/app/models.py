@@ -632,13 +632,13 @@ class ServerChannel(Base):
 
 
 class ServerSpan(Base):
-    """A stretch of time in which both servers were heard. After a day of silence of either the next one begins."""
+    """A stretch of time in which both servers were heard. After a day of silence of either, or two hours of the main one, the next one begins."""
 
     __tablename__ = "server_spans"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     server: Mapped[str] = mapped_column(String(10), index=True, nullable=False)
-    counts_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)  # three days after its first post
+    counts_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)  # three days after both were heard, or at once after a short break
     main_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # the main server's last post in it
     last_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 

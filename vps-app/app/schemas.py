@@ -93,6 +93,7 @@ class ForwarderHeartbeat(BaseModel):
     ebay_paused_seconds: int = 0  # >0 while eBay served the home connection a captcha
     ebay_last_status: int | None = None  # HTTP status of the home connection's last eBay page (403 = blocked)
     second: dict[str, Any] = Field(default_factory=dict)  # the second server (services/second_server.py): found, channels, sent_1h
+    reason: str = Field(default="", max_length=40)  # why it is not connected, when it knows: "login_refused"
 
 
 class NormalizedLead(BaseModel):

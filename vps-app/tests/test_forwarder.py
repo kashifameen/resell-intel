@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import sys
 import types
@@ -31,6 +32,7 @@ def _load_forwarder_module():
 
         stub.Client = _Client
         stub.Message = object
+        stub.LoginFailure = type("LoginFailure", (Exception,), {})
         stub.Object = lambda id: SimpleNamespace(id=id)
         sys.modules["discord"] = stub
 
@@ -162,6 +164,11 @@ def _client(mod, tmp_path, handler, **kw):
     )
 
 
+def _then(mod, minutes_ago, n=0, **kw):
+    """A post of then, with the ID Discord would have given it."""
+    return _msg(mod.first_id_at(datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)) + n, minutes_ago=minutes_ago, **kw)
+
+
 @pytest.mark.asyncio
 async def test_catch_up_forwards_only_missed_recent_messages_and_saves_state(tmp_path):
     mod = _load_forwarder_module()
@@ -171,18 +178,161 @@ async def test_catch_up_forwards_only_missed_recent_messages_and_saves_state(tmp
         sent.append(json.loads(request.content)["message_id"])
         return httpx.Response(202)
 
-    (tmp_path / "state.json").write_text(json.dumps({"last_ids": {"1234": 100}}))
+    seen, old, missed, empty = _then(mod, 60 * 9), _then(mod, 60 * 8), _then(mod, 30), _then(mod, 20, content="", embeds=[])
+    (tmp_path / "state.json").write_text(json.dumps({"last_ids": {"1234": seen.id}}))
     client = _client(mod, tmp_path, handler)
-    watched = _FakeChannel(1234, [_msg(90), _msg(101, minutes_ago=60 * 8), _msg(102), _msg(103, content="", embeds=[])])
-    fresh = _FakeChannel(5678, [_msg(200, channel_id=5678)])  # never forwarded from: no first-run flood
+    watched = _FakeChannel(1234, [seen, old, missed, empty])
+    fresh = _FakeChannel(5678, [_then(mod, 10, channel_id=5678)])  # never forwarded from: no first-run flood
     guild = SimpleNamespace(id=999, name="UK Cooks", text_channels=[watched, fresh], get_channel=lambda cid: None)
 
-    assert await client.catch_up(guild) == 1
-    assert sent == ["102"]  # 90 already seen, 101 too old, 103 empty
-    assert watched.calls == [{"limit": 50, "after": 100, "oldest_first": True}]
+    now = datetime.now(timezone.utc)
+    assert await client.catch_up(guild, now=now) == 1
+    assert sent == [str(missed.id)]
+    assert watched.calls == [{"limit": 50, "after": mod.first_id_at(now - timedelta(hours=6)), "oldest_first": True}]
     assert fresh.calls == []
-    assert json.loads((tmp_path / "state.json").read_text())["last_ids"]["1234"] == 102
+    assert json.loads((tmp_path / "state.json").read_text())["last_ids"]["1234"] == missed.id
+    watched.calls.clear()
+    assert await client.catch_up(guild) == 0 and watched.calls[0]["after"] == missed.id  # from the last one on, when that is not so long ago
     await client._http.aclose()
+
+
+def test_the_id_of_a_moment_is_discords():
+    mod = _load_forwarder_module()
+    assert mod.first_id_at(datetime(2016, 4, 30, 11, 18, 25, 796000, tzinfo=timezone.utc)) == 175928847299117063 >> 22 << 22  # the example in Discord's own documentation
+    assert mod.first_id_at(datetime(2010, 1, 1, tzinfo=timezone.utc)) == 0
+
+
+@pytest.mark.asyncio
+async def test_posts_that_come_in_during_a_catch_up_hide_nothing_and_are_sent_once(tmp_path):
+    """Sixty channels take minutes, and in each a live post came in before its turn: 195 of 716 missed posts were fetched."""
+    mod = _load_forwarder_module()
+    sent: list[int] = []
+
+    def handler(request):
+        sent.append(int(json.loads(request.content)["message_id"]))
+        return httpx.Response(202)
+
+    channels = [_FakeChannel(cid, [_then(mod, 60 - n, n=cid, channel_id=cid) for n in range(5)]) for cid in (11, 12, 13)]
+    client = _client(mod, tmp_path, handler)
+    client.state.last_ids = {str(c.id): mod.first_id_at(datetime.now(timezone.utc) - timedelta(hours=2)) for c in channels}
+    missed = [m.id for c in channels for m in c.messages]
+    live = [_then(mod, 0, n=c.id, channel_id=c.id) for c in channels]
+    first = channels[0].history
+
+    def history(**kw):
+        async def gen():
+            async for m in first(**kw):
+                if m is channels[0].messages[0]:
+                    for c, post in zip(channels, live):  # everybody posts while we are at the first channel
+                        c.messages.append(post)
+                        await client.forward_payload(mod.build_payload(post))
+                yield m
+
+        return gen()
+
+    channels[0].history = history
+    guild = SimpleNamespace(id=999, name="UK Cooks", text_channels=channels, get_channel=lambda cid: None)
+    assert await client.catch_up(guild) == 15
+    assert sorted(sent) == sorted(missed + [m.id for m in live])
+    await client._http.aclose()
+
+
+@pytest.mark.asyncio
+async def test_after_a_day_away_the_last_six_hours_are_fetched(tmp_path):
+    """The fifty posts after the last one we saw are all too old then."""
+    mod = _load_forwarder_module()
+    channel = _FakeChannel(1234, [_then(mod, m) for m in range(24 * 60, 0, -10)])
+    plain = channel.history
+
+    def limited(*, limit, **kw):
+        async def gen():
+            n = 0
+            async for m in plain(limit=limit, **kw):
+                if n >= limit:
+                    return
+                n += 1
+                yield m
+
+        return gen()
+
+    channel.history = limited
+    client = _client(mod, tmp_path, lambda request: httpx.Response(202))
+    client.state.last_ids = {"1234": mod.first_id_at(datetime.now(timezone.utc) - timedelta(hours=24, minutes=5))}
+    guild = SimpleNamespace(id=999, name="UK Cooks", text_channels=[channel], get_channel=lambda cid: None)
+    assert await client.catch_up(guild) == 35  # one every ten minutes
+    await client._http.aclose()
+
+
+def test_it_does_not_remember_every_post_for_ever(tmp_path, monkeypatch):
+    mod = _load_forwarder_module()
+    monkeypatch.setattr(mod, "SENT_REMEMBERED", 3)
+    client = _client(mod, tmp_path, lambda request: httpx.Response(202))
+    for n in range(1, 6):
+        client._record_forward({"channel_id": "1", "message_id": str(n)})
+    client._record_forward({"channel_id": "1", "message_id": "x"})
+    assert list(client._sent) == [3, 4, 5] and client.state.last_ids == {"1": 5}
+
+
+# ---- a login that Discord refuses ----
+async def _refused(mod, tmp_path, monkeypatch, caplog, meanwhile):
+    beats, starts = [], []
+
+    def handler(request):
+        beats.append((request.url.path, json.loads(request.content)))
+        return httpx.Response(202)
+
+    client = _client(mod, tmp_path, handler, heartbeat_url="https://deals.example.com/api/forwarder/heartbeat")
+
+    async def start(token):
+        starts.append(token)
+        raise mod.discord.LoginFailure("Improper token has been passed.")
+
+    client.start = start
+    stop = asyncio.Event()
+    with caplog.at_level("INFO"):
+        task = asyncio.create_task(mod.run(client, "very-secret-token", stop))
+        await asyncio.sleep(0.05)
+        await meanwhile(task, stop)
+        await asyncio.wait_for(task, 2)
+    assert starts == ["very-secret-token"] and "very-secret-token" not in caplog.text and "Log in to the account yourself first" in caplog.text
+    assert [(path, beat["connected"], beat["reason"]) for path, beat in beats] == [("/api/forwarder/heartbeat", False, "login_refused")]
+
+
+@pytest.mark.asyncio
+async def test_a_refused_login_is_told_once_and_not_tried_again_at_once(tmp_path, monkeypatch, caplog):
+    mod = _load_forwarder_module()
+    assert mod.REFUSED_WAIT_SECONDS == 900
+
+    async def restarted_by_hand(task, stop):
+        assert not task.done()
+        stop.set()
+
+    await _refused(mod, tmp_path, monkeypatch, caplog, restarted_by_hand)
+
+
+@pytest.mark.asyncio
+async def test_after_the_wait_it_ends_and_is_started_again(tmp_path, monkeypatch, caplog):
+    mod = _load_forwarder_module()
+    monkeypatch.setattr(mod, "REFUSED_WAIT_SECONDS", 0.2)
+
+    async def wait(task, stop):
+        assert not task.done()
+
+    await _refused(mod, tmp_path, monkeypatch, caplog, wait)
+
+
+@pytest.mark.asyncio
+async def test_another_fault_ends_it_as_before(tmp_path):
+    mod = _load_forwarder_module()
+    client = _client(mod, tmp_path, lambda request: httpx.Response(202))
+
+    async def start(token):
+        raise OSError("no network")
+
+    client.start = start
+    with pytest.raises(OSError):
+        await mod.run(client, "t", asyncio.Event())
+    assert client.heartbeat_payload()["reason"] == ""
 
 
 def test_edit_forwarded_only_when_it_adds_deal_info():

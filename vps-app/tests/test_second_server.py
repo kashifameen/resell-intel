@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from datetime import datetime, timedelta, timezone
 from itertools import count
 from types import SimpleNamespace
@@ -11,9 +12,9 @@ import httpx
 import pytest
 from sqlalchemy import func, select
 
-from app.models import BacklogLead, BlockedPost, Deal, ServerChannel, ServerPost
+from app.models import BacklogLead, BlockedPost, Deal, Raffle, ServerChannel, ServerPost
 from app.schemas import IngestPayload
-from app.services.second_server import MAIN, OWN, SECOND, ServerCompare
+from app.services.second_server import MAIN, OWN, SECOND, ServerCompare, without_its_name
 from tests.test_forwarder import _load_forwarder_module
 
 ETB = "Pokemon Prismatic Evolutions Elite Trainer Box"
@@ -46,15 +47,15 @@ def heard(compare, which, now=NOW, **kw):
 
 def begin(compare, when, until=None, servers=(SECOND, MAIN)):
     """The second server is heard for the first time, and somebody chats on both until ``until``. The count starts three days later."""
+    until = until or when
     while True:
         for server in servers:
             chat = post(at=when, channel="chat", **({"server": "Main"} if server == MAIN else {}))
             chat["embeds"], chat["content"] = [], "good morning"
             assert compare.hear(server, IngestPayload(**chat), now=when)
-        compare.flush(when)
-        if until is None or when >= until:
-            return
-        when = min(until, when + timedelta(hours=20))
+        if when >= until:
+            return compare.flush(when)
+        when = min(until, when + timedelta(hours=2))
 
 
 @pytest.fixture
@@ -184,8 +185,8 @@ def test_without_the_main_server_nothing_is_only_on_the_second(session_factory):
     compare = ServerCompare(session_factory, SimpleNamespace(second_server="Second Test Server"))
     begin(compare, ago(days=8), ago(days=2))
     begin(compare, ago(days=2), ago(hours=1), servers=(SECOND,))
-    heard(compare, SECOND, ago(days=2) + timedelta(hours=1), **LEGO)
-    for hours, one in ((40, {}), (20, DYSON)):
+    heard(compare, SECOND, ago(days=2) - timedelta(hours=1), **LEGO)
+    for hours, one in ((47, {}), (40, {}), (20, DYSON)):  # an hour after the main one's last post, too: that is told once the two hours are over
         heard(compare, SECOND, ago(hours=hours), **one)
     r = compare.report(NOW)
     assert (r["products"]["second"], r["products"]["only_second"], r["days"], r["main_silent"], r["silent_since"]) == (1, 1, 3.0, True, None)
@@ -207,7 +208,64 @@ def test_a_short_break_of_the_main_server_is_left_out_and_starts_nothing_anew(se
     begin(compare, ago(minutes=5), servers=(MAIN,))
     heard(compare, SECOND, ago(minutes=2), **LEGO)
     r = compare.report(NOW)
-    assert (r["products"]["only_second"], r["main_silent"], r["settling_until"], r["days"]) == (1, False, None, 2.0)
+    assert (r["products"]["only_second"], r["main_silent"], r["settling_until"], r["days"]) == (1, False, None, 1.7)
+
+
+def _named_while_the_main_one_is_gone(session_factory, away, then=timedelta(days=7)):
+    """The user, 30 Dec 2026: main server lost, second one named that evening. ``away`` later the main one is back at NOW."""
+    compare = ServerCompare(session_factory, SimpleNamespace(second_server="Second Test Server"))
+    begin(compare, NOW - away, NOW, servers=(SECOND,))
+    heard(compare, SECOND, NOW - timedelta(hours=1), **LEGO)
+    before = compare.report(NOW)
+    begin(compare, NOW + timedelta(minutes=5), NOW + then)
+    return compare, before
+
+
+@pytest.mark.parametrize("away", [timedelta(hours=70), timedelta(days=5)])
+def test_named_while_the_main_server_is_gone_it_settles_from_the_day_that_one_is_back(session_factory, away):
+    compare, before = _named_while_the_main_one_is_gone(session_factory, away)
+    assert (before["counting"], before["since"], before["main_silent"], "days" in before) == (False, None, True, False)
+    back = NOW + timedelta(minutes=5)
+    half_a_day = compare.report(back + timedelta(hours=12))
+    assert half_a_day["since"] == (back + timedelta(days=3)).isoformat() and not half_a_day["main_silent"]
+    heard(compare, SECOND, back + timedelta(days=2), **DYSON)  # the main server may have had it while it was away
+    heard(compare, SECOND, back + timedelta(days=4))
+    r = compare.report(NOW + timedelta(days=7))
+    assert (r["days"], r["products"]["second"], r["products"]["only_second"], r["since"]) == (4.0, 1, 1, (back + timedelta(days=3)).isoformat())
+
+
+def test_both_were_silent_and_the_second_one_is_back_first(session_factory):
+    compare = ServerCompare(session_factory, SimpleNamespace(second_server="Second Test Server"))
+    begin(compare, ago(days=9), ago(days=5))
+    begin(compare, ago(days=3), ago(hours=1), servers=(SECOND,))
+    begin(compare, NOW, NOW + timedelta(days=1))
+    heard(compare, SECOND, NOW + timedelta(hours=5), **DYSON)
+    r = compare.report(NOW + timedelta(days=1))
+    assert (r["days"], r["products"]["second"], r["settling_until"]) == (1.0, 0, (NOW + timedelta(days=3)).isoformat())
+
+
+@pytest.mark.parametrize("away,days", [(20, 6.2), (5, 6.8), (1.5, 7.0)])
+def test_a_break_of_some_hours_is_taken_out_of_the_days_with_all_that_was_posted_in_it(session_factory, away, days):
+    """A product every half hour, five minutes later on the main server: what came in the first two hours of its break is no gain either."""
+    compare = ServerCompare(session_factory, SimpleNamespace(second_server="Second Test Server"))
+    begin(compare, ago(days=10), ago(days=4))
+    begin(compare, ago(days=4) + timedelta(hours=away), NOW)
+    begin(compare, ago(days=4), ago(days=4) + timedelta(hours=away), servers=(SECOND,))
+    for n in range(int(away * 2) + 4):
+        at = ago(days=4) - timedelta(hours=1) + timedelta(minutes=30 * n + 1)
+        one = dict(title=f"LEGO Star Wars Set {75300 + n}", url=f"https://www.johnlewis.com/lego-{75300 + n}/p{n}")
+        heard(compare, SECOND, at, **one)
+        if away < 2 or not ago(days=4) < at + timedelta(minutes=5) < ago(days=4) + timedelta(hours=away):
+            heard(compare, MAIN, at + timedelta(minutes=5), **one)
+    r = compare.report(NOW)
+    assert (r["products"]["only_second"], r["days"], r["settling_until"]) == (0, days, None)
+
+
+def test_a_break_while_it_settles_does_not_shorten_the_settling(session_factory):
+    compare = ServerCompare(session_factory, SimpleNamespace(second_server="Second Test Server"))
+    begin(compare, ago(days=1), ago(hours=10))
+    begin(compare, ago(hours=5), NOW)
+    assert compare.report(NOW)["since"] == (NOW + timedelta(days=2)).isoformat()
 
 
 def test_leads_of_more_than_half_a_day_say_nothing(compare):
@@ -590,6 +648,78 @@ def test_a_stand_in_post_goes_through_the_same_gates_and_does_not_name_its_serve
     assert app.state.forwarder_monitor.last_ingest_at is None  # the alert that the main server is silent stays
 
 
+BRAND = "Zebra Quartz Resellers"
+
+
+def _signed(**kw):
+    """A post that has its server's name everywhere a monitor puts it."""
+    one = post(server=BRAND, cid=str(7_000 + next(MESSAGES)), **kw)
+    embed = one["embeds"][0]
+    url = embed["url"]
+    one["content"] = f"ZEBRA-QUARTZ RESELLERS find! Join https://discord.gg/zebraquartz {one['content']}"
+    one["attachments"] = ["https://cdn.discordapp.com/attachments/1/zebra%20quartz%20resellers.png"]
+    embed.update(footer_text=f"{BRAND} | v2.1", author_name="ZebraQuartz Monitors", author_url="https://zebraquartz.example/", image_url="https://cdn.zebraquartz.example/a.png",
+                 url=f"https://links.zebra-quartz.example/go?url={url}", description=f"In stock. Set-up: https://zebraquartz.example/help via zebraquartzresellers")
+    embed["fields"].append({"name": "Zebra Quartz links", "value": f"[{BRAND}](https://zebraquartz.example/atc) [Page]({url})"})
+    return one
+
+
+@pytest.mark.parametrize("typed", [BRAND, "zebra quartz", "zebra", "123456789012345678"])
+def test_its_name_is_nowhere_a_stranger_can_read(client, app, monkeypatch, typed):
+    """What a post says is public, and more than half of all monitors sign their posts with the server's name."""
+    from fastapi.testclient import TestClient
+
+    from app.services import fast_price
+    from app.services.fast_price import FastPrice
+    from app.services.notifier import build_deal_alert
+    from tests.test_fast_price import _comp
+
+    async def sales(query, **kw):
+        return [_comp(p, n=n) for n, p in enumerate((100, 105, 110))], True
+
+    told = []
+
+    async def tell(deal, settings, **kw):
+        alert = build_deal_alert(deal, "https://deals.example/r/1", alert_reason=kw["alert_reason"], user_id=1)
+        told.append(repr((alert.headline, alert.lines, alert.links)))
+        return {}
+
+    monkeypatch.setattr(fast_price, "fetch_ebay_uk_sold_comps_checked", sales)
+    monkeypatch.setattr("app.services.worker.send_deal_notifications", tell)
+    pool = app.state.worker_pool
+    pool.fast_price = FastPrice(app.state.settings.model_copy(update={"fast_price_enabled": True, "deal_ai_enabled": False}))
+    app.state.settings.deal_ai_enabled = False  # as in production
+    client.post("/settings/integrations", data={"second_server": typed})
+    _reader_says(app, 0)
+    say = lambda **kw: client.post("/api/forwarder/second", json=_signed(**kw), headers=API).json()
+    assert say(title="Used Nintendo Switch OLED, good condition", channel="restocks")["status"] == "ignored"
+    assert say(title="Raffle: Pokemon 151 Ultra Premium Collection, enter the free draw now", url="https://www.smythstoys.com/uk/en-gb/draw/1", channel="uk-raffles")["status"] != "counted"
+    assert say(**LEGO, channel="lego")["status"] == say(channel="zebra-quartz-pokemon-restocks")["status"] == "queued"
+    end = time.monotonic() + 10
+    while pool.queue._unfinished_tasks and time.monotonic() < end:
+        time.sleep(0.05)
+    with app.state.session_factory() as db:
+        deals = db.execute(select(Deal)).scalars().all()
+        assert any(d.title == ETB and d.buy_url == ETB_URL and d.qualified for d in deals)
+        for table in (Deal, BacklogLead, BlockedPost, Raffle):
+            for row in db.execute(select(table)).scalars():
+                assert "zebra" not in " ".join(str(getattr(row, c.name)) for c in table.__table__.columns).lower(), table
+    assert "Prismatic" in " ".join(told) and "zebra" not in " ".join(told).lower()
+    guest, seen = TestClient(app), {}
+    for path in (f"/api/blocked?day={datetime.now(timezone.utc):%Y-%m-%d}", "/api/backlog", "/api/raffles", "/api/channels", "/raffles", "/health", "/", "/api/second-server"):
+        seen[path] = guest.get(path).text
+        assert "zebra" not in seen[path].lower(), path
+    assert "Nintendo Switch OLED" in seen[next(iter(seen))] and "Prismatic" in seen["/"]
+
+
+def test_a_product_that_is_called_like_the_server_keeps_its_name():
+    one = IngestPayload(**post(title="Lantern Lamp by Lantern", url="https://www.johnlewis.com/lantern-lamp/p7", channel="lantern-finds", server="Lantern Lights Club"))
+    out = without_its_name(one, "lantern")
+    assert (out.embeds[0].title, out.embeds[0].url, out.channel_name, out.guild_name) == ("Lantern Lamp by Lantern", "https://www.johnlewis.com/lantern-lamp/p7", "finds", "Second server")
+    plain = IngestPayload(**post(server="Second Test Server"))
+    assert without_its_name(plain, "second test server").model_dump() == {**plain.model_dump(), "guild_name": "Second server"}
+
+
 def test_used_goods_single_cards_and_chat_of_the_stand_in_are_left_out_as_ever(named, app):
     _reader_says(app, 0)
     for one in (dict(title="Used Nintendo Switch OLED, good condition", channel="restocks"), dict(title="Charizard ex 199/165 Special Illustration Rare", channel="tcg-singles"),
@@ -656,6 +786,16 @@ def test_the_page_says_when_the_count_starts_and_is_found_from_the_settings(clie
     assert "Waiting for your Discord reader" in client.get("/settings/second-server").text
     begin(app.state.server_compare, datetime.now(timezone.utc))
     assert "The count starts" in client.get("/settings/second-server").text
+
+
+@pytest.mark.parametrize("days", [0, 4])
+def test_the_page_promises_no_date_while_the_main_server_is_gone(client, app, days):
+    client.post("/settings/integrations", data={"second_server": "Second Test Server"})
+    now = datetime.now(timezone.utc)
+    begin(app.state.server_compare, now - timedelta(days=days), now, servers=(SECOND,))
+    _reader_says(app, 0)
+    page = client.get("/settings/second-server").text
+    assert "Nothing comes from the main server" in page and "The count starts on" not in page and "After 0" not in page
 
 
 # ---- the reader at home ----------------------------------------------------------------------------------------------

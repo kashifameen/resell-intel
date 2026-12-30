@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.models import Deal, DiscordChannel
 from app.services.price_basis import ASK_ESTIMATE
-from app.services.shop_list import shop_bucket
+from app.services.shop_list import SECOND_GUILD, shop_bucket
 
 TOKEN_RE = re.compile(r"[a-z0-9]+")
 
@@ -222,30 +222,35 @@ class ChannelPicker:
                 # deals taken off the feed (tracker posts, listing-only links...) are not a record of anything buyable
                 new_only = (Deal.source_platform != "vinted") & ~Deal.buy_url.ilike("%vinted.%") & \
                     ~Deal.buy_url.ilike("%depop.com%") & (Deal.status != "passed") & paid_for
+                # The second Discord server may have a channel of the same name. The main one's record is not mixed with it: only a channel
+                # that the main one has no deal of has the record it earned there. (Main ones last, so that they are the ones that stay.)
+                stood_in = case((Deal.guild_name == SECOND_GUILD, 1), else_=0)
                 rows = db.execute(
-                    select(Deal.channel_name, func.count(Deal.id), func.sum(case((winner, 1), else_=0)))
+                    select(Deal.channel_name, func.count(Deal.id), func.sum(case((winner, 1), else_=0)), stood_in)
                     .where(Deal.ingested_at >= cutoff, Deal.owner_user_id.is_(None), new_only)
-                    .group_by(Deal.channel_name)
+                    .group_by(Deal.channel_name, stood_in).order_by(stood_in.desc())
                 ).all()
-                self._stats = {name: (int(n or 0), int(w or 0)) for name, n, w in rows}
+                self._stats = {name: (int(n or 0), int(w or 0)) for name, n, w, _ in rows}
+                whose = {name: second for name, _, _, second in rows}
                 self._shop_stats = self._read_shop_stats(db, cutoff, winner)
                 profits: dict[str, list[float]] = {}
-                for name, profit in db.execute(
-                    select(Deal.channel_name, Deal.net_profit_gbp)
+                for name, profit, second in db.execute(
+                    select(Deal.channel_name, Deal.net_profit_gbp, stood_in)
                     .where(Deal.ingested_at >= cutoff, Deal.owner_user_id.is_(None), new_only, winner)
                 ).all():
-                    profits.setdefault(name, []).append(float(profit or 0))
+                    if second == whose.get(name):
+                        profits.setdefault(name, []).append(float(profit or 0))
                 self._winner_profit = {
                     name: round(sorted(v)[len(v) // 2], 2) for name, v in profits.items() if v
                 }
-                second = db.execute(
-                    select(Deal.channel_name, func.count(Deal.id))
+                used = db.execute(
+                    select(Deal.channel_name, func.count(Deal.id), stood_in)
                     .where(Deal.ingested_at >= cutoff, Deal.owner_user_id.is_(None), Deal.status != "passed",
                            (Deal.source_platform == "vinted") | Deal.buy_url.ilike("%vinted.%")
                            | Deal.buy_url.ilike("%depop.com%"))
-                    .group_by(Deal.channel_name)
+                    .group_by(Deal.channel_name, stood_in).order_by(stood_in.desc())
                 ).all()
-                self._second_hand = {name: int(n or 0) for name, n in second}
+                self._second_hand = {name: int(n or 0) for name, n, second in used if second == whose.get(name, second)}
         except Exception:
             pass
         self._cache.clear()
@@ -257,7 +262,7 @@ class ChannelPicker:
         seen: dict[str, tuple[set, set]] = {}
         for name, title, won in db.execute(
                 select(Deal.channel_name, Deal.title, winner)
-                .where(Deal.ingested_at >= cutoff, Deal.owner_user_id.is_(None), Deal.status != "passed",
+                .where(Deal.ingested_at >= cutoff, Deal.owner_user_id.is_(None), Deal.status != "passed", Deal.guild_name != SECOND_GUILD,
                        Deal.price_basis != ASK_ESTIMATE, Deal.channel_name.like("shop-%"), ~Deal.model_used.like("Saved price%"), Deal.stock_urgency != "Hot list")):
             if shop := shop_bucket(name):
                 products, winners = seen.setdefault(shop, (set(), set()))

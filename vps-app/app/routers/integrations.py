@@ -84,12 +84,12 @@ def second_server_page(request: Request):
     if redirect is not None:
         return redirect
     state = request.app.state
-    report = state.server_compare.report()
+    report, main_gone = state.server_compare.report(), state.server_compare.on and state.forwarder_monitor.main_is_gone()
     return state.templates.TemplateResponse(request=request, name="second_server.html", context={
         "current_user": user, "active_nav": "settings", "name": state.server_compare.wanted, "report": report,
         "starts": f"{datetime.fromisoformat(report['since']).astimezone(LONDON):%-d %b, %H:%M}" if report["since"] else "",
         "reader": state.forwarder_monitor.status().get("second") or {},
-        "stands_in": state.server_compare.on and state.settings.second_server_stands_in and state.forwarder_monitor.main_is_gone()})
+        "main_gone": main_gone, "stands_in": main_gone and state.settings.second_server_stands_in})
 
 
 @router.post("/settings/integrations", response_class=HTMLResponse)

@@ -51,7 +51,7 @@ from app.services.drop_day import still_to_come
 from app.services.new_release import is_announced_edition
 from app.services.prefilter import is_bulky, is_hyped_offer, no_margin_at_rrp, old_price
 from app.services.product_memory import post_title
-from app.services.second_server import MAIN, SECOND
+from app.services.second_server import MAIN, SECOND, without_its_name
 from app.services.said_elsewhere import full_title
 from app.services.stock_words import comes_back, is_sold_out, none_left, says_on_sale
 
@@ -87,7 +87,7 @@ async def forwarder_heartbeat(
 @router.post("/forwarder/second", status_code=status.HTTP_202_ACCEPTED)
 async def second_server_post(payload: IngestPayload, request: Request, x_api_key: str | None = Header(default=None, alias="X-API-Key")) -> dict:
     """A post of the second Discord server. It is counted, and goes nowhere else, unless the main server sends nothing: then it is
-    read for deals like one of its posts (the owner, 30 Dec 2026, when the main one was lost). Its server's name is not kept."""
+    read for deals like one of its posts (the owner, 30 Dec 2026, when the main one was lost). Its server's name is taken out first."""
     _require_api_key(request, x_api_key)
     state = request.app.state
     if not state.server_compare.hear(SECOND, payload):
@@ -96,7 +96,7 @@ async def second_server_post(payload: IngestPayload, request: Request, x_api_key
         return {"status": "counted"}
     state.worker_pool.stats["second_server_stood_in"] += 1
     state.worker_pool.speed.record_received(payload.timestamp)
-    return await handle_payload(request.app, payload.model_copy(update={"guild_name": "Second server"}))
+    return await handle_payload(request.app, without_its_name(payload, state.server_compare.wanted))
 
 
 @router.post("/forwarder/second/channels", status_code=status.HTTP_202_ACCEPTED)

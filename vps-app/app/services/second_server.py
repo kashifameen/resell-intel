@@ -11,7 +11,7 @@ An OFFER is a shop's page, or the same product at the same shop. Posted again wi
 it is no news, on either server. Whether both had it, and who was first, is settled as the posts come in, so what is kept of the main
 server can go after three days. The first three days count for nothing, since nobody knows what the main server had posted before; the
 same after a break of a day of either server. While one of them is silent the other is not counted: when the main one is lost, everything
-would be "only on the second".
+would be "only on the second". Even a break of two hours ends a stretch (a ``ServerSpan``), and only what was posted within one is told.
 
 Posts wait in memory and are counted by a thread every few seconds, so none of the main server's waits for this.
 """
@@ -28,7 +28,7 @@ import time
 from collections import Counter, defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from typing import Any
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, unquote
 
 from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.exc import OperationalError
@@ -38,12 +38,12 @@ from app.services.blocked_log import tidy
 from app.services.fast_price import read_plain_post
 from app.services.link_checker import unwrap_affiliate
 from app.services.monitor_embed import read_monitor_post
-from app.services.normalizer import normalize_ingest_payload
+from app.services.normalizer import URL_REGEX, normalize_ingest_payload
 from app.services.one_card import page_of
 from app.services.prefilter import is_bulky
 from app.services.product_key import product_key
 from app.services.safe_web import split_url
-from app.services.shop_list import known_shop
+from app.services.shop_list import SECOND_GUILD, known_shop
 from app.services.worker import get_admin_user_id
 
 logger = logging.getLogger(__name__)
@@ -64,6 +64,7 @@ FLUSH_SECONDS, REPORT_SECONDS, STOP_SECONDS = 5, 300, 2
 _FOREIGN_RE = re.compile(r"[$€¥]\s?\d|\d\s?(?:[$€¥]|(?:usd|eur|cad|aud|jpy)\b)", re.IGNORECASE)
 _PASSES_TO = {"u", "url", "link", "target", "to", "dest", "destination", "redirect", "redirect_url", "goto", "out", "murl"}
 _SEARCH_RE = re.compile(r"//(?:www\.)?(?:google|bing)\.|/search(?:[/?]|$)", re.IGNORECASE)
+_INVITE_RE = re.compile(r"(?:https?://)?(?:www\.)?(?:discord\.gg|discord(?:app)?\.com/invite|dsc\.gg|discord\.me)/[\w-]+/?", re.IGNORECASE)
 
 
 def _aware(at: datetime) -> datetime:
@@ -88,6 +89,59 @@ def _real(url: str) -> str:
             shop = next((value for name, value in carried.items() if name in _PASSES_TO), "")
             url = shop if not shop or "://" in shop else f"https://{shop}"
     return "" if _SEARCH_RE.search(url) else url
+
+
+_WORD_RE = re.compile(r"[^\W_]+")
+_ANY_GROUP = {"network", "group", "groups", "community", "discord", "server", "club", "uk", "hq", "hub", "official", "resell", "resells", "resellers", "reselling", "deals", "monitors", "cook", "cooks", "cookgroup"}
+
+
+def _forms(name: str) -> list[list[str]]:
+    """The words of a server's name, of its parts ("Some Server | UK Deals") and of each without what any group is called ("Some Server Community")."""
+    forms = [whole] if (whole := _WORD_RE.findall(name)) and not (len(whole) == 1 and whole[0].isdigit()) else []
+    for part in [name, *re.split(r"\s+[-–—]\s+|\s*[|•·~:]\s*", name)]:
+        words = _WORD_RE.findall(part)
+        shorter = words[:max((n for n, w in enumerate(words, 1) if w.casefold() not in _ANY_GROUP), default=0)]
+        forms += [w for w in (words, shorter) if w and w not in forms and not all(one.casefold() in _ANY_GROUP or one.isdigit() for one in w)]
+    return forms
+
+
+def _any_of(forms: list[list[str]], loose: bool) -> re.Pattern | None:
+    """The names however they are written: "Some Server", "SOME-SERVER", "someserver". One of a single word only where it stands alone, unless ``loose``."""
+    found = [r"[\W_]{0,4}".join(map(re.escape, words)) if len(words) > 1 or loose and len(words[0]) >= 5 else rf"(?<![^\W_]){re.escape(words[0])}(?![^\W_])" for words in forms]
+    return re.compile("|".join(sorted(found, key=len, reverse=True)), re.IGNORECASE) if found else None
+
+
+def without_its_name(payload, wanted: str):
+    """A post of the second server as it may be shown to everybody: without the server's name, its invitations and its footers.
+    (30 Dec 2026: the footer of more than half of the main server's posts is its own brand, and what a post says is public.)
+    A single word out of a longer name is only taken from who posted it and from addresses: a product may be called the same."""
+    forms = _forms(payload.guild_name) + _forms(wanted)
+    name = _any_of([w for w in forms if len(w) > 1 or w == _WORD_RE.findall(payload.guild_name)], loose=False)
+    who, squashed = _any_of(forms, loose=True), [s for w in forms if len(s := "".join(w).casefold()) >= 5]
+
+    def named(url: str) -> bool:
+        host = re.sub(r"[\W_]", "", split_url(url).hostname or "").casefold()
+        return any(s in host for s in squashed) or name is not None and bool(name.search(unquote(url)))
+
+    def link(url: str) -> str:
+        if not url or _INVITE_RE.match(url):
+            return ""
+        return url if not named(url) else "" if named(shop := _real(url)) else shop
+
+    def said(text: str, by=name) -> str:
+        text = URL_REGEX.sub(lambda found: link(found[0]), _INVITE_RE.sub("", text or ""))
+        return re.sub(r"[ \t]{2,}", " ", by.sub("", text)).strip() if by is not None and by.search(text) else text
+
+    def called(channel: str) -> str:
+        return re.sub(r"-{2,}", "-", cleaned).strip("-_ ") or "posts" if (cleaned := said(channel, who)) != channel else channel
+
+    embeds = [e.model_copy(update={
+        "title": said(e.title), "description": said(e.description), "author_name": said(e.author_name, who), "author_url": "", "footer_text": "", "url": link(e.url),
+        "image_url": link(e.image_url), "thumbnail_url": link(e.thumbnail_url),
+        "fields": [f.model_copy(update={"name": said(f.name, who), "value": said(f.value)}) for f in e.fields],
+    }) for e in payload.embeds]
+    return payload.model_copy(update={"guild_name": SECOND_GUILD, "channel_name": called(payload.channel_name), "category_name": said(payload.category_name, who), "content": said(payload.content),
+                                      "embeds": embeds, "attachments": [kept for url in payload.attachments if (kept := link(url))]})
 
 
 def _shop(url: str, page) -> str:
@@ -245,8 +299,12 @@ class ServerCompare:
                         db.add(span := ServerSpan(server=self._mark(SECOND), counts_from=now + SETTLING, last_at=now))
                     span.last_at = max(_aware(span.last_at), now)
                 elif server == MAIN and span is not None:
-                    if span.main_at is not None and now - _aware(span.main_at) > SILENT and now - _aware(span.last_at) <= SILENT:
-                        db.add(span := ServerSpan(server=self._mark(SECOND), counts_from=now + SETTLING, last_at=span.last_at))
+                    away = now - _aware(span.main_at) if span.main_at else None
+                    if away is None:  # its first post in this stretch: what it had before is not known either
+                        span.counts_from = max(_aware(span.counts_from), now + SETTLING)
+                    elif away > MAIN_SILENT and now - _aware(span.last_at) <= SILENT:
+                        starts = now + SETTLING if away > SILENT else max(_aware(span.counts_from), now)
+                        db.add(span := ServerSpan(server=self._mark(SECOND), counts_from=starts, last_at=span.last_at))
                     span.main_at = max(_aware(span.main_at), now) if span.main_at else now
                 counts = channel is not None and not late and span is not None and now >= _aware(span.counts_from) and self._both(span, now)
                 unclear = all(one is None for one, _ in found) and any(why in ("no_price", "no_shop_page") for _, why in found)
@@ -367,8 +425,8 @@ class ServerCompare:
         with self.session_factory() as db:
             mark = self._mark(SECOND)
             heard = db.execute(select(ServerSpan).where(ServerSpan.server == mark).order_by(ServerSpan.id)).scalars().all()
-            spans = [(_aware(s.counts_from), min(_aware(s.last_at), _aware(s.main_at or s.counts_from))) for s in heard]  # as long as both were heard
-            main_silent = bool(heard) and (heard[-1].main_at is None or now - _aware(heard[-1].main_at) > MAIN_SILENT)
+            spans = [(begun := _aware(s.counts_from), min(_aware(s.last_at), _aware(s.main_at)) if s.main_at else begun - SETTLING) for s in heard]  # as long as both were heard
+            main_silent = bool(heard) and now - _aware(heard[-1].main_at or heard[-1].counts_from - SETTLING) > MAIN_SILENT
             channels = db.execute(select(ServerChannel).where(ServerChannel.server == mark).order_by(ServerChannel.different.desc(), ServerChannel.posts.desc(), ServerChannel.id)).scalars().all()
             silent = bool(heard) and now - _aware(heard[-1].last_at) > SILENT
             if heard and self._both(heard[-1], now):
@@ -376,7 +434,7 @@ class ServerCompare:
             counted = [(begun, until) for begun, until in spans if until >= begun]
             start = counted[0][0] if counted else spans[-1][0] if spans else None
             if not counted:
-                return {"on": True, "since": start.isoformat() if start and not silent else None, "silent_since": _aware(heard[-1].last_at).isoformat() if silent else None, "main_silent": main_silent, "counting": False, "channels": [self._row(c, Counter()) for c in channels]}
+                return {"on": True, "since": start.isoformat() if start and not silent and not main_silent else None, "silent_since": _aware(heard[-1].last_at).isoformat() if silent else None, "main_silent": main_silent, "counting": False, "channels": [self._row(c, Counter()) for c in channels]}
             main = db.execute(select(ServerChannel.channel_id, ServerChannel.name, ServerChannel.different).where(ServerChannel.server == self._mark(MAIN))).all()
             deals = db.execute(select(Deal.title, Deal.buy_url, Deal.buy_price_gbp, Deal.net_profit_gbp, Deal.qualified, Deal.channel_id, Deal.channel_name, Deal.ingested_at)
                                .where(Deal.ingested_at >= start - KEEP[SECOND], Deal.avg_sold_price_gbp > 0).order_by(Deal.ingested_at.desc())).all()
@@ -384,6 +442,8 @@ class ServerCompare:
             worth = self._worth(deals, bar)
             rows = select(*columns).where(ServerPost.server == mark, ServerPost.counts.is_(True)).order_by(ServerPost.first_at.desc()).execution_options(yield_per=1000)
             for r in db.execute(rows):  # a thousand at a time: there may be tens of thousands
+                if not any(begun <= _aware(r.first_at) <= until for begun, until in counted):
+                    continue  # posted while the main server was silent, before that was known
                 count = per_channel[r.channel]
                 ahead = r.main_at is not None and (_aware(r.main_at) - _aware(r.first_at)).total_seconds() / 60  # above 0: the second server was first
                 if r.main_at is not None and abs(ahead) <= FIRST_WITHIN:

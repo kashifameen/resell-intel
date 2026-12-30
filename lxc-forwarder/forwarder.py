@@ -142,6 +142,8 @@ NON_RETRYABLE_STATUS = {400, 401, 403, 404, 413, 422}
 CATCH_UP_LIMIT = 50  # messages per channel fetched after a reconnect
 CATCH_UP_MAX_AGE = timedelta(hours=6)  # older than this is stale for a deal feed
 CATCH_UP_PACE_SECONDS = 1.0
+SENT_REMEMBERED = 5000  # posts sent live lately, so that a catch-up does not send them again
+LOGIN_REFUSED, REFUSED_WAIT_SECONDS = "login_refused", 15 * 60  # Discord does not take the token: asking again every ten seconds helps nobody
 EDIT_WINDOW = timedelta(minutes=15)  # monitors fill in price / photo shortly after posting
 HEARTBEAT_SECONDS = 60
 CATALOGUE_SECONDS = 6 * 3600  # re-send the channel list so new/renamed channels are picked up
@@ -233,6 +235,11 @@ def edit_adds_deal_info(before: Any, after: Any) -> bool:
     return bool(a_img - b_img) or bool(a_urls - b_urls) or (a_price and not b_price)
 
 
+def first_id_at(moment: datetime) -> int:
+    """The lowest ID a Discord message of that moment can have: the time stands in it, in milliseconds since 2015."""
+    return max(0, int(moment.timestamp() * 1000) - 1_420_070_400_000) << 22
+
+
 def _as_utc(value: Any) -> datetime | None:
     if not isinstance(value, datetime):
         return None
@@ -298,6 +305,8 @@ class ReadOnlyForwarderClient(discord.Client):
         self.last_message_at: datetime | None = None
         self.last_catch_up: dict[str, Any] = {}
         self._forward_times: deque[float] = deque()
+        self._sent: dict[int, None] = {}
+        self.refused = ""  # why Discord did not let us in, told once with the heartbeat
         self._heartbeat_task: asyncio.Task | None = None
         self._catch_up_lock = asyncio.Lock()
         self.target_guild_id = target_guild_id
@@ -309,7 +318,7 @@ class ReadOnlyForwarderClient(discord.Client):
         self._owns_http_client = http_client is None
         self._http: httpx.AsyncClient | None = http_client
 
-    async def setup_hook(self) -> None:
+    def _open_http(self) -> None:
         if self._http is None:
             self._http = httpx.AsyncClient(
                 timeout=httpx.Timeout(15.0, connect=5.0),
@@ -319,6 +328,9 @@ class ReadOnlyForwarderClient(discord.Client):
                     "User-Agent": USER_AGENT,
                 },
             )
+
+    async def setup_hook(self) -> None:
+        self._open_http()
         if self.heartbeat_url and self._heartbeat_task is None:
             self._heartbeat_task = asyncio.create_task(self._heartbeat_loop(), name="vps-heartbeat")
         if self.jobs_url and self.ebay_per_hour and self._jobs_task is None:
@@ -380,14 +392,19 @@ class ReadOnlyForwarderClient(discord.Client):
             return 0
         async with self._catch_up_lock:
             cutoff = (now or datetime.now(timezone.utc)) - CATCH_UP_MAX_AGE
+            # As it is now: a post that comes in live while we are at another channel would move that channel's mark past all it missed.
+            # And from the cutoff on: after a day away the first posts since the last one are all too old.
+            last_ids, oldest = dict(self.state.last_ids), first_id_at(cutoff)
             forwarded = 0
             for channel in self._watched_channels(guild):
-                last_id = self.state.last_ids.get(str(channel.id))
+                last_id = last_ids.get(str(channel.id))
                 if not last_id:
                     continue  # never forwarded from here yet: nothing to catch up on (avoids a first-run flood)
                 try:
-                    history = channel.history(limit=CATCH_UP_LIMIT, after=discord.Object(id=last_id), oldest_first=True)
+                    history = channel.history(limit=CATCH_UP_LIMIT, after=discord.Object(id=max(last_id, oldest)), oldest_first=True)
                     async for message in history:
+                        if int(message.id) in self._sent:
+                            continue  # it came in live meanwhile
                         created = _as_utc(getattr(message, "created_at", None))
                         if created and created < cutoff:
                             self.state.mark(str(channel.id), int(message.id))
@@ -507,6 +524,7 @@ class ReadOnlyForwarderClient(discord.Client):
             "ebay_paused_seconds": max(0, int(self.ebay_paused_until - time.monotonic())),
             "ebay_last_status": self.ebay_last_status,
             "second": self.second_status(),
+            "reason": self.refused,
         }
 
     # ---------------------------------------------------------------- eBay jobs for the VPS
@@ -628,6 +646,12 @@ class ReadOnlyForwarderClient(discord.Client):
             self.listen_also(answer["second_server"])
         return True
 
+    async def tell_refused(self) -> bool:
+        """Discord did not take the login: say so once. (Logging in comes before everything else, so nothing is running yet.)"""
+        self.refused = LOGIN_REFUSED
+        self._open_http()
+        return await self.send_heartbeat()
+
     async def send_channel_catalogue(self) -> bool:
         """POST the channel list to the VPS (on start-up, then every 6 h; cheap, one request)."""
         guild = self.get_guild(self.target_guild_id) if self.target_guild_id else None
@@ -662,9 +686,13 @@ class ReadOnlyForwarderClient(discord.Client):
         self.last_message_at = datetime.now(timezone.utc)
         self._forward_times.append(time.monotonic())
         try:
-            self.state.mark(str(payload.get("channel_id") or ""), int(payload.get("message_id") or 0))
+            message_id = int(payload.get("message_id") or 0)
         except ValueError:
-            pass
+            return
+        self.state.mark(str(payload.get("channel_id") or ""), message_id)
+        self._sent[message_id] = None
+        while len(self._sent) > SENT_REMEMBERED:
+            del self._sent[next(iter(self._sent))]
 
     async def forward_payload(self, payload: dict[str, Any]) -> bool:
         """POST payload to the VPS ingest API with exponential backoff on transient failures."""
@@ -766,6 +794,22 @@ def _require_env(name: str) -> str:
     return value
 
 
+async def run(client: ReadOnlyForwarderClient, token: str, stop: asyncio.Event) -> None:
+    """Listen until we are stopped. When Discord refuses the login, say so and wait: systemd starts us again as soon as we end, and a login
+    that is refused every ten seconds looks like an attack. A restart by hand ends the waiting, so a new token works at once."""
+    try:
+        await client.start(token)  # strictly read-only: never touch presence or status
+    except discord.LoginFailure:
+        logger.critical("Discord does not accept this login any more. Log in to the account yourself first, then put a new DISCORD_USER_TOKEN "
+                        "into .env and restart. Next try in %d minutes.", REFUSED_WAIT_SECONDS // 60)
+        await client.tell_refused()
+        try:
+            await asyncio.wait_for(stop.wait(), REFUSED_WAIT_SECONDS)
+        except asyncio.TimeoutError:
+            pass
+        await client.close()
+
+
 def main() -> None:
     token = _require_env("DISCORD_USER_TOKEN")
     target_guild_id = int(_require_env("TARGET_GUILD_ID"))
@@ -789,9 +833,11 @@ def main() -> None:
 
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
+    stop = asyncio.Event()
 
     def _handle_shutdown() -> None:
         logger.info("Shutdown signal received, closing Discord client...")
+        stop.set()
         loop.create_task(client.close())
 
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -801,8 +847,7 @@ def main() -> None:
             pass
 
     try:
-        # Strict read-only: never touch presence or status
-        loop.run_until_complete(client.start(token))
+        loop.run_until_complete(run(client, token, stop))
     except KeyboardInterrupt:
         loop.run_until_complete(client.close())
     finally:

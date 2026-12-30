@@ -15,12 +15,12 @@
     <p class="mt-1 text-xs text-slate-500">Name one in Settings → Integrations, under "Second Discord server to compare".</p>
     {% endif %}
   </div>
-  {% if report.main_silent %}
-  <div class="glass-card rounded-2xl border border-amber-500/40 p-4 text-sm text-amber-200">Nothing has come from the main server for two hours or more, so the comparison waits: everything would look as if only the second one had it. Look at "Discord forwarder" in Settings.</div>
+  {% if report.main_silent or main_gone %}
+  <div class="glass-card rounded-2xl border border-amber-500/40 p-4 text-sm text-amber-200">Nothing comes from the main server, so the comparison waits: everything would look as if only the second one had it. {% if not report.counting %}It starts three days after the main server is back at the latest. {% endif %}Look at "Discord forwarder" in Settings.</div>
   {% endif %}
   {% if report.silent_since and not report.counting %}
   <div class="glass-card rounded-2xl border border-slate-800/90 p-4 text-sm text-slate-300">Nothing came from the second server for more than a day. The count starts three days after it is back.</div>
-  {% elif report.since and not report.counting %}
+  {% elif report.since and not report.counting and not main_gone %}
   <div class="glass-card rounded-2xl border border-slate-800/90 p-4 text-sm text-slate-300">The count starts on {{ starts }}. The first three days are left out: until then nobody can say what the main server had posted already.</div>
   {% elif report.counting %}
   <div class="glass-card rounded-2xl border border-slate-800/90 p-4 space-y-3">

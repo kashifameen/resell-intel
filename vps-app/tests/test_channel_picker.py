@@ -127,6 +127,30 @@ def test_channels_earn_their_place_with_30_pound_deals(app):
     assert picker._winner_profit["outerwear"] in (40.0, 54.0)
 
 
+def test_the_second_servers_deals_do_not_touch_the_record_of_a_channel_of_the_same_name(app):
+    from app.services.channel_picker import ChannelPicker
+    from app.services.shop_list import SECOND_GUILD
+
+    def second(*deals):
+        for deal in deals:
+            deal.guild_name = SECOND_GUILD
+        return deals
+
+    with app.state.session_factory() as db:
+        db.add_all([_deal(n, "restocks", 40.0 if n < 2 else 1.0, n < 2) for n in range(30)])  # proven: 2 of 30
+        db.add_all(second(*[_deal(n, "restocks", 1.0, False) for n in range(15)]))  # 2 of 45 would not be
+        db.add_all([_deal(n, "lego-drops-uk", 1.0, False) for n in range(3)])
+        db.add_all(second(*[_deal(n, "lego-drops-uk", 90.0, True) for n in range(3)]))  # nor is a main channel proven by it
+        db.add_all(second(*[_deal(n, "argos-deals", 1.0, False) for n in range(25)]))  # one that only the second server has is judged by its own
+        db.add_all(second(*[_deal(n, "gem-finds", 60.0, True) for n in range(3)]))
+        db.commit()
+    picker = ChannelPicker(app.state.session_factory, min_profit=lambda: 30.0)
+    assert picker.stats("restocks") == (30, 2) and picker.is_proven("restocks") and picker._winner_profit["restocks"] == 40.0
+    assert picker.stats("lego-drops-uk") == (3, 0) and not picker.is_proven("lego-drops-uk") and "lego-drops-uk" not in picker._winner_profit
+    assert picker.decide("1", "argos-deals") == (False, "no £30+ win rate (0/25): free eBay check only")
+    assert picker.is_proven("gem-finds")
+
+
 def test_budget_kept_for_proven_channels(client, app):
     with app.state.session_factory() as db:
         db.add_all([_deal(1, "outerwear", 54.0, True), _deal(2, "outerwear", 44.0, True)])
