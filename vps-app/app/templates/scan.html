@@ -1,27 +1,91 @@
 {% extends "base.html" %}
-{% block title %}Shelf Scanner — Resell Intel UK{% endblock %}
+{% block title %}Quick Check &amp; Shelf Scanner — Resell Intel UK{% endblock %}
 
 {% block content %}
-<div class="mx-auto max-w-md">
-  <h1 class="text-xl sm:text-2xl font-extrabold text-white tracking-tight">📷 Shelf Scanner</h1>
-  <p class="mt-1 text-sm text-slate-400">Snap a shelf label, clearance sticker or product box. We identify it, pull UK sold comps and show your selling-route net payout.</p>
+<div class="mx-auto max-w-lg space-y-6">
+  <section>
+    <h1 class="text-xl sm:text-2xl font-extrabold text-white tracking-tight">Buy or Pass — Quick Price Check</h1>
+    <p class="mt-1 text-sm text-slate-400">Type a product or model number and asking price (from Facebook Marketplace, Vinted or a shop) to see eBay UK sold median, net profit, and your max safe offer.</p>
 
-  {% if error %}
-  <div class="mt-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{{ error }}</div>
-  {% endif %}
+    <form
+      id="priceCheckForm"
+      method="post"
+      action="/api/price-check"
+      hx-post="/api/price-check"
+      hx-target="#priceCheckResult"
+      hx-swap="innerHTML"
+      hx-indicator="#checkBusy"
+      class="glass-card mt-4 space-y-3.5 rounded-2xl border border-slate-800/90 p-5"
+    >
+      <div>
+        <label for="checkQuery" class="block text-xs font-semibold text-slate-300">Product or model number</label>
+        <input
+          id="checkQuery"
+          name="query"
+          type="text"
+          required
+          value="{{ check_query or '' }}"
+          placeholder="e.g. Milwaukee M18FPD3-0, LEGO 75389"
+          class="mt-1 w-full rounded-xl border border-slate-700 bg-slate-900/80 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+        />
+      </div>
 
-  <form id="scanForm" method="post" action="/api/scan" enctype="multipart/form-data" class="glass-card mt-5 space-y-4 rounded-2xl border border-slate-800/90 p-5">
-    <button type="button" id="nativeCameraBtn" class="hidden w-full rounded-2xl bg-emerald-500 px-4 py-5 text-base font-extrabold text-slate-950 hover:bg-emerald-400">📷 Open Camera</button>
-    <label id="webPicker" class="block cursor-pointer rounded-2xl border-2 border-dashed border-emerald-500/40 bg-emerald-500/5 px-4 py-8 text-center hover:bg-emerald-500/10">
-      <span class="block text-3xl">📷</span>
-      <span class="mt-2 block text-sm font-bold text-emerald-300">Take Photo / Choose Image</span>
-      <span class="mt-1 block text-[11px] text-slate-500">JPEG, PNG, WEBP or HEIC · max {{ max_mb }} MB</span>
-      <input id="imageInput" type="file" name="image" accept="image/*" capture="environment" class="hidden" />
-    </label>
-    <img id="preview" class="hidden max-h-72 w-full rounded-xl border border-slate-800 object-contain" alt="Scan preview" />
-    <button type="submit" id="scanSubmit" disabled class="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-slate-950 disabled:opacity-40">Analyse Deal →</button>
-    <div id="scanBusy" class="hidden text-center text-xs text-slate-400">Identifying product &amp; researching UK sold prices… (15–40s)</div>
-  </form>
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div>
+          <label for="checkPrice" class="block text-xs font-semibold text-slate-300">Asking price (£)</label>
+          <input
+            id="checkPrice"
+            name="buy_price_gbp"
+            type="text"
+            inputmode="decimal"
+            value="{{ check_price or '' }}"
+            placeholder="90"
+            class="mt-1 w-full rounded-xl border border-slate-700 bg-slate-900/80 px-3.5 py-2.5 font-mono text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+          />
+        </div>
+        <div>
+          <label for="checkSource" class="block text-xs font-semibold text-slate-300">Where did you spot it?</label>
+          <select
+            id="checkSource"
+            name="source"
+            class="mt-1 w-full rounded-xl border border-slate-700 bg-slate-900/80 px-3 py-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none"
+          >
+            <option value="marketplace" {% if (check_source or 'marketplace') == 'marketplace' %}selected{% endif %}>Facebook Marketplace / Vinted</option>
+            <option value="retail" {% if check_source == 'retail' %}selected{% endif %}>UK Shop / Clearance (Brand New)</option>
+          </select>
+        </div>
+      </div>
+
+      <button type="submit" class="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-extrabold text-slate-950 hover:bg-emerald-400">Check Buy or Pass →</button>
+      <div id="checkBusy" class="htmx-indicator text-center text-xs text-slate-400">Checking UK eBay sold prices &amp; net payout…</div>
+    </form>
+
+    <div id="priceCheckResult">
+      {% include "partials/price_check_result.html" %}
+    </div>
+  </section>
+
+  <section class="border-t border-slate-800/80 pt-5">
+    <h2 class="text-lg font-extrabold text-white tracking-tight">📷 Shelf Camera Scanner</h2>
+    <p class="mt-1 text-sm text-slate-400">Snap a shelf label, clearance sticker or product box. We identify it, pull UK sold comps and show your selling-route net payout.</p>
+
+    {% if error %}
+    <div class="mt-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{{ error }}</div>
+    {% endif %}
+
+    <form id="scanForm" method="post" action="/api/scan" enctype="multipart/form-data" class="glass-card mt-4 space-y-4 rounded-2xl border border-slate-800/90 p-5">
+      <button type="button" id="nativeCameraBtn" class="hidden w-full rounded-2xl bg-emerald-500 px-4 py-5 text-base font-extrabold text-slate-950 hover:bg-emerald-400">📷 Open Camera</button>
+      <label id="webPicker" class="block cursor-pointer rounded-2xl border-2 border-dashed border-emerald-500/40 bg-emerald-500/5 px-4 py-8 text-center hover:bg-emerald-500/10">
+        <span class="block text-3xl">📷</span>
+        <span class="mt-2 block text-sm font-bold text-emerald-300">Take Photo / Choose Image</span>
+        <span class="mt-1 block text-[11px] text-slate-500">JPEG, PNG, WEBP or HEIC · max {{ max_mb }} MB</span>
+        <input id="imageInput" type="file" name="image" accept="image/*" capture="environment" class="hidden" />
+      </label>
+      <img id="preview" class="hidden max-h-72 w-full rounded-xl border border-slate-800 object-contain" alt="Scan preview" />
+      <button type="submit" id="scanSubmit" disabled class="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-slate-950 disabled:opacity-40">Analyse Deal →</button>
+      <div id="scanBusy" class="hidden text-center text-xs text-slate-400">Identifying product &amp; researching UK sold prices… (15–40s)</div>
+    </form>
+  </section>
 </div>
 {% endblock %}
 {% block scripts %}<script src="{{ static_url('scan.js') }}" defer></script>{% endblock %}
