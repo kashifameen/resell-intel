@@ -4,6 +4,7 @@
 {% from "partials/badges.html" import roi_badge, speed_badge, sure_badge %}
 {% from "partials/icons.html" import icon %}
 {% from "partials/hold_badge.html" import hold_badge %}
+{% from "partials/flip_notes.html" import flip_notes %}
 {% block content %}
 {% set stack = stack_of(deal, current_user.id) if current_user else none %}
 {% set net, roi = (stack.raw_net, stack.raw_roi) if stack else (deal.net_profit_gbp, deal.net_roi_pct) %}
@@ -132,6 +133,8 @@
     <span class="text-[11px] font-bold text-sky-300">From the post:</span> {{ mp.summary() }}{% if mp.asin %} · ASIN {{ mp.asin }}{% endif %}
   </div>
   {% endif %}
+
+  {% if not is_guest %}{{ flip_notes(deal.title, deal.buy_url, whole=True) }}{% endif %}
 
   <div id="price-basis" class="mt-4 rounded-xl border px-4 py-3 text-sm {% if pb.tone == 'verified' %}border-emerald-500/30 bg-emerald-500/5 text-slate-200{% else %}border-amber-500/40 bg-amber-500/10 text-amber-50{% endif %}">
     <div class="text-[11px] font-bold {% if pb.tone == 'verified' %}text-emerald-300{% else %}text-amber-300{% endif %}">How the sold price was worked out</div>

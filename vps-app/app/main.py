@@ -510,6 +510,10 @@ def create_app(
             topps_calendar.first_fill(session_factory, drop_calendar)
         except Exception as exc:  # they come again with their next post
             logging.getLogger("resell-intel.main").warning("Could not take in the kept Topps dates: %s", exc)
+        try:
+            application.state.flip_notes.first_fill()
+        except Exception as exc:
+            logging.getLogger("resell-intel.main").warning("Could not take in the kept write-ups of the flips channels: %s", exc)
         await drop_calendar.start()
         await merchant_feeds.start()
         await shop_watch.start()
@@ -594,6 +598,9 @@ def create_app(
     from app.services.page_price import PagePrices
 
     application.state.page_prices = merchant_feeds.page_prices = PagePrices(session_factory)
+    from app.services.flip_notes import FlipNotes
+
+    application.state.flip_notes = FlipNotes(session_factory)
     application.state.shop_watch = shop_watch
     application.state.auto_watch = auto_watch
     application.state.weekly_sweep = weekly_sweep
@@ -628,6 +635,7 @@ def create_app(
 
     application.state.templates.env.globals["static_url"] = mount_static(application)
     application.state.templates.env.globals["ebay_sold_url"] = ebay_sold_url
+    application.state.templates.env.globals["flips_say"] = application.state.flip_notes.of
     application.state.templates.env.globals["ebay_sold_query_url"] = ebay_sold_query_url
     application.state.templates.env.globals["code_note"] = code_note
     application.state.templates.env.globals["cart_link"] = cart_link
@@ -706,6 +714,7 @@ def create_app(
             "backup": backups.health(),
             "price_history": price_history.status(),
             "page_prices": dict(application.state.page_prices.stats),
+            "flip_notes": application.state.flip_notes.status(),
             "shop_watch": shop_watch.status(),
             "reddit": reddit_feed.status(),
             "ai_budget": ai_budget.status(),

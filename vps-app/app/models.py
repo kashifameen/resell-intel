@@ -593,6 +593,25 @@ class BlockedPost(Base):
     last_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class FlipNote(Base):
+    """What a member of a flips channel wrote about a product: what it resells for and why (services/flip_notes.py). The newest for each."""
+
+    __tablename__ = "flip_notes"
+
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)  # hash of the product's words, or of its page when it has no name
+    channel: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    title: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    release: Mapped[str] = mapped_column(String(200), default="", nullable=False)  # the heading of the write-up, which may be about several boxes; "" for a remark
+    pages: Mapped[str] = mapped_column(Text, default="", nullable=False)  # where it is sold, with spaces between
+    retail: Mapped[str] = mapped_column(String(100), default="", nullable=False)  # as written: "Around £630"
+    resell: Mapped[str] = mapped_column(String(100), default="", nullable=False)
+    sales: Mapped[str] = mapped_column(String(100), default="", nullable=False)
+    risk: Mapped[str] = mapped_column(String(100), default="", nullable=False)
+    returns: Mapped[str] = mapped_column(String(100), default="", nullable=False)
+    why: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    said_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
+
+
 class SearchMiss(Base):
     """A product whose eBay sales could not be used: not searched again until this date (services/search_guard.py)."""
 

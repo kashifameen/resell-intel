@@ -41,6 +41,7 @@ from app.services.alert_speed import parse_posted
 from app.services.card_box import is_release_box
 from app.services.claude_backlog import lead_priority
 from app.services.fast_price import read_plain_post
+from app.services.flip_notes import is_flips_channel
 from app.services.lanes import is_worn, why_not_worth
 from app.services.lego import post_is_accessory
 from app.services.monitor_embed import read_monitor_post
@@ -187,7 +188,24 @@ def forget_shop_post(session_factory, payload: IngestPayload) -> None:
             forget_seen_lead(db, lead)
 
 
+def _flips_say(app, payload: IngestPayload) -> None:
+    """Keeps what a flips channel writes about a product, for its listing (services/flip_notes.py). The post goes on as before."""
+    notes = getattr(app.state, "flip_notes", None)
+    if notes is None or not is_flips_channel(payload.channel_name):
+        return
+    try:
+        if app.state.channel_picker.decide(payload.channel_id, payload.channel_name, payload.category_name)[1].startswith("skip"):
+            return
+        embeds = ("\n".join([e.title or "", e.description or "", *(f"{f.name}: {f.value}" for f in e.fields)]) for e in payload.embeds if e.description or e.fields)
+        for typed in (payload.content, *embeds):  # the write-up may stand in an embed below a ping
+            if notes.take(payload.channel_name, typed, flatten_payload(payload)[0], parse_posted(payload.timestamp)):
+                break
+    except Exception as exc:  # what a listing says besides must never stop a post being analysed
+        logger.warning("Could not keep what a flips channel says: %s", exc)
+
+
 async def handle_payload(app, payload: IngestPayload) -> dict:
+    _flips_say(app, payload)
     parts = split_products(payload)
     results = [await _handle_one(app, part) for part in parts]  # every product is checked, not only the first
     result = next((r for r in results if r.get("status") != "ignored"), results[0])

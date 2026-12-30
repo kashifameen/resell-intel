@@ -2,6 +2,7 @@
 {% block title %}Limited Drops | Resell Intel UK{% endblock %}
 
 {% from "partials/icons.html" import icon %}
+{% from "partials/flip_notes.html" import flip_notes %}
 
 {% macro address(which=kind, at=1) %}/drops{% if which or at > 1 %}?{% if which %}kind={{ which }}{% endif %}{% if at > 1 %}{% if which %}&amp;{% endif %}page={{ at }}{% endif %}{% endif %}{% endmacro %}
 
@@ -36,6 +37,8 @@
     {% elif c.told %}<p class="text-slate-500" data-told>Your phone was told</p>{% endif %}
     {% endif %}
   </div>
+
+  {% if not is_guest %}{{ flip_notes(c.title, c.url) }}{% endif %}
 
   <div class="mt-auto flex flex-wrap items-center gap-2 pt-3">
     {% if c.cart_url and not c.gone %}<a href="{{ c.cart_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-go" data-checkout>Checkout {{ icon("open", 14) }}</a>{% endif %}
