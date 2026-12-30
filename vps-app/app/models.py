@@ -593,6 +593,75 @@ class BlockedPost(Base):
     last_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
+class ServerPost(Base):
+    """An offer on the main or the second Discord server, or of the app's own sources (services/second_server.py). Counted only."""
+
+    __tablename__ = "server_posts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    server: Mapped[str] = mapped_column(String(10), nullable=False)
+    channel: Mapped[int] = mapped_column(Integer, default=0, nullable=False)  # server_channels.id: where it was first. 0 = the app's own source
+    key: Mapped[str] = mapped_column(String(120), default="", index=True, nullable=False)  # the shop's page, else the product
+    product: Mapped[str] = mapped_column(String(120), default="", index=True, nullable=False)
+    title: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    shop: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    price_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    news: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)  # not posted by this server in the three days before
+    counts: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)  # posted after the first three days
+    settles: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)  # its first hour is known, so it says who was first
+    first_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
+    main_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # when the main server first had this offer, within a day
+    on_main: Mapped[int] = mapped_column(Integer, default=0, nullable=False)  # within three days: 1 = the product at another shop, 2 = this offer
+    in_app: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # the app's own sources had the product
+
+
+class ServerChannel(Base):
+    __tablename__ = "server_channels"
+    __table_args__ = (UniqueConstraint("server", "channel_id", name="uq_server_channel"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    server: Mapped[str] = mapped_column(String(10), nullable=False)
+    channel_id: Mapped[str] = mapped_column(String(120), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    category: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    posts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    products: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    unclear: Mapped[int] = mapped_column(Integer, default=0, nullable=False)  # looks like an offer, without a price or a shop's page
+    different: Mapped[int] = mapped_column(Integer, default=0, nullable=False)  # offers this server had not posted in the three days before
+
+
+class ServerSpan(Base):
+    """A stretch of time in which both servers were heard. After a day of silence of either, or two hours of the main one, the next one begins."""
+
+    __tablename__ = "server_spans"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    server: Mapped[str] = mapped_column(String(10), index=True, nullable=False)
+    counts_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)  # three days after both were heard, or at once after a short break
+    main_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # the main server's last post in it
+    last_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class FlipNote(Base):
+    """What a member of a flips channel wrote about a product: what it resells for and why (services/flip_notes.py). The newest for each."""
+
+    __tablename__ = "flip_notes"
+
+    key: Mapped[str] = mapped_column(String(40), primary_key=True)  # hash of the product's words, or of its page when it has no name
+    channel: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    title: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    release: Mapped[str] = mapped_column(String(200), default="", nullable=False)  # the heading of the write-up, which may be about several boxes; "" for a remark
+    pages: Mapped[str] = mapped_column(Text, default="", nullable=False)  # where it is sold, with spaces between
+    retail: Mapped[str] = mapped_column(String(100), default="", nullable=False)  # as written: "Around £630"
+    resell: Mapped[str] = mapped_column(String(100), default="", nullable=False)
+    sales: Mapped[str] = mapped_column(String(100), default="", nullable=False)
+    risk: Mapped[str] = mapped_column(String(100), default="", nullable=False)
+    returns: Mapped[str] = mapped_column(String(100), default="", nullable=False)
+    why: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    said_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True, nullable=False)
+
+
 class SearchMiss(Base):
     """A product whose eBay sales could not be used: not searched again until this date (services/search_guard.py)."""
 

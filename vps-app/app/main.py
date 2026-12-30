@@ -90,7 +90,7 @@ def create_app(
     async def _forwarder_alert(title: str, body: str) -> None:
         await send_admin_alert(app_settings, session_factory, title=title, body=body)
 
-    forwarder_monitor = ForwarderMonitor(alert=_forwarder_alert)
+    forwarder_monitor = ForwarderMonitor(alert=_forwarder_alert, path=Path(app_settings.version_file_path).with_name("forwarder_status.json") if app_settings.version_file_path else None)
     from app.services.backups import Backups
 
     backups = Backups(app_settings, alert=lambda title, body: send_admin_alert(app_settings, session_factory, title=title, body=body))
@@ -302,6 +302,7 @@ def create_app(
     from app.services.deal_feeds import DealFeeds
 
     async def _feed_handle(payload):
+        application.state.server_compare.hear(OWN, payload)
         return await handle_payload(application, payload)
 
     deal_feeds = DealFeeds(app_settings, _feed_handle)
@@ -502,6 +503,7 @@ def create_app(
         await release_radar.start()
         await claude_backlog.start()
         await forwarder_monitor.start()
+        await application.state.server_compare.start()
         await deal_feeds.start()
         await topps_launches.start()
         await retiring_lego.start()
@@ -510,6 +512,10 @@ def create_app(
             topps_calendar.first_fill(session_factory, drop_calendar)
         except Exception as exc:  # they come again with their next post
             logging.getLogger("resell-intel.main").warning("Could not take in the kept Topps dates: %s", exc)
+        try:
+            application.state.flip_notes.first_fill()
+        except Exception as exc:
+            logging.getLogger("resell-intel.main").warning("Could not take in the kept write-ups of the flips channels: %s", exc)
         await drop_calendar.start()
         await merchant_feeds.start()
         await shop_watch.start()
@@ -546,6 +552,7 @@ def create_app(
             await comps_api.stop()
             worker_pool.channels.flush()
             search_log.flush()
+            await application.state.server_compare.stop()
             await link_checker.stop()
             await raffle_scanner.stop()
             await release_radar.stop()
@@ -586,6 +593,9 @@ def create_app(
     from app.services.sneaker_log import SneakerLog
 
     application.state.sneaker_log = SneakerLog(session_factory, app_settings)
+    from app.services.second_server import OWN, ServerCompare
+
+    application.state.server_compare = ServerCompare(session_factory, app_settings)
     from app.services import demand, streetwear
 
     application.state.demand = demand.Demand(session_factory)
@@ -594,6 +604,9 @@ def create_app(
     from app.services.page_price import PagePrices
 
     application.state.page_prices = merchant_feeds.page_prices = PagePrices(session_factory)
+    from app.services.flip_notes import FlipNotes
+
+    application.state.flip_notes = FlipNotes(session_factory)
     application.state.shop_watch = shop_watch
     application.state.auto_watch = auto_watch
     application.state.weekly_sweep = weekly_sweep
@@ -628,6 +641,7 @@ def create_app(
 
     application.state.templates.env.globals["static_url"] = mount_static(application)
     application.state.templates.env.globals["ebay_sold_url"] = ebay_sold_url
+    application.state.templates.env.globals["flips_say"] = application.state.flip_notes.of
     application.state.templates.env.globals["ebay_sold_query_url"] = ebay_sold_query_url
     application.state.templates.env.globals["code_note"] = code_note
     application.state.templates.env.globals["cart_link"] = cart_link
@@ -706,8 +720,10 @@ def create_app(
             "backup": backups.health(),
             "price_history": price_history.status(),
             "page_prices": dict(application.state.page_prices.stats),
+            "flip_notes": application.state.flip_notes.status(),
             "shop_watch": shop_watch.status(),
             "reddit": reddit_feed.status(),
+            "second_server": application.state.server_compare.status(),
             "ai_budget": ai_budget.status(),
             "channels": channel_picker.summary(),
             "free_screen": free_screener.status(),

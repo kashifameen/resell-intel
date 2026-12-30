@@ -70,6 +70,12 @@ async def wear_orders(request: Request) -> dict:
     return {"since_restart": dict(demand.stats), "days": 2, "products": demand.top()}
 
 
+@router.get("/api/second-server")
+def second_server(request: Request) -> dict:
+    """The comparison of the two Discord servers in numbers: no product, no price, no server's name."""
+    return request.app.state.server_compare.public()
+
+
 @router.get("/api/sneaker-log")
 async def sneaker_log(request: Request) -> dict:
     """The one-week sneaker-channel study: product names and counts only, no people."""

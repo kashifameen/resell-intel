@@ -19,6 +19,7 @@ from app.services.safe_web import host_of
 
 TCG, TOYS, GAMES, VINYL = "tcg", "toys", "games", "vinyl"
 SHOP_GUILD = "Shop watchers"  # the "server" their posts come from
+SECOND_GUILD = "Second server"  # what a deal of the second Discord server says instead of its name (services/second_server.py)
 MERCHANT_FEEDS = "Merchant feeds"  # the retailers' own affiliate files, counted as one more shop (services/merchant_feeds.py)
 SHOP_KINDS = ("new", "restock", "price-drop", "clearance")  # what a shop's posts can be, as in "shop-jadlam-restock"
 

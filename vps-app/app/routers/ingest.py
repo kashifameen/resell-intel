@@ -15,7 +15,7 @@ from fastapi import APIRouter, Header, HTTPException, Request, status
 from sqlalchemy import select
 
 from app.models import Raffle
-from app.schemas import ChannelCatalogue, ForwarderHeartbeat, IngestPayload
+from app.schemas import ChannelCatalogue, ForwarderHeartbeat, IngestPayload, SecondCatalogue
 from app.services.demand import is_order_log
 from app.services.shop_list import SHOP_GUILD, known_shop, shop_bucket
 from app.services.normalizer import (
@@ -41,6 +41,7 @@ from app.services.alert_speed import parse_posted
 from app.services.card_box import is_release_box
 from app.services.claude_backlog import lead_priority
 from app.services.fast_price import read_plain_post
+from app.services.flip_notes import is_flips_channel
 from app.services.lanes import is_worn, why_not_worth
 from app.services.lego import post_is_accessory
 from app.services.monitor_embed import read_monitor_post
@@ -50,6 +51,7 @@ from app.services.drop_day import still_to_come
 from app.services.new_release import is_announced_edition
 from app.services.prefilter import is_bulky, is_hyped_offer, no_margin_at_rrp, old_price
 from app.services.product_memory import post_title
+from app.services.second_server import MAIN, SECOND, without_its_name
 from app.services.said_elsewhere import full_title
 from app.services.stock_words import comes_back, is_sold_out, none_left, says_on_sale
 
@@ -78,7 +80,30 @@ async def forwarder_heartbeat(
     broker = request.app.state.remote_fetch
     broker.paused_until = time.monotonic() + max(0, min(payload.ebay_paused_seconds, 3600))
     await monitor.check()  # sends the "back online" alert straight away
-    return {"status": "ok"}
+    compare = request.app.state.server_compare
+    return {"status": "ok", "second_server": compare.wanted if compare.on else ""}
+
+
+@router.post("/forwarder/second", status_code=status.HTTP_202_ACCEPTED)
+async def second_server_post(payload: IngestPayload, request: Request, x_api_key: str | None = Header(default=None, alias="X-API-Key")) -> dict:
+    """A post of the second Discord server. It is counted, and goes nowhere else, unless the main server sends nothing: then it is
+    read for deals like one of its posts (the owner, 30 Dec 2026, when the main one was lost). Its server's name is taken out first."""
+    _require_api_key(request, x_api_key)
+    state = request.app.state
+    if not state.server_compare.hear(SECOND, payload):
+        return {"status": "off"}
+    if not state.settings.second_server_stands_in or not state.forwarder_monitor.main_is_gone():
+        return {"status": "counted"}
+    state.worker_pool.stats["second_server_stood_in"] += 1
+    state.worker_pool.speed.record_received(payload.timestamp)
+    return await handle_payload(request.app, without_its_name(payload, state.server_compare.wanted))
+
+
+@router.post("/forwarder/second/channels", status_code=status.HTTP_202_ACCEPTED)
+async def second_server_channels(catalogue: SecondCatalogue, request: Request, x_api_key: str | None = Header(default=None, alias="X-API-Key")) -> dict:
+    _require_api_key(request, x_api_key)
+    stored = await asyncio.to_thread(request.app.state.server_compare.store_channels, [c.model_dump() for c in catalogue.channels], catalogue.guild)
+    return {"status": "ok", "stored": stored}
 
 
 MAX_RESULT_BYTES = 4 * 1024 * 1024
@@ -156,6 +181,7 @@ async def ingest_discord_message(
     if not request.app.state.settings.discord_posts_enabled:  # switched off on the Settings page
         request.app.state.worker_pool.stats["ingest_discord_switched_off"] += 1
         return {"status": "ignored", "reason": "switched_off"}
+    request.app.state.server_compare.hear(MAIN, payload)  # kept for the count, which a thread does. Nothing while no second server is named
     return await handle_payload(request.app, payload)
 
 
@@ -187,7 +213,23 @@ def forget_shop_post(session_factory, payload: IngestPayload) -> None:
             forget_seen_lead(db, lead)
 
 
+def _flips_say(app, payload: IngestPayload) -> None:
+    """Keeps what a flips channel writes about a product, for its listing (services/flip_notes.py). The post goes on as before."""
+    notes = getattr(app.state, "flip_notes", None)
+    if notes is None or not is_flips_channel(payload.channel_name):
+        return
+    try:
+        if app.state.channel_picker.decide(payload.channel_id, payload.channel_name, payload.category_name)[1].startswith("skip"):
+            return
+        embeds = ("\n".join([e.title or "", e.description or "", *(f"{f.name}: {f.value}" for f in e.fields)]) for e in payload.embeds if e.description or e.fields)
+        for typed in (*embeds, payload.content):  # the write-up may stand in an embed, below a ping or a remark
+            notes.take(payload.channel_name, typed, flatten_payload(payload)[0], parse_posted(payload.timestamp))
+    except Exception as exc:  # what a listing says besides must never stop a post being analysed
+        logger.warning("Could not keep what a flips channel says: %s", exc)
+
+
 async def handle_payload(app, payload: IngestPayload) -> dict:
+    _flips_say(app, payload)
     parts = split_products(payload)
     results = [await _handle_one(app, part) for part in parts]  # every product is checked, not only the first
     result = next((r for r in results if r.get("status") != "ignored"), results[0])

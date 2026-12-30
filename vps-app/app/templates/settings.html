@@ -538,7 +538,11 @@ Your watchlist is empty. Add products to it and their searches appear here.
     <div id="discord-status" class="mt-4 border-t border-slate-800 pt-4 text-xs">
       <div class="flex flex-wrap items-center gap-2">
         <span class="font-bold text-slate-300">Discord forwarder</span>
-        {% if fs.connected %}
+        {% set trouble = {"no_channels": "Online, but it sees no channels", "no_posts": "Online, but no posts for 2 hours", "not_connected": "Running, but not connected to Discord", "login_refused": "Discord refused its login"} %}
+        {% set look = {"not_connected": "Its log at home says why: journalctl -u discord-forwarder -n 30", "login_refused": "Log in to that Discord account yourself first and see whether Discord asks for something. Only then put a new token into the reader's .env at home and restart it."} %}
+        {% if fs.sees_nothing in trouble %}
+        <span class="rounded-full border border-rose-500/50 bg-rose-500/15 px-2 py-0.5 font-semibold text-rose-300">● {{ trouble[fs.sees_nothing] }}</span>
+        {% elif fs.connected %}
         <span class="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-300">● Connected</span>
         {% elif fs.heartbeat_seen %}
         <span class="rounded-full border border-rose-500/50 bg-rose-500/15 px-2 py-0.5 font-semibold text-rose-300">● Offline · last heard {{ fs.last_heartbeat_ago }}</span>
@@ -550,6 +554,7 @@ Your watchlist is empty. Add products to it and their searches appear here.
         Listens live (no polling): each Discord post is forwarded the moment it appears.
         {% if fs.guild %}Watching {{ fs.channels_watched }} channel{{ 's' if fs.channels_watched != 1 }} in {{ fs.guild }}.{% endif %}
         Received {{ fs.ingested_1h }} message{{ 's' if fs.ingested_1h != 1 }} in the last hour{% if fs.last_ingest_ago %}, latest {{ fs.last_ingest_ago }}{% endif %}.
+        {% if fs.sees_nothing %}<span class="text-amber-200">{{ look.get(fs.sees_nothing, "Open Discord with the reader's account: is the server still in its list, and do its channels show new posts?") }}</span>{% endif %}
         {% if fs.last_catch_up and fs.last_catch_up.forwarded %}Caught up on {{ fs.last_catch_up.forwarded }} missed after its last reconnect.{% endif %}
         {% if not fs.heartbeat_seen %}Heartbeats start once the updated forwarder is running on the Proxmox LXC.{% endif %}
       </p>

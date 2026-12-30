@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -19,6 +21,7 @@ from app.services.integrations import (
 from app.services.sources import FIRST_SOURCES, KEYS as SOURCE_KEYS, save_switches, shops_paused, source_status
 
 logger = logging.getLogger("resell-intel.integrations")
+LONDON = ZoneInfo("Europe/London")
 router = APIRouter(tags=["integrations"])
 
 
@@ -72,6 +75,21 @@ async def integrations_page(request: Request):
     if redirect is not None:
         return redirect
     return _render(request, user)
+
+
+@router.get("/settings/second-server", response_class=HTMLResponse)
+def second_server_page(request: Request):
+    """Is the second Discord server worth its money? (services/second_server.py)"""
+    user, redirect = _admin_or_redirect(request)
+    if redirect is not None:
+        return redirect
+    state = request.app.state
+    report, main_gone = state.server_compare.report(), state.server_compare.on and state.forwarder_monitor.main_is_gone()
+    return state.templates.TemplateResponse(request=request, name="second_server.html", context={
+        "current_user": user, "active_nav": "settings", "name": state.server_compare.wanted, "report": report,
+        "starts": f"{datetime.fromisoformat(report['since']).astimezone(LONDON):%-d %b, %H:%M}" if report["since"] else "",
+        "reader": state.forwarder_monitor.status().get("second") or {},
+        "main_gone": main_gone, "stands_in": main_gone and state.settings.second_server_stands_in})
 
 
 @router.post("/settings/integrations", response_class=HTMLResponse)

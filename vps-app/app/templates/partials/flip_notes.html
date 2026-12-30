@@ -1,0 +1,17 @@
+{# What the flips channels say about the product of a listing, and why (services/flip_notes.py). For members: a guest sees none of it. #}
+{% macro flip_notes(title, url, whole=False) %}
+{% set said = flips_say(title, url) if flips_say is defined else [] %}
+{% if said %}
+<div data-flips class="mt-2.5 rounded-lg border border-line bg-raised px-3 py-2 text-[13px] text-slate-300">
+  {% for n in said %}
+  <div data-flip-note{% if not loop.first %} class="mt-2 border-t border-line pt-2"{% endif %}>
+    <p class="text-xs text-slate-400"><span class="font-semibold text-sky-300">💭 #{{ n.channel }} says</span>, {{ n.day }}{% if n.name %} · <span class="font-semibold text-slate-200">{{ n.name }}</span>{% endif %}</p>
+    {% if n.facts %}<dl class="mt-1 flex flex-wrap gap-x-4 gap-y-0.5">{% for name, value in n.facts %}<div><dt class="inline text-slate-400">{{ name }}</dt> <dd class="inline font-semibold text-slate-100">{{ value }}</dd></div>{% endfor %}</dl>{% endif %}
+    {% if n.why and (whole or n.why|length <= 150) %}<p data-why-worth class="mt-1 whitespace-pre-line break-words">{{ n.why }}</p>
+    {% elif n.why %}<details class="group mt-1"><summary class="cursor-pointer list-none"><span data-why-worth class="line-clamp-2 whitespace-pre-line break-words group-open:line-clamp-none">{{ n.why }}</span><span class="mt-0.5 inline-block font-medium text-sky-300 group-open:hidden">Read it all</span></summary></details>{% endif %}
+  </div>
+  {% endfor %}
+  {% if whole %}<p class="mt-1.5 text-xs text-slate-400">A member's opinion from that day, not eBay sales. The profit on this page does not use it.</p>{% endif %}
+</div>
+{% endif %}
+{% endmacro %}
