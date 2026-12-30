@@ -106,9 +106,9 @@ These keep going whichever agent writes the code. The app reads what they put in
 | Backup valuer | Every hour at :28 and :58 | Issue 4 |
 | LEGO hunt | 10:41 | Issue 5 |
 | Weekly channel review | Sunday 18:47 | A message to the owner, nothing else |
-| **Daily check of refused posts** | 08:55 | **Changes code and merges it** |
+| Daily check of refused posts | 08:55 | A message to the owner, nothing else (since 30 Dec) |
 
-The last one can collide with your work. Agree with the owner who does it. To do it yourself: read `https://deals.kashjelly.vip/api/blocked?day=YYYY-MM-DD&limit=300&offset=0` for yesterday, all pages, judge each group, and mend only clear, small mistakes, each with a test of the real post.
+The daily check only reports since 30 December: the owner chose that, so that it cannot collide with your work. What it finds worth mending comes to you from the owner, as text. Mend only clear, small mistakes that way, each with a test of the real post. To look yourself: `https://deals.kashjelly.vip/api/blocked?day=YYYY-MM-DD&limit=300&offset=0`, all pages.
 
 ## What is left
 
