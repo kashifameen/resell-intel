@@ -15,6 +15,9 @@
     <p class="mt-1 text-xs text-slate-500">Name one in Settings → Integrations, under "Second Discord server to compare".</p>
     {% endif %}
   </div>
+  {% if sample_note %}
+  <div class="glass-card rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-4 text-sm text-emerald-200">{{ sample_note }}</div>
+  {% endif %}
   {% if report.main_silent or main_gone %}
   <div class="glass-card rounded-2xl border border-amber-500/40 p-4 text-sm text-amber-200">Nothing comes from the main server, so the comparison waits: everything would look as if only the second one had it. {% if not report.counting %}It starts three days after the main server is back at the latest. {% endif %}Look at "Discord forwarder" in Settings.</div>
   {% endif %}
@@ -23,6 +26,13 @@
   {% elif report.since and not report.counting and not main_gone %}
   <div class="glass-card rounded-2xl border border-slate-800/90 p-4 text-sm text-slate-300">The count starts on {{ starts }}. The first three days are left out: until then nobody can say what the main server had posted already.</div>
   {% elif report.counting %}
+  {% if report.verdict %}
+  <div class="glass-card rounded-2xl border {% if report.verdict.ready %}border-emerald-500/40{% else %}border-slate-800/90{% endif %} p-4 space-y-1.5">
+    <div class="text-xs font-semibold uppercase tracking-wide text-slate-400">Which server to keep?</div>
+    <div class="text-base font-bold text-white">{{ report.verdict.headline }}</div>
+    <p class="text-xs text-slate-300">{{ report.verdict.detail }}</p>
+  </div>
+  {% endif %}
   <div class="glass-card rounded-2xl border border-slate-800/90 p-4 space-y-3">
     <h2 class="text-[15px] font-bold text-white">After {{ report.days }} days</h2>
     {% if report.silent_since %}<p class="text-xs text-amber-300">Nothing came from the second server for more than a day, so neither server is counted until it is back.</p>
@@ -30,24 +40,78 @@
     <div class="grid grid-cols-2 gap-2 text-center text-xs sm:grid-cols-3">
       {{ tile("Offers, main server", report.products.main) }}{{ tile("Offers, second server", report.products.second) }}{{ tile("Only on the second", report.products.only_second) }}
       {{ tile("On both", report.products.on_both) }}{{ tile("Main had it at another shop", report.products.other_shop) }}{{ tile("The app found it itself", report.products.in_app) }}
+      {{ tile("High-value fast (main)", report.winners.high_fast_main) }}{{ tile("High-value fast (second)", report.winners.high_fast_second) }}{{ tile("High-value fast (only 2nd)", report.winners.high_fast_only_second) }}
     </div>
     <p class="text-xs text-slate-400">Who had the same offer first: the second server {{ report.who_is_first.second }}, the main one {{ report.who_is_first.main }}{% if report.who_is_first.minutes_second_is_ahead is not none %}; in the middle case the {{ "second" if report.who_is_first.minutes_second_is_ahead > 0 else "main" }} one by {{ report.who_is_first.minutes_second_is_ahead|abs }} minutes{% endif %}.</p>
     <p class="text-xs text-slate-400">Second server's offers that would pay at their price, by sales the app had looked up already: {{ report.winners.on_second }}, of them only on the second server: {{ report.winners.only_second }}. Good deals the app made of the main server's posts in this time: {{ report.winners.found_on_main }}.</p>
-    <p class="text-xs text-slate-500">What only the second server had was mostly never priced, so this favours the main one: judge by the list below.{% if report.products.still_open %} {{ report.products.still_open }} of them are less than three days old: the main server may still follow.{% endif %}{% if report.unclear %} Not counted, because the app could read no price or shop's link: {{ report.unclear }} of its posts.{% endif %}</p>
+    <p class="text-xs text-slate-500">High-value fast = £30+ net profit, 40%+ ROI, and 3+ eBay UK sales in 30 days. What only the second server had is mostly unpriced until sampled below.{% if report.products.still_open %} {{ report.products.still_open }} of them are less than three days old: the main server may still follow.{% endif %}{% if report.unclear %} Not counted, because the app could read no price or shop's link: {{ report.unclear }} of its posts.{% endif %}</p>
   </div>
-  <div class="glass-card rounded-2xl border border-slate-800/90 p-4">
-    <h2 class="text-[15px] font-bold text-white">Only on the second server</h2>
-    <ul class="mt-2 divide-y divide-slate-800/70 text-sm">
+  {% if report.by_category %}
+  <div class="glass-card rounded-2xl border border-slate-800/90 p-4 space-y-2">
+    <h2 class="text-[15px] font-bold text-white">What each server posts (by category)</h2>
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-xs text-slate-300">
+        <thead class="border-b border-slate-800 text-[11px] text-slate-500">
+          <tr>
+            <th class="py-1.5 pr-2">Category</th>
+            <th class="py-1.5 px-2 text-right">Main deals</th>
+            <th class="py-1.5 px-2 text-right">Main £30+ fast</th>
+            <th class="py-1.5 px-2 text-right">2nd offers</th>
+            <th class="py-1.5 px-2 text-right">Only on 2nd</th>
+            <th class="py-1.5 pl-2 text-right">2nd £30+ fast</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-800/70">
+          {% for row in report.by_category %}
+          <tr>
+            <td class="py-1.5 pr-2 text-slate-100">{{ row.icon }} {{ row.label }}</td>
+            <td class="py-1.5 px-2 text-right font-mono">{{ row.main_deals }}</td>
+            <td class="py-1.5 px-2 text-right font-mono text-emerald-300">{{ row.main_high_fast }}</td>
+            <td class="py-1.5 px-2 text-right font-mono">{{ row.second }}</td>
+            <td class="py-1.5 px-2 text-right font-mono">{{ row.only_second }}</td>
+            <td class="py-1.5 pl-2 text-right font-mono text-emerald-300">{{ row.second_high_fast }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+  <div class="glass-card rounded-2xl border border-slate-800/90 p-4 space-y-3">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h2 class="text-[15px] font-bold text-white">Only on the second server</h2>
+        <p class="text-xs text-slate-500">Check up to {{ report.sample_budget.per_day }} unique £20+ items/day on eBay UK (uses spare searches only, never your 60% reserve).</p>
+      </div>
+      <form method="post" action="/settings/second-server/sample-check">
+        <button type="submit" class="btn btn-go text-xs" {% if report.sample_budget.left_today <= 0 %}disabled{% endif %}>Check top 5 on eBay ({{ report.sample_budget.left_today }}/{{ report.sample_budget.per_day }} left)</button>
+      </form>
+    </div>
+    <ul class="divide-y divide-slate-800/70 text-sm">
       {% for p in report.only_second %}
-      <li class="py-2 break-words"><span class="text-slate-100">{{ p.title }}</span>
-        <span class="block text-xs text-slate-500">{% if p.price_gbp %}£{{ "%.2f"|format(p.price_gbp) }} · {% endif %}{{ p.shops|join(", ") }}{% if p.channel %} · #{{ p.channel }}{% endif %}{% if p.times > 1 %} · {{ p.times }} times{% endif %}{% if p.profit_gbp is not none %} · {{ "profit" if p.profit_gbp >= 0 else "loss" }} £{{ "%.2f"|format(p.profit_gbp|abs) }}{% endif %}</span></li>
+      <li class="py-2 break-words">
+        <span class="text-slate-100">{{ p.title }}</span>
+        {% if p.high_value_fast %}<span class="ml-1 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">£30+ FAST</span>{% endif %}
+        <span class="block text-xs text-slate-500">{% if p.price_gbp %}£{{ "%.2f"|format(p.price_gbp) }} · {% endif %}{{ p.shops|join(", ") }}{% if p.channel %} · #{{ p.channel }}{% endif %}{% if p.times > 1 %} · {{ p.times }} times{% endif %}{% if p.profit_gbp is not none %} · {{ "profit" if p.profit_gbp >= 0 else "loss" }} £{{ "%.2f"|format(p.profit_gbp|abs) }}{% endif %}{% if p.sold_30d is not none %} · {{ p.sold_30d }} sold/30d{% if p.speed_label %} ({{ p.speed_label }}){% endif %}{% endif %}</span>
+      </li>
       {% else %}<li class="py-2 text-xs text-slate-500">Nothing yet.</li>{% endfor %}
     </ul>
   </div>
+  {% if report.main_top_channels %}
+  <div class="glass-card rounded-2xl border border-slate-800/90 p-4">
+    <h2 class="text-[15px] font-bold text-white">Main server's top winning channels (same period)</h2>
+    <ul class="mt-2 divide-y divide-slate-800/70 text-sm">
+      {% for c in report.main_top_channels %}
+      <li class="py-2 break-words"><span class="text-slate-100">#{{ c.name }}</span>
+        <span class="block text-xs text-slate-500">{{ c.winners }} winners · {{ c.high_fast_winners }} high-value fast (£30+, 3+/30d) · median profit £{{ "%.2f"|format(c.median_profit_gbp) }}</span></li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
   {% endif %}
   {% if report.channels %}
   <div class="glass-card rounded-2xl border border-slate-800/90 p-4">
-    <h2 class="text-[15px] font-bold text-white">Its channels</h2>
+    <h2 class="text-[15px] font-bold text-white">Second server's channels</h2>
     <ul class="mt-2 divide-y divide-slate-800/70 text-sm">
       {% for c in report.channels %}
       <li class="py-2 break-words"><span class="text-slate-100">#{{ c.name }}</span> <span class="text-xs text-slate-500">No. {{ c.number }}</span>{% if c.category %} <span class="text-xs text-slate-500">{{ c.category }}</span>{% endif %}

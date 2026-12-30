@@ -165,6 +165,7 @@ async def alerts_update(request: Request):
         runtime_settings.notify_high_roi = notify_high_roi
         runtime_settings.notify_categories = ",".join(sorted(set(selected)))
         runtime_settings.notify_min_tier = "high" if form.get("notify_min_tier") == "high" else "watchlist"
+        runtime_settings.notify_fast_sellers_only = form.get("notify_fast_sellers_only") in ("1", "true", "on", "yes")
         db.commit()
 
     return _render_settings(request, template_name="alerts.html", active_nav="alerts", saved=True)

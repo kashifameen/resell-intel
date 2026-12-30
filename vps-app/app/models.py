@@ -82,6 +82,7 @@ class AppSettings(Base):
     stockx_shipping_gbp: Mapped[float] = mapped_column(Float, default=4.00, nullable=False)
     default_cashback_pct: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     notify_min_tier: Mapped[str] = mapped_column(String(16), default="watchlist", nullable=False)  # or "high"
+    notify_fast_sellers_only: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # skip slow eBay movers (<3 sold/30d)
     packaging_gbp: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)  # box, tape, label per sale
     min_roi_box_pct: Mapped[float] = mapped_column(Float, default=8.0, nullable=False)  # new sealed hobby boxes (services/card_box.py)
     high_priority_on_stacked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # services/stacking.py
@@ -614,6 +615,10 @@ class ServerPost(Base):
     main_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # when the main server first had this offer, within a day
     on_main: Mapped[int] = mapped_column(Integer, default=0, nullable=False)  # within three days: 1 = the product at another shop, 2 = this offer
     in_app: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # the app's own sources had the product
+    category: Mapped[str] = mapped_column(String(32), default="", nullable=False)  # resell bucket (trading_cards, lego_toys, retail_tech, clothes, other)
+    sampled_profit_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # eBay UK net profit from capped on-demand sample check
+    sampled_sold_30d: Mapped[int | None] = mapped_column(Integer, nullable=True)  # eBay UK 30-day sales count from sample check
+    sampled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ServerChannel(Base):

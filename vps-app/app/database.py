@@ -138,6 +138,13 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("packaging_gbp", "FLOAT NOT NULL DEFAULT 0.0"),
             ("min_roi_box_pct", "FLOAT NOT NULL DEFAULT 8.0"),
             ("high_priority_on_stacked", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("notify_fast_sellers_only", "BOOLEAN NOT NULL DEFAULT 0"),
+        ],
+        "server_posts": [
+            ("category", "VARCHAR(32) NOT NULL DEFAULT ''"),
+            ("sampled_profit_gbp", "FLOAT"),
+            ("sampled_sold_30d", "INTEGER"),
+            ("sampled_at", "DATETIME"),
         ],
         "ledger_entries": [
             ("printed_unit_gbp", "FLOAT"),

@@ -1,0 +1,245 @@
+"""Tests for high-value fast-selling eBay focus and the upgraded two-server comparison."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.models import AppSettings, Deal, DiscordChannel, ServerPost
+from app.schemas import IngestPayload, SoldCompItem
+from app.services import ebay_uk
+from app.services.channel_picker import ChannelPicker
+from app.services.second_server import MAIN, SAMPLE_PER_DAY, SECOND, ServerCompare
+from app.services.worker import should_notify_deal
+
+
+def _payload(guild: str, channel: str, title: str, price: float, url: str, at: datetime, msg_id: str) -> IngestPayload:
+    return IngestPayload.model_validate({
+        "guild_name": guild,
+        "channel_id": f"ch-{channel}",
+        "channel_name": channel,
+        "category_name": "Monitors",
+        "message_id": msg_id,
+        "timestamp": at.isoformat(),
+        "content": "",
+        "embeds": [{"title": title, "description": f"Price: £{price:.2f}\n{url}", "url": url}],
+    })
+
+
+def _deal(
+    *,
+    title: str,
+    buy: float,
+    sold: float,
+    net: float,
+    roi: float,
+    sold_30d: int | None,
+    category: str = "trading_cards",
+    channel: str = "pokemon-aio-scraper",
+    qualified: bool = True,
+    url: str = "https://www.smythstoys.com/uk/en-gb/p/12345",
+    ingested_at: datetime | None = None,
+) -> Deal:
+    return Deal(
+        title=title,
+        buy_price_gbp=buy,
+        avg_sold_price_gbp=sold,
+        fee_amount_gbp=round(sold * 0.13, 2),
+        net_profit_gbp=net,
+        net_roi_pct=roi,
+        best_exit_net_gbp=net,
+        best_exit_roi_pct=roi,
+        sold_30d_count=sold_30d,
+        category=category,
+        channel_name=channel,
+        channel_id=f"ch-{channel}",
+        guild_name="Main Server",
+        qualified=qualified,
+        buy_url=url,
+        retailer="Smyths",
+        ingested_at=ingested_at or datetime.now(timezone.utc),
+    )
+
+
+def test_second_server_category_breakdown_verdict_and_privacy(app):
+    sf = app.state.session_factory
+    app.state.settings.second_server = "Other Group"
+    cmp = ServerCompare(sf, app.state.settings)
+    t0 = datetime(2027, 1, 1, 10, 0, tzinfo=timezone.utc)
+    t_count = t0 + timedelta(days=4)
+    t_end = t_count + timedelta(days=6)
+
+    # Settle both servers and backdate counts_from to simulate a 6-day continuous window
+    from app.models import ServerSpan
+    from sqlalchemy import select as sqla_select
+
+    cmp.hear(SECOND, _payload("Other Group", "tcg-drops", "Pokemon Prismatic ETB", 49.99, "https://www.argos.co.uk/product/1111111", t0, "m1"), now=t0)
+    cmp.hear(MAIN, _payload("Main Server", "pokemon-aio-scraper", "Pokemon Prismatic ETB", 49.99, "https://www.argos.co.uk/product/1111111", t0, "m2"), now=t0)
+    cmp.flush(now=t0)
+    with sf() as db:
+        span = db.execute(sqla_select(ServerSpan)).scalar_one()
+        span.counts_from = t0 - timedelta(days=6)
+        db.commit()
+
+    # Counting period: unique LEGO and TCG offers on second server + matching main deal
+    t_count = t0 + timedelta(minutes=10)
+    t_end = t0 + timedelta(minutes=20)
+    cmp.hear(MAIN, _payload("Main Server", "pokemon-aio-scraper", "Pokemon Destined Rivals Booster Box", 140.0, "https://www.argos.co.uk/product/2222222", t_count, "m3"), now=t_count)
+    cmp.hear(SECOND, _payload("Other Group", "lego-drops", "LEGO Star Wars 75389 Dark Falcon", 110.0, "https://www.argos.co.uk/product/3333333", t_count, "m4"), now=t_count)
+    cmp.hear(SECOND, _payload("Other Group", "tcg-drops", "Pokemon Prismatic Booster Bundle", 24.99, "https://www.argos.co.uk/product/4444444", t_end, "m5"), now=t_end)
+    cmp.hear(MAIN, _payload("Main Server", "pokemon-aio-scraper", "Pokemon Destined Rivals Booster Box", 140.0, "https://www.argos.co.uk/product/5555555", t_end, "m6"), now=t_end)
+    cmp.flush(now=t_end)
+
+    with sf() as db:
+        db.add(_deal(
+            title="Pokemon Destined Rivals Booster Box",
+            buy=140.0, sold=220.0, net=55.0, roi=39.3, sold_30d=12,
+            category="trading_cards", channel="pokemon-aio-scraper",
+            url="https://www.argos.co.uk/product/2222222", ingested_at=t_count + timedelta(minutes=2),
+        ))
+        db.add(_deal(
+            title="Pokemon Prismatic Booster Bundle",
+            buy=24.99, sold=75.0, net=38.0, roi=152.0, sold_30d=18,
+            category="trading_cards", channel="pokemon-aio-scraper",
+            url="https://www.argos.co.uk/product/4444444", ingested_at=t_count + timedelta(minutes=4),
+        ))
+        db.commit()
+
+    report = cmp.report(now=t_end + timedelta(minutes=5))
+    assert report["counting"] is True
+    assert report["verdict"]["ready"] is True
+    assert report["winners"]["high_fast_only_second"] >= 1
+    cats = {c["key"]: c for c in report["by_category"]}
+    assert "lego_toys" in cats and cats["lego_toys"]["only_second"] == 1
+    assert "trading_cards" in cats and cats["trading_cards"]["only_second"] == 1
+    assert report["main_top_channels"]
+    assert report["main_top_channels"][0]["name"] == "pokemon-aio-scraper"
+
+    # Privacy: public() strips titles, prices, and channel names
+    pub = cmp.public()
+    assert "only_second" not in pub
+    assert "main_top_channels" not in pub
+    assert all("name" not in c and "category" not in c for c in pub["channels"])
+    assert "by_category" in pub
+
+
+@pytest.mark.asyncio
+async def test_second_server_sampler_respects_reserve_and_daily_cap(app, monkeypatch):
+    sf = app.state.session_factory
+    app.state.settings.second_server = "Other Group"
+    cmp = ServerCompare(sf, app.state.settings)
+    now = datetime(2027, 1, 10, 12, 0, tzinfo=timezone.utc)
+
+    # Seed 6 unique £30+ offers from the second server
+    with sf() as db:
+        for i in range(6):
+            db.add(ServerPost(
+                server=cmp._mark(SECOND), channel=1, key=f"argos:{i}", product=f"lego 7538{i}",
+                title=f"LEGO Star Wars 7538{i} Collector Set", shop="Argos", price_gbp=40.0 + i,
+                news=True, counts=True, settles=True, first_at=now - timedelta(hours=2), last_at=now - timedelta(hours=2),
+                on_main=0, in_app=False, category="lego_toys",
+            ))
+        db.commit()
+
+    # 1) When spare() == 0 (60% reserve), sampler must refuse without calling eBay
+    called = []
+
+    async def fake_fetch(query, max_items=60, paid_fallback=True):
+        called.append(query)
+        today = now.date().isoformat()
+        return [
+            SoldCompItem(title="LEGO Star Wars 75380 Collector Set New Sealed", price_gbp=95.0, sold_date=today, url="https://www.ebay.co.uk/itm/1"),
+            SoldCompItem(title="LEGO Star Wars 75380 Collector Set Brand New", price_gbp=98.0, sold_date=today, url="https://www.ebay.co.uk/itm/2"),
+            SoldCompItem(title="LEGO Star Wars 75380 Collector Set Sealed", price_gbp=96.0, sold_date=today, url="https://www.ebay.co.uk/itm/3"),
+        ], True
+
+    monkeypatch.setattr(ebay_uk, "fetch_ebay_uk_sold_comps_checked", fake_fetch)
+    monkeypatch.setattr(ebay_uk, "is_cached", lambda q: False)
+
+    no_spare = SimpleNamespace(paid_plan=True, spare=lambda: 0)
+    res_blocked = await cmp.sample_unique_on_ebay(comps_api=no_spare, now=now)
+    assert res_blocked["checked"] == 0
+    assert "60% reserve" in res_blocked["note"]
+    assert not called
+
+    # 2) With spare searches available, caps strictly at SAMPLE_PER_DAY (5)
+    with_spare = SimpleNamespace(paid_plan=True, spare=lambda: 20)
+    res = await cmp.sample_unique_on_ebay(comps_api=with_spare, now=now)
+    assert res["checked"] == SAMPLE_PER_DAY
+    assert res["left_today"] == 0
+    assert cmp.sample_budget_left(now) == 0
+
+    # 3) Second call same day does nothing
+    res_again = await cmp.sample_unique_on_ebay(comps_api=with_spare, now=now)
+    assert res_again["checked"] == 0
+    assert "Daily limit reached" in res_again["note"]
+
+
+def test_dashboard_high_value_filter_and_value_sort(app, client):
+    sf = app.state.session_factory
+    now = datetime.now(timezone.utc)
+    with sf() as db:
+        db.add(_deal(title="Fast Big Flip Pokemon ETB", buy=50.0, sold=120.0, net=45.0, roi=90.0, sold_30d=15,
+                     url="https://www.smythstoys.com/uk/en-gb/p/1", ingested_at=now - timedelta(minutes=10)))
+        db.add(_deal(title="Slow Big Flip Collector Box", buy=50.0, sold=130.0, net=50.0, roi=100.0, sold_30d=1,
+                     url="https://www.smythstoys.com/uk/en-gb/p/2", ingested_at=now - timedelta(minutes=5)))
+        db.add(_deal(title="Fast Small Flip Booster Pack", buy=20.0, sold=45.0, net=18.0, roi=90.0, sold_30d=25,
+                     url="https://www.smythstoys.com/uk/en-gb/p/3", ingested_at=now - timedelta(minutes=1)))
+        db.commit()
+
+    r_hv = client.get("/?filter=high_value")
+    assert r_hv.status_code == 200
+    assert "Fast Big Flip Pokemon ETB" in r_hv.text
+    assert "Slow Big Flip Collector Box" not in r_hv.text
+    assert "Fast Small Flip Booster Pack" not in r_hv.text
+
+    r_val = client.get("/?sort=value")
+    assert r_val.status_code == 200
+    pos_fast_big = r_val.text.index("Fast Big Flip Pokemon ETB")
+    pos_slow_big = r_val.text.index("Slow Big Flip Collector Box")
+    pos_fast_small = r_val.text.index("Fast Small Flip Booster Pack")
+    assert pos_fast_big < pos_fast_small
+    assert pos_fast_big < pos_slow_big
+
+
+def test_notify_fast_sellers_only_and_channel_quality_metrics(app, client):
+    sf = app.state.session_factory
+    rt_fast_only = AppSettings(
+        min_roi_pct=25.0, min_net_profit_gbp=15.0, notify_high_roi=True,
+        notify_min_tier="watchlist", notify_fast_sellers_only=True,
+    )
+    slow_deal = _deal(title="Slow Item", buy=40.0, sold=90.0, net=32.0, roi=80.0, sold_30d=1)
+    fast_deal = _deal(title="Fast Item", buy=40.0, sold=90.0, net=32.0, roi=80.0, sold_30d=8)
+
+    assert should_notify_deal(slow_deal, rt_fast_only)[0] is False
+    assert should_notify_deal(fast_deal, rt_fast_only)[0] is True
+
+    # Saving toggle via POST /alerts
+    resp = client.post("/alerts", data={"notify_high_roi": "1", "notify_min_tier": "watchlist", "notify_fast_sellers_only": "1"})
+    assert resp.status_code == 200
+    assert 'name="notify_fast_sellers_only"' in resp.text
+
+    # ChannelPicker fast_winners and high_value_winners
+    now = datetime.now(timezone.utc)
+    with sf() as db:
+        db.add(DiscordChannel(id="1001", name="pokemon-aio-scraper", category="TCG", guild="Main", position=1, last_seen=now, override=""))
+        db.add(_deal(title="Winner Fast £45", buy=50.0, sold=120.0, net=45.0, roi=90.0, sold_30d=12, channel="pokemon-aio-scraper", ingested_at=now))
+        db.add(_deal(title="Winner Fast £18", buy=30.0, sold=60.0, net=18.0, roi=60.0, sold_30d=6, channel="pokemon-aio-scraper", ingested_at=now))
+        db.add(_deal(title="Winner Slow £40", buy=50.0, sold=110.0, net=40.0, roi=80.0, sold_30d=1, channel="pokemon-aio-scraper", ingested_at=now))
+        db.commit()
+
+    picker = ChannelPicker(sf, enabled=True, min_profit=lambda: 15.0)
+    cat = {c["name"]: c for c in picker.catalogue()}
+    assert cat["pokemon-aio-scraper"]["winners"] == 3
+    assert cat["pokemon-aio-scraper"]["fast_winners"] == 2
+    assert cat["pokemon-aio-scraper"]["high_value_winners"] == 1
+
+
+def test_second_server_sample_check_endpoint(app, client):
+    app.state.settings.second_server = "Other Group"
+    r = client.post("/settings/second-server/sample-check", follow_redirects=True)
+    assert r.status_code == 200
+    assert "Second Discord server" in r.text

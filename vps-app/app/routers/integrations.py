@@ -78,7 +78,7 @@ async def integrations_page(request: Request):
 
 
 @router.get("/settings/second-server", response_class=HTMLResponse)
-def second_server_page(request: Request):
+def second_server_page(request: Request, note: str = ""):
     """Is the second Discord server worth its money? (services/second_server.py)"""
     user, redirect = _admin_or_redirect(request)
     if redirect is not None:
@@ -89,7 +89,21 @@ def second_server_page(request: Request):
         "current_user": user, "active_nav": "settings", "name": state.server_compare.wanted, "report": report,
         "starts": f"{datetime.fromisoformat(report['since']).astimezone(LONDON):%-d %b, %H:%M}" if report["since"] else "",
         "reader": state.forwarder_monitor.status().get("second") or {},
-        "main_gone": main_gone, "stands_in": main_gone and state.settings.second_server_stands_in})
+        "main_gone": main_gone, "stands_in": main_gone and state.settings.second_server_stands_in,
+        "sample_note": (note or "")[:300]})
+
+
+@router.post("/settings/second-server/sample-check")
+async def second_server_sample_check(request: Request):
+    """Admin-triggered capped eBay UK check on up to 5 unique second-server offers (spare searches only)."""
+    from urllib.parse import quote
+
+    user, redirect = _admin_or_redirect(request)
+    if redirect is not None:
+        return redirect
+    state = request.app.state
+    res = await state.server_compare.sample_unique_on_ebay(comps_api=getattr(state, "comps_api", None))
+    return RedirectResponse(url=f"/settings/second-server?note={quote(res.get('note', ''), safe='')}", status_code=303)
 
 
 @router.post("/settings/integrations", response_class=HTMLResponse)

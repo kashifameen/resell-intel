@@ -75,6 +75,7 @@ def _new_settings_row(env_settings: Settings, user_id: int | None) -> AppSetting
         stockx_shipping_gbp=env_settings.default_stockx_shipping_gbp,
         default_cashback_pct=0.0,
         notify_min_tier="watchlist",
+        notify_fast_sellers_only=False,
         packaging_gbp=0.0,
         min_roi_box_pct=env_settings.default_min_roi_box_pct,
     )
@@ -145,6 +146,12 @@ def should_notify_deal(deal: Deal, runtime_settings: AppSettings) -> tuple[bool,
     """Determine if a deal triggers an instant push alert based on a user's notification preferences."""
     if not getattr(deal, "qualified", True):
         return False, ""  # disqualified (red) deals never alert, whatever the category toggles say
+    if getattr(runtime_settings, "notify_fast_sellers_only", False):
+        from app.services.sales_speed import speed_of
+
+        speed = speed_of(deal)
+        if speed is not None and speed["rating"] == "slow":
+            return False, ""
     best_net = deal.best_exit_net_gbp if deal.best_exit_net_gbp is not None else deal.net_profit_gbp
     min_net = runtime_settings.min_net_profit_gbp if runtime_settings.min_net_profit_gbp is not None else 15.0
     if getattr(deal, "is_gem", False) and (best_net or 0) >= min_net:

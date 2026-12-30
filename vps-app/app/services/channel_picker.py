@@ -201,6 +201,8 @@ class ChannelPicker:
         self._stats: dict[str, tuple[int, int]] = {}  # channel name -> (analysed, winners) in the window, new items
         self._shop_stats: dict[str, tuple[int, int]] = {}  # one of our shop watchers -> the same, by different products
         self._winner_profit: dict[str, float] = {}  # channel name -> median net profit of its winners
+        self._fast_winners: dict[str, int] = {}  # channel name -> winners with 3+ eBay UK sales in 30 days
+        self._high_value_winners: dict[str, int] = {}  # channel name -> £30+ net profit winners with 3+ eBay UK sales/30d
         self._second_hand: dict[str, int] = {}  # channel name -> second-hand deals it produced (not counted above)
         self._cache: dict[str, tuple[bool, str]] = {}
         self._refreshed = 0.0
@@ -234,15 +236,24 @@ class ChannelPicker:
                 whose = {name: second for name, _, _, second in rows}
                 self._shop_stats = self._read_shop_stats(db, cutoff, winner)
                 profits: dict[str, list[float]] = {}
-                for name, profit, second in db.execute(
-                    select(Deal.channel_name, Deal.net_profit_gbp, stood_in)
+                fast_w: dict[str, int] = {}
+                high_w: dict[str, int] = {}
+                for name, profit, best_net, sold_30d, second in db.execute(
+                    select(Deal.channel_name, Deal.net_profit_gbp, Deal.best_exit_net_gbp, Deal.sold_30d_count, stood_in)
                     .where(Deal.ingested_at >= cutoff, Deal.owner_user_id.is_(None), new_only, winner)
                 ).all():
                     if second == whose.get(name):
+                        eff_net = float(best_net if best_net is not None else (profit or 0.0))
                         profits.setdefault(name, []).append(float(profit or 0))
+                        if (sold_30d or 0) >= 3:
+                            fast_w[name] = fast_w.get(name, 0) + 1
+                            if eff_net >= 30.0:
+                                high_w[name] = high_w.get(name, 0) + 1
                 self._winner_profit = {
                     name: round(sorted(v)[len(v) // 2], 2) for name, v in profits.items() if v
                 }
+                self._fast_winners = fast_w
+                self._high_value_winners = high_w
                 used = db.execute(
                     select(Deal.channel_name, func.count(Deal.id), stood_in)
                     .where(Deal.ingested_at >= cutoff, Deal.owner_user_id.is_(None), Deal.status != "passed",
@@ -378,6 +389,8 @@ class ChannelPicker:
                 analysed, winners = self.stats(row.name)
                 out.append({"id": row.id, "name": row.name, "category": row.category, "watch": watch,
                             "reason": reason, "override": row.override, "analysed": analysed, "winners": winners,
+                            "fast_winners": self._fast_winners.get(row.name, 0),
+                            "high_value_winners": self._high_value_winners.get(row.name, 0),
                             "win_rate": round(winners / analysed, 3) if analysed else None,
                             "median_win_profit": self._winner_profit.get(row.name),
                             "second_hand": self._second_hand.get(row.name, 0), "hidden": hidden, "gone": gone,

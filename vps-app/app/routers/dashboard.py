@@ -30,12 +30,12 @@ from app.services.worker import _new_settings_row, get_or_create_runtime_setting
 
 router = APIRouter(tags=["dashboard"])
 
-VALID_FILTERS = {"all", "gems", "high_roi", "near_miss", "disqualified", "bought", "passed", "watching", "scans", "gone"}
+VALID_FILTERS = {"all", "high_value", "gems", "high_roi", "near_miss", "disqualified", "bought", "passed", "watching", "scans", "gone"}
 # Your own lists keep deals even after their buy link sells out or ends; the shared feed drops them
 PERSONAL_FILTERS = {"bought", "passed", "watching", "scans"}
 ADMIN_FILTERS = {"gone"}
 VALID_CATEGORIES = {"all", "trading_cards", "clothes", "lego_toys", "vinted", "retail_tech", "other"}
-VALID_SORTS = {"newest", "profit", "roi", "speed", "confidence"}
+VALID_SORTS = {"newest", "value", "profit", "roi", "speed", "confidence"}
 VALID_STATUSES = {"new", "watching", "bought", "passed"}
 FEED_SIZE = 120  # cards on one page; feed.js orders and narrows them without asking again
 
@@ -59,6 +59,18 @@ def _narrowed(query, user: User, *, active_filter: str, active_category: str, so
 
     if active_filter == "high_roi":
         query = query.where(Deal.qualified.is_(True))
+    elif active_filter == "high_value":
+        from app.services.alert_tier import HIGH_MIN_PROFIT_GBP, HIGH_MIN_ROI_PCT
+        from app.services.sales_speed import STEADY_FROM
+
+        eff_net = func.coalesce(Deal.best_exit_net_gbp, Deal.net_profit_gbp, 0.0)
+        eff_roi = func.coalesce(Deal.best_exit_roi_pct, Deal.net_roi_pct, 0.0)
+        query = query.where(
+            Deal.qualified.is_(True),
+            eff_net >= HIGH_MIN_PROFIT_GBP,
+            eff_roi >= HIGH_MIN_ROI_PCT,
+            func.coalesce(Deal.sold_30d_count, 0) >= STEADY_FROM,
+        )
     elif active_filter == "gems":
         query = query.where(Deal.is_gem.is_(True))
     elif active_filter == "near_miss":
@@ -82,6 +94,18 @@ def _narrowed(query, user: User, *, active_filter: str, active_category: str, so
     if (search_q or "").strip():
         query = query.where(_mentions(search_q))
 
+    if sort_by == "value":
+        from sqlalchemy import case
+        from app.services.sales_speed import FAST_FROM, STEADY_FROM
+
+        eff_net = func.coalesce(Deal.best_exit_net_gbp, Deal.net_profit_gbp, 0.0)
+        pace_mult = case(
+            (Deal.sold_30d_count >= FAST_FROM, 1.5),
+            (Deal.sold_30d_count >= STEADY_FROM, 1.15),
+            (Deal.sold_30d_count.is_(None), 0.75),
+            else_=0.4,
+        )
+        return query.order_by(desc(eff_net * pace_mult), desc(func.coalesce(Deal.sold_30d_count, -1)), desc(Deal.ingested_at))
     if sort_by == "profit":
         return query.order_by(desc(Deal.net_profit_gbp), desc(Deal.ingested_at))
     if sort_by == "roi":
@@ -118,7 +142,7 @@ def _with_sales(db, ids: list[str]) -> list[Deal]:
 
 
 HIDE_DQ_COOKIE = "hide_dq"
-GUEST_FILTERS = {"all", "high_roi", "gems", "near_miss", "disqualified"}
+GUEST_FILTERS = {"all", "high_roi", "high_value", "gems", "near_miss", "disqualified"}
 NEAR_MISS_GBP = 5.0  # within this of the profit bar: cashback or a no-fee Vinted sale can tip it over
 
 

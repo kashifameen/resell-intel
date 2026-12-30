@@ -44,6 +44,21 @@
         <option value="watchlist" {% if runtime_settings.notify_min_tier != 'high' %}selected{% endif %}>HIGH PRIORITY and WATCHLIST</option>
         <option value="high" {% if runtime_settings.notify_min_tier == 'high' %}selected{% endif %}>HIGH PRIORITY only</option>
       </select>
+      <label class="mt-3 flex items-start gap-3.5 rounded-xl border p-4 cursor-pointer transition {% if runtime_settings.notify_fast_sellers_only %}border-emerald-500/50 bg-emerald-500/10{% else %}border-slate-800 bg-slate-950/60 hover:border-slate-700{% endif %}">
+        <input
+          type="checkbox"
+          name="notify_fast_sellers_only"
+          value="1"
+          {% if runtime_settings.notify_fast_sellers_only %}checked{% endif %}
+          class="mt-1 h-4 w-4 accent-emerald-500 rounded"
+        />
+        <div>
+          <div class="text-sm font-bold text-white">⚡ Fast &amp; Steady eBay Sellers Only (3+ sold in 30 days)</div>
+          <p class="mt-0.5 text-xs text-slate-400">
+            Skip phone alerts for slow movers (under 3 eBay UK sales in 30 days) even on WATCHLIST. Newly released sealed boxes still alert, and slow deals stay visible on the feed.
+          </p>
+        </div>
+      </label>
     </div>
 
     <div class="border-t border-slate-800/90 pt-5">

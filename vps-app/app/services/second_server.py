@@ -30,19 +30,22 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import parse_qsl, unquote
 
-from sqlalchemy import and_, delete, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.exc import OperationalError
 
 from app.models import AppSettings, Deal, ServerChannel, ServerPost, ServerSpan
+from app.services import ebay_uk
 from app.services.blocked_log import tidy
 from app.services.fast_price import read_plain_post
 from app.services.link_checker import unwrap_affiliate
 from app.services.monitor_embed import read_monitor_post
-from app.services.normalizer import URL_REGEX, normalize_ingest_payload
+from app.services.normalizer import CATEGORY_LABELS, URL_REGEX, classify_deal_category, normalize_ingest_payload
 from app.services.one_card import page_of
 from app.services.prefilter import is_bulky
 from app.services.product_key import product_key
 from app.services.safe_web import split_url
+from app.services.sales_speed import LABELS as SPEED_LABELS, STEADY_FROM, rating as speed_rating, sold_in_30_days
+from app.services.same_item import agreeing, search_words
 from app.services.shop_list import SECOND_GUILD, known_shop
 from app.services.worker import get_admin_user_id
 
@@ -60,6 +63,12 @@ LATE = timedelta(minutes=20)  # (longer than the reader's EDIT_WINDOW, or every 
 ELSEWHERE, THIS_OFFER = 1, 2  # what the main server had: the product at another shop, or this very offer
 LISTED, WAITING, AT_ONCE = 200, 2_000, 50
 FLUSH_SECONDS, REPORT_SECONDS, STOP_SECONDS = 5, 300, 2
+SAMPLE_PER_DAY = 5  # admin-triggered eBay UK checks on unique second-server offers; spare searches only
+SAMPLE_MIN_PRICE_GBP = 20.0
+HIGH_VALUE_PROFIT_GBP = 30.0
+HIGH_VALUE_ROI_PCT = 40.0
+_CATEGORY_ORDER = ("trading_cards", "lego_toys", "retail_tech", "clothes", "other")
+_SAMPLE_PRIORITY = {"trading_cards": 0, "lego_toys": 1, "retail_tech": 2, "clothes": 3, "other": 4}
 
 _FOREIGN_RE = re.compile(r"[$€¥]\s?\d|\d\s?(?:[$€¥]|(?:usd|eur|cad|aud|jpy)\b)", re.IGNORECASE)
 _PASSES_TO = {"u", "url", "link", "target", "to", "dest", "destination", "redirect", "redirect_url", "goto", "out", "murl"}
@@ -186,7 +195,9 @@ def product_in(payload) -> tuple[dict[str, Any] | None, str]:
     own = page.id if page is not None and not page.passes_on else ""
     if not own and not product:
         return None, "no_shop_page"  # nothing to know it by when it comes again
-    return {"title": " ".join(tidy(post.title).split())[:200], "price": post.price, "shop": _shop(url or post.product_url, page), "page": own, "product": product}, ""
+    title = " ".join(tidy(post.title).split())[:200]
+    category, _ = classify_deal_category(getattr(payload, "channel_name", "") or "", title, url or post.product_url)
+    return {"title": title, "price": post.price, "shop": _shop(url or post.product_url, page), "page": own, "product": product, "category": category}, ""
 
 
 def products_in(payload) -> list[tuple[dict[str, Any] | None, str]]:
@@ -358,9 +369,12 @@ class ServerCompare:
         row = next((r for r in before if _aware(r.last_at) > at - GOES_ON), None)
         if row is None:
             db.add(row := ServerPost(server=self._mark(server), channel=channel, key=key, product=product, title=found["title"], shop=shop, price_gbp=found["price"],
-                                     first_at=at, last_at=at, news=not before, counts=counts, settles=not late, on_main=0, in_app=False))
+                                     first_at=at, last_at=at, news=not before, counts=counts, settles=not late, on_main=0, in_app=False,
+                                     category=found.get("category") or ""))
         else:
             row.last_at, row.product = max(_aware(row.last_at), at), row.product or product
+            if not row.category and found.get("category"):
+                row.category = found["category"]
             if at < _aware(row.first_at):
                 row.first_at, row.channel, row.settles = at, channel, row.settles and not late
             if found["price"] and (not row.price_gbp or found["price"] < row.price_gbp):
@@ -430,9 +444,12 @@ class ServerCompare:
             return report
 
     def _work_out(self, now: datetime) -> dict[str, Any]:
-        columns = (ServerPost.id, ServerPost.key, ServerPost.product, ServerPost.shop, ServerPost.channel, ServerPost.price_gbp, ServerPost.first_at, ServerPost.main_at,
-                   ServerPost.on_main, ServerPost.in_app, ServerPost.news)
+        columns = (ServerPost.id, ServerPost.key, ServerPost.product, ServerPost.title, ServerPost.shop, ServerPost.channel, ServerPost.price_gbp,
+                   ServerPost.first_at, ServerPost.main_at, ServerPost.on_main, ServerPost.in_app, ServerPost.news, ServerPost.category,
+                   ServerPost.sampled_profit_gbp, ServerPost.sampled_sold_30d, ServerPost.sampled_at)
         leads, per_channel, alone, totals, winners = [], defaultdict(Counter), {}, Counter(), Counter()
+        cat_counts: dict[str, Counter] = defaultdict(Counter)
+        sample_left = self.sample_budget_left(now)
         with self.session_factory() as db:
             mark = self._mark(SECOND)
             heard = db.execute(select(ServerSpan).where(ServerSpan.server == mark).order_by(ServerSpan.id)).scalars().all()
@@ -445,12 +462,16 @@ class ServerCompare:
             counted = [(begun, until) for begun, until in spans if until >= begun]
             start = counted[0][0] if counted else spans[-1][0] if spans else None
             if not counted:
-                return {"on": True, "since": start.isoformat() if start and not silent and not main_silent else None, "silent_since": _aware(heard[-1].last_at).isoformat() if silent else None, "main_silent": main_silent, "counting": False, "channels": [self._row(c, Counter()) for c in channels]}
+                return {"on": True, "since": start.isoformat() if start and not silent and not main_silent else None,
+                        "silent_since": _aware(heard[-1].last_at).isoformat() if silent else None, "main_silent": main_silent,
+                        "counting": False, "channels": [self._row(c, Counter()) for c in channels]}
             main = db.execute(select(ServerChannel.channel_id, ServerChannel.name, ServerChannel.different).where(ServerChannel.server == self._mark(MAIN))).all()
-            deals = db.execute(select(Deal.title, Deal.buy_url, Deal.buy_price_gbp, Deal.net_profit_gbp, Deal.qualified, Deal.channel_id, Deal.channel_name, Deal.ingested_at)
+            deals = db.execute(select(Deal.title, Deal.buy_url, Deal.buy_price_gbp, Deal.net_profit_gbp, Deal.best_exit_net_gbp, Deal.sold_30d_count,
+                                      Deal.category, Deal.qualified, Deal.channel_id, Deal.channel_name, Deal.ingested_at)
                                .where(Deal.ingested_at >= start - KEEP[SECOND], Deal.avg_sold_price_gbp > 0).order_by(Deal.ingested_at.desc())).all()
             bar = db.execute(select(AppSettings.min_net_profit_gbp, AppSettings.min_roi_pct).where(AppSettings.user_id == get_admin_user_id(db))).first() or (15.0, 25.0)
             worth = self._worth(deals, bar)
+            names = {c.id: c.name for c in channels}
             rows = select(*columns).where(ServerPost.server == mark, ServerPost.counts.is_(True)).order_by(ServerPost.first_at.desc()).execution_options(yield_per=1000)
             for r in db.execute(rows):  # a thousand at a time: there may be tens of thousands
                 if not any(begun <= _aware(r.first_at) <= until for begun, until in counted):
@@ -462,42 +483,229 @@ class ServerCompare:
                     count["first"] += ahead > 0
                 if not r.news:
                     continue
-                profit, pays = worth(r)
+                cat = r.category if r.category in CATEGORY_LABELS else classify_deal_category(names.get(r.channel, ""), r.title or "")[0]
+                profit, pays, high_fast, sold_30d = worth(r)
                 where = "on_both" if r.on_main == THIS_OFFER else "other_shop" if r.on_main else "in_app" if r.in_app else "only_second"
                 totals["second"] += 1
                 totals[where] += 1
+                cat_counts[cat]["second"] += 1
                 winners["on_second"] += pays
+                winners["high_fast_second"] += high_fast
+                cat_counts[cat]["second_high_fast"] += high_fast
                 winners["second_first"] += pays and r.main_at is not None and 0 < ahead <= FIRST_WITHIN
                 if where == "only_second":
                     count["only_here"] += 1
+                    cat_counts[cat]["only_second"] += 1
                     totals["still_open"] += _aware(r.first_at) > now - RECENT
                     winners["only_second"] += pays
-                    one = alone.setdefault(r.product or r.key, [r.id, None, 0, set()])  # of the newest one, or of the one that pays best
+                    winners["high_fast_only_second"] += high_fast
+                    cat_counts[cat]["only_second_high_fast"] += high_fast
+                    one = alone.setdefault(r.product or r.key, [r.id, None, 0, set(), None, False, cat, False])
                     if profit is not None and (one[1] is None or profit > one[1]):
-                        one[0], one[1] = r.id, profit
+                        one[0], one[1], one[4], one[5], one[7] = r.id, profit, sold_30d, high_fast, r.sampled_at is not None
+                    elif one[4] is None and sold_30d is not None:
+                        one[4], one[7] = sold_30d, r.sampled_at is not None
                     one[2] += 1
                     one[3] |= {r.shop} - {""}
-            listed = sorted(alone.values(), key=lambda one: -(one[1] if one[1] is not None else -1e9))[:LISTED]  # of equal ones the newest first
+            listed = sorted(alone.values(), key=lambda one: (not one[5], -(one[1] if one[1] is not None else -1e9)))[:LISTED]
             shown = {p.id: p for p in db.execute(select(ServerPost).where(ServerPost.id.in_([one[0] for one in listed]))).scalars()}
-        names, ids, called = {c.id: c.name for c in channels}, {c.channel_id for c in main}, {c.name for c in main}
-        winners["found_on_main"] = sum(1 for d in deals if d.qualified and any(a <= _aware(d.ingested_at) <= b for a, b in counted) and (d.channel_id in ids if d.channel_id else d.channel_name in called))
+        ids, called = {c.channel_id for c in main}, {c.name for c in main}
+        main_ch_stats: dict[str, dict[str, Any]] = {}
+        for d in deals:
+            if not (d.qualified and any(a <= _aware(d.ingested_at) <= b for a, b in counted) and (d.channel_id in ids if d.channel_id else d.channel_name in called)):
+                continue
+            winners["found_on_main"] += 1
+            d_net = float(d.best_exit_net_gbp if d.best_exit_net_gbp is not None else (d.net_profit_gbp or 0.0))
+            d_buy = float(d.buy_price_gbp or 0.0)
+            d_roi = (d_net / d_buy * 100.0) if d_buy > 0 else 0.0
+            d_high_fast = d_net >= HIGH_VALUE_PROFIT_GBP and d_roi >= HIGH_VALUE_ROI_PCT and (d.sold_30d_count or 0) >= STEADY_FROM
+            winners["high_fast_main"] += d_high_fast
+            d_cat = d.category if d.category in CATEGORY_LABELS else "other"
+            cat_counts[d_cat]["main_deals"] += 1
+            cat_counts[d_cat]["main_high_fast"] += d_high_fast
+            ch_name = d.channel_name or "unknown"
+            slot = main_ch_stats.setdefault(ch_name, {"name": ch_name, "winners": 0, "high_fast_winners": 0, "profits": []})
+            slot["winners"] += 1
+            slot["high_fast_winners"] += int(d_high_fast)
+            slot["profits"].append(d_net)
+        main_top_channels = [
+            {"name": s["name"], "winners": s["winners"], "high_fast_winners": s["high_fast_winners"],
+             "median_profit_gbp": round(statistics.median(s["profits"]), 2) if s["profits"] else 0.0}
+            for s in sorted(main_ch_stats.values(), key=lambda s: (s["high_fast_winners"], s["winners"], statistics.median(s["profits"]) if s["profits"] else 0.0), reverse=True)[:12]
+        ]
+        by_category = [
+            {"key": key, "icon": CATEGORY_LABELS[key][0], "label": CATEGORY_LABELS[key][1],
+             "second": cat_counts[key]["second"], "only_second": cat_counts[key]["only_second"],
+             "main_deals": cat_counts[key]["main_deals"], "main_high_fast": cat_counts[key]["main_high_fast"],
+             "second_high_fast": cat_counts[key]["second_high_fast"], "only_second_high_fast": cat_counts[key]["only_second_high_fast"]}
+            for key in _CATEGORY_ORDER
+            if any(cat_counts[key].values())
+        ]
+        days = round(sum((b - a).total_seconds() for a, b in counted) / 86400, 1)
+        median_ahead = round(statistics.median(leads), 1) if leads else None
+        verdict = self._verdict(days, totals, winners, median_ahead)
         return {
-            "on": True, "since": start.isoformat(), "counting": True, "days": round(sum((b - a).total_seconds() for a, b in counted) / 86400, 1),
-            "silent_since": _aware(heard[-1].last_at).isoformat() if silent else None, "main_silent": main_silent, "settling_until": spans[-1][0].isoformat() if spans[-1][0] > now and not silent else None,
+            "on": True, "since": start.isoformat(), "counting": True, "days": days,
+            "silent_since": _aware(heard[-1].last_at).isoformat() if silent else None, "main_silent": main_silent,
+            "settling_until": spans[-1][0].isoformat() if spans[-1][0] > now and not silent else None,
             "products": {"main": sum(c.different for c in main), **{k: totals[k] for k in ("second", "on_both", "other_shop", "in_app", "only_second", "still_open")}},
-            "who_is_first": {"second": sum(1 for x in leads if x > 0), "main": sum(1 for x in leads if x <= 0),
-                             "minutes_second_is_ahead": round(statistics.median(leads), 1) if leads else None},
-            "winners": {k: winners[k] for k in ("found_on_main", "on_second", "only_second", "second_first")},
+            "who_is_first": {"second": sum(1 for x in leads if x > 0), "main": sum(1 for x in leads if x <= 0), "minutes_second_is_ahead": median_ahead},
+            "winners": {k: winners[k] for k in ("found_on_main", "on_second", "only_second", "second_first", "high_fast_main", "high_fast_second", "high_fast_only_second")},
+            "by_category": by_category,
+            "main_top_channels": main_top_channels,
+            "verdict": verdict,
+            "sample_budget": {"per_day": SAMPLE_PER_DAY, "left_today": sample_left},
             "unclear": sum(c.unclear for c in channels),
             "channels": [self._row(c, per_channel[c.id]) for c in channels],
-            "only_second": [{"title": p.title, "shops": sorted(shops), "price_gbp": p.price_gbp, "channel": names.get(p.channel, ""), "at": _aware(p.first_at).isoformat(), "times": times,
-                             "profit_gbp": None if profit is None else round(profit, 2)} for i, profit, times, shops in listed if (p := shown.get(i))],
+            "only_second": [
+                {"title": p.title, "shops": sorted(shops), "price_gbp": p.price_gbp, "channel": names.get(p.channel, ""),
+                 "at": _aware(p.first_at).isoformat(), "times": times, "profit_gbp": None if profit is None else round(profit, 2),
+                 "sold_30d": sold_30d, "speed_label": SPEED_LABELS.get(speed_rating(sold_30d), ""),
+                 "category": cat, "high_value_fast": high_fast, "sampled": sampled}
+                for i, profit, times, shops, sold_30d, high_fast, cat, sampled in listed if (p := shown.get(i))
+            ],
         }
+
+    @staticmethod
+    def _verdict(days: float, totals: Counter, winners: Counter, median_ahead: float | None) -> dict[str, Any]:
+        second_total = totals["second"]
+        overlap_pct = round((totals["on_both"] + totals["other_shop"] + totals["in_app"]) / second_total * 100) if second_total else 0
+        unique_pct = 100 - overlap_pct if second_total else 0
+        if days < 5.0:
+            return {"ready": False, "overlap_pct": overlap_pct, "unique_pct": unique_pct,
+                    "headline": f"Still collecting ({days:.1f} days counted)",
+                    "detail": "Wait for at least 5–7 full days before deciding whether to keep the second server."}
+        if winners["high_fast_only_second"] >= 3:
+            headline = "Second server is finding unique high-value eBay flips"
+            detail = f"{winners['high_fast_only_second']} high-value fast-selling eBay winners appeared only on the second server ({unique_pct}% unique offers)."
+        elif overlap_pct >= 75 and (median_ahead is None or median_ahead <= 1.0):
+            headline = "Heavy overlap with your main server"
+            detail = f"{overlap_pct}% of the second server's offers were already on your main server or app feeds, without a clear speed edge."
+        elif median_ahead is not None and median_ahead >= 2.0 and winners["second_first"] >= 2:
+            headline = f"Second server is faster by ~{median_ahead:.1f} min on shared winners"
+            detail = f"{overlap_pct}% overlap, but the second server beat your main server on {winners['second_first']} winning offers."
+        else:
+            headline = "Mixed so far — sample unique items on eBay"
+            detail = f"{unique_pct}% of the second server's offers are unique ({totals['only_second']} items); use the eBay check button to test if they sell well."
+        return {"ready": True, "overlap_pct": overlap_pct, "unique_pct": unique_pct, "headline": headline, "detail": detail}
+
+    def sample_budget_left(self, now: datetime | None = None) -> int:
+        """How many admin-triggered eBay UK sample checks remain today (UTC), capped at SAMPLE_PER_DAY."""
+        if not self.wanted:
+            return 0
+        day_start = (now or datetime.now(timezone.utc)).replace(hour=0, minute=0, second=0, microsecond=0)
+        with self.session_factory() as db:
+            used = db.execute(
+                select(func.count(ServerPost.id)).where(
+                    ServerPost.server == self._mark(SECOND),
+                    ServerPost.sampled_at.is_not(None),
+                    ServerPost.sampled_at >= day_start,
+                )
+            ).scalar_one()
+        return max(0, SAMPLE_PER_DAY - int(used or 0))
+
+    async def sample_unique_on_ebay(self, comps_api=None, *, limit: int = SAMPLE_PER_DAY, now: datetime | None = None) -> dict[str, Any]:
+        """Price up to ``limit`` (max 5/day) unique second-server offers on eBay UK using spare searches only (never the 60% reserve)."""
+        from app.services.research import calculate_uk_roi
+        from app.services.postage import with_postage
+
+        ts = now or datetime.now(timezone.utc)
+        left = self.sample_budget_left(ts)
+        if not self.wanted:
+            return {"checked": 0, "priced": 0, "winners": 0, "high_value_fast": 0, "left_today": 0, "note": "No second server is configured."}
+        if left <= 0:
+            return {"checked": 0, "priced": 0, "winners": 0, "high_value_fast": 0, "left_today": 0,
+                    "note": f"Daily limit reached ({SAMPLE_PER_DAY}/{SAMPLE_PER_DAY} eBay sample checks used today)."}
+        comps = comps_api if comps_api is not None else ebay_uk.COMPSAPI
+        if comps is None or not getattr(comps, "paid_plan", False):
+            return {"checked": 0, "priced": 0, "winners": 0, "high_value_fast": 0, "left_today": left,
+                    "note": "CompsAPI paid eBay sold-price search is not enabled."}
+        if comps.spare() <= 0:
+            return {"checked": 0, "priced": 0, "winners": 0, "high_value_fast": 0, "left_today": left,
+                    "note": "No spare eBay searches left right now (60% reserve is protected for proven channels and hyped drops)."}
+
+        want = min(max(1, limit), left)
+        mark = self._mark(SECOND)
+        with self.session_factory() as db:
+            admin_rt = db.execute(select(AppSettings).where(AppSettings.user_id == get_admin_user_id(db))).scalar_one_or_none()
+            rows = db.execute(
+                select(ServerPost).where(
+                    ServerPost.server == mark,
+                    ServerPost.news.is_(True),
+                    ServerPost.on_main == 0,
+                    ServerPost.in_app.is_(False),
+                    ServerPost.sampled_at.is_(None),
+                    ServerPost.price_gbp.is_not(None),
+                    ServerPost.price_gbp >= SAMPLE_MIN_PRICE_GBP,
+                    ServerPost.first_at >= ts - RECENT,
+                ).order_by(ServerPost.first_at.desc()).limit(100)
+            ).scalars().all()
+            candidates = sorted(
+                rows,
+                key=lambda r: (_SAMPLE_PRIORITY.get(r.category or "other", 4), -(r.price_gbp or 0.0), -_aware(r.first_at).timestamp()),
+            )[:want]
+            cand_data = [(r.id, r.title, float(r.price_gbp or 0.0)) for r in candidates]
+
+        if not cand_data:
+            return {"checked": 0, "priced": 0, "winners": 0, "high_value_fast": 0, "left_today": left,
+                    "note": "No unpriced £20+ unique items from the second server in the last 3 days."}
+
+        checked = priced = wins = hv_fast = 0
+        stopped = ""
+        for row_id, title, buy_price in cand_data:
+            query = search_words(title)
+            if not query:
+                continue
+            cached = ebay_uk.is_cached(query)
+            if not cached and comps.spare() <= 0:
+                stopped = "Stopped early to protect your 60% daily eBay search reserve."
+                break
+            try:
+                found_comps, ok = await ebay_uk.fetch_ebay_uk_sold_comps_checked(query, max_items=60, paid_fallback=True)
+            except Exception as exc:
+                logger.info("Second-server sample lookup failed for %r: %s", query, exc)
+                continue
+            if not ok:
+                continue
+            checked += 1
+            usable = [c for c in found_comps if c.price_gbp > 0]
+            matches = agreeing(title, usable)[:30]
+            sold_30d = sold_in_30_days(matches, ts.date()) if matches else 0
+            profit_gbp: float | None = None
+            if len(matches) >= 2:
+                median_sold = statistics.median(c.price_gbp for c in matches)
+                rt_for_item = with_postage(admin_rt, title, buy_price) if admin_rt is not None else None
+                fee_pct = float(getattr(rt_for_item, "platform_fee_pct", 13.0) or 13.0)
+                ship_gbp = float(getattr(rt_for_item, "default_shipping_gbp", 4.50) or 4.50)
+                min_roi = float(getattr(rt_for_item, "min_roi_pct", 25.0) or 25.0)
+                min_net = float(getattr(rt_for_item, "min_net_profit_gbp", 15.0) or 15.0)
+                roi = calculate_uk_roi(buy_price_gbp=buy_price, avg_sold_price_gbp=median_sold, fee_pct=fee_pct,
+                                       shipping_gbp=ship_gbp, min_roi_pct=min_roi, min_net_profit_gbp=min_net)
+                profit_gbp = round(roi.net_profit_gbp, 2)
+                priced += 1
+                if roi.qualified:
+                    wins += 1
+                    if profit_gbp >= HIGH_VALUE_PROFIT_GBP and roi.net_roi_pct >= HIGH_VALUE_ROI_PCT and (sold_30d or 0) >= STEADY_FROM:
+                        hv_fast += 1
+            with self.session_factory() as db:
+                row = db.get(ServerPost, row_id)
+                if row is not None:
+                    row.sampled_profit_gbp = profit_gbp
+                    row.sampled_sold_30d = sold_30d if sold_30d is not None else 0
+                    row.sampled_at = ts
+                    db.commit()
+
+        self._report = ("", 0.0, {})  # refresh cached report immediately
+        left_after = self.sample_budget_left(ts)
+        note = f"Checked {checked} unique item{'s' if checked != 1 else ''} on eBay UK: {priced} priced, {wins} profitable ({hv_fast} high-value fast sellers)."
+        if stopped:
+            note = f"{note} {stopped}"
+        return {"checked": checked, "priced": priced, "winners": wins, "high_value_fast": hv_fast, "left_today": left_after, "note": note}
 
     def public(self) -> dict[str, Any]:
         """The numbers alone, for the reader without an account: no product, no price and no name. A channel has the number it has on the page."""
         report = self.report()
-        return {**{k: v for k, v in report.items() if k != "only_second"},
+        return {**{k: v for k, v in report.items() if k not in ("only_second", "main_top_channels")},
                 "channels": [{k: v for k, v in c.items() if k not in ("name", "category")} for c in report["channels"]]}
 
     @staticmethod
@@ -506,18 +714,31 @@ class ServerCompare:
                 "only_here": count["only_here"], "first": count["first"]}
 
     @staticmethod
-    def _worth(deals, bar: tuple[float, float]):
-        """What an offer would earn at ITS price, from the newest sales the app had looked up already: (profit, passes the bar)."""
-        known: dict[str, tuple[float, float]] = {}
+    def _worth(deals, bar: tuple[float, float], high_bar: tuple[float, float] = (HIGH_VALUE_PROFIT_GBP, HIGH_VALUE_ROI_PCT)):
+        """What an offer would earn at ITS price, from the newest sales the app had looked up already (or a capped sample):
+        (profit, passes_bar, high_value_fast, sold_30d)."""
+        known: dict[str, tuple[float, float, int | None]] = {}
         for d in deals:  # the newest first
             page = page_of(url := _real(d.buy_url or ""))
+            net = float(d.best_exit_net_gbp if getattr(d, "best_exit_net_gbp", None) is not None else (d.net_profit_gbp or 0.0))
+            sold_30d = getattr(d, "sold_30d_count", None)
             for key in filter(None, (page.id if page is not None and not page.passes_on else "", product_key(d.title or "", url))):
-                known.setdefault(key, (d.buy_price_gbp or 0.0, d.net_profit_gbp or 0.0))
+                known.setdefault(key, (d.buy_price_gbp or 0.0, net, sold_30d))
 
-        def worth(row) -> tuple[float | None, bool]:
-            if (deal := known.get(row.key) or known.get(row.product)) is None or not row.price_gbp:
-                return None, False
-            profit = deal[1] + deal[0] - row.price_gbp
-            return profit, profit >= bar[0] and profit / row.price_gbp * 100 >= bar[1]
+        def worth(row) -> tuple[float | None, bool, bool, int | None]:
+            if not row.price_gbp:
+                return None, False, False, None
+            if (deal := known.get(row.key) or known.get(row.product)) is not None:
+                profit = deal[1] + deal[0] - row.price_gbp
+                sold_30d = deal[2]
+            elif getattr(row, "sampled_profit_gbp", None) is not None:
+                profit = float(row.sampled_profit_gbp)
+                sold_30d = getattr(row, "sampled_sold_30d", None)
+            else:
+                return None, False, False, getattr(row, "sampled_sold_30d", None)
+            roi = profit / row.price_gbp * 100.0
+            pays = profit >= bar[0] and roi >= bar[1]
+            high_fast = pays and profit >= high_bar[0] and roi >= high_bar[1] and (sold_30d is not None and sold_30d >= STEADY_FROM)
+            return profit, pays, high_fast, sold_30d
 
         return worth
