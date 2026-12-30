@@ -15,6 +15,7 @@ logger = logging.getLogger("resell-intel.forwarder")
 STALE_AFTER = timedelta(minutes=5)  # shown red in Settings
 ALERT_AFTER = timedelta(minutes=15)  # push the admin
 NO_CHANNELS_AFTER = timedelta(minutes=10)  # online, but without a single channel: not a server that is just loading
+STANDS_IN_AFTER = timedelta(minutes=2)  # ... and long enough to read the second server for deals meanwhile
 NO_POSTS_AFTER = timedelta(hours=2)  # the monitors post several times a minute, day and night
 CHECK_EVERY_SECONDS = 60
 
@@ -80,10 +81,19 @@ class ForwarderMonitor:
             self._ingests.popleft()
 
     # ---------------------------------------------------------------- outputs
+    def _online(self, now: datetime) -> bool:
+        return self.last_heartbeat_at is not None and now - self.last_heartbeat_at <= STALE_AFTER and bool(self.heartbeat.get("connected"))
+
+    def main_is_gone(self, now: datetime | None = None) -> bool:
+        """The forwarder is online, but nothing of the main server comes in: the second one stands in for it."""
+        now = now or _utcnow()
+        lost = self._online(now) and self._no_channels_since is not None and now - self._no_channels_since >= STANDS_IN_AFTER
+        return lost or bool(self.sees_nothing(now))
+
     def sees_nothing(self, now: datetime | None = None) -> str:
         """Why no post can come in although the forwarder is online: a key of SEES_NOTHING, or "". """
         now = now or _utcnow()
-        if self.last_heartbeat_at is None or now - self.last_heartbeat_at > STALE_AFTER or not self.heartbeat.get("connected"):
+        if not self._online(now):
             return ""
         if self._no_channels_since is not None and now - self._no_channels_since >= NO_CHANNELS_AFTER:
             return "no_channels"

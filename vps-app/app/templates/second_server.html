@@ -5,7 +5,7 @@
 <div class="mx-auto max-w-2xl space-y-4">
   <div>
     <h1 class="text-xl font-bold text-white">Second Discord server</h1>
-    <p class="mt-1 text-sm text-slate-400 break-words">{{ name or "No second server is named" }}. Its posts are only counted and compared with the main server's: no deals, no alerts, no paid searches.</p>
+    <p class="mt-1 text-sm text-slate-400 break-words">{{ name or "No second server is named" }}. Its posts are counted and compared with the main server's. {% if stands_in %}<span class="text-amber-200">Your main server sends nothing just now, so this one stands in for it: its posts become deals and alerts.</span>{% else %}They become deals only while the main server sends nothing.{% endif %}</p>
     {% if name %}
     <p class="mt-1 text-xs text-slate-500">{% if reader.get("found") %}Your Discord reader sees it: {{ reader.get("channels", 0) }} channels, {{ reader.get("sent_1h", 0) }} posts in the last hour.
       {% elif reader.get("several") %}The name fits more than one server of your Discord reader. Type the whole name in Settings → Integrations.
@@ -16,7 +16,7 @@
     {% endif %}
   </div>
   {% if report.main_silent %}
-  <div class="glass-card rounded-2xl border border-amber-500/40 p-4 text-sm text-amber-200">Nothing has come from the main server for two hours or more, so nothing is counted: everything would look as if only the second one had it. Look at "Discord forwarder" in Settings.</div>
+  <div class="glass-card rounded-2xl border border-amber-500/40 p-4 text-sm text-amber-200">Nothing has come from the main server for two hours or more, so the comparison waits: everything would look as if only the second one had it. Look at "Discord forwarder" in Settings.</div>
   {% endif %}
   {% if report.silent_since and not report.counting %}
   <div class="glass-card rounded-2xl border border-slate-800/90 p-4 text-sm text-slate-300">Nothing came from the second server for more than a day. The count starts three days after it is back.</div>

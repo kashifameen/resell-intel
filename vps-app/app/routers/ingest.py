@@ -86,9 +86,17 @@ async def forwarder_heartbeat(
 
 @router.post("/forwarder/second", status_code=status.HTTP_202_ACCEPTED)
 async def second_server_post(payload: IngestPayload, request: Request, x_api_key: str | None = Header(default=None, alias="X-API-Key")) -> dict:
-    """A post of the second Discord server. It is counted, and goes nowhere else."""
+    """A post of the second Discord server. It is counted, and goes nowhere else, unless the main server sends nothing: then it is
+    read for deals like one of its posts (the owner, 30 Dec 2026, when the main one was lost). Its server's name is not kept."""
     _require_api_key(request, x_api_key)
-    return {"status": "counted" if request.app.state.server_compare.hear(SECOND, payload) else "off"}
+    state = request.app.state
+    if not state.server_compare.hear(SECOND, payload):
+        return {"status": "off"}
+    if not state.settings.second_server_stands_in or not state.forwarder_monitor.main_is_gone():
+        return {"status": "counted"}
+    state.worker_pool.stats["second_server_stood_in"] += 1
+    state.worker_pool.speed.record_received(payload.timestamp)
+    return await handle_payload(request.app, payload.model_copy(update={"guild_name": "Second server"}))
 
 
 @router.post("/forwarder/second/channels", status_code=status.HTTP_202_ACCEPTED)

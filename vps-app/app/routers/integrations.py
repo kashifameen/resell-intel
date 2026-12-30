@@ -88,7 +88,8 @@ def second_server_page(request: Request):
     return state.templates.TemplateResponse(request=request, name="second_server.html", context={
         "current_user": user, "active_nav": "settings", "name": state.server_compare.wanted, "report": report,
         "starts": f"{datetime.fromisoformat(report['since']).astimezone(LONDON):%-d %b, %H:%M}" if report["since"] else "",
-        "reader": state.forwarder_monitor.status().get("second") or {}})
+        "reader": state.forwarder_monitor.status().get("second") or {},
+        "stands_in": state.server_compare.on and state.settings.second_server_stands_in and state.forwarder_monitor.main_is_gone()})
 
 
 @router.post("/settings/integrations", response_class=HTMLResponse)

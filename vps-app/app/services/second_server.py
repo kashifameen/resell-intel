@@ -1,6 +1,7 @@
 """Is a second Discord server worth its money? Its posts are counted here and compared with the main one's. Nothing else.
 
-No deal, no alert, no search and no AI comes of a post of the second server. Which server it is stands in Settings > Integrations
+No deal, no alert, no search and no AI comes of a post of the second server from here. (Only while the main server sends nothing does
+routers/ingest.py read its posts for deals too: ``second_server_stands_in``.) Which server it is stands in Settings > Integrations
 ("Second Discord server to compare"), never in the code; the home forwarder is told in the answer to its heartbeat. While it is set,
 the products of the main server (all its channels, also those the app leaves out) and of the app's other sources are noted as well,
 by the same rules: a new product that can be bought, on a shop's page. Kept is what the product is, where and when it was posted.

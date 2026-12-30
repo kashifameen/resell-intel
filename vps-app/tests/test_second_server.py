@@ -550,6 +550,55 @@ def test_nothing_but_a_count_comes_of_a_post_of_the_second_server(named, app, mo
     assert "pokemon-restocks" not in named.get("/api/channels").text
 
 
+def _reader_says(app, channels, minutes=(3, 0)):
+    for ago_ in minutes:
+        app.state.forwarder_monitor.record_heartbeat({"connected": True, "guild": "Main", "channels_watched": channels}, now=datetime.now(timezone.utc) - timedelta(minutes=ago_))
+
+
+def test_it_stands_in_while_the_main_server_is_gone_and_only_then(named, app):
+    """The owner, 30 Dec 2026, with the main server lost: "just pull data from [the second one's] channels for now"."""
+    send = lambda **kw: named.post("/api/forwarder/second", json=post(**kw), headers=API).json()
+    _reader_says(app, 484)
+    assert send() == {"status": "counted"}
+    _reader_says(app, 0, minutes=(1, 0))
+    assert send() == {"status": "counted"}  # the reader has only just started
+    _reader_says(app, 484)
+    _reader_says(app, 0)
+    assert send(**DYSON)["status"] != "counted" and app.state.worker_pool.stats["second_server_stood_in"] == 1
+    page = named.get("/settings/second-server").text
+    assert "stands in for it" in page
+    app.state.settings.second_server_stands_in = False
+    assert send(**LEGO) == {"status": "counted"} and "stands in for it" not in named.get("/settings/second-server").text
+    app.state.settings.second_server_stands_in = True
+    _reader_says(app, 484)
+    assert send(**LEGO) == {"status": "counted"}
+    assert sorted(products(app)) == sorted([ETB, DYSON["title"], LEGO["title"]])  # counted all the same
+
+
+def test_a_stand_in_post_goes_through_the_same_gates_and_does_not_name_its_server(named, app, monkeypatch):
+    seen = []
+
+    async def handle(app_, payload):
+        seen.append((payload.guild_name, payload.channel_name, payload.embeds[0].title))
+        return {"status": "queued"}
+
+    monkeypatch.setattr("app.routers.ingest.handle_payload", handle)
+    _reader_says(app, 0)
+    assert named.post("/api/forwarder/second", json=post(), headers=API).json() == {"status": "queued"}
+    assert seen == [("Second server", "pokemon-restocks", ETB)]
+    assert named.post("/api/forwarder/second", json=post(server="A third one"), headers=API).json() == {"status": "off"} and len(seen) == 1
+    assert app.state.forwarder_monitor.last_ingest_at is None  # the alert that the main server is silent stays
+
+
+def test_used_goods_single_cards_and_chat_of_the_stand_in_are_left_out_as_ever(named, app):
+    _reader_says(app, 0)
+    for one in (dict(title="Used Nintendo Switch OLED, good condition", channel="restocks"), dict(title="Charizard ex 199/165 Special Illustration Rare", channel="tcg-singles"),
+                dict(title="who is going saturday", channel="general-chat")):
+        assert named.post("/api/forwarder/second", json=post(**one), headers=API).json()["status"] == "ignored"
+    with app.state.session_factory() as db:
+        assert db.execute(select(func.count(Deal.id))).scalar_one() == 0
+
+
 def test_the_key_is_asked_for(named):
     for path, body in (("/api/forwarder/second", post()), ("/api/forwarder/second/channels", {"channels": []})):
         assert named.post(path, json=body).status_code == 401
