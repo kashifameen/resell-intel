@@ -38,6 +38,7 @@ async def channels(request: Request) -> dict:
             "name": c["name"], "category": c["category"], "watch": c["watch"], "reason": c["reason"],
             "last_seen": c["last_seen"], "hidden": c["hidden"],
             "proven": c["proven"], "analysed_30d": c["analysed"], "winners_30d": c["winners"],
+            "fast_winners_30d": c["fast_winners"], "high_value_winners_30d": c["high_value_winners"],
             "win_rate": c["win_rate"], "median_win_profit": c["median_win_profit"], "second_hand_30d": c["second_hand"],
             "posts_since_restart": int(seen.get("received", 0)), "queued_since_restart": int(seen.get("queued", 0)),
             "deals_since_restart": int(seen.get("deals", 0)),

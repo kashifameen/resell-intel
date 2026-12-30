@@ -25,15 +25,18 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.services.monitor_embed import read_monitor_post
-from app.services.sales_speed import is_new_release, speed_of
-from app.services.valuation import LOW, confidence_of, floor_net
+from app.services.sales_speed import FAST_FROM, is_new_release, speed_of
+from app.services.valuation import HIGH as VAL_HIGH, LOW, confidence_of, floor_net
 
-HIGH, WATCH, IGNORE = "high", "watchlist", "ignore"
-LABELS = {HIGH: "HIGH PRIORITY", WATCH: "WATCHLIST", IGNORE: "IGNORE"}
+SNIPER, HIGH, WATCH, IGNORE = "sniper", "high", "watchlist", "ignore"
+LABELS = {SNIPER: "SNIPER", HIGH: "HIGH PRIORITY", WATCH: "WATCHLIST", IGNORE: "IGNORE"}
 HOT_URGENCY = {"Restock": "a winner back in stock", "Hot list": "on the release radar"}
 
 HIGH_MIN_PROFIT_GBP = 30.0
 HIGH_MIN_ROI_PCT = 40.0
+SNIPER_MIN_PROFIT_GBP = 30.0
+SNIPER_MIN_ROI_PCT = 35.0
+SNIPER_MIN_SOLD_30D = FAST_FROM
 FLOOR_SHARE = 0.5  # of both, still there when it only fetches the conservative price
 _trusted_channel = lambda name: False  # noqa: E731  (set by configure)
 _counted_discount = lambda deal: 0.0  # noqa: E731
@@ -55,14 +58,43 @@ def configure(settings: Any, trusted_channel=None, counted_discount=None) -> Non
 class Tier:
     name: str
     reasons: list[str] = field(default_factory=list)
+    sniper: bool = False
 
     @property
     def label(self) -> str:
-        return LABELS[self.name]
+        return LABELS[SNIPER] if self.sniper else LABELS[self.name]
 
     @property
     def why(self) -> str:
         return " · ".join(self.reasons)
+
+
+def is_sniper(deal: Any, runtime_settings: Any = None) -> bool:
+    """Sniper / Instant-Buy tier: >=£30 net, >=35% ROI, Fast/Very Fast eBay sales (10+/30d), and High price confidence."""
+    if not getattr(deal, "qualified", False):
+        return False
+    if (getattr(deal, "link_status", "") or "") in ("sold", "expired"):
+        return False
+    min_profit = float(getattr(runtime_settings, "sniper_min_profit_gbp", SNIPER_MIN_PROFIT_GBP) if runtime_settings is not None else SNIPER_MIN_PROFIT_GBP)
+    min_roi = float(getattr(runtime_settings, "sniper_min_roi_pct", SNIPER_MIN_ROI_PCT) if runtime_settings is not None else SNIPER_MIN_ROI_PCT)
+    min_sold = int(getattr(runtime_settings, "sniper_min_sold_30d", SNIPER_MIN_SOLD_30D) if runtime_settings is not None else SNIPER_MIN_SOLD_30D)
+    req_high_conf = bool(getattr(runtime_settings, "sniper_require_high_confidence", True) if runtime_settings is not None else True)
+
+    net = deal.best_exit_net_gbp if getattr(deal, "best_exit_net_gbp", None) is not None else deal.net_profit_gbp
+    roi = deal.best_exit_roi_pct if getattr(deal, "best_exit_roi_pct", None) is not None else deal.net_roi_pct
+    if (net or 0.0) < min_profit or (roi or 0.0) < min_roi:
+        return False
+    sold_30d = getattr(deal, "sold_30d_count", None)
+    if sold_30d is None or sold_30d < min_sold:
+        return False
+    sure = confidence_of(deal)
+    if req_high_conf and sure.level != VAL_HIGH:
+        return False
+    if sure.level == LOW:
+        return False
+    if floor_net(deal) < min_profit * FLOOR_SHARE:
+        return False
+    return True
 
 
 def _shops(deal: Any) -> int:
@@ -132,17 +164,20 @@ def alert_tier(deal: Any) -> Tier:
     if floor <= 0:
         return Tier(WATCH, [f"no profit at the cautious price of £{deal.value_low_gbp:.2f}" if getattr(deal, "value_low_gbp", None)
                             else "no profit at a cautious price", *reasons])
+    sniper_hit = is_sniper(deal)
     if hot:
-        return Tier(HIGH, [hot, *reasons])
+        return Tier(HIGH, [hot, *reasons], sniper=sniper_hit)
     if is_new_release(deal):
-        return Tier(HIGH, ["just released", *reasons])
+        return Tier(HIGH, ["just released", *reasons], sniper=sniper_hit)
     if (net or 0) >= HIGH_MIN_PROFIT_GBP and (roi or 0) >= HIGH_MIN_ROI_PCT:
         cost = max(buy - counted, 0.01)
         if floor < HIGH_MIN_PROFIT_GBP * FLOOR_SHARE or floor / cost * 100 < HIGH_MIN_ROI_PCT * FLOOR_SHARE:
             return Tier(WATCH, [f"only £{floor:.0f} profit at the cautious price", *reasons])
         if reasons:
-            return Tier(HIGH, reasons)
+            return Tier(HIGH, reasons, sniper=sniper_hit)
         return Tier(WATCH, ["strong margin, but only one source and under 3 sold prices"])
+    if sniper_hit:
+        return Tier(HIGH, ["sniper instant-buy", *reasons], sniper=True)
     return Tier(WATCH, reasons or ["moderate margin"])
 
 

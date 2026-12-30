@@ -81,7 +81,12 @@ class AppSettings(Base):
     stockx_processing_pct: Mapped[float] = mapped_column(Float, default=3.0, nullable=False)
     stockx_shipping_gbp: Mapped[float] = mapped_column(Float, default=4.00, nullable=False)
     default_cashback_pct: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
-    notify_min_tier: Mapped[str] = mapped_column(String(16), default="watchlist", nullable=False)  # or "high"
+    notify_min_tier: Mapped[str] = mapped_column(String(16), default="watchlist", nullable=False)  # "watchlist", "high", or "sniper"
+    notify_fast_sellers_only: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # skip slow eBay movers (<3 sold/30d)
+    sniper_min_profit_gbp: Mapped[float] = mapped_column(Float, default=30.0, nullable=False)
+    sniper_min_roi_pct: Mapped[float] = mapped_column(Float, default=35.0, nullable=False)
+    sniper_min_sold_30d: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
+    sniper_require_high_confidence: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     packaging_gbp: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)  # box, tape, label per sale
     min_roi_box_pct: Mapped[float] = mapped_column(Float, default=8.0, nullable=False)  # new sealed hobby boxes (services/card_box.py)
     high_priority_on_stacked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # services/stacking.py
@@ -614,6 +619,40 @@ class ServerPost(Base):
     main_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # when the main server first had this offer, within a day
     on_main: Mapped[int] = mapped_column(Integer, default=0, nullable=False)  # within three days: 1 = the product at another shop, 2 = this offer
     in_app: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # the app's own sources had the product
+    category: Mapped[str] = mapped_column(String(32), default="", nullable=False)  # resell bucket (trading_cards, lego_toys, retail_tech, clothes, other)
+    sampled_profit_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # eBay UK net profit from capped on-demand sample check
+    sampled_sold_30d: Mapped[int | None] = mapped_column(Integer, nullable=True)  # eBay UK 30-day sales count from sample check
+    sampled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ai_score: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 1-10 resell potential from Gemini pre-ranker (no web search)
+    ai_note: Mapped[str] = mapped_column(String(160), default="", nullable=False)  # short reason from Gemini pre-ranker
+
+
+class RestockPin(Base):
+    """72-hour second-wave restock pin for a winning deal (auto-pinned on Sniper hits or 1-tap pinned by user).
+
+    Triggers an immediate restock-wave alert using the stored eBay UK sold price with zero extra CompsAPI spend.
+    """
+
+    __tablename__ = "restock_pins"
+    __table_args__ = (UniqueConstraint("user_id", "deal_id", name="uq_restock_pin_user_deal"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    deal_id: Mapped[str] = mapped_column(String(32), ForeignKey("deals.id", ondelete="CASCADE"), index=True, nullable=False)
+    product_key: Mapped[str] = mapped_column(String(120), default="", index=True, nullable=False)
+    page_id: Mapped[str] = mapped_column(String(120), default="", index=True, nullable=False)
+    title: Mapped[str] = mapped_column(String(240), default="", nullable=False)
+    buy_url: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    retailer: Mapped[str] = mapped_column(String(80), default="", nullable=False)
+    avg_sold_price_gbp: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    sold_30d_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    target_buy_gbp: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    pinned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    auto_pinned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    waves_alerted: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_wave_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ServerChannel(Base):

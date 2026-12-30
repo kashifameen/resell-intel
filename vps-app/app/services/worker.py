@@ -75,6 +75,11 @@ def _new_settings_row(env_settings: Settings, user_id: int | None) -> AppSetting
         stockx_shipping_gbp=env_settings.default_stockx_shipping_gbp,
         default_cashback_pct=0.0,
         notify_min_tier="watchlist",
+        notify_fast_sellers_only=False,
+        sniper_min_profit_gbp=30.0,
+        sniper_min_roi_pct=35.0,
+        sniper_min_sold_30d=10,
+        sniper_require_high_confidence=True,
         packaging_gbp=0.0,
         min_roi_box_pct=env_settings.default_min_roi_box_pct,
     )
@@ -145,6 +150,12 @@ def should_notify_deal(deal: Deal, runtime_settings: AppSettings) -> tuple[bool,
     """Determine if a deal triggers an instant push alert based on a user's notification preferences."""
     if not getattr(deal, "qualified", True):
         return False, ""  # disqualified (red) deals never alert, whatever the category toggles say
+    if getattr(runtime_settings, "notify_fast_sellers_only", False):
+        from app.services.sales_speed import speed_of
+
+        speed = speed_of(deal)
+        if speed is not None and speed["rating"] == "slow":
+            return False, ""
     best_net = deal.best_exit_net_gbp if deal.best_exit_net_gbp is not None else deal.net_profit_gbp
     min_net = runtime_settings.min_net_profit_gbp if runtime_settings.min_net_profit_gbp is not None else 15.0
     if getattr(deal, "is_gem", False) and (best_net or 0) >= min_net:
@@ -431,9 +442,14 @@ async def dispatch_user_notifications(
             notify_now, reason = should_notify_deal(deal, user_settings)
             if notify_now and reason == "High ROI Flip":
                 reason = HOT_REASONS.get(deal.stock_urgency or "", reason)
-            if notify_now and (getattr(user_settings, "notify_min_tier", "") or "") == HIGH \
-                    and alert_tier(deal).name != HIGH:
+            min_tier = (getattr(user_settings, "notify_min_tier", "") or "").lower()
+            if notify_now and min_tier == HIGH and alert_tier(deal).name != HIGH:
                 notify_now = False  # this user only wants HIGH PRIORITY alerts
+            if notify_now and min_tier == "sniper":
+                from app.services.alert_tier import is_sniper
+
+                if not is_sniper(deal, user_settings):
+                    notify_now = False  # this user only wants SNIPER Instant-Buy alerts
             if notify_now and already_told is not None and already_told(user.id, deal.title, deal.buy_url or "", deal.buy_price_gbp):
                 notify_now = False  # an auto-watchlist alert for this deal, profit included, went out moments ago
             if notify_now:
@@ -454,6 +470,20 @@ async def dispatch_user_notifications(
             deal = market.apply(deal, await look)
             if alert_tier(deal).name != HIGH:  # the last look found it sells slowly
                 targets = [t for t in targets if (getattr(t[1], "notify_min_tier", "") or "") != HIGH]
+            from app.services.alert_tier import is_sniper
+
+            targets = [t for t in targets if (getattr(t[1], "notify_min_tier", "") or "").lower() != "sniper" or is_sniper(deal, t[1])]
+
+    # Auto-pin Sniper Tier hits for 72h second-wave restock alerts (zero extra CompsAPI spend)
+    try:
+        from app.services.alert_tier import is_sniper
+        from app.services.restock_pins import pin_deal
+
+        for user, user_settings, _reason in targets:
+            if is_sniper(deal, user_settings):
+                pin_deal(session_factory, deal.id, user.id, auto=True)
+    except Exception:
+        logger.debug("Auto-pinning Sniper hit failed for deal %s", deal.id, exc_info=True)
 
     results = await asyncio.gather(*(send_deal_notifications(
         deal, env_settings, session_factory=session_factory, alert_reason=reason, user=user, user_settings=user_settings,

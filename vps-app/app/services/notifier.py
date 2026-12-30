@@ -20,7 +20,7 @@ from app.config import Settings
 from app.models import AppSettings, Deal, DeviceToken, User
 from app.services import sent_alerts
 from app.services.stacking import stack_line, stack_of
-from app.services.alert_tier import HIGH, HOT_URGENCY, IGNORE, alert_tier, rrp_of
+from app.services.alert_tier import HIGH, HOT_URGENCY, IGNORE, SNIPER, alert_tier, is_sniper, rrp_of
 from app.services.checkout import CODES_LABEL, cart_link, codes_line, codes_of
 from app.services.code_price import code_note
 from app.services.link_checker import link_badge
@@ -111,7 +111,7 @@ async def send_deal_notifications(
 
     try:
         if settings.ntfy_base_url and topic:
-            results["ntfy"] = await _send_ntfy(client, deal, report_url, settings, alert_reason=alert_reason, topic=topic, user_id=user_id)
+            results["ntfy"] = await _send_ntfy(client, deal, report_url, settings, alert_reason=alert_reason, topic=topic, user_id=user_id, user_settings=user_settings)
 
         if is_global and settings.telegram_alerts_enabled and settings.telegram_bot_token and settings.telegram_chat_id:
             results["telegram"] = await _send_telegram(client, deal, report_url, settings, alert_reason=alert_reason)
@@ -123,7 +123,7 @@ async def send_deal_notifications(
 
     if user_id is not None and session_factory is not None and any(results.values()):
         try:
-            alert = build_deal_alert(deal, report_url, alert_reason=alert_reason, user_id=user_id)
+            alert = build_deal_alert(deal, report_url, alert_reason=alert_reason, user_id=user_id, user_settings=user_settings)
             sent_alerts.keep(session_factory, user_id, "deal", alert.headline, "\n".join(alert.lines), alert.links,
                              sent_alerts.About(title=deal.title or "", url=deal.buy_url or "", price=deal.buy_price_gbp, deal_id=deal.id))
         except Exception:  # it is out: a list that cannot be written must not have it sent again
@@ -328,6 +328,7 @@ class DealAlert:
     sold_url: str
     report_url: str
     urgent: bool = False
+    sniper: bool = False
     stale: bool = False  # posted a while ago and the shop could not confirm stock
     cart_url: str = ""  # straight to the shop's checkout (services/checkout.py)
     codes: list[str] = field(default_factory=list)  # voucher codes the post names
@@ -361,7 +362,7 @@ def _elsewhere(deal: Deal, user_id: int | None) -> str:
     return best_exit_summary(deal.best_exit_platform, *((stack.raw_net, stack.raw_roi) if stack else (deal.best_exit_net_gbp, deal.best_exit_roi_pct)))
 
 
-def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High ROI Flip", user_id: int | None = None) -> DealAlert:
+def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High ROI Flip", user_id: int | None = None, user_settings: AppSettings | None = None) -> DealAlert:
     """Name, price, RRP, estimated profit and stock in four short lines, plus buy and eBay-sold links. The profit is the raw one on
     eBay, the same as on the card; with a gift card or cashback at this shop (of ``user_id``, or of whoever prices the shared deals) the
     stacked one follows, and another place to sell it only when that has sales of its own."""
@@ -371,23 +372,30 @@ def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High R
         net, roi = stack.raw_net, stack.raw_roi
     stale = is_stale(deal)
     check_first, model_warning = caution(deal)
+    sniper = is_sniper(deal, user_settings) and not stale and not check_first
     # an unproven model opens the report, not the shop, however fast the stock moves
-    urgent = (deal.stock_urgency or "") in HOT_URGENCY and not stale and not check_first
-    label = tier.label if tier.name != IGNORE else alert_reason
-    if alert_reason not in ("High ROI Flip", "") and (tier.name != HIGH or deal.stock_urgency in HOT_URGENCY):
+    urgent = (sniper or (deal.stock_urgency or "") in HOT_URGENCY) and not stale and not check_first
+    label = "SNIPER" if sniper else (tier.label if tier.name != IGNORE else alert_reason)
+    if alert_reason not in ("High ROI Flip", "") and not sniper and (tier.name != HIGH or deal.stock_urgency in HOT_URGENCY):
         label = alert_reason  # a category alert the user asked for, or a gem
     if check_first:
         label = "CHECK MODEL FIRST"
-    headline = f"{label}: +£{net:.0f} ({roi:.0f}%) buy £{deal.buy_price_gbp:.2f} - {deal.title[:70]}"
+    if sniper:
+        headline = f"SNIPER: +£{net:.0f} ({roi:.0f}%) £{deal.buy_price_gbp:.2f} -> £{deal.avg_sold_price_gbp:.2f} - {deal.title[:65]}"
+    else:
+        headline = f"{label}: +£{net:.0f} ({roi:.0f}%) buy £{deal.buy_price_gbp:.2f} - {deal.title[:70]}"
     rrp = rrp_of(deal)
     price_line = f"Buy £{deal.buy_price_gbp:.2f} at {deal.retailer}"
     if rrp:
         price_line += f" · RRP £{rrp:.2f} ({(1 - deal.buy_price_gbp / rrp) * 100:.0f}% off)"
+    if sniper:
+        summary_line = f"Buy £{deal.buy_price_gbp:.2f} -> eBay Median £{deal.avg_sold_price_gbp:.2f} -> Net +£{net:.2f} ({roi:.0f}% ROI)"
+    else:
+        summary_line = (f"Raw profit £{net:.2f} ({roi:.0f}% ROI) · {stacked}" if (stacked := stack_line(deal, user_id)) else f"Est. profit £{net:.2f} ({roi:.0f}% ROI)") + f" · sells about £{deal.avg_sold_price_gbp:.2f} on eBay UK"
     lines = [
         deal.title[:120],
         price_line,
-        (f"Raw profit £{net:.2f} ({roi:.0f}% ROI) · {stacked}" if (stacked := stack_line(deal, user_id)) else f"Est. profit £{net:.2f} ({roi:.0f}% ROI)")
-        + f" · sells about £{deal.avg_sold_price_gbp:.2f} on eBay UK",
+        summary_line,
         f"Stock: {_stock_line(deal)}" + (f" · posted {age_text(deal.posted_at)}" if deal.posted_at else "") + (f" · {tier.why}" if tier.why else ""),
     ]
     if worth := range_line(deal):
@@ -409,7 +417,7 @@ def build_deal_alert(deal: Deal, report_url: str, *, alert_reason: str = "High R
         lines.append(deal.price_signal)
     return DealAlert(tier=tier.name, headline=headline, lines=lines, buy_url=deal.buy_url or "",
                      sold_url=ebay_sold_url(deal), report_url=report_url,
-                     urgent=urgent, stale=stale, cart_url=cart_link(deal), codes=codes)
+                     urgent=urgent, sniper=sniper, stale=stale, cart_url=cart_link(deal), codes=codes)
 
 
 def _header_url(url: str, in_list: bool = False) -> str:
@@ -455,16 +463,19 @@ async def _send_ntfy(
     alert_reason: str = "High ROI Flip",
     topic: str = "",
     user_id: int | None = None,
+    user_settings: AppSettings | None = None,
 ) -> bool:
     topic = (topic or settings.ntfy_topic).strip("/")
     if not topic_ok(topic):
         return False
     url = f"{settings.ntfy_base_url.rstrip('/')}/{topic}"
-    alert = build_deal_alert(deal, report_url, alert_reason=alert_reason, user_id=user_id)
+    alert = build_deal_alert(deal, report_url, alert_reason=alert_reason, user_id=user_id, user_settings=user_settings)
+    priority = "2" if alert.stale else "5" if (alert.sniper or alert.urgent) else "4" if alert.tier == HIGH else "3"
+    tags = "dart,rotating_light,fire" if alert.sniper else "rotating_light,moneybag" if alert.tier == HIGH else "eyes"
     headers = {
         "Title": _header_title(alert.headline, 200) or "Qualifying UK Flip",
-        "Priority": "3" if alert.stale else "5" if alert.urgent or alert.tier == HIGH else "4",
-        "Tags": "rotating_light,moneybag" if alert.tier == HIGH else "eyes",
+        "Priority": priority,
+        "Tags": tags,
         "Click": _header_url(report_url),  # a tap opens it in the app; the checkout and the shop are the buttons below it
         "Actions": _ntfy_actions(alert.links, alert.codes),
     }

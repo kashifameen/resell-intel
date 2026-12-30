@@ -164,7 +164,25 @@ async def alerts_update(request: Request):
         runtime_settings = get_or_create_runtime_settings(db, settings, user.id)
         runtime_settings.notify_high_roi = notify_high_roi
         runtime_settings.notify_categories = ",".join(sorted(set(selected)))
-        runtime_settings.notify_min_tier = "high" if form.get("notify_min_tier") == "high" else "watchlist"
+        tier_val = str(form.get("notify_min_tier") or "watchlist").strip().lower()
+        runtime_settings.notify_min_tier = tier_val if tier_val in ("watchlist", "high", "sniper") else "watchlist"
+        runtime_settings.notify_fast_sellers_only = form.get("notify_fast_sellers_only") in ("1", "true", "on", "yes")
+        if "sniper_min_profit_gbp" in form:
+            try:
+                runtime_settings.sniper_min_profit_gbp = max(0.0, min(5000.0, round(float(form.get("sniper_min_profit_gbp") or 30.0), 2)))
+            except ValueError:
+                pass
+        if "sniper_min_roi_pct" in form:
+            try:
+                runtime_settings.sniper_min_roi_pct = max(0.0, min(1000.0, round(float(form.get("sniper_min_roi_pct") or 35.0), 1)))
+            except ValueError:
+                pass
+        if "sniper_min_sold_30d" in form:
+            try:
+                runtime_settings.sniper_min_sold_30d = max(1, min(200, int(form.get("sniper_min_sold_30d") or 10)))
+            except ValueError:
+                pass
+            runtime_settings.sniper_require_high_confidence = form.get("sniper_require_high_confidence") in ("1", "true", "on", "yes")
         db.commit()
 
     return _render_settings(request, template_name="alerts.html", active_nav="alerts", saved=True)

@@ -185,6 +185,7 @@ class Settings(BaseSettings):
     # Google searches made by the AI, billed one by one (user, 29 Dec: off). It still reads Scan photos, order e-mails and draw posts, for
     # next to nothing; what a thing sells for comes from eBay's sales alone. True = search again, inside the month's budget
     ai_web_search_enabled: bool = False
+    late_sweep_enabled: bool = True  # 21:00-23:30 UTC expiring-quota sweep (strictly keeps 5-search buffer)
     deal_ai_enabled: bool = False  # channel posts are priced from eBay sales alone (user, 21 Dec); True = AI for the rest
     # eBay's robots.txt closes its search pages to robots, so they are left alone. True reads them again, through home
     ebay_page_reads: bool = False

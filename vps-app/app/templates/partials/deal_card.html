@@ -42,7 +42,8 @@
           <div class="mt-2 flex flex-wrap items-center gap-1.5">
             {{ roi_badge(roi) }}{{ speed_badge(_speed) }}{{ sure_badge(_sure) }}
             {% if not deal.qualified %}<span class="badge badge-bad">✕ DISQUALIFIED</span>{% endif %}
-            {% if _tier and _tier.name == 'high' %}<span data-tier="high" class="badge border-rose-500 bg-rose-600 text-white" title="{{ _tier.why }}">HIGH PRIORITY</span>
+            {% if _tier and _tier.sniper %}<span data-tier="sniper" class="badge border-amber-400 bg-amber-500 text-slate-950 font-extrabold" title="{{ _tier.why }}">🎯 SNIPER</span>
+            {% elif _tier and _tier.name == 'high' %}<span data-tier="high" class="badge border-rose-500 bg-rose-600 text-white" title="{{ _tier.why }}">HIGH PRIORITY</span>
             {% elif _tier and _tier.name == 'watchlist' %}<span data-tier="watchlist" hidden></span>{% endif %}
             {% if deal.is_gem %}<span data-gem class="badge badge-fair" title="Clears the profit bar on real eBay sales, in a market that isn't saturated">💎 GEM</span>{% endif %}
             {% include "partials/link_badge.html" %}
@@ -78,6 +79,12 @@
         {% if guest %}<a href="/register?next=/reports/{{ deal.id }}" class="btn flex-1 lg:flex-none">Sign up free to save and log deals</a>
         {% else %}
         <a href="/log/{{ deal.id }}" data-act="log" data-window-title="Log purchase" class="btn flex-1 lg:flex-none">{{ icon("plus", 15) }} Log</a>
+        {% if deal.qualified %}
+        {% set _pinned = (pinned_deal_ids is defined and deal.id in pinned_deal_ids) %}
+        <form method="post" action="/deals/{{ deal.id }}/pin-restock" class="inline">
+          <button type="submit" title="Alert immediately on 2nd-wave restocks for 72h (zero extra CompsAPI spend)" class="btn text-xs {% if _pinned %}border-amber-400/60 bg-amber-500/15 text-amber-200{% endif %}">{% if _pinned %}📌 Pinned (72h){% else %}📌 Pin Waves{% endif %}</button>
+        </form>
+        {% endif %}
         <button type="button" data-act="dismiss" class="btn btn-icon" aria-label="{% if ustatus == 'passed' %}Put back on the feed{% else %}Dismiss{% endif %}" title="{% if ustatus == 'passed' %}Put back on the feed{% else %}Dismiss (X){% endif %}">{% if ustatus == 'passed' %}{{ icon("up") }}{% else %}{{ icon("close") }}{% endif %}</button>
         {% endif %}
       </div>
