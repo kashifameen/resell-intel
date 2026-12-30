@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.models import Raffle
 from app.schemas import EmbedPayload, IngestPayload, NormalizedLead, SoldCompItem
 from app.services import ebay_uk, streetwear
 from app.services.card_box import is_release_box
@@ -15,7 +16,7 @@ from app.services.monitor_embed import read_monitor_post
 from app.services.new_release import NewReleaseAlert, is_limited_release
 from app.services.normalizer import _what_it_is, flatten_payload
 from app.services.prefilter import is_hype, opens_reserve
-from app.services.raffles import parse_closes_at
+from app.services.raffles import RaffleScanner, parse_closes_at
 from app.services.said_elsewhere import full_title
 from app.services.same_item import is_multi, is_same_item, search_words
 from app.services.streetwear import kind_of, read, why_not
@@ -167,6 +168,16 @@ def test_the_shops_name_is_no_part_of_the_title():
     ("Raffle Start: <t:1798545600>", None), ("Ends soon, starts <t:1798545600>", None)])
 def test_a_draw_ends_when_its_monitor_says(text, at):
     assert parse_closes_at(text) == at
+
+
+def test_a_draw_stored_before_its_end_was_read_leaves_too(app, test_settings):
+    later = MASTERWORK_DRAW.replace("1798563600", f"{datetime.now(timezone.utc).timestamp() + 7200:.0f}")
+    with app.state.session_factory() as db:
+        db.add_all([Raffle(title="over", raw_text=MASTERWORK_DRAW.replace("1798563600", "1700000000")), Raffle(title="open", raw_text=later), Raffle(title="no word of it", raw_text="Enter the draw")])
+        db.commit()
+    assert RaffleScanner(test_settings, app.state.session_factory, None).close_finished() == 1
+    with app.state.session_factory() as db:
+        assert {r.title: (r.status, r.closes_at is not None) for r in db.query(Raffle)} == {"over": ("closed", True), "open": ("open", True), "no word of it": ("open", False)}
 
 
 # ---- one thing, not several ------------------------------------------------------------------------------------------

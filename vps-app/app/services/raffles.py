@@ -143,12 +143,17 @@ _DATE_TXT_RE = re.compile(r"\b(?P<d>\d{1,2})(?:st|nd|rd|th)?\s+(?P<mon>[a-z]{3})
 _CLOSE_STAMP_RE = re.compile(r"\b(?:ends?|clos(?:es?|ing))\b[^\n<\w]{0,12}<t:(\d{9,11})(?::[a-z])?>", re.IGNORECASE)
 
 
+def _closing_stamp(text: str | None) -> datetime | None:
+    stamp = _CLOSE_STAMP_RE.search(text or "")
+    return datetime.fromtimestamp(int(stamp[1]), timezone.utc) if stamp else None
+
+
 def parse_closes_at(text: str, now: datetime | None = None) -> datetime | None:
     """Close time from phrases like "closes 18:00", "ends tomorrow 9am", "entries close 15/12 23:59",
     "closing Friday 10am", "closes 14 Dec 6pm". UK local time, returned in UTC. None if not stated."""
     now = (now or datetime.now(timezone.utc)).astimezone(LONDON)
-    if stamp := _CLOSE_STAMP_RE.search(text or ""):
-        return datetime.fromtimestamp(int(stamp[1]), timezone.utc)
+    if stamp := _closing_stamp(text):
+        return stamp
     m = _CLOSE_RE.search(text or "")
     if not m:
         return None
@@ -809,6 +814,7 @@ Return ONLY a raw JSON object:
         n = 0
         with self.session_factory() as db:
             for raffle in db.execute(select(Raffle).where(Raffle.status == "open")).scalars():
+                raffle.closes_at = raffle.closes_at or _closing_stamp(raffle.raw_text)  # stored before 30 Dec 2026, when nothing read it
                 if (raffle.closes_at and _aware(raffle.closes_at) < now) or (_aware(raffle.created_at) < stale and not preorder_ahead(raffle, now)):
                     raffle.status = "closed"
                     n += 1
