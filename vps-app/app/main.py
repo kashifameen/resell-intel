@@ -504,6 +504,7 @@ def create_app(
         await claude_backlog.start()
         await forwarder_monitor.start()
         await application.state.server_compare.start()
+        await application.state.late_sweep.start()
         await deal_feeds.start()
         await topps_launches.start()
         await retiring_lego.start()
@@ -553,6 +554,7 @@ def create_app(
             worker_pool.channels.flush()
             search_log.flush()
             await application.state.server_compare.stop()
+            await application.state.late_sweep.stop()
             await link_checker.stop()
             await raffle_scanner.stop()
             await release_radar.stop()
@@ -596,6 +598,9 @@ def create_app(
     from app.services.second_server import OWN, ServerCompare
 
     application.state.server_compare = ServerCompare(session_factory, app_settings)
+    from app.services.late_sweep import LateDaySweep
+
+    application.state.late_sweep = LateDaySweep(session_factory, app_settings, worker_pool, comps_api)
     from app.services import demand, streetwear
 
     application.state.demand = demand.Demand(session_factory)
@@ -724,6 +729,7 @@ def create_app(
             "shop_watch": shop_watch.status(),
             "reddit": reddit_feed.status(),
             "second_server": application.state.server_compare.status(),
+            "late_sweep": application.state.late_sweep.status(),
             "ai_budget": ai_budget.status(),
             "channels": channel_picker.summary(),
             "free_screen": free_screener.status(),

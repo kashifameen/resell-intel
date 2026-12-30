@@ -120,6 +120,75 @@ async def second_server_ai_rank(request: Request):
     return RedirectResponse(url=f"/settings/second-server?note={quote(res.get('note', ''), safe='')}", status_code=303)
 
 
+@router.get("/near-miss-log", response_class=HTMLResponse)
+def near_miss_log_page(request: Request, day: str = "", note: str = ""):
+    """Admin-only Daily Near-Miss Log: top 15 borderline held-back / pre-ranker-skipped posts with 1-click Force Price Now."""
+    from datetime import timezone
+    from app.services.fast_pass import borderline_skipped
+
+    user, redirect = _admin_or_redirect(request)
+    if redirect is not None:
+        return redirect
+    target_day = (day or "").strip()[:10] or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    items = borderline_skipped(request.app.state.session_factory, day=target_day, limit=15)
+    return request.app.state.templates.TemplateResponse(request=request, name="near_miss_log.html", context={
+        "current_user": user, "active_nav": "settings", "day": target_day, "items": items, "note": (note or "")[:300],
+    })
+
+
+@router.post("/near-miss-log/force-price")
+async def near_miss_force_price(request: Request):
+    """Admin-only 1-click Force Price Now on a borderline skipped post (respects guardrails & emergency CompsAPI buffer)."""
+    from datetime import timezone
+    from urllib.parse import quote
+    from app.models import BlockedPost
+    from app.schemas import NormalizedLead
+    from app.services.fast_pass import BORDERLINE_REASONS, _violates_guardrails
+    from app.services.late_sweep import EMERGENCY_BUFFER
+    from app.services.normalizer import URL_REGEX
+
+    user, redirect = _admin_or_redirect(request)
+    if redirect is not None:
+        return redirect
+    form = await request.form()
+    day = str(form.get("day") or "")[:10]
+    try:
+        blocked_id = int(form.get("blocked_id") or 0)
+    except ValueError:
+        blocked_id = 0
+
+    state = request.app.state
+    comps = getattr(state, "comps_api", None)
+    if comps is not None and getattr(comps, "paid_plan", False) and comps.left_today() <= EMERGENCY_BUFFER:
+        msg = f"Daily CompsAPI search buffer reached ({EMERGENCY_BUFFER} kept for proven channels) — try again after midnight UTC."
+        return RedirectResponse(url=f"/near-miss-log?day={quote(day)}&note={quote(msg)}", status_code=303)
+
+    with state.session_factory() as db:
+        row = db.get(BlockedPost, blocked_id)
+    if row is None:
+        return RedirectResponse(url=f"/near-miss-log?day={quote(day)}&note={quote('Post not found.')}", status_code=303)
+    if row.reason not in BORDERLINE_REASONS or _violates_guardrails(row.title or "", row.text or "", ""):
+        msg = "Blocked by feed guardrails (only brand-new UK retail borderline posts can be force-priced)."
+        return RedirectResponse(url=f"/near-miss-log?day={quote(day)}&note={quote(msg)}", status_code=303)
+
+    urls = URL_REGEX.findall(row.text or "")
+    fp = f"force-{row.id}-{row.fingerprint}"
+    lead = NormalizedLead(
+        guild_name="Force Priced",
+        channel_name=row.channel,
+        channel_id="",
+        message_id=f"force-{row.id}",
+        timestamp=datetime.now(timezone.utc).isoformat(),
+        unified_text=row.text or row.title or "",
+        urls=urls,
+        dedup_hash=fp,
+        item_fingerprint=fp,
+    )
+    ok = state.worker_pool.enqueue_nowait(lead)
+    msg = f"Queued '{row.title[:60]}' for immediate eBay UK pricing." if ok else "Queue is currently full — try again in a moment."
+    return RedirectResponse(url=f"/near-miss-log?day={quote(day)}&note={quote(msg)}", status_code=303)
+
+
 @router.post("/settings/integrations", response_class=HTMLResponse)
 async def integrations_save(request: Request):
     user, redirect = _admin_or_redirect(request)

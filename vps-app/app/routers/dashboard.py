@@ -223,6 +223,9 @@ async def dashboard_feed(
         cat_counts["all"] = sum(cat_counts.values())
         newest = db.execute(select(func.max(Deal.ingested_at)).where(vis)).scalar_one()
 
+    from app.services.restock_pins import active_pin_deal_ids
+
+    pinned_deal_ids = active_pin_deal_ids(request.app.state.session_factory, None if is_guest else user.id)
     response = request.app.state.templates.TemplateResponse(
         request=request,
         name="dashboard.html",
@@ -249,12 +252,38 @@ async def dashboard_feed(
             "is_guest": is_guest,
             "hide_disqualified": hide_disqualified,
             "gone_count": gone_count,
+            "pinned_deal_ids": pinned_deal_ids,
             "active_nav": "feed",
         },
     )
     if hide_dq in ("0", "1"):
         response.set_cookie(HIDE_DQ_COOKIE, hide_dq, max_age=365 * 86400, samesite="lax", httponly=True)
     return response
+
+
+@router.post("/deals/{deal_id}/pin-restock")
+async def toggle_restock_pin(deal_id: str, request: Request):
+    """1-tap Pin/Unpin for 72h second-wave restock alerts (zero extra CompsAPI spend)."""
+    from app.services.restock_pins import active_pin_deal_ids, pin_deal, unpin_deal
+
+    user = get_current_user(request)
+    if user is None:
+        return login_redirect(request)
+    sf = request.app.state.session_factory
+    if deal_id in active_pin_deal_ids(sf, user.id):
+        unpin_deal(sf, deal_id, user.id)
+    else:
+        pin_deal(sf, deal_id, user.id, auto=False)
+    from urllib.parse import urlparse
+
+    ref = request.headers.get("referer") or "/"
+    parsed = urlparse(ref)
+    path = parsed.path or "/"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+    same_origin = not parsed.netloc or parsed.netloc == (request.url.netloc or "")
+    dest = path if (same_origin and path.startswith("/") and not path.startswith("//")) else "/"
+    return RedirectResponse(url=dest, status_code=303)
 
 
 @router.get("/feed/new")

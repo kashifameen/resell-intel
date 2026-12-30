@@ -71,16 +71,38 @@ async def rank_second_server_offers(
     Returns ``({post_id: (score_1_to_10, short_note)}, error_or_status_note)``.
     Never performs web search and never invents resale prices.
     """
+    from app.services.fast_pass import fast_pass_reason
+
     if not items:
         return {}, "No unranked unique items to score."
+
+    out: dict[int, tuple[int, str]] = {}
+    remaining: list[dict[str, Any]] = []
+    for item in items[:20]:
+        pid = int(item["id"])
+        fp = fast_pass_reason(
+            str(item.get("title") or ""),
+            url=str(item.get("url") or ""),
+            buy_price=item.get("price_gbp"),
+            was_price=item.get("was_price_gbp"),
+            watchlist_match=bool(item.get("watchlist_match", False)),
+        )
+        if fp:
+            out[pid] = (10, f"Fast-pass: {fp}"[:150])
+        else:
+            remaining.append(item)
+
+    if not remaining:
+        return out, ""
+
     api_key = (getattr(settings, "gemini_api_key", "") or "").strip()
     if not api_key:
-        return {}, "Gemini API key is not configured in Settings → Integrations."
+        return (out, "") if out else ({}, "Gemini API key is not configured in Settings → Integrations.")
     if ai_budget is not None:
         try:
             ai_budget.check(search=False)
         except AIBudgetExceeded:
-            return {}, "Daily Gemini AI budget limit reached."
+            return (out, "") if out else ({}, "Daily Gemini AI budget limit reached.")
 
     model = getattr(settings, "gemini_extraction_model", "gemini-3.5-flash-lite") or "gemini-3.5-flash-lite"
     payload = [
@@ -91,7 +113,7 @@ async def rank_second_server_offers(
             "shop": str(item.get("shop") or "")[:60],
             "category": str(item.get("category") or "other")[:32],
         }
-        for item in items[:20]
+        for item in remaining
     ]
     prompt = _PROMPT_TEMPLATE.format(items_json=json.dumps(payload, ensure_ascii=False))
 
@@ -110,7 +132,6 @@ async def rank_second_server_offers(
     text = getattr(response, "text", "") or ""
     parsed = _extract_json_array(text)
     valid_ids = {p["id"] for p in payload}
-    out: dict[int, tuple[int, str]] = {}
     for entry in parsed:
         if not isinstance(entry, dict):
             continue

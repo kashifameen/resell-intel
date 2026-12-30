@@ -228,10 +228,75 @@ def _flips_say(app, payload: IngestPayload) -> None:
         logger.warning("Could not keep what a flips channel says: %s", exc)
 
 
+async def _check_restock_waves(app, payload: IngestPayload) -> bool:
+    """Alert immediately when an incoming Discord post matches a user's active 72h RestockPin (zero CompsAPI spend).
+
+    Returns True when at least one wave alert was dispatched so ``handle_payload`` skips spending a new CompsAPI search.
+    """
+    try:
+        from sqlalchemy import select as sqla_select
+        from sqlalchemy.orm import selectinload
+        from app.models import Deal, User
+        from app.services.notifier import send_deal_notifications
+        from app.services.restock_pins import match_restock_wave
+        from app.services.worker import get_or_create_runtime_settings, snapshot_settings
+
+        text, urls = flatten_payload(payload)
+        if not text or nothing_left(text) or is_second_hand(text, urls):
+            return False
+        post = read_monitor_post(text, urls)
+        title = post.title if post and post.title else (payload.embeds[0].title if payload.embeds and payload.embeds[0].title else "")
+        url = post.product_url if post and post.product_url else (urls[0] if urls else "")
+        price = post.price if post else None
+        if not (title or url):
+            return False
+        hits = match_restock_wave(app.state.session_factory, title=title, url=url, price_gbp=price)
+        if not hits:
+            return False
+        alerted = False
+        for hit in hits:
+            with app.state.session_factory() as db:
+                deal = db.execute(
+                    sqla_select(Deal).options(selectinload(Deal.comps)).where(Deal.id == hit["deal_id"])
+                ).scalar_one_or_none()
+                user = db.get(User, hit["user_id"])
+                if deal is None or user is None:
+                    continue
+                rt = snapshot_settings(get_or_create_runtime_settings(db, app.state.settings, user.id))
+                db.expunge(deal)
+                db.expunge(user)
+            deal.buy_price_gbp = hit["buy_price_gbp"]
+            deal.buy_url = hit["buy_url"]
+            deal.net_profit_gbp = hit["net_profit_gbp"]
+            deal.net_roi_pct = hit["net_roi_pct"]
+            deal.best_exit_net_gbp = hit["net_profit_gbp"]
+            deal.best_exit_roi_pct = hit["net_roi_pct"]
+            deal.link_status = "live"
+            deal.stock_urgency = "Restock"
+            await send_deal_notifications(
+                deal,
+                app.state.settings,
+                session_factory=app.state.session_factory,
+                alert_reason=f"Restock Wave #{hit['wave_number']}",
+                user=user,
+                user_settings=rt,
+            )
+            alerted = True
+        return alerted
+    except Exception:
+        logger.debug("Restock wave check failed", exc_info=True)
+        return False
+
+
 async def handle_payload(app, payload: IngestPayload) -> dict:
     _flips_say(app, payload)
     parts = split_products(payload)
-    results = [await _handle_one(app, part) for part in parts]  # every product is checked, not only the first
+    results = []
+    for part in parts:
+        if await _check_restock_waves(app, part):
+            results.append({"status": "restock_wave_alerted"})
+        else:
+            results.append(await _handle_one(app, part))
     result = next((r for r in results if r.get("status") != "ignored"), results[0])
     _count_orders(app, payload, result)
     return result

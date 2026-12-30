@@ -41,9 +41,29 @@
       <h2 class="text-[15px] font-bold text-white">Which tier alerts you</h2>
       <p class="mt-1 text-xs text-slate-400">HIGH PRIORITY = strong margin backed by sold prices, a second shop or a proven channel, plus restocks of past winners and radar products. WATCHLIST = everything else that clears your profit bar. Deals below the bar alert only when you can buy several of them: at least £8 each and a 50% return, for a well-known make at 70% off or more (BIG PRICE CUT, checked on eBay first; the alert says so when it could not be) or a product that sells steadily on eBay (WORTH BUYING SEVERAL). Trading cards and anything limited to one per customer keep your own bar. At most six a day, and none when you choose HIGH PRIORITY only.</p>
       <select name="notify_min_tier" class="mt-3 w-full sm:w-auto rounded-xl border border-slate-700 bg-slate-950/90 px-3.5 py-2.5 text-sm text-white focus:border-emerald-500 focus:outline-none">
-        <option value="watchlist" {% if runtime_settings.notify_min_tier != 'high' %}selected{% endif %}>HIGH PRIORITY and WATCHLIST</option>
-        <option value="high" {% if runtime_settings.notify_min_tier == 'high' %}selected{% endif %}>HIGH PRIORITY only</option>
+        <option value="watchlist" {% if runtime_settings.notify_min_tier == 'watchlist' %}selected{% endif %}>SNIPER, HIGH PRIORITY, and WATCHLIST</option>
+        <option value="high" {% if runtime_settings.notify_min_tier == 'high' %}selected{% endif %}>SNIPER and HIGH PRIORITY only</option>
+        <option value="sniper" {% if runtime_settings.notify_min_tier == 'sniper' %}selected{% endif %}>SNIPER Instant-Buy only (quietest)</option>
       </select>
+      <div class="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-3">
+        <div class="text-sm font-bold text-amber-200">🎯 Sniper Tier (Urgent Instant-Buy)</div>
+        <p class="text-xs text-slate-400">Hits elevated ntfy Priority 5 with one-screen Buy → eBay Median → Net Profit layout and auto-pins the product for 72h restock waves. Routine deals stay quieter.</p>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <label class="text-xs text-slate-300">Min Net Profit (£)
+            <input type="number" step="1" min="0" name="sniper_min_profit_gbp" value="{{ '%.0f'|format(runtime_settings.sniper_min_profit_gbp if runtime_settings.sniper_min_profit_gbp is not none else 30) }}" class="mt-1 field" />
+          </label>
+          <label class="text-xs text-slate-300">Min ROI (%)
+            <input type="number" step="1" min="0" name="sniper_min_roi_pct" value="{{ '%.0f'|format(runtime_settings.sniper_min_roi_pct if runtime_settings.sniper_min_roi_pct is not none else 35) }}" class="mt-1 field" />
+          </label>
+          <label class="text-xs text-slate-300">Min 30d eBay Sales
+            <input type="number" step="1" min="1" name="sniper_min_sold_30d" value="{{ runtime_settings.sniper_min_sold_30d if runtime_settings.sniper_min_sold_30d is not none else 10 }}" class="mt-1 field" />
+          </label>
+        </div>
+        <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+          <input type="checkbox" name="sniper_require_high_confidence" value="1" {% if runtime_settings.sniper_require_high_confidence is not sameas false %}checked{% endif %} class="h-4 w-4 accent-amber-400 rounded" />
+          Require High eBay price confidence
+        </label>
+      </div>
       <label class="mt-3 flex items-start gap-3.5 rounded-xl border p-4 cursor-pointer transition {% if runtime_settings.notify_fast_sellers_only %}border-emerald-500/50 bg-emerald-500/10{% else %}border-slate-800 bg-slate-950/60 hover:border-slate-700{% endif %}">
         <input
           type="checkbox"

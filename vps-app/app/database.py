@@ -139,6 +139,10 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("min_roi_box_pct", "FLOAT NOT NULL DEFAULT 8.0"),
             ("high_priority_on_stacked", "BOOLEAN NOT NULL DEFAULT 0"),
             ("notify_fast_sellers_only", "BOOLEAN NOT NULL DEFAULT 0"),
+            ("sniper_min_profit_gbp", "FLOAT NOT NULL DEFAULT 30.0"),
+            ("sniper_min_roi_pct", "FLOAT NOT NULL DEFAULT 35.0"),
+            ("sniper_min_sold_30d", "INTEGER NOT NULL DEFAULT 10"),
+            ("sniper_require_high_confidence", "BOOLEAN NOT NULL DEFAULT 1"),
         ],
         "server_posts": [
             ("category", "VARCHAR(32) NOT NULL DEFAULT ''"),
