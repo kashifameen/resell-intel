@@ -112,7 +112,7 @@ The last one can collide with your work. Agree with the owner who does it. To do
 ## What is left
 
 **Approved, step 1 of 3 is in the app**
-- The owner joined a second Discord group for a month and wants to know whether it is worth keeping. Step 1 counts its posts and compares them with the main group's; they become deals only while the main group sends nothing (lost on 30 Dec, 16:46 UTC; Discord has refused the reader's login since 18:45 UTC: see the top of `HANDOFF.md`) (`services/second_server.py`, page `/settings/second-server`, off until the owner types the group's name in Settings → Integrations). Step 2 is a report before the month is up, about the end of January. Step 3 adds only the channels that earn their place. Never write the group's name into this public repo.
+- The owner joined a second Discord group for a month and wants to know whether it is worth keeping. Step 1 counts its posts and compares them with the main group's; they become deals only while the main group sends nothing (as since 30 Dec, 16:46 UTC, when the reader's Discord account lost it: see the top of `HANDOFF.md`) (`services/second_server.py`, page `/settings/second-server`, off until the owner types the group's name in Settings → Integrations). Step 2 is a report before the month is up, about the end of January. Step 3 adds only the channels that earn their place. Never write the group's name into this public repo.
 
 **To watch**
 - The `#online-flips` notes: is each one on the right product? `/health` → `flip_notes` counts them. Only signed-in people see them.
