@@ -71,9 +71,13 @@ class Tier:
 
 def is_sniper(deal: Any, runtime_settings: Any = None) -> bool:
     """Sniper / Instant-Buy tier: >=£30 net, >=35% ROI, Fast/Very Fast eBay sales (10+/30d), and High price confidence."""
+    from app.services.code_price import needs_unposted_code
+
     if not getattr(deal, "qualified", False):
         return False
     if (getattr(deal, "link_status", "") or "") in ("sold", "expired"):
+        return False
+    if needs_unposted_code(deal):
         return False
     min_profit = float(getattr(runtime_settings, "sniper_min_profit_gbp", SNIPER_MIN_PROFIT_GBP) if runtime_settings is not None else SNIPER_MIN_PROFIT_GBP)
     min_roi = float(getattr(runtime_settings, "sniper_min_roi_pct", SNIPER_MIN_ROI_PCT) if runtime_settings is not None else SNIPER_MIN_ROI_PCT)
@@ -168,6 +172,10 @@ def alert_tier(deal: Any) -> Tier:
     if floor <= 0:
         return Tier(WATCH, [f"no profit at the cautious price of £{deal.value_low_gbp:.2f}" if getattr(deal, "value_low_gbp", None)
                             else "no profit at a cautious price", *reasons])
+    from app.services.code_price import needs_unposted_code
+
+    if needs_unposted_code(deal):
+        return Tier(WATCH, ["Argos price may need a checkout code not in the post", *reasons])
     sniper_hit = is_sniper(deal)
     if hot:
         return Tier(HIGH, [hot, *reasons], sniper=sniper_hit)

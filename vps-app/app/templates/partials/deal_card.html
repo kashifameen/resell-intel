@@ -67,7 +67,7 @@
           <dt class="deal-label font-sans">Stacked</dt>
           <dd class="text-base font-bold leading-none {% if stack.net >= 0 %}text-emerald-300{% else %}text-rose-300{% endif %}">£{{ "%.2f"|format(stack.net) }}</dd>
         </div>{% endif %}
-        <div><dt class="deal-label font-sans">Buy</dt><dd class="text-base font-semibold leading-none text-white">£{{ "%.2f"|format(deal.buy_price_gbp) }}</dd></div>
+        <div><dt class="deal-label font-sans">Buy{% if needs_unposted_code is defined and needs_unposted_code(deal) %} <span data-code-needed class="ml-1 inline-block rounded bg-amber-500/20 px-1.5 py-0.5 font-sans text-[10px] font-bold uppercase tracking-wide text-amber-300" title="Argos page may show a higher price until a checkout code is applied">🎟️ Code needed</span>{% endif %}</dt><dd class="text-base font-semibold leading-none text-white">£{{ "%.2f"|format(deal.buy_price_gbp) }}</dd></div>
         <div><dt class="deal-label font-sans">{% if bundle %}Sold separately{% else %}Sells for{% endif %}</dt><dd class="text-base font-semibold leading-none {% if pb.tone == 'verified' %}text-white{% else %}text-amber-200{% endif %}">{% if pb.tone != 'verified' %}~{% endif %}£{{ "%.2f"|format(deal.avg_sold_price_gbp) }}</dd></div>
       </dl>
 

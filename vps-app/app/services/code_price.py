@@ -6,9 +6,11 @@ card, report and alert say a code is probably needed and, where the sums give it
 
 from __future__ import annotations
 
+import re
 from urllib.parse import urlparse
 
 CODE_PCTS = (10, 15, 20, 25, 30, 40, 50, 60)
+_DISCOUNT_CHANNEL_RE = re.compile(r"discount|clearance|price[-_\s]?error|voucher|promo", re.IGNORECASE)
 
 
 def price_without_code(price: float) -> tuple[float, int] | None:
@@ -25,13 +27,38 @@ def price_without_code(price: float) -> tuple[float, int] | None:
     return found[0] if len(found) == 1 else None
 
 
-def code_note(deal) -> str:
-    """A short warning for a deal whose price probably needs a code, or ""."""
+def _is_argos(deal) -> bool:
     try:
         host = (urlparse(getattr(deal, "buy_url", "") or "").netloc or "").lower()
     except ValueError:
-        return ""
-    if host not in ("argos.co.uk", "www.argos.co.uk"):
+        return False
+    return host in ("argos.co.uk", "www.argos.co.uk")
+
+
+def needs_unposted_code(deal) -> bool:
+    """True when an Argos discount-post price probably had a checkout code subtracted that the post did not name."""
+    if not _is_argos(deal):
+        return False
+    from app.services.checkout import codes_of
+    from app.services.monitor_embed import read_monitor_post
+
+    if codes_of(deal):
+        return False
+    price = float(getattr(deal, "buy_price_gbp", 0) or 0)
+    if price_without_code(price):
+        return True
+    if _DISCOUNT_CHANNEL_RE.search(getattr(deal, "channel_name", "") or ""):
+        return True
+    post = read_monitor_post(getattr(deal, "raw_text", "") or "")
+    was = post.was_price if post is not None else None
+    if was and price > 0 and (was - price) / was >= 0.25:
+        return True
+    return False
+
+
+def code_note(deal) -> str:
+    """A short warning for a deal whose price probably needs a code, or ""."""
+    if not _is_argos(deal):
         return ""
     price = float(getattr(deal, "buy_price_gbp", 0) or 0)
     worked_out = price_without_code(price)
