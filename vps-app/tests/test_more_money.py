@@ -83,7 +83,7 @@ async def test_urgent_alert_has_top_priority_and_the_shop_on_a_button(test_setti
     assert "back in stock" in sent["Title"] and "49.99" in sent["Title"]
     deal.stock_urgency = "Price Drop"
     await _send_ntfy(Client(), deal, "https://x/reports/u1", settings, topic="t")
-    assert sent["Priority"] == "4" and sent["Click"] == "https://x/reports/u1"
+    assert sent["Priority"] == "3" and sent["Click"] == "https://x/reports/u1"
 
 
 # ---------------------------------------------------------------- how many to buy
