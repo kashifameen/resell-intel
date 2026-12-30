@@ -145,6 +145,8 @@ def _ensure_sqlite_columns(engine: Engine) -> None:
             ("sampled_profit_gbp", "FLOAT"),
             ("sampled_sold_30d", "INTEGER"),
             ("sampled_at", "DATETIME"),
+            ("ai_score", "INTEGER"),
+            ("ai_note", "VARCHAR(160) NOT NULL DEFAULT ''"),
         ],
         "ledger_entries": [
             ("printed_unit_gbp", "FLOAT"),

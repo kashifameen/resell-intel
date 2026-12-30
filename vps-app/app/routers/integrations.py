@@ -95,14 +95,28 @@ def second_server_page(request: Request, note: str = ""):
 
 @router.post("/settings/second-server/sample-check")
 async def second_server_sample_check(request: Request):
-    """Admin-triggered capped eBay UK check on up to 5 unique second-server offers (spare searches only)."""
+    """Admin-triggered capped eBay UK check on up to 10 unique second-server offers per click (max 20/day, spare searches only)."""
+    from urllib.parse import quote
+    from app.services.second_server import SAMPLE_BATCH
+
+    user, redirect = _admin_or_redirect(request)
+    if redirect is not None:
+        return redirect
+    state = request.app.state
+    res = await state.server_compare.sample_unique_on_ebay(comps_api=getattr(state, "comps_api", None), limit=SAMPLE_BATCH)
+    return RedirectResponse(url=f"/settings/second-server?note={quote(res.get('note', ''), safe='')}", status_code=303)
+
+
+@router.post("/settings/second-server/ai-rank")
+async def second_server_ai_rank(request: Request):
+    """Admin-triggered near-free Gemini Flash-Lite pre-ranking of up to 20 unique second-server offers (no web search)."""
     from urllib.parse import quote
 
     user, redirect = _admin_or_redirect(request)
     if redirect is not None:
         return redirect
     state = request.app.state
-    res = await state.server_compare.sample_unique_on_ebay(comps_api=getattr(state, "comps_api", None))
+    res = await state.server_compare.ai_rank_unique(ai_budget=getattr(state, "ai_budget", None))
     return RedirectResponse(url=f"/settings/second-server?note={quote(res.get('note', ''), safe='')}", status_code=303)
 
 

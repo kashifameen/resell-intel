@@ -63,7 +63,8 @@ LATE = timedelta(minutes=20)  # (longer than the reader's EDIT_WINDOW, or every 
 ELSEWHERE, THIS_OFFER = 1, 2  # what the main server had: the product at another shop, or this very offer
 LISTED, WAITING, AT_ONCE = 200, 2_000, 50
 FLUSH_SECONDS, REPORT_SECONDS, STOP_SECONDS = 5, 300, 2
-SAMPLE_PER_DAY = 5  # admin-triggered eBay UK checks on unique second-server offers; spare searches only
+SAMPLE_PER_DAY = 20  # admin-triggered eBay UK checks on unique second-server offers; spare searches only
+SAMPLE_BATCH = 10  # items checked per button click
 SAMPLE_MIN_PRICE_GBP = 20.0
 HIGH_VALUE_PROFIT_GBP = 30.0
 HIGH_VALUE_ROI_PCT = 40.0
@@ -446,7 +447,7 @@ class ServerCompare:
     def _work_out(self, now: datetime) -> dict[str, Any]:
         columns = (ServerPost.id, ServerPost.key, ServerPost.product, ServerPost.title, ServerPost.shop, ServerPost.channel, ServerPost.price_gbp,
                    ServerPost.first_at, ServerPost.main_at, ServerPost.on_main, ServerPost.in_app, ServerPost.news, ServerPost.category,
-                   ServerPost.sampled_profit_gbp, ServerPost.sampled_sold_30d, ServerPost.sampled_at)
+                   ServerPost.sampled_profit_gbp, ServerPost.sampled_sold_30d, ServerPost.sampled_at, ServerPost.ai_score, ServerPost.ai_note)
         leads, per_channel, alone, totals, winners = [], defaultdict(Counter), {}, Counter(), Counter()
         cat_counts: dict[str, Counter] = defaultdict(Counter)
         sample_left = self.sample_budget_left(now)
@@ -500,14 +501,16 @@ class ServerCompare:
                     winners["only_second"] += pays
                     winners["high_fast_only_second"] += high_fast
                     cat_counts[cat]["only_second_high_fast"] += high_fast
-                    one = alone.setdefault(r.product or r.key, [r.id, None, 0, set(), None, False, cat, False])
+                    one = alone.setdefault(r.product or r.key, [r.id, None, 0, set(), None, False, cat, False, r.ai_score, r.ai_note or ""])
                     if profit is not None and (one[1] is None or profit > one[1]):
                         one[0], one[1], one[4], one[5], one[7] = r.id, profit, sold_30d, high_fast, r.sampled_at is not None
                     elif one[4] is None and sold_30d is not None:
                         one[4], one[7] = sold_30d, r.sampled_at is not None
+                    if r.ai_score is not None and (one[8] is None or r.ai_score > one[8]):
+                        one[8], one[9] = r.ai_score, r.ai_note or ""
                     one[2] += 1
                     one[3] |= {r.shop} - {""}
-            listed = sorted(alone.values(), key=lambda one: (not one[5], -(one[1] if one[1] is not None else -1e9)))[:LISTED]
+            listed = sorted(alone.values(), key=lambda one: (not one[5], -(one[1] if one[1] is not None else -1e9), -(one[8] or 0)))[:LISTED]
             shown = {p.id: p for p in db.execute(select(ServerPost).where(ServerPost.id.in_([one[0] for one in listed]))).scalars()}
         ids, called = {c.channel_id for c in main}, {c.name for c in main}
         main_ch_stats: dict[str, dict[str, Any]] = {}
@@ -559,8 +562,9 @@ class ServerCompare:
                 {"title": p.title, "shops": sorted(shops), "price_gbp": p.price_gbp, "channel": names.get(p.channel, ""),
                  "at": _aware(p.first_at).isoformat(), "times": times, "profit_gbp": None if profit is None else round(profit, 2),
                  "sold_30d": sold_30d, "speed_label": SPEED_LABELS.get(speed_rating(sold_30d), ""),
-                 "category": cat, "high_value_fast": high_fast, "sampled": sampled}
-                for i, profit, times, shops, sold_30d, high_fast, cat, sampled in listed if (p := shown.get(i))
+                 "category": cat, "high_value_fast": high_fast, "sampled": sampled,
+                 "ai_score": ai_score, "ai_note": ai_note}
+                for i, profit, times, shops, sold_30d, high_fast, cat, sampled, ai_score, ai_note in listed if (p := shown.get(i))
             ],
         }
 
@@ -602,8 +606,61 @@ class ServerCompare:
             ).scalar_one()
         return max(0, SAMPLE_PER_DAY - int(used or 0))
 
-    async def sample_unique_on_ebay(self, comps_api=None, *, limit: int = SAMPLE_PER_DAY, now: datetime | None = None) -> dict[str, Any]:
-        """Price up to ``limit`` (max 5/day) unique second-server offers on eBay UK using spare searches only (never the 60% reserve)."""
+    async def ai_rank_unique(self, ai_budget=None, *, limit: int = 20, now: datetime | None = None) -> dict[str, Any]:
+        """Batch-score up to ``limit`` (default 20) unranked unique second-server offers using non-search Gemini Flash-Lite (~$0.0002)."""
+        from app.services.gemini_triage import rank_second_server_offers
+
+        ts = now or datetime.now(timezone.utc)
+        if not self.wanted:
+            return {"ranked": 0, "top_hits": 0, "note": "No second server is configured."}
+        mark = self._mark(SECOND)
+        with self.session_factory() as db:
+            rows = db.execute(
+                select(ServerPost).where(
+                    ServerPost.server == mark,
+                    ServerPost.news.is_(True),
+                    ServerPost.on_main == 0,
+                    ServerPost.in_app.is_(False),
+                    ServerPost.sampled_at.is_(None),
+                    ServerPost.ai_score.is_(None),
+                    ServerPost.price_gbp.is_not(None),
+                    ServerPost.price_gbp >= SAMPLE_MIN_PRICE_GBP,
+                    ServerPost.first_at >= ts - RECENT,
+                ).order_by(ServerPost.first_at.desc()).limit(100)
+            ).scalars().all()
+            candidates = sorted(
+                rows,
+                key=lambda r: (_SAMPLE_PRIORITY.get(r.category or "other", 4), -(r.price_gbp or 0.0), -_aware(r.first_at).timestamp()),
+            )[:max(1, min(limit, 20))]
+            items = [{"id": r.id, "title": r.title, "price_gbp": r.price_gbp, "shop": r.shop, "category": r.category} for r in candidates]
+
+        if not items:
+            return {"ranked": 0, "top_hits": 0, "note": "No unranked £20+ unique items from the second server in the last 3 days."}
+
+        scores, err = await rank_second_server_offers(items, self.settings, ai_budget=ai_budget)
+        if err:
+            return {"ranked": 0, "top_hits": 0, "note": err}
+
+        top_hits = 0
+        with self.session_factory() as db:
+            for row_id, (score, note) in scores.items():
+                row = db.get(ServerPost, row_id)
+                if row is not None:
+                    row.ai_score = score
+                    row.ai_note = note
+                    if score >= 8:
+                        top_hits += 1
+            db.commit()
+
+        self._report = ("", 0.0, {})
+        return {
+            "ranked": len(scores),
+            "top_hits": top_hits,
+            "note": f"AI pre-ranked {len(scores)} unique item{'s' if len(scores) != 1 else ''} (no web search): {top_hits} scored 8+/10. Click 'Check top 10 on eBay' to verify them.",
+        }
+
+    async def sample_unique_on_ebay(self, comps_api=None, *, limit: int = SAMPLE_BATCH, now: datetime | None = None) -> dict[str, Any]:
+        """Price up to ``limit`` (max 20/day) unique second-server offers on eBay UK using spare searches only (never the 60% reserve)."""
         from app.services.research import calculate_uk_roi
         from app.services.postage import with_postage
 
@@ -640,7 +697,7 @@ class ServerCompare:
             ).scalars().all()
             candidates = sorted(
                 rows,
-                key=lambda r: (_SAMPLE_PRIORITY.get(r.category or "other", 4), -(r.price_gbp or 0.0), -_aware(r.first_at).timestamp()),
+                key=lambda r: (-(r.ai_score or 0), _SAMPLE_PRIORITY.get(r.category or "other", 4), -(r.price_gbp or 0.0), -_aware(r.first_at).timestamp()),
             )[:want]
             cand_data = [(r.id, r.title, float(r.price_gbp or 0.0)) for r in candidates]
 

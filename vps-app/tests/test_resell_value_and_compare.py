@@ -133,12 +133,12 @@ async def test_second_server_sampler_respects_reserve_and_daily_cap(app, monkeyp
     cmp = ServerCompare(sf, app.state.settings)
     now = datetime(2027, 1, 10, 12, 0, tzinfo=timezone.utc)
 
-    # Seed 6 unique £30+ offers from the second server
+    # Seed 22 unique £30+ offers from the second server
     with sf() as db:
-        for i in range(6):
+        for i in range(22):
             db.add(ServerPost(
-                server=cmp._mark(SECOND), channel=1, key=f"argos:{i}", product=f"lego 7538{i}",
-                title=f"LEGO Star Wars 7538{i} Collector Set", shop="Argos", price_gbp=40.0 + i,
+                server=cmp._mark(SECOND), channel=1, key=f"argos:{i}", product=f"lego {75300 + i}",
+                title=f"LEGO Star Wars {75300 + i} Collector Set", shop="Argos", price_gbp=40.0 + i,
                 news=True, counts=True, settles=True, first_at=now - timedelta(hours=2), last_at=now - timedelta(hours=2),
                 on_main=0, in_app=False, category="lego_toys",
             ))
@@ -151,9 +151,9 @@ async def test_second_server_sampler_respects_reserve_and_daily_cap(app, monkeyp
         called.append(query)
         today = now.date().isoformat()
         return [
-            SoldCompItem(title="LEGO Star Wars 75380 Collector Set New Sealed", price_gbp=95.0, sold_date=today, url="https://www.ebay.co.uk/itm/1"),
-            SoldCompItem(title="LEGO Star Wars 75380 Collector Set Brand New", price_gbp=98.0, sold_date=today, url="https://www.ebay.co.uk/itm/2"),
-            SoldCompItem(title="LEGO Star Wars 75380 Collector Set Sealed", price_gbp=96.0, sold_date=today, url="https://www.ebay.co.uk/itm/3"),
+            SoldCompItem(title="LEGO Star Wars 75300 Collector Set New Sealed", price_gbp=95.0, sold_date=today, url="https://www.ebay.co.uk/itm/1"),
+            SoldCompItem(title="LEGO Star Wars 75300 Collector Set Brand New", price_gbp=98.0, sold_date=today, url="https://www.ebay.co.uk/itm/2"),
+            SoldCompItem(title="LEGO Star Wars 75300 Collector Set Sealed", price_gbp=96.0, sold_date=today, url="https://www.ebay.co.uk/itm/3"),
         ], True
 
     monkeypatch.setattr(ebay_uk, "fetch_ebay_uk_sold_comps_checked", fake_fetch)
@@ -165,17 +165,82 @@ async def test_second_server_sampler_respects_reserve_and_daily_cap(app, monkeyp
     assert "60% reserve" in res_blocked["note"]
     assert not called
 
-    # 2) With spare searches available, caps strictly at SAMPLE_PER_DAY (5)
-    with_spare = SimpleNamespace(paid_plan=True, spare=lambda: 20)
-    res = await cmp.sample_unique_on_ebay(comps_api=with_spare, now=now)
-    assert res["checked"] == SAMPLE_PER_DAY
-    assert res["left_today"] == 0
+    # 2) With spare searches available, checks 10 per batch and caps strictly at SAMPLE_PER_DAY (20)
+    with_spare = SimpleNamespace(paid_plan=True, spare=lambda: 40)
+    res1 = await cmp.sample_unique_on_ebay(comps_api=with_spare, now=now)
+    assert res1["checked"] == 10
+    assert res1["left_today"] == SAMPLE_PER_DAY - 10
+    res2 = await cmp.sample_unique_on_ebay(comps_api=with_spare, now=now)
+    assert res2["checked"] == 10
+    assert res2["left_today"] == 0
     assert cmp.sample_budget_left(now) == 0
 
-    # 3) Second call same day does nothing
+    # 3) Third call same day does nothing
     res_again = await cmp.sample_unique_on_ebay(comps_api=with_spare, now=now)
     assert res_again["checked"] == 0
     assert "Daily limit reached" in res_again["note"]
+
+
+@pytest.mark.asyncio
+async def test_second_server_ai_rank_prioritizes_best_leads_without_web_search(app, monkeypatch):
+    from app.services import gemini_triage
+
+    sf = app.state.session_factory
+    app.state.settings.second_server = "Other Group"
+    app.state.settings.gemini_api_key = "test-key"
+    cmp = ServerCompare(sf, app.state.settings)
+    now = datetime(2027, 1, 10, 12, 0, tzinfo=timezone.utc)
+
+    with sf() as db:
+        low = ServerPost(
+            server=cmp._mark(SECOND), channel=1, key="argos:low", product="toaster x1",
+            title="Ordinary Branded Toaster 2000", shop="Argos", price_gbp=120.0,
+            news=True, counts=True, settles=True, first_at=now - timedelta(hours=1), last_at=now - timedelta(hours=1),
+            on_main=0, in_app=False, category="retail_tech",
+        )
+        high = ServerPost(
+            server=cmp._mark(SECOND), channel=1, key="argos:high", product="pokemon etb",
+            title="Pokemon Prismatic Evolutions Elite Trainer Box", shop="Argos", price_gbp=49.99,
+            news=True, counts=True, settles=True, first_at=now - timedelta(hours=1), last_at=now - timedelta(hours=1),
+            on_main=0, in_app=False, category="trading_cards",
+        )
+        db.add_all([low, high])
+        db.commit()
+        low_id, high_id = low.id, high.id
+
+    budget_calls = []
+
+    class FakeBudget:
+        def check(self, *, search: bool):
+            budget_calls.append(("check", search))
+
+        def record(self, response, *, searched: bool, model: str = ""):
+            budget_calls.append(("record", searched, model))
+            return 0.0002
+
+    def fake_gemini(api_key, model, prompt):
+        return SimpleNamespace(text=f'[{{"id": {low_id}, "score": 2, "note": "Common appliance"}}, {{"id": {high_id}, "score": 10, "note": "Hyped sealed Pokemon ETB"}}]')
+
+    monkeypatch.setattr(gemini_triage, "_call_gemini_text", fake_gemini)
+
+    res = await cmp.ai_rank_unique(ai_budget=FakeBudget(), now=now)
+    assert res["ranked"] == 2
+    assert res["top_hits"] == 1
+    assert ("check", False) in budget_calls
+    assert any(c[0] == "record" and c[1] is False for c in budget_calls)  # strictly no web search
+
+    # Sampler with limit=1 must pick the AI 10/10 item even though the toaster had a higher price
+    queried = []
+
+    async def fake_fetch(query, max_items=60, paid_fallback=True):
+        queried.append(query)
+        return [], True
+
+    monkeypatch.setattr(ebay_uk, "fetch_ebay_uk_sold_comps_checked", fake_fetch)
+    monkeypatch.setattr(ebay_uk, "is_cached", lambda q: False)
+    await cmp.sample_unique_on_ebay(comps_api=SimpleNamespace(paid_plan=True, spare=lambda: 10), limit=1, now=now)
+    assert len(queried) == 1
+    assert "prismatic" in queried[0].lower() or "pokemon" in queried[0].lower()
 
 
 def test_dashboard_high_value_filter_and_value_sort(app, client):
@@ -241,8 +306,11 @@ def test_notify_fast_sellers_only_and_channel_quality_metrics(app, client):
     assert cat["pokemon-aio-scraper"]["high_value_winners"] == 1
 
 
-def test_second_server_sample_check_endpoint(app, client):
+def test_second_server_sample_check_and_ai_rank_endpoints(app, client):
     app.state.settings.second_server = "Other Group"
-    r = client.post("/settings/second-server/sample-check", follow_redirects=True)
-    assert r.status_code == 200
-    assert "Second Discord server" in r.text
+    r1 = client.post("/settings/second-server/sample-check", follow_redirects=True)
+    assert r1.status_code == 200
+    assert "Second Discord server" in r1.text
+    r2 = client.post("/settings/second-server/ai-rank", follow_redirects=True)
+    assert r2.status_code == 200
+    assert "Second Discord server" in r2.text

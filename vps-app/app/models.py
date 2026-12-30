@@ -619,6 +619,8 @@ class ServerPost(Base):
     sampled_profit_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)  # eBay UK net profit from capped on-demand sample check
     sampled_sold_30d: Mapped[int | None] = mapped_column(Integer, nullable=True)  # eBay UK 30-day sales count from sample check
     sampled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ai_score: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 1-10 resell potential from Gemini pre-ranker (no web search)
+    ai_note: Mapped[str] = mapped_column(String(160), default="", nullable=False)  # short reason from Gemini pre-ranker
 
 
 class ServerChannel(Base):

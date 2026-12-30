@@ -81,18 +81,25 @@
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div>
         <h2 class="text-[15px] font-bold text-white">Only on the second server</h2>
-        <p class="text-xs text-slate-500">Check up to {{ report.sample_budget.per_day }} unique £20+ items/day on eBay UK (uses spare searches only, never your 60% reserve).</p>
+        <p class="text-xs text-slate-500">Pre-rank up to 20 items with Gemini (~$0.0002, no web search), then check up to 10 on eBay UK (max {{ report.sample_budget.per_day }}/day, spare searches only — never touches your 60% reserve).</p>
       </div>
-      <form method="post" action="/settings/second-server/sample-check">
-        <button type="submit" class="btn btn-go text-xs" {% if report.sample_budget.left_today <= 0 %}disabled{% endif %}>Check top 5 on eBay ({{ report.sample_budget.left_today }}/{{ report.sample_budget.per_day }} left)</button>
-      </form>
+      <div class="flex flex-wrap items-center gap-2">
+        <form method="post" action="/settings/second-server/ai-rank">
+          <button type="submit" class="btn text-xs">AI pre-rank top 20 (~$0.0002)</button>
+        </form>
+        <form method="post" action="/settings/second-server/sample-check">
+          <button type="submit" class="btn btn-go text-xs" {% if report.sample_budget.left_today <= 0 %}disabled{% endif %}>Check top 10 on eBay ({{ report.sample_budget.left_today }}/{{ report.sample_budget.per_day }} left)</button>
+        </form>
+      </div>
     </div>
     <ul class="divide-y divide-slate-800/70 text-sm">
       {% for p in report.only_second %}
       <li class="py-2 break-words">
         <span class="text-slate-100">{{ p.title }}</span>
         {% if p.high_value_fast %}<span class="ml-1 rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">£30+ FAST</span>{% endif %}
+        {% if p.ai_score is not none %}<span class="ml-1 rounded bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-cyan-300">AI {{ p.ai_score }}/10</span>{% endif %}
         <span class="block text-xs text-slate-500">{% if p.price_gbp %}£{{ "%.2f"|format(p.price_gbp) }} · {% endif %}{{ p.shops|join(", ") }}{% if p.channel %} · #{{ p.channel }}{% endif %}{% if p.times > 1 %} · {{ p.times }} times{% endif %}{% if p.profit_gbp is not none %} · {{ "profit" if p.profit_gbp >= 0 else "loss" }} £{{ "%.2f"|format(p.profit_gbp|abs) }}{% endif %}{% if p.sold_30d is not none %} · {{ p.sold_30d }} sold/30d{% if p.speed_label %} ({{ p.speed_label }}){% endif %}{% endif %}</span>
+        {% if p.ai_note %}<span class="block text-xs text-cyan-200/80">{{ p.ai_note }}</span>{% endif %}
       </li>
       {% else %}<li class="py-2 text-xs text-slate-500">Nothing yet.</li>{% endfor %}
     </ul>
