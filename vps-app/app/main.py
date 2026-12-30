@@ -20,7 +20,7 @@ from app.routers import raffles as raffles_router
 from app.services.inbound_mail import InboundSMTPServer
 from app.services.mail_queue import MailQueue
 from app.services.checkout import cart_link, codes_of
-from app.services.code_price import code_note
+from app.services.code_price import code_note, needs_unposted_code
 from app.services.model_check import model_note
 from app.services.links import ebay_sold_query_url, ebay_sold_url, marketplace_from_url
 from app.services.integrations import apply_overrides, capture_env_defaults, reseal
@@ -649,6 +649,7 @@ def create_app(
     application.state.templates.env.globals["flips_say"] = application.state.flip_notes.of
     application.state.templates.env.globals["ebay_sold_query_url"] = ebay_sold_query_url
     application.state.templates.env.globals["code_note"] = code_note
+    application.state.templates.env.globals["needs_unposted_code"] = needs_unposted_code
     application.state.templates.env.globals["cart_link"] = cart_link
     application.state.templates.env.globals["codes_of"] = codes_of
     application.state.templates.env.globals["model_note"] = model_note
