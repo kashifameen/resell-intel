@@ -730,7 +730,8 @@ class ServerCompare:
             if len(matches) >= 2:
                 median_sold = statistics.median(c.price_gbp for c in matches)
                 rt_for_item = with_postage(admin_rt, title, buy_price) if admin_rt is not None else None
-                fee_pct = float(getattr(rt_for_item, "platform_fee_pct", 13.0) or 13.0)
+                raw_fee = getattr(rt_for_item, "platform_fee_pct", None)
+                fee_pct = float(raw_fee) if raw_fee is not None else 0.0
                 ship_gbp = float(getattr(rt_for_item, "default_shipping_gbp", 4.50) or 4.50)
                 min_roi = float(getattr(rt_for_item, "min_roi_pct", 25.0) or 25.0)
                 min_net = float(getattr(rt_for_item, "min_net_profit_gbp", 15.0) or 15.0)

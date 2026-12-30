@@ -217,6 +217,25 @@ def not_priced_here(title: str, brand: str, number: str, post: str = "") -> str:
     return "things made for a LEGO set are not priced here" if is_accessory(title) or post_is_accessory(post) else "" if number else "a LEGO set needs its number, and none could be read"
 
 
+DEEP_DISCOUNT_PCT = 40.0
+DEEP_DISCOUNT_MIN_RRP = 50.0
+DEEP_DISCOUNT_MIN_ROI = 15.0
+
+
+def deep_discount_pct(buy_price: float, post_text: str | None = None) -> float | None:
+    """Discount % off RRP when a LEGO post states a clear 'was' price >= £50 above the buy price."""
+    if not buy_price or buy_price <= 0 or not post_text:
+        return None
+    from app.services.monitor_embed import read_monitor_post
+    from app.services.prefilter import old_price
+
+    post = read_monitor_post(post_text)
+    was = old_price(post, post_text) if post is not None else None
+    if not was or was < DEEP_DISCOUNT_MIN_RRP or was <= buy_price:
+        return None
+    return round((was - buy_price) / was * 100.0, 1)
+
+
 def enforce(analysis, runtime, post_text: str | None = None, urls: list[str] | None = None):
     """Hold a finished valuation to the set number, whoever made it (AI, photo or Claude). Returns the same analysis.
 
@@ -236,21 +255,24 @@ def enforce(analysis, runtime, post_text: str | None = None, urls: list[str] | N
         number = ""
     kept = [c for c in res.comps if number and sale_is_of(number, c.title)]
     dropped = len(res.comps) - len(kept)
+    disc_pct = deep_discount_pct(ext.buy_price_gbp or 0.0, post_text) if (number and not accessory) else None
+    deep_leeway = bool(disc_pct is not None and disc_pct >= DEEP_DISCOUNT_PCT)
     reason = ""
     if accessory:
         reason = ACCESSORY
     elif not number:
         reason = NO_NUMBER
-    elif len(kept) < MIN_SALES:
+    elif len(kept) < MIN_SALES and not (deep_leeway and len(kept) >= 1):
         reason = f"Fewer than {MIN_SALES} recent sales with set number {number} in the title, so its value isn't proven."
-    if not dropped and not reason:
+    if not dropped and not reason and not deep_leeway:
         if number:
             ext.search_query, ext.sku = f"lego {number}", number
         return analysis
     res.comps = kept
     res.comps_rejected += dropped
     res.price_confidence = ""  # judged again from the sales that are left (worker.build_deal_from_analysis)
-    res.avg_sold_price_gbp = realistic_of(kept)[0] if kept else 0.0
+    if dropped or not res.avg_sold_price_gbp:
+        res.avg_sold_price_gbp = realistic_of(kept)[0] if kept else 0.0
     if number:
         ext.search_query, ext.sku = f"lego {number}", number
         guessed = number_in(ext.title)
@@ -261,10 +283,15 @@ def enforce(analysis, runtime, post_text: str | None = None, urls: list[str] | N
     if dropped:
         res.price_basis_note += f" {dropped} sale{'s' if dropped != 1 else ''} " + \
             ("left out." if accessory else "without this set number left out.")
+    if deep_leeway and len(kept) == 1:
+        res.price_basis_note = (
+            f"{res.price_basis_note} Deep LEGO discount ({disc_pct:.0f}% off RRP) — only 1 verified sale, check eBay UK sold before buying."
+        ).strip()
     cashback = getattr(runtime, "default_cashback_pct", 0.0) or 0.0
+    eff_min_roi = min(runtime.min_roi_pct, DEEP_DISCOUNT_MIN_ROI) if deep_leeway else runtime.min_roi_pct
     roi = calculate_uk_roi(
         buy_price_gbp=ext.buy_price_gbp, avg_sold_price_gbp=res.avg_sold_price_gbp, fee_pct=runtime.platform_fee_pct,
-        shipping_gbp=analysis.roi.shipping_gbp, min_roi_pct=runtime.min_roi_pct,
+        shipping_gbp=analysis.roi.shipping_gbp, min_roi_pct=eff_min_roi,
         min_net_profit_gbp=runtime.min_net_profit_gbp, cashback_pct=cashback)
     if reason:
         roi = replace(roi, qualified=False, disqualification_reason=reason)

@@ -64,7 +64,7 @@ class AppSettings(Base):
     user_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=True)
     min_roi_pct: Mapped[float] = mapped_column(Float, default=25.0, nullable=False)
     min_net_profit_gbp: Mapped[float] = mapped_column(Float, default=15.0, nullable=False)
-    platform_fee_pct: Mapped[float] = mapped_column(Float, default=13.0, nullable=False)
+    platform_fee_pct: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     default_shipping_gbp: Mapped[float] = mapped_column(Float, default=4.50, nullable=False)
     ignored_channels: Mapped[str] = mapped_column(Text, default="", nullable=False)
 
