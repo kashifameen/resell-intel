@@ -78,10 +78,10 @@ def kind_of_box(title: str) -> str:
 def is_release_box(title: str) -> bool:
     """A sealed hobby box, Breaker's Delight, jumbo box or case from one of the card makers."""
     title = (title or "").replace("’", "'")
-    return bool(kind_of_box(title) in _RELEASE_KINDS and _RELEASE_RE.search(title) and not _not_a_box(title))
+    return bool(kind_of_box(title) in _RELEASE_KINDS and _RELEASE_RE.search(title) and not not_a_box(title))
 
 
-def _not_a_box(title: str) -> bool:
+def not_a_box(title: str) -> bool:
     return bool(_NOT_A_BOX_RE.search(one_spelling(title)))  # first the season: "25/26" is not a card numbered 25 of 26
 
 
@@ -103,7 +103,7 @@ def one_spelling(text: str) -> str:
 def box_search(title: str, words: list[str], *, by_name: bool, limit: int) -> str:
     """The eBay search for a card box, or "" for anything else. Without "hobby box" it finds single cards and cheaper boxes."""
     kind = SEARCH_WORDS.get(kind_of_box(title), "")
-    if not kind or _not_a_box(title):
+    if not kind or not_a_box(title):
         return ""
     named = [w for w in words if w.removesuffix("s") not in KIND_WORDS | {"case"} and w not in ("breaker's", "breakers'")]
     if by_name:
@@ -140,8 +140,8 @@ def other_box(title: str, other: str) -> bool:
         return False
     a, b = (seller_spelling(one_spelling((t or "").replace("’", "'")).lower()) for t in (title, other))
     if not (kind_of_box(a) or kind_of_box(b)):  # neither says which box: one may still be a card out of it
-        return not re.search(r"\bpacks?\b", f"{a} {b}") and _not_a_box(a) != _not_a_box(b)
-    if kind_of_box(a) != kind_of_box(b) or _not_a_box(a) != _not_a_box(b):
+        return not re.search(r"\bpacks?\b", f"{a} {b}") and not_a_box(a) != not_a_box(b)
+    if kind_of_box(a) != kind_of_box(b) or not_a_box(a) != not_a_box(b):
         return True
     if (years(a) and years(b) and years(a) != years(b)) or _named(_LINES_RE, a) != _named(_LINES_RE, b):
         return True

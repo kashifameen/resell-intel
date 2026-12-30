@@ -72,7 +72,7 @@ _JUNK_RE = re.compile(
     r"tea\s+towels?|pillowcases?|duvet\s+cover|socks|boxers|briefs)\b",
     re.IGNORECASE,
 )
-_KEEP_RE = re.compile(r"\bsteelbook\b|\blimited\s+edition\b|\bcollector'?s\s+edition\b|\bgift\s+set\b|"
+_KEEP_RE = re.compile(r"\bsteelbook\b|\blimited[\s-]+edition\b|\bcollector'?s[\s-]+edition\b|\bgift\s+set\b|"
                       r"\badvent\s+calendar\b|\bdyson\b|\ble\s+creuset\b", re.IGNORECASE)
 # Brands and lines that reliably resell in the UK.
 _BRAND_RE = re.compile(

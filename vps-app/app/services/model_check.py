@@ -45,7 +45,7 @@ def model_numbers(text: str) -> list[str]:
             continue
         if not (_WATCH_RE.fullmatch(word) and _CITIZEN_RE.search(text)) and any(_MEASURE_RE.fullmatch(part) for part in word.split("-")[1:]) or re.search(r"-in-\d", word, re.IGNORECASE):
             continue
-        if word.lower() not in [w for _, w in found]:
+        if word.lower() not in ("insta360", *(w for _, w in found)):  # the maker: "Insta360 GO 3S" is not every camera of theirs
             found.append((bool(m.group(2)), word.lower()))
     return [w for _, w in sorted(found, key=lambda f: not f[0])]  # "I9000 shaver XP9200/30": the full code wins
 

@@ -96,7 +96,7 @@ _MODELS: list[tuple[re.Pattern, str, str]] = [(_rx(words), name, maker) for word
     (r"(?:adidas\s+)?yeezy\s+(?:boost\s+)?(350|380|450|500|700|750|slide|qntm)s?\s*(v\d|mnvn)?", "yeezy{}{}", "yeezy"), (r"(?:adidas\s+)?yeezy\s+(?:(?:wo)?men'?s\s+)?(?:basketball\s+)?quantum", "yeezyqntm", "yeezy"), (r"(?:adidas\s+)?(?:yeezy\s+)?foam\s+(?:runner|rnnr|rnr)s?", "yeezyfoamrunner", "yeezy"),
     (r"samba\s+(?:classic|adv|team)", "sambaother", "adidas"), (r"samba(?:s|e|\s+og)?", "samba", "adidas"), (r"gazelles?(?:\s+(indoor|bold))?", "gazelle{}", "adidas"), (r"campus\s+80s?", "campus80s", "adidas"), (r"campus(?:\s+00s?)?", "campus", "adidas"), (r"(?:handball\s+)?spezials?", "spezial", "adidas"), (r"superstars?", "superstar", "adidas"), (r"stan\s+smiths?", "stansmith", "adidas"),
     (r"forum(?=\s+(?:low|mid|hi|84|exhibit|buckle|bunny))", "forum", "adidas"), (r"sl\s?-?72(?:\s+(?:og|(rs)))?", "sl72{}", "adidas"), (r"taekwondo(?:\s+mei)?(?:\s+ballerinas?)?", "taekwondo", "adidas"), (r"(?:adidas\s+)?ae\s?-?1", "ae1", "adidas"), (r"ultra\s*boost", "ultraboost", "adidas"), (r"nmd(?:[\s_]+(r1|s1|hu|human\s+race))?", "nmd{}", "adidas"), (r"zx\s?(\d{3,5})", "zx{}", "adidas"),
-    (r"response\s+cl", "responsecl", "adidas"), (r"(?:adistar\s+)?jellyfish", "jellyfish", "adidas"), (r"adistar(?:\s+(cushion|control|hrmy)\s*\d?)?", "adistar{}", "adidas"), (r"adizero\s+(?:adios\s+)?(?:pro\s+)?(?:evo\s+)?(sl|\d)", "adizero{}", "adidas"), (r"tokyo(?=\s+(?:shoes|trainers|sneakers|w))", "tokyo", "adidas"), (r"jabbar", "jabbar", "adidas"), (r"predators?", "predator", "adidas"),
+    (r"response\s+cl", "responsecl", "adidas"), (r"(?:adistar\s+)?jellyfish", "jellyfish", "adidas"), (r"adistar(?:\s+(cushion|control|hrmy)\s*\d?)?", "adistar{}", "adidas"), (r"adizero\s+(?:adios\s+)?(?:pro\s+)?(?:(evo)\s+)?(sl|\d)", "adizero{}{}", "adidas"), (r"tokyo(?=\s+(?:shoes|trainers|sneakers|w))", "tokyo", "adidas"), (r"jabbar", "jabbar", "adidas"), (r"predators?", "predator", "adidas"),
     (r"(?:new\s+balance\s+|nb\s*|m|u|w|bb|ml|mr|wl|ms|mt|ct)?\s*(990|991|992|993|997|998|1500)(?:\s*-?\s*v\s*(\d))?(?![\w.])", "nb{}v{}", "new balance"), (r"(?:new\s+balance\s+|nb\s*|m|u|w|bb|ml|mr|wl|ms|mt|ct)?\s*(2002r?|1906[rladn]?|1000|1300|1400|1600|1700|9060|860v?2?|530|550|574|327|740|725|650r?|480|2010|204l|1890|610|1080|580|5740|471|475)(?=\s|$)", "nb{}", "new balance"),
     (r"gel[\s-]?kayano\s*(\d+)?", "kayano{}", "asics"), (r"gel[\s-]?(1130|2160|1090|nyc|lyte\s+iii|lyte\s+v|cumulus\s+\d+|nimbus\s+\d+|quantum\s+\d+|venture\s+\d+|terrain|sonoma)", "gel{}", "asics"), (r"gt[\s-]?2160", "gt2160", "asics"), (r"mexico\s+66(?:\s+(sd|sabot|paraty))?", "mexico66{}", "asics"),
     (r"xt[\s-]?(6|4|quest|whisper|pathway|slate|wings)(?:\s+(?:og|(2)))?", "xt{}{}", "salomon"), (r"cross\s+low(?=.*\bsalomon)|(?<=salomon\s)cross\s+low", "crosslow", "salomon"), (r"acs\s+pro", "acspro", "salomon"), (r"speed\s*cross\s*([3-6])?", "speedcross{}", "salomon"), (r"rx\s+(?:slide|moc)", "rxslide", "salomon"),
@@ -112,7 +112,7 @@ _MODELS: list[tuple[re.Pattern, str, str]] = [(_rx(words), name, maker) for word
 _HEIGHT_RE = _rx(r"(low|lows|mid|mids|high|highs|hi)(?:\s*-?\s*top)?")
 # One of these on one side only: another shoe
 _SHOE_VERSIONS = {name: _rx(words) for name, words in {
-    "sb": r"sb", "golf": r"golf|g(?=\s+(?:nrg|golf))", "protro": r"protro", "football": r"cleats?|fg|ag|sg|tf|mg|ic|firm\s+ground|football\s+boots?|turf", "slide": r"slides?|sliders?", "mule": r"mules?", "clog": r"clogs?(?<!bistro clogs)",
+    "sb": r"sb", "golf": r"golf|g(?=\s+(?:nrg|golf))", "protro": r"protro", "football": r"cleats?|fg|ag(?:\s?-?\s?pro)?|mg|(?:firm|artificial|multi|mixed)\s?-?\s?ground|football\s+boots?", "soft ground": r"sg(?:\s?-?\s?pro)?|soft\s?-?\s?ground", "turf": r"tf|turf", "court": r"ic", "slide": r"slides?|sliders?", "mule": r"mules?", "clog": r"clogs?(?<!bistro clogs)",
     "goretex": r"gore-?\s?tex|gtx", "winter": r"winteri[sz]ed|shearling|sherpa|fur|faux\s+fur", "platform": r"platforms?|bold|lift|jumbo", "flyknit": r"fly\s?knit", "flyease": r"fly\s?ease|ez-?slide", "utility": r"utility", "elite": r"elite", "trail": r"trail", "hike": r"hike(?:r|rs)?", "lugged": r"lugged",
     "woven": r"woven", "satin": r"satin", "sandal": r"sandals?", "boot": r"boots?", "zip": r"zip", "88": r"'?88", "77": r"'?77", "indoor": r"indoor", "00s": r"00s?", "80s": r"80s", "element": r"element", "craft": r"craft(?:ed)?", "golfcleat": r"spikes?", "loafer": r"loafers?", "sneakerboot": r"sneaker\s?boots?"}.items()}
 
@@ -142,6 +142,8 @@ _BAG_TYPES = {name: re.compile(words, re.IGNORECASE) for name, words in (("backp
 _WEEKLY_LABELS = frozenset({"supreme", "palace"})
 _BRANDED_ACCESSORY = {"glasses", "helmet", "board", "deck", "socks", "gloves", "scarf", "balaclava", "beanie", "cap", "bag", "wallet", "belt"}
 
+_BOOT_MAKERS = frozenset({"nike", "adidas", "puma", "new balance", "mizuno", "asics", "under armour", "diadora"})
+_PITCH_RE = _rx(r"fg|sg|mg|fg\s?/\s?ag|(?:firm|soft|artificial|multi|mixed)\s?-?\s?ground")  # (no lone "AG": the Megaride AG is an ordinary shoe)
 _SHOE_WORD_RE = _rx(r"sneakers?|(?<!elite\s)trainers?(?!\s+(?:box(?:es)?|toolkit|gallery|kit|collection|ball))|shoes?|boots?|footwear|slides?|sliders?|sandals?|mules?|clogs?|loafers?|slippers?|cleats?|kicks")
 _NOT_WORN_RE = _rx(r"figures?|figurines?|plush(?:ies)?|dolls?|toys?|funko|puzzles?|jigsaws?|posters?|art\s+prints?|prints?(?=\s+(?:framed|a\d))|books?|magazine|key\s?(?:rings?|chains?)|jibbitz|(?<!lucky\s)charms?|(?:shoe\s?)?laces(?:\s+only)?|insoles?|(?:shoe\s+)?cleaner|cleaning\s+kit|crep\s+protect|jason\s+markk|"
                    r"polish|protector\s+spray|eau\s+de\s+\w+|ed[tpc]|\d+\s?ml|fragrance|perfume|cologne|after\s?shave|deodorant|vinyl|lp|cd|dvd|blu-?ray|steel\s?book|ps[45]|xbox|nintendo|switch|cards?|booster|tcg|panini|topps|pok[eé]mon\s+(?:center|centre)\s+plush|stickers?|mugs?|bottles?|tumblers?|cushions?|blankets?|bedding|duvet|rugs?|"
@@ -198,7 +200,7 @@ _COLOUR_OF = {word: name for name, words in {
     "pink": "pink", "brown": "brown chocolate mocha chestnut espresso", "beige": "beige sand tan stone oatmeal ecru", "cream": "cream sail ivory bone", "silver": "silver", "gold": "gold", "burgundy": "burgundy maroon bordeaux", "teal": "teal turquoise aqua", "camo": "camo camouflage", "multi": "multi multicolor multicolour multicoloured",
 }.items() for word in words.split()}
 # "Triple Black" says "black", "University Red" says "red": the shade goes with the colour, one seller names it and the next does not
-_SHADES = frozenset("triple all fire university varsity gym team game sport true dark light pale deep bright wolf cool smoke metallic summit phantom pure core cloud footwear ftwr vintage soft medium heather marl lt dk washed off jet midnight pearl vast photon neutral light dusty faded solid".split())
+_SHADES = frozenset("triple all fire university varsity gym team game sport true dark light pale deep bright wolf cool smoke metallic summit phantom pure core cloud footwear ftwr vintage soft medium heather marl lt dk washed off jet midnight pearl vast photon neutral light dusty faded solid tm".split())
 
 _BENIGN = frozenset("""new brand bnwt bnib bnwob bnwot nwt nib ds deadstock genuine authentic original 100 percent real legit unworn sealed boxed box boxes with without and the in on for of a an by from at to x og retro se sp qs nrg lx prm premium prem ltd limited edition ed le rare
 exclusive release released drop dropped collab collaboration collection season colourway colorway colour color cw size sizes uk us eu eur receipt proof purchase order confirmation confirmed fast free delivery postage tracked dispatch shipping next day ship quick sale bargain cheap look wow hot trending style code sku ref item
@@ -391,7 +393,8 @@ def read(title: str) -> Worn:
         text = rx.sub(" ", text)
     text = _LAST_SIZE_RE.sub(" ", " ".join(text.split()).strip(" -–—|,/([") + " ")
     text = _MIDDLE_SIZE_RE.sub(" ", text)
-    shoes = bool(models) or (bool(makers & _SHOE_MAKERS) or not kind) and bool(_SHOE_WORD_RE.search(text)) or not kind and bool(makers & _ONLY_SHOES)
+    pitch = not kind and bool(makers & _BOOT_MAKERS) and bool(_PITCH_RE.search(text))  # "Puma Ultra 6 Pro FG/AG UK 9": sellers of football boots seldom say that they are
+    shoes = bool(models) or pitch or (bool(makers & _SHOE_MAKERS) or not kind) and bool(_SHOE_WORD_RE.search(text)) or not kind and bool(makers & _ONLY_SHOES)
     if not shoes and not kind and makers & _SHOE_MAKERS and _together(makers) and not _THINGS_RE.search(text):
         shoes = True  # "Travis Scott x Jordan Jumpman Jack TR": two such labels and no garment named
     if shoes and kind in ("boxers", "knit", "shell", "fleece", "top", "jersey", "crew", "gilet"):
@@ -405,6 +408,12 @@ def read(title: str) -> Worn:
             if rx.search(text):
                 versions.add(name)
                 text = rx.sub(" ", text)
+        if versions & {"soft ground", "turf", "court"}:
+            versions.add("football")
+        if "football" in versions:
+            versions.discard("boot")  # "MG Boots", "FG Football Boots"
+            if re.search(r"\bpro\b", text):
+                versions.add("pro")  # an "F50" without a word for its class is not the Pro
         if models & _ALWAYS_OPEN or any(m.startswith("mind") for m in models):
             versions -= {"slide", "mule", "clog", "sandal"}  # what it is anyway: one seller says "slides", the next "mules"
         if any(m.startswith(("ugg", "timb")) for m in models):
@@ -421,7 +430,8 @@ def read(title: str) -> Worn:
         if (colour := _COLOUR_OF.get(word)) is not None:
             if colour not in colours and not (colour in ("green", "blue", "red") and i and words[i - 1] in _COLOUR_OF and _COLOUR_OF[words[i - 1]] in ("olive", "navy", "teal", "burgundy", "blue")):
                 colours.append(colour)
-        elif word in _SHADES and any(0 <= j < len(words) and words[j] in _COLOUR_OF for j in ((i + 1, i - 1) if word in ("heather", "marl", "metallic") else (i + 1,))):
+        elif word in _SHADES and any(0 <= j < len(words) and words[j] in _COLOUR_OF for j in ((i + 1, i - 1) if word in ("heather", "marl", "metallic") else (i + 1,))) \
+                or word == "clear" and len(colours) >= 2 and words[i - 1] in _COLOUR_OF and (i + 1 == len(words) or words[i + 1] in _BENIGN):  # "Blue-White-Clear UK 8"
             continue
         elif (kind == "puffer" and word in ("550", "600", "700", "800", "900")) or (word in ("tn", "tns") and "airmaxplus" in models) or (word == "air" and shoes) or (word == "spezial" and "spezial" in models) or (shoes and models and re.fullmatch(r"\d{5,}|3[6-9]|4[0-8]", word)):
             continue
@@ -430,6 +440,7 @@ def read(title: str) -> Worn:
             stem = stem[:-1] if len(stem) > 4 and stem.endswith("s") and not stem.endswith(("ss", "vas")) else stem
             if stem not in names:
                 names.append(stem)
+    names = [n for n in names if not any(n != short and len(short) == 4 and short not in _DESCRIBES and n.startswith(short) for short in names)]  # "Diag Skate Diagonal": one word said twice
     return Worn(frozenset(makers), frozenset(models), frozenset(heights), frozenset(versions), kind, frozenset(ages), tuple(codes), season, tuple(colours), tuple(names), shoes)
 
 
@@ -656,7 +667,7 @@ def names_one(title: str) -> bool:
         return True
     own = [w for w in said.names if w not in _DESCRIBES]
     if said.shoes:
-        return bool(said.models or len(own) >= 2) and bool(own or said.colours or len(said.makers) > 1)
+        return bool(said.models or len(own) >= (1 if "football" in said.versions and said.versions & {"pro", "elite"} else 2)) and bool(own or said.colours or len(said.makers) > 1)
     return bool(said.kind and said.makers) and bool(own or said.kind in _GEAR and said.makers <= _WEEKLY_LABELS or len(said.makers) > 1 or said.kind == "scarf" and re.search(r"\bcheck\b", title, re.IGNORECASE))
 
 
@@ -931,6 +942,8 @@ def _model_words(model: str) -> list[str]:
         return f"{before} {joined}{'' if m[1] == 'nmd' else ' '}{m[3]}".split()
     if m := re.fullmatch(r"(shox|gel|xt)([a-z]+?)(iii|v|\d*)", model):
         return [w for w in ((m[1], m[2] + m[3]) if len(m[2]) == 1 else m.groups()) if w]  # "shox r4", "gel lyte iii", "xt whisper"
+    if m := re.fullmatch(r"adizero(evo)?(sl|\d)", model):  # the £450 "Adios Pro Evo 3" is not the £220 "Adios Pro 3"
+        return ["adizero", *([m[1]] if m[1] else []), m[2]]
     if m := re.fullmatch(r"airmax(\w+)", model):
         return ["air", "max", m[1]]
     return [w for w in re.split(r"(?<=[a-z])(?=\d)", model) if w]
@@ -1179,7 +1192,7 @@ def edge(title: str, price: float | None = None, was: float | None = None, buyer
             return f"made with {_named([partner])}"
         if partner := next(iter(sorted(said.makers - _SHOE_MAKERS - _LEAGUES)), "") if re.search(r"\sx\s", _plain(title), re.IGNORECASE) else "":
             return f"made with {_named([partner])}"
-        if partner := _unknown_partner(title, said):
+        if not ("adidas" in said.makers and "football" in said.versions) and (partner := _unknown_partner(title, said)):  # "adidas X Crazyfast FG" is a boot of theirs
             return f"made with {_named([partner])}"
         return _by_itself(title)
     if _together(said.makers):

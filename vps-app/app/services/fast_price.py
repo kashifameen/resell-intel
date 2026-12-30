@@ -19,6 +19,7 @@ from statistics import quantiles
 from app.schemas import ExtractedLead, MarketResearchResult, NormalizedLead, SoldCompItem
 from app.services import ebay_uk
 from app.services.ebay_uk import fetch_ebay_uk_sold_comps_checked
+from app.services.card_box import kind_of_box
 from app.services.edition_guard import leaves_out
 from app.services.lego import may_be_accessory, names_lego_set, names_two_sets, number_in_post, post_is_accessory
 from app.services.lanes import NO_EDGE, UNSAID, is_worn, reduced_machine, why_not_worth
@@ -30,9 +31,9 @@ from app.services.postage import with_postage
 from app.services.prefilter import is_hype, old_price, told_was
 from app.services.price_basis import ASK_ESTIMATE, ASK_LABEL, VERIFIED, WIDE_SPREAD, classify_single, is_verified_url
 from app.services.product_key import plain_title, product_key
-from app.services.said_elsewhere import full_title, other_height, told_height
+from app.services.said_elsewhere import HOBBY_BOX, full_title, other_height, told_height
 from app.services.same_item import (agreeing, is_multi, is_same_item, names_product, of_one_storage, of_several_kinds, same_count, same_items, search_words,
-                                    title_tokens)  # noqa: F401
+                                    title_tokens, unexplained)  # noqa: F401
 from app.services.research import LeadAnalysis, SaturationResult, calculate_uk_roi
 from app.services.sales_speed import LABELS as SPEED_LABELS
 from app.services.sales_speed import count_text, rating, sold_in_30_days
@@ -121,7 +122,7 @@ class FastPrice:
             post.title = plain_title(post.title)  # "Booster Box (36x Packs)" is one box, not 36 things
         shop = (post.product_url if post else "") or first_shop_url(text, urls)
         # the maker, when only its own sales can price the item: no model number or well-known product name says it
-        maker = post_brand(text) if post is not None and not is_hype(post.title) and not model_numbers(post.title) else ""
+        maker = post_brand(text) if post is not None and not is_hype(post.title) and not model_numbers(post.title) and "insta360" not in post.title.lower() else ""
         number = number_in_post(text, urls) if post is not None and names_lego_set(post.title) else ""
         if post is None or not (post.price and post.title and shop) or is_multi(post.title) or names_two_sets(post.title) \
                 or not (number or names_product(post.title if is_worn(post.title) else without_brand(post.title, maker))):  # "Ribbed Scarf" names nothing, whoever makes it
@@ -257,7 +258,9 @@ class FastPrice:
         named = "" if number or maker else search_words(post.title, by_name=True)
         makers = set(brand_words(maker).split())  # "Kate Spade New York" alone finds everything she makes
         shorter = named if named and named != query else " ".join(query.split()[:max(4, 2 + sum(w in makers for w in query.split()))])
-        thorough = True
+        thorough, ours = True, told == bare + HOBBY_BOX
+        if ours:  # the word is ours, not the shop's: many sellers write "... Sapphire Edition Box Sealed"
+            shorter = " ".join([*re.sub(r"\b20\d\d(?: \d\d)?\b", "", search_words(bare)).split(), "box"])
         if set(query.split()) <= set(shorter.split()) and ebay_uk.was_all(query):
             shorter = query  # the same words and more can find nothing that was not in the first answer
         if len(matches) < 2 and paid and shorter != query:
@@ -277,6 +280,8 @@ class FastPrice:
             if guard is not None and not answered and not known and time.monotonic() - asked < ebay_uk.QUICK_SECONDS:
                 guard.refund(lead.channel_name, post.title, url=shop, reduced=reduced, big_cut=early)
                 lead.searches -= 1
+            if ours:  # a sale that names no kind of box, and nothing the shop does not say, is this one
+                more = [c.model_copy(update={"title": c.title + HOBBY_BOX}) if not kind_of_box(c.title) and not unexplained(bare, c.title) - {"box"} else c for c in more]
             wider = usable_of(more)
             found = agreeing(post.title, wider)[:30]
             if len(found) > len(matches):

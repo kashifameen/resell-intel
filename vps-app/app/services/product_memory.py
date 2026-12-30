@@ -367,7 +367,7 @@ class ProductMemory:
         payout = compute_payout_matrix(roi.buy_price_gbp, roi.avg_sold_price_gbp, FeeConfig.from_settings(runtime),
                                        cashback_pct=getattr(runtime, "default_cashback_pct", 0.0) or 0.0)
         best = payout.best
-        title = post_title(text) or raffle.title
+        title = told_title(text) or post_title(text) or raffle.title  # with the "Hobby Box" the shop left out: the next post of it is judged by that name
         category, platform = classify_deal_category(lead.channel_name, title=title, buy_url=shop or "")
         deal = Deal(
             guild_name=lead.guild_name, channel_name=lead.channel_name, channel_id=lead.channel_id, raw_text=text,

@@ -12,7 +12,7 @@ import re
 from typing import Iterable
 
 from app.services import card_games
-from app.services.card_box import is_card_product
+from app.services.card_box import is_card_product, kind_of_box, not_a_box
 from app.services.edition_guard import _COLOURS, _CONSOLES, _HARDWARE_RE, _PLATFORMS, _plain, _size, _sizes_ml, lanes_of, read
 from app.services.lanes import BOOK, FRAGRANCE, GAME, JELLYCAT, NO_DOWNLOAD_FROM, POPMART, VINYL, is_worn, other_goods
 from app.services.monitor_embed import _TITLE_RE, first_shop_url, read_monitor_post
@@ -196,6 +196,20 @@ def _gear(own: str) -> bool:
     return bool(_HARDWARE_RE.search(own) or _GEAR_RE.search(own)) or not set(re.findall(r"[a-z0-9]+", own)) - _CONSOLES - _COLOURS - {"edition", "standard", "new", "the"}
 
 
+# Topps' own shop and its draws leave the kind of box out: "2026 Topps Star Wars Masterwork", £455, is what everybody else sells as "... Hobby Box"
+_TOPPS_SHOP_RE = re.compile(r"^https?://(?:(?:[\w-]+\.)*topps\.com/(?!(?:[\w-]+/)*pages/)|fanatics\w*\.runfair\.com/)", re.IGNORECASE)  # (/pages/ tells of a release still to come)
+_NO_BOX_RE = _rx(r"sets?|packs?|tins?|binders?|albums?|kits?|(?<!museum )collections?|season\s+review|cards?|now|prints?|posters?|art|autograph\w*|signed|relics?|sheets?|figures?|plaques?|frames?|cases?|bundles?|advent|calendars?|club(?! competitions)|membership|subscription|tickets?|vouchers?")
+HOBBY_BOX, HOBBY_BOX_FROM = " - Hobby Box", 100.0  # £; Topps UK's cheaper ones are value, mega and hanger boxes, and say so
+
+
+def _a_hobby_box(title: str, text: str, url: str) -> bool:
+    if not (is_card_product(title) and _TOPPS_SHOP_RE.match(url or "")) or kind_of_box(f"{title} {' '.join(value for _, value in _FIELD_RE.findall(text))}") \
+            or not_a_box(title) or _NO_BOX_RE.search(_plain(title).replace("stadium club", " ")):
+        return False
+    post = read_monitor_post(text, [])
+    return bool(post and post.price and post.price >= HOBBY_BOX_FROM)
+
+
 def full_title(title: str, text: str, url: str = "") -> str:
     """The title with what the post says elsewhere behind it, or "" when the post contradicts itself."""
     title = title or ""
@@ -203,6 +217,8 @@ def full_title(title: str, text: str, url: str = "") -> str:
         return title  # (streetwear.titled() put the style code behind it when the post came in)
     url = url or first_shop_url(text)
     text = _this_embed(title, text)
+    if _a_hobby_box(title, text, url):
+        return title + HOBBY_BOX
     raw = [(label.lower(), value) for label, value in _FIELD_RE.findall(text)]
     fields = [(label, _plain(value)) for label, value in raw]
     picked = re.findall(r"[?&](?:variant|size|option)=([^&#]*[a-z][^&#]*)", url, re.IGNORECASE)  # "?variant=50ml"; a shop's own number says nothing

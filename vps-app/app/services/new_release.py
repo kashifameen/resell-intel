@@ -81,7 +81,7 @@ REMEMBERED_DAYS = 60  # a pre-order is posted again and again until it is out
 LONDON = ZoneInfo("Europe/London")
 # What the title itself must say. "Exclusive" alone is not enough: Waterstones calls every other hardback that
 _LIMITED_RE = re.compile(
-    r"(?<![\w-])(?<!not )(?:(?:limited|ltd|special|collector'?s?)\s+(?:[\w-]+\s+){0,2}?ed(?:itio)?ns?|limited\s+(?:pressing|run|box\s?set|(?:[\w-]+\s+){0,2}(?:vinyl|lp)|to\s+\d[\d,]*)|"
+    r"(?<![\w-])(?<!not )(?:(?:limited|ltd|special|collector'?s?)[\s-]+(?:[\w-]+\s+){0,2}?ed(?:itio)?ns?|limited\s+(?:pressing|run|box\s?set|(?:[\w-]+\s+){0,2}(?:vinyl|lp)|to\s+\d[\d,]*)|"
     r"collector'?s?\s+(?:box|set|case|bundle|pack)|steel\s?book|(?:hand[\s-]?|individually\s+)?(?:signed|numbered)|autographed|"
     r"(?:sprayed|sten?cil+ed|painted|gilded)\s+(?:page\s+)?edges?)(?!\w)", re.IGNORECASE)
 _WHOLE_SET_RE = re.compile(r"\b(?:whole|full|complete)\s+(?:set|case|box)\b|\bsealed\s+(?:case|set|display)\b|\b(?:case|set|box)\s+of\s+(?:[6-9]|1\d|2[0-4])\b", re.IGNORECASE)
@@ -232,7 +232,7 @@ class NewReleaseAlert:
 
     async def _consider(self, lead: NormalizedLead) -> str:
         post = read_monitor_post(lead.unified_text, list(lead.urls or []))
-        if post is not None and is_release_box(post.title):
+        if post is not None and is_release_box(full_title(post.title, lead.unified_text, post.product_url)):
             return await self._box(lead, post) if post.price and post.product_url and lead.not_priced != UNCLEAR else ""
         if post is None or not (post.price and post.title):
             post = read_plain_post(lead.unified_text, list(lead.urls or []))  # typed by a person
@@ -248,13 +248,12 @@ class NewReleaseAlert:
             return False
 
     async def _box(self, lead: NormalizedLead, post: MonitorPost) -> str:
-        title = plain_title(post.title)
+        title = plain_title(full_title(post.title, lead.unified_text, post.product_url))  # with what stands below it
         product = product_key(title)
         when, told = self._told.get(product, (0.0, 0.0))
         if not product or (time.time() - when < REPEAT_HOURS * 3600 and post.price >= told * 0.98):
             return ""
-        whole = plain_title(full_title(post.title, lead.unified_text, post.product_url))  # with what stands below it
-        asks = sorted(a["price"] for a in self.history.asks(whole, post.retailer or "")) if whole else []  # shops the app knows: a stranger's page proves nothing
+        asks = sorted(a["price"] for a in self.history.asks(title, post.retailer or ""))  # shops the app knows: a stranger's page proves nothing
         if len(asks) < MIN_SHOPS:
             return ""
         found = f"{len(asks)} other UK shops ask £{asks[0]:.0f} to £{asks[-1]:.0f}"

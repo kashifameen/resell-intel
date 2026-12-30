@@ -70,7 +70,8 @@ _SHADES_RE = re.compile(r"\b(?:charcoal|violet|lilac|lavender|indigo|burgundy|ma
 _ANC_RE = re.compile(r"\b(no|non|without)[\s-]+(?:anc|active\s+noise)\b|\b(?:anc|active\s+noise\s+cancell?(?:ing|ation))\b")
 _USED_COND = re.compile(r"used|pre-?owned|opened|open\s+box|refurb|parts|not\s+working|\(other|best\s+offer", re.IGNORECASE)
 # ("LEGO 76294 X-Men" and "Shaver X9001" are no multipacks)
-_MULTI_RE = re.compile(r"\b\d{1,3}\s*x\b|\b\d{1,3}\s*×|×\s*\d{1,3}\b|\bx\s*\d{1,3}\b|\b(?:pack|set|box|bundle|lot|case)\s+of\s+\d+|\b\d+\s*-?\s*(?:pack|pk|boxes|bundles|sets|units)\b(?!s)"
+# (nor are Citizen's "BJ6569-59X", an "Insta360 X4 Air", a "Snapdragon X2", an "Oppo Find X9" and the "Xbox X25 Console")
+_MULTI_RE = re.compile(r"(?<![a-z]{2}\d{4}-)\b\d{1,3}\s*x\b|\b\d{1,3}\s*×|×\s*\d{1,3}\b|(?<!insta360 )(?<!insta 360 )(?<!360 one )(?<!snapdragon )(?<!find )\bx(?!(?<=xbox x)25\b)\s*\d{1,3}\b|\b(?:pack|set|box|bundle|lot|case)\s+of\s+\d+|\b\d+\s*-?\s*(?:pack|pk|boxes|bundles|sets|units)\b(?!s)"
                        r"|\b(?:[2-9]|\d\d)\s*-?\s*box\b|\b(?:twin\s+pack|double\s+pack|triple\s+pack|pair\s+of)\b"
                        # (not "It Takes Two", "Fantastic Four", "The Two Towers", One Piece's "Two Legends", "Two Point Museum", "Part Two", Batman's Two-Face)
                        r"|(?<!takes )(?<!fantastic )(?<!part )(?<!season )(?<!series )(?<!volume )(?<!episode )(?<!act )(?<!army of )"
@@ -97,15 +98,22 @@ def just_one(title: str) -> str:
 def _plain(text: str) -> str:
     """Lower case, no trade marks ("PlayStation®5"), and one spelling for sizes ("1 TB") and Grand Theft Auto."""
     t = without_box_count(just_one(re.sub(r"[®™©]", " ", fold(text).lower()))).replace("’", "'")
-    t = one_spelling(t)
+    t = re.sub(r"\binsta 360\b", "insta360", one_spelling(t))
     t = re.sub(r"\b(\d+)\s+(tb|gb)\b", r"\1\2", t)
     t = _DOTTED_RE.sub(lambda m: m[0].replace(".", ""), t)
     return re.sub(r"\b(?:grand\s+theft\s+auto|gta)\s*(?:6|vi)\b", "gta vi", t)
 
 
+def _insta360(text: str) -> str:
+    """"X4 Air 8K 360 Degree Action Camera": the model is the name, and each seller adds other words to it."""
+    return re.sub(r"\b(?:action|cam(?:era|corder)?s?|video|waterproof|panoramic|(?:4k\s+)?ultra\s+hd|\d(?:\.\d)?k|360|degrees?|(?:smart)?phone|gimbal|stabili[sz]er|webcam)\b(?!\s+(?:edition|lens)\b)", " ", text) if re.search(r"\binsta360\b", text) else text
+
+
 def norm(text: str) -> str:
-    t = seller_spelling(_plain(text))
-    t = re.sub(r"(?<!replacement )\b(?:magsafe |wireless |lightning |usb.?c )*charging case\b(?!\s+(?:only|cover|for))", " ", t)
+    t = _insta360(seller_spelling(_plain(text)))
+    t = re.sub(r"\b(x\d)\s+air\b", r"\1air", t) if "insta360" in t else t
+    if "insta360" not in t:
+        t = re.sub(r"(?<!replacement )\b(?:magsafe |wireless |lightning |usb.?c )*charging case\b(?!\s+(?:only|cover|for))", " ", t)
     t = re.sub(r"\bplay\s?station\b", "ps", t)
     if re.search(r"\bdualsense\b|\bps\s+(?:portal|vr\s?2)\b", t):  # there is only the PS5's, whether the title says so or not
         t = re.sub(r"\bps\b(?!\s?\d)", "ps 5", t)
@@ -339,7 +347,7 @@ def search_words(title: str, limit: int = 6, by_name: bool = False) -> str:
 
 def _name_words(title: str, limit: int, by_name: bool) -> str:
     if not by_name and (models := _models(title)):  # "philips xp9407": the model number names it better than the shop's description
-        before = _plain(title).split(models[0])[0]
+        before = re.sub(r"\bde['`´\s-]{1,2}longhi\b", "delonghi", _plain(title)).split(models[0])[0]  # most sellers write it so, and "de ec260" finds none of them
         words = [w for w in re.findall(r"\b[a-z]{2,}\b", before) if w not in _STOP | _DESCRIBES | _FILLER | _TIERS]
         return " ".join([*words[:1], *models[0].split("-")])
     # "(ST-34)" is the only thing that tells one starter deck from the next
@@ -355,6 +363,7 @@ def _name_words(title: str, limit: int, by_name: bool) -> str:
         text = re.sub(r"\b(?:ps5|play\s?station)\b", " ", text)
     elif re.search(r"^\W*ring\b.*\b(?:doorbell|camera)\b", text):  # "Ring Outdoor Cam Plus": what else it is, each seller says in other words
         text = re.sub(r"\b(?:camera|security|video|2k|4k)\b", " ", text)
+    text = _insta360(text)
     text = re.sub(r"\b\d+\.\d+[a-z]*\b", " ", text)  # "1.9L": searched as "1 9l" it finds nothing
     drop = _STOP | _DESCRIBES | _FILLER | {"limited", "edition"}
     if card_games.is_card_game(text):  # without_era() has left it in, so nothing else says which one: "Scarlet & Violet Booster Box", "Pokemon Violet"
@@ -383,7 +392,7 @@ def _name_words(title: str, limit: int, by_name: bool) -> str:
     if len(words) > limit and "switch" in words:  # "Nintendo Switch 2 Carrying Case The Legend of Zelda ..." was cut off at "legend"
         words = [w for w in words if w != "nintendo"]
     words = card_games.for_search(list(dict.fromkeys(words)), limit)
-    if len(words) < 3 and "pokemon" in text:  # "Pokemon Violet (Nintendo Switch)" was searched as "violet"
+    if "pokemon" in text and (len(words) < 3 or re.search(r"\bpokemon\s+day\b", text)):  # "Pokemon Violet (Nintendo Switch)" was searched as "violet", "Pokemon Day 2026 Collection" as "day 2026 collection"
         words = ["pokemon", *words]
     if box := box_search(title, words, by_name=by_name, limit=limit):
         return box
@@ -569,7 +578,8 @@ PLAIN_DOORBELL_RE = re.compile(r"\b(?:ring|blink)\s+video\s+doorbells?\b", re.IG
 
 def name_length(title: str) -> int:
     """How many words really name the product. ("Ring Video Doorbell": norm() leaves the "video" out, as many sellers do.)"""
-    return len(_tokens(norm(title))) + bool(PLAIN_DOORBELL_RE.search(title or ""))
+    said = norm(title)
+    return len(_tokens(said)) + bool(PLAIN_DOORBELL_RE.search(title or "") or re.search(r"\binsta360\s+x\d", said))  # "Insta360 X5"
 
 
 def names_product(title: str) -> bool:
@@ -581,7 +591,7 @@ def names_product(title: str) -> bool:
     if card_games.is_card_game(text) and card_games.form(text) and not any(both <= said for both in _FIRST_SETS) and not {
             w for w in said - _FORM_WORDS - (_BENIGN - {"day"}) - _DESCRIBES - _ON_THE_BOX if len(w) > 1}:
         return False  # "Pokemon Elite Trainer Box": every set has one
-    return words >= 3 or words == 2 and bool(_models(title) or _GRAPHICS_RE.search(norm(title)))
+    return words >= 3 or words == 2 and bool(_models(title) or _GRAPHICS_RE.search(text))
 
 
 _PLUS_RE = re.compile(r"\w\W*\s\+\s*(?!free|fast|tracked|p\s?&\s?p|delivery|postage|next|gift\s+receipt)[a-z0-9]")
@@ -676,6 +686,11 @@ def _unknown(a: str, whole: str, b: str) -> set[str]:
             continue
         out.add(w)
     return out
+
+
+def unexplained(title: str, sale: str) -> set[str]:
+    """The words of a sale's title that the shop's does not say and that are no seller's usual talk."""
+    return _unknown(norm(title), norm(title), norm(sale))
 
 
 def first_word(text: str) -> str:

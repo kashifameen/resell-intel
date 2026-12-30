@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.models import SeenLead
 from app.schemas import IngestPayload, NormalizedLead
-from app.services import streetwear
+from app.services import card_games, streetwear
 from app.services.lanes import JELLYCAT, POPMART, VINYL, held_lane, is_worn, lanes
 from app.services.lego import names_lego_set, number_in_post
 from app.services.monitor_embed import IN_HOUSE, branded_title, post_brand, read_monitor_post, read_price, without_brand
@@ -135,6 +135,9 @@ def _whole_title(title: str) -> str:
     return "\n".join([name, *more[joined:]]) if joined else title
 
 
+_SHOP_IN_TITLE_RE = re.compile(r"\s*\|\s*official\s+topps\s+store\s*$", re.IGNORECASE)  # "2026 Topps Star Wars Masterwork | Official Topps Store" was searched with "store"
+
+
 def flatten_payload(payload: IngestPayload) -> tuple[str, list[str]]:
     """Combine message content and all embed fields into a unified text block and URL list."""
     sections: list[str] = []
@@ -155,6 +158,7 @@ def flatten_payload(payload: IngestPayload) -> tuple[str, list[str]]:
         if embed.title:  # the maker belongs in the name: every later step (search, matching, memory) reads this line
             in_house = IN_HOUSE in f"{embed.footer_text or ''} {payload.content or ''}"
             whole = _whole_title(embed.title) if _NAME_IN_LINES_RE.search(f"{embed.url} {embed.author_name}") else embed.title
+            whole = _SHOP_IN_TITLE_RE.sub("", whole) or whole
             title = streetwear.titled(without_web_codes(whole), embed.url or "", [(field.name, field.value) for field in embed.fields])  # "Tri-Ferg Hood" at Palace's own shop
             embed_lines.append(f"Title: {branded_title(title, without_web_codes(embed.author_name)) if in_house else title}")
         if embed.url:
@@ -809,10 +813,16 @@ _NO_SEAT_RE = re.compile(
     r"battle|funko|pop|warhammer|albums?|stickers?|blisters?|multipacks?|editions?|companion|replica|book|martial\s+arts)\b", re.IGNORECASE)
 
 
+# "Pokemon Flowing Fists Pre-Release Event Entry", and "Pokémon TCG Flowing Fists Pre-release - 23/01/2027": a card game's pre-release with nothing behind it but the day
+_ENTRY_RE = re.compile(r"\b(?:event|tournament|pre-?\s?release)\s+(?:entry|tickets?)\b", re.IGNORECASE)
+_PRERELEASE_DAY_RE = re.compile(r"\bpre-?\s?release\W+\d{1,2}[/.]\d{1,2}[/.](?:20)?\d\d\W*$", re.IGNORECASE)
+
+
 def _is_an_event(text: str) -> bool:
     """An evening at a card shop, by its day and its hour: a ticket, whatever the monitor calls it. Only a post with a title says so clearly."""
     title = m.group(1) if (m := re.search(r"^[^\S\n]*Title:\s*(.+)$", text or "", re.IGNORECASE | re.MULTILINE)) else ""
-    return all(rx.search(title) for rx in (_EVENT_RE, _WEEKDAY_RE, _CLOCK_RE)) and not _NO_SEAT_RE.search(title)
+    return bool(all(rx.search(title) for rx in (_EVENT_RE, _WEEKDAY_RE, _CLOCK_RE)) or _ENTRY_RE.search(title)
+                or _PRERELEASE_DAY_RE.search(title) and card_games.is_card_game(title) and not card_games.form(title.lower())) and not _NO_SEAT_RE.search(title)
 
 
 _TICKET_RE = re.compile(r"\b(?:presale\s+code|ticketmaster|seetickets|(?:tour|concert|show)\s+tickets)\b", re.IGNORECASE)

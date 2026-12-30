@@ -15,11 +15,11 @@ from app.services.shop_list import known_shop
 
 _HYPE_RE = re.compile(
     r"\b(?:lego|pok[eé]mon|tcg|etb|elite\s+trainer|booster|ultra\s+premium|one\s+piece|lorcana|riftbound|"
-    r"magic\s*:?\s*the\s+gathering|mtg|yu-?gi-?oh|topps|panini|upper\s+deck|bowman|prizm|donruss|nintendo|switch\s*2?|playstation|ps5|xbox|"
+    r"magic\s*:?\s*the\s+gathering|mtg|yu-?gi-?oh|topps|panini|upper\s+deck|bowman|prizm|donruss|nintendo|switch\s*2?|playstation\s?\d?|ps5|xbox|"
     r"steam\s+deck|meta\s+quest|pop\s?mart|labubu|skull\s?panda|jellycat|funko|hot\s+wheels|squishmallows?|warhammer|"
     r"games\s+workshop|black\s+library|horus\s+heresy|age\s+of\s+sigmar|fairy\s?loot|illumicrate|broken\s+binding|goldsboro|folio\s+society|"
     r"(?:sprayed|sten?cil+ed)\s+edges?|(?:hand[\s-]?)?signed|zoetrope|"
-    r"stanley|limited\s+edition|collector'?s|collector\s+(?:edition|booster|box|tin|chest)|steelbook|exclusive|pre[-\s]?orders?|numbered|sold\s+out|restock(?:ed)?\s+hype)\b",
+    r"stanley|limited[\s-]+edition|collector'?s|collector\s+(?:edition|booster|box|tin|chest)|steelbook|exclusive|pre[-\s]?orders?|numbered|sold\s+out|restock(?:ed)?\s+hype)\b",
     re.IGNORECASE,
 )
 
@@ -29,7 +29,7 @@ def is_hype(text: str) -> bool:
 
 
 # Anyone may call anything an exclusive: these words alone do not open the part of the day's searches kept for winners
-_BARE_EDITION_RE = re.compile(r"\b(?:limited\s+edition|collector'?s?(?:\s+(?:edition|box|tin|chest))?|exclusive|numbered|(?:hand[\s-]?)?signed)\b", re.IGNORECASE)
+_BARE_EDITION_RE = re.compile(r"\b(?:limited[\s-]+edition|collector'?s?(?:[\s-]+(?:edition|box|tin|chest))?|exclusive|numbered|(?:hand[\s-]?)?signed)\b", re.IGNORECASE)
 
 
 def opens_reserve(title: str, url: str = "") -> bool:
