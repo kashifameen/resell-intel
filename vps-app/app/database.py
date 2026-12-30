@@ -265,6 +265,19 @@ def _sync_admin_password(db: Session, admin, settings) -> None:
     db.commit()
 
 
+def _migrate_private_seller_fee(db: Session, settings) -> None:
+    """One-time migration: switch legacy 13% business-seller default rows to 0% UK private seller rate."""
+    db.execute(text("CREATE TABLE IF NOT EXISTS schema_migrations (name VARCHAR(64) PRIMARY KEY, applied_at VARCHAR(40))"))
+    done = db.execute(text("SELECT applied_at FROM schema_migrations WHERE name = 'private_seller_fee_0pct'")).scalar_one_or_none()
+    if done:
+        return
+    res = db.execute(text("UPDATE app_settings SET platform_fee_pct = 0.0 WHERE platform_fee_pct = 13.0"))
+    db.execute(text("INSERT OR REPLACE INTO schema_migrations (name, applied_at) VALUES ('private_seller_fee_0pct', 'applied')"))
+    db.commit()
+    if res.rowcount:
+        logger.info("Migrated %d app_settings row(s) from 13%% business fee to 0%% UK private seller fee.", res.rowcount)
+
+
 def ensure_admin_user(session_factory: sessionmaker[Session], settings) -> int:
     """Create the primary admin account from ADMIN_EMAIL/ADMIN_PASSWORD if no admin exists. Returns admin id."""
     from sqlalchemy import select
@@ -273,6 +286,7 @@ def ensure_admin_user(session_factory: sessionmaker[Session], settings) -> int:
     from app.security import hash_password
 
     with session_factory() as db:
+        _migrate_private_seller_fee(db, settings)
         admin = db.execute(
             select(User).where(User.is_admin.is_(True)).order_by(User.id.asc()).limit(1)
         ).scalar_one_or_none()

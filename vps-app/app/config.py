@@ -55,7 +55,7 @@ class Settings(BaseSettings):
 
     default_min_roi_pct: float = 25.0
     default_min_net_profit_gbp: float = 30.0  # only £30+ per item is worth it
-    default_platform_fee_pct: float = 13.0
+    default_platform_fee_pct: float = 0.0
     default_shipping_gbp: float = 4.50
     default_ignored_channels: str = (
         "general,chat,off-topic,success,feedback,tickets,concerts,shows,events"
