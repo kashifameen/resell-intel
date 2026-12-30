@@ -13,6 +13,7 @@ The owner is not a programmer. Report in short, plain English: what changed for 
 1. Read this file, then `HANDOFF.md`. **Its newest sections are at the top and win over everything below them.** "What's next" and "Current state (15 Dec)" near the end are history, not a to-do list.
 2. Open https://deals.kashjelly.vip/health. `git_sha` is the version that is running.
 3. Run `git fetch origin main` and branch from it. **Claude sessions also work on this repository**: check the open pull requests and branches first, and do not push to a `claude/...` branch.
+4. The branch `claude/adoring-turing-87ldcu` holds newer notes in `HANDOFF.md` and this file than `main` (text only, no code; a merge restarts the app, so they wait for the next change). Start your first branch from it, or merge it into yours.
 
 ## Rules the owner has set
 
@@ -69,7 +70,7 @@ A push to `main` deploys to the live server within minutes, so **never push to `
 4. After using a new Tailwind class in a template, run `sh ui/build.sh` (needs Node.js) and commit `app/static/app.css`.
 5. Get a second, independent look at anything that touches pricing, matching, alerts or money. This has found real faults every time.
 6. Update `HANDOFF.md`: a new section at the top with what changed, why, what was tried and dropped, and what to watch. Keep this file true as well.
-7. Push the branch and open a pull request. GitHub runs the same tests in 7 to 8 minutes.
+7. Push the branch and open a pull request. GitHub runs the same tests in 7 to 8 minutes. (On 30 Dec its runs stood in the queue for hours from 17:21 UTC on. If that is still so, run the tests yourself as in step 3 and ask the owner before merging without GitHub's.)
 8. **Merging:** the owner gave Claude standing permission to merge its own green pull requests. That was not given to you. Ask the owner what they want for yours.
 9. After a merge, watch `/health`. `git_sha` changes up to three minutes before the app really restarts; it is running once the `pipeline` counters are back near zero. If the new version is unhealthy, the server goes back to the old one by itself.
 
@@ -112,7 +113,7 @@ The last one can collide with your work. Agree with the owner who does it. To do
 ## What is left
 
 **Approved, step 1 of 3 is in the app**
-- The owner joined a second Discord group for a month and wants to know whether it is worth keeping. Step 1 counts its posts and compares them with the main group's; they become deals only while the main group sends nothing (as on 30 Dec from 16:46 to 19:32 UTC, when the reader's Discord account had lost it: see the top of `HANDOFF.md`) (`services/second_server.py`, page `/settings/second-server`, off until the owner types the group's name in Settings → Integrations). Step 2 is a report before the month is up, about the end of January. Step 3 adds only the channels that earn their place. Never write the group's name into this public repo.
+- The owner joined a second Discord group for a month and wants to know whether it is worth keeping. Step 1 counts its posts and compares them with the main group's; they become deals only while the main group sends nothing (as on 30 Dec from 16:46 to 19:32 UTC, when the reader's Discord account had lost it: see the top of `HANDOFF.md`) (`services/second_server.py`, page `/settings/second-server`, the owner switches it in Settings → Integrations). **Running since 30 Dec, 19:58 UTC: the reader sees 357 channels of it.** The first three days are left out, so the count starts on 2 January, about 20:00 UTC; until then `/api/second-server` shows zeros, which is right. Step 2 is the report: one to two weeks of counting, so between 9 and 16 January, and at the latest before the month is up at the end of January. Step 3 adds only the channels that earn their place. Never write the group's name into this public repo.
 
 **To watch**
 - The `#online-flips` notes: is each one on the right product? `/health` → `flip_notes` counts them. Only signed-in people see them.
