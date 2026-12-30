@@ -729,6 +729,23 @@ def test_used_goods_single_cards_and_chat_of_the_stand_in_are_left_out_as_ever(n
         assert db.execute(select(func.count(Deal.id))).scalar_one() == 0
 
 
+@pytest.mark.parametrize("given, kept", [
+    ("https://www.amazon.co.uk/dp/B0ABCDEFGH?tag=zebraquartz-21&th=1", "https://www.amazon.co.uk/dp/B0ABCDEFGH?th=1"),
+    ("https://www.amazon.co.uk/dp/B0ABCDEFGH?tag=zebra-21", "https://www.amazon.co.uk/dp/B0ABCDEFGH?tag=zebra-21"),  # a word of a longer name: it says nothing by itself
+    ("https://www.argos.co.uk/product/1234567?utm_source=ZebraQuartzResellers", "https://www.argos.co.uk/product/1234567"),
+    ("https://tool.example/r?u=https%3A%2F%2Fwww.amazon.co.uk%2Fdp%2FB0ABCDEFGH%3Ftag%3Dzebraquartz-21", "https://www.amazon.co.uk/dp/B0ABCDEFGH"),
+    ("https://zebraquartz.example/r?u=https%3A%2F%2Fwww.argos.co.uk%2Fproduct%2F1234567%3Futm_source%3Dzebra-quartz", "https://www.argos.co.uk/product/1234567"),
+    ("https://zebraquartz.example/r/ab12", ""),
+    ("https://www.argos.co.uk/product/1234567?a=1%202&b=x", "https://www.argos.co.uk/product/1234567?a=1%202&b=x"),
+])
+def test_a_shops_link_loses_the_tag_with_the_name_and_not_itself(given, kept):
+    one = IngestPayload(**post(server=BRAND))
+    one.embeds[0].url, one.content = given, f"Buy: {given}"
+    out = without_its_name(one, BRAND)
+    assert (out.embeds[0].url, out.content) == (kept, f"Buy: {kept}".strip() if kept else out.content)
+    assert "zebraquartz" not in out.content.lower()
+
+
 def test_the_key_is_asked_for(named):
     for path, body in (("/api/forwarder/second", post()), ("/api/forwarder/second/channels", {"channels": []})):
         assert named.post(path, json=body).status_code == 401

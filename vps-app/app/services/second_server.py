@@ -114,19 +114,30 @@ def _any_of(forms: list[list[str]], loose: bool) -> re.Pattern | None:
 def without_its_name(payload, wanted: str):
     """A post of the second server as it may be shown to everybody: without the server's name, its invitations and its footers.
     (30 Dec 2026: the footer of more than half of the main server's posts is its own brand, and what a post says is public.)
-    A single word out of a longer name is only taken from who posted it and from addresses: a product may be called the same."""
+    A single word out of a longer name is only taken from who posted it and from an address's host and parameters: a product may be called the same."""
     forms = _forms(payload.guild_name) + _forms(wanted)
     name = _any_of([w for w in forms if len(w) > 1 or w == _WORD_RE.findall(payload.guild_name)], loose=False)
     who, squashed = _any_of(forms, loose=True), [s for w in forms if len(s := "".join(w).casefold()) >= 5]
 
+    def holds(text: str) -> bool:
+        text = re.sub(r"[\W_]", "", text).casefold()
+        return any(s in text for s in squashed)
+
     def named(url: str) -> bool:
-        host = re.sub(r"[\W_]", "", split_url(url).hostname or "").casefold()
-        return any(s in host for s in squashed) or name is not None and bool(name.search(unquote(url)))
+        carried = [value for piece in split_url(url).query.split("&") if "://" in (value := unquote(piece))]
+        return holds(split_url(url).hostname or "") or any(holds(value.partition("?")[2]) for value in carried) or name is not None and bool(name.search(unquote(url)))
+
+    def untagged(url: str) -> str:
+        """Without the parameters that carry the name ("?tag=someserver-21"): the shop's page is the same. An address among them is a link of its own."""
+        parts = split_url(url)
+        pieces = parts.query.split("&")
+        kept = [piece for piece in pieces if "://" in (plain := unquote(piece)) or not holds(plain)]
+        return url if len(kept) == len(pieces) else parts._replace(query="&".join(kept)).geturl()
 
     def link(url: str) -> str:
         if not url or _INVITE_RE.match(url):
             return ""
-        return url if not named(url) else "" if named(shop := _real(url)) else shop
+        return url if not named(url := untagged(url)) else "" if named(shop := untagged(_real(url))) else shop
 
     def said(text: str, by=name) -> str:
         text = URL_REGEX.sub(lambda found: link(found[0]), _INVITE_RE.sub("", text or ""))
