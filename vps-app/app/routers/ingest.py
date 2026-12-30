@@ -197,9 +197,8 @@ def _flips_say(app, payload: IngestPayload) -> None:
         if app.state.channel_picker.decide(payload.channel_id, payload.channel_name, payload.category_name)[1].startswith("skip"):
             return
         embeds = ("\n".join([e.title or "", e.description or "", *(f"{f.name}: {f.value}" for f in e.fields)]) for e in payload.embeds if e.description or e.fields)
-        for typed in (payload.content, *embeds):  # the write-up may stand in an embed below a ping
-            if notes.take(payload.channel_name, typed, flatten_payload(payload)[0], parse_posted(payload.timestamp)):
-                break
+        for typed in (*embeds, payload.content):  # the write-up may stand in an embed, below a ping or a remark
+            notes.take(payload.channel_name, typed, flatten_payload(payload)[0], parse_posted(payload.timestamp))
     except Exception as exc:  # what a listing says besides must never stop a post being analysed
         logger.warning("Could not keep what a flips channel says: %s", exc)
 

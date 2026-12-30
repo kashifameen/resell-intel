@@ -440,7 +440,7 @@ def told(fresh, *posts, title, url="", channel=FLIPS):
 def test_two_products_in_one_post_keep_their_own_figures(fresh):
     both = write_up("PS5 Pro Console", "£699", "£800", thoughts="") + write_up("PS5 Slim Disc Console", "£389", "£430", thoughts="Both sell within a day or two.")
     assert [(n.title, n.said["retail"], n.said["resell"], n.why) for n in read(both)] == [
-        ("PS5 Pro Console", "£699", "£800", "Both sell within a day or two."), ("PS5 Slim Disc Console", "£389", "£430", "Both sell within a day or two.")]
+        ("PS5 Pro Console", "£699", "£800", f"{flip_notes.FOR_ALL}\nBoth sell within a day or two."), ("PS5 Slim Disc Console", "£389", "£430", f"{flip_notes.FOR_ALL}\nBoth sell within a day or two.")]
     assert [resell for _, resell, _ in told(fresh, both, title="Sony PlayStation 5 Pro Console")] == ["£800"]
     assert [resell for _, resell, _ in told(fresh, title="Sony PlayStation 5 Slim Disc Console")] == ["£430"]
 
@@ -588,3 +588,93 @@ def test_no_people_no_code_blocks_and_no_loose_commas():
     note = read(write_up("PS5 Pro Console", thoughts="JohnSmith#1234 on 07700 900123 says it sells fast.\n```\nps5,pro,-slim\n```\nBots will take most of the stock so resell should hold at £800."))[0]
     assert not re.search(r"JohnSmith|07700|-slim", note.why) and "resell should hold at £800" in note.why
     assert read("Costco tins https://www.costco.co.uk/p/2007494A resell £90, retail £38, easy")[0].said == {"retail": "£38", "resell": "£90"}
+
+
+# ---- the second look at the repairs (30 Dec 2026) -------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("older,newer,title,shown", [
+    ("Pokemon 30th Celebration Elite Trainer Box", "Pokemon 30th Celebration ETB", "Pokemon TCG 30th Celebration Elite Trainer Box", ["£90"]),
+    ("Nike Air Jordan 4 Retro Black Cat", "Jordan 4 Black Cat", "Air Jordan 4 Retro Black Cat", ["£90", "£150"]),  # perhaps the same one: both, the newest first
+])
+def test_a_newer_write_up_in_other_words_is_never_hidden_by_an_older_one(fresh, older, newer, title, shown):
+    assert [resell for _, resell, _ in told(fresh, write_up(older, resell="£150"), write_up(newer, resell="£90"), title=title)] == shown
+
+
+@pytest.mark.parametrize("own,other", [("Labubu Big Into Energy Case", "Labubu Big Into Energy Set of 6"), ("Palace Oakley Goggles Black", "Palace Oakley Sunglasses Black")])
+def test_a_newer_one_that_may_be_another_product_stands_below_and_with_its_name(fresh, own, other):
+    assert [(name, resell) for name, resell, _ in told(fresh, write_up(own, resell="£150"), write_up(other, resell="£999"), title=own)] == [("", "£150"), (other, "£999")]
+
+
+def test_one_product_below_a_greeting_is_not_several():
+    [note] = read("Good evening everyone\n\n" + write_up("Steam Machine 2TB Console", thoughts="Stock is thin in the UK, so it should hold."))
+    assert note.why == "Stock is thin in the UK, so it should hold."
+
+
+def test_a_post_that_links_to_two_releases_is_not_read_as_either(fresh):
+    page = "https://uk.topps.com/products/2026-topps-chrome-formula-1"
+    both = write_up("2026 Topps Composite Formula 1", link=page).replace(page, page + " https://uk.topps.com/products/2026-topps-composite-formula-1")
+    assert not told(fresh, both, title="2026 Topps Formula 1", url=page)
+
+
+def test_a_newer_one_is_not_hidden_by_the_one_that_links_to_the_page(fresh):
+    page = "https://www.argos.co.uk/product/1234567"
+    posts = write_up("Sony PS5 Pro Console", resell="£800", link=page), write_up("PS5 Pro Console", resell="£720", link="https://www.very.co.uk/ps5-pro-console/1600999999.prd")
+    assert told(fresh, *posts, title="PlayStation 5 Pro Console", url=page)[0][1] == "£720"
+
+
+@pytest.mark.parametrize("words,figures", [
+    ("MacBook https://www.costco.co.uk/p/2007494A retail £1,799 resell £2.4k, sells fast", {"retail": "£1,799", "resell": "£2.4k"}),
+    ("Costco tins https://www.costco.co.uk/p/2007494A resell between £85 and £95, easy", {"resell": "between £85 and £95"}),
+    ("https://www.costco.co.uk/p/2007494A\nTins retail £38\nPS5 resell £800, still going up", {"retail": "£38"}),
+    ("https://www.costco.co.uk/p/2007494A\nRetail £38\nResell £90, easy money", {"retail": "£38", "resell": "£90"}),
+])
+def test_sums_in_a_remark(words, figures):
+    assert [n.said for n in read(words)] == [figures]
+
+
+@pytest.mark.parametrize("heading", ["Argos Restock 7:30am", "Friday 2nd January", "Smyths Restock"])
+@pytest.mark.parametrize("product", ["PS5 Pro Console", "Xbox Series X Console", "Pokemon 30th Celebration Booster Bundle"])
+def test_a_heading_that_is_no_release_is_not_put_before_the_product(heading, product):
+    assert [n.title for n in read(f"**__⭐ {heading} ⭐__**\n\n**{product}**\n**Price:** £100\n**Resell:** £150\n")] == [product]
+
+
+def test_two_consoles_in_one_post_are_both_found(fresh):
+    both = write_up("PS5 Pro Console", resell="£800", thoughts="") + write_up("Xbox Series X Console", resell="£420", thoughts="Skip this one, margins are dead.")
+    assert told(fresh, both, title="Microsoft Xbox Series X Console")[0][1] == "£420"
+    assert [n.why.split("\n")[0] for n in read(both)] == [flip_notes.FOR_ALL] * 2
+
+
+@pytest.mark.parametrize("name,title", [("2026 Topps Update Series", "2026 Topps Update Series Baseball"), ("2026 Topps Composite Formula 1", "Topps Composite Formula 1®")])
+def test_a_shortened_name_on_its_own_topps_page(fresh, name, title):
+    page = "https://uk.topps.com/pages/topps-page-of-this-release"
+    assert [resell for _, resell, _ in told(fresh, write_up(name, link=page), title=title, url=page)] == ["£150+"]
+
+
+def test_a_remark_above_an_embed_hides_nothing(app):
+    head, rest = FIRE_CASTE.split("\n", 1)
+    _send(app, post("@everyone live now, resell £95! https://www.warhammer.com/en-GB/shop/fire-caste-special-edition-2026", embeds=[EmbedPayload(title=head, description=rest)], message="5"))
+    assert len(app.state.flip_notes.of("Fire Caste (Special Edition)")) == 1
+
+
+def test_only_the_sentence_about_bots_goes():
+    assert read(write_up("PS5 Pro Console", thoughts="Good manual drop, no bots needed. Sells daily at a good margin."))[0].why == "Sells daily at a good margin."
+
+
+@pytest.mark.parametrize("line", ["Around £479", "Between £540 and £560", "- around £560"])
+def test_a_value_below_its_label(line):
+    assert "£" in read(f"**__⭐ PS5 Pro Console ⭐__**\n**Resell:**\n{line}\n**Risk:** 1/5\n")[0].said["resell"]
+
+
+@pytest.mark.parametrize("heading,name", [
+    ("PS5 Pro Console - Black Friday", "PS5 Pro Console"), ("PS5 Pro Console - 9am", "PS5 Pro Console"), ("PS5 Pro Console LIVE NOW", "PS5 Pro Console"), ("PS5 Pro Console [Argos]", "PS5 Pro Console"),
+    ("PS5 Pro Console - Argos & Smyths", "PS5 Pro Console"), ("PS5 Pro Console - Selfridges Exclusive", "PS5 Pro Console"),
+    ("Jellycat Amuseable Rain Drop", "Jellycat Amuseable Rain Drop"), ("Hogwarts Legacy PS5 - The Game", "Hogwarts Legacy PS5 - The Game"), ("The Very Hungry Caterpillar", "The Very Hungry Caterpillar"),
+])
+def test_what_is_cut_off_a_heading_and_what_is_not(heading, name):
+    assert read(write_up(heading))[0].title == name
+
+
+@pytest.mark.parametrize("url", [
+    "https://www.argos.co.uk/browse/toys/pokemon/c:812421", "https://www.argos.co.uk/list/top-toys-2026", "https://www.nike.com/gb/w/mens-jordan-shoes-37eef", "https://uk.topps.com/pages/launch-calendar",
+    "https://www.waterstones.com/campaign/signed-exclusive-editions", "https://www.warhammer.com/en-GB/new-and-exclusive"])
+def test_more_shelves(url):
+    assert page_id(url) == ""

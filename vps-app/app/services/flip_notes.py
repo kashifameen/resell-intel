@@ -38,6 +38,7 @@ logger = logging.getLogger("resell-intel.flip-notes")
 
 KEEP = timedelta(days=60)  # what something resells for two months ago says little about today
 CUT_AT = 1500  # blocked_log keeps this much of a post
+FOR_ALL = "Said below several products of one post:"
 MOST_SHOWN, MOST_WHY, MOST_PAGES = 3, 1400, 8
 
 _EMOJI_RE = re.compile(r"<a?:\w+:\d+>|~~[^~\n]*~~|ℹ\ufe0f?")  # a server's own emoji, what is crossed out, and the one sign that counts as a letter
@@ -64,21 +65,21 @@ _HOLDS_RE = re.compile(r"\bre-?(?:sell|sale)\b.*£|£.*\bre-?(?:sell|sale)\b", r
 _BOTS_RE = re.compile(r"\bbots?\b|\bbotters?\b|\bbotting\b|\bkey\s?words?\b", re.IGNORECASE)  # how to buy with a robot is no reason why it is worth it
 _BULLET_RE = re.compile(r"^\s*(?:>\s*)?[-•–*]\s")
 _WORTH_RE = re.compile(r"\bre-?(?:sell|sale|sold)\w*|\bprofits?\b|\bsales\b|\bsells?\b|\bselling\b|\bsold\b(?!\s+out)|\bworth\b|\bdemand\b|\bflips?\b|\bmargins?\b", re.IGNORECASE)
-_SUM = r"\d+(?:,\d{3})*(?:\.\d+)?"
-_MONEY = rf"(?:around|approx\.?|about|up\s+to|~)?\s*£\s?{_SUM}\+?(?:\s*(?:-|–|to)\s*£?\s?{_SUM})?\+?"
+_SUM = r"\d+(?:,\d{3})*(?:\.\d+)?(?:\s?k\b)?"
+_MONEY = rf"between\s+£\s?{_SUM}\s+and\s+£?\s?{_SUM}|(?:around|approx\.?|about|up\s+to|~)?\s*£\s?{_SUM}\+?(?:\s*(?:-|–|to)\s*£?\s?{_SUM})?\+?"
 _IN_LINE = {"retail": re.compile(rf"\bretail\w*\s+(?:(?:is|price|at|for|was|of)\s+)*({_MONEY})", re.IGNORECASE),
-            "resell": re.compile(rf"\bre-?s(?:ell|ale)\w*\s+(?:(?:is|value|price|at|for|between)\s+)*({_MONEY})", re.IGNORECASE)}
+            "resell": re.compile(rf"\bre-?s(?:ell|ale)\w*\s+(?:(?:is|value|price|at|for)\s+)*({_MONEY})", re.IGNORECASE)}
 _CHANGED_RE = re.compile(r"\b(?:was|were|been|used\s+to|now|dropp?(?:ed|ing)?|down|fell|fallen|went)\b", re.IGNORECASE)
 _NO_SHOP = ("discord.com", "discord.gg", "discordapp.com", "x.com", "twitter.com", "instagram.com", "youtube.com", "youtu.be", "facebook.com", "tiktok.com", "reddit.com",
             "google.com", "google.co.uk", "goo.gl", "ebay.co.uk", "ebay.com", "stockx.com", "vinted.co.uk", "palacecmty.com")
 _CARRIES_RE = re.compile(r"^https?://(?:www\.)?zephr\.app/[^?#]*\?(?:[^#]*&)?u=([^&#]{6,})", re.IGNORECASE)  # its address is the same for every product but for this
 _PRODUCT_PAGE_RE = re.compile(r"/(?:p|dp|prod|products?|item|itm)/|\d{3}|[a-z\d]+(?:[-_+][a-z\d]+){2,}[^/]*/?$", re.IGNORECASE)
 _NO_RELEASE = ("release-calendar", "calendar", "new-releases", "coming-soon", "pre-orders")
-_LIST_PAGE_RE = re.compile(r"/(?:collections?|categor(?:y|ies)|search|brands?|pages|blogs?|c|s)/(?!.*/products?/)|(?:new|releases?|pre-?orders?|sale|search|shop|drops?|all|home)/?$", re.IGNORECASE)
-_ENDING_RE = re.compile(r"\s+\|[^|]*\b(?:official|stores?|shop|\w+\.(?:com|co\.uk))\b[^|]*$|[\s(–-]+(?:pre[\s-]?orders?|restocks?|release|re-?release|second\s+release|drops?|£\s?\d[\d.,]*)\W*$|\s+\w+\s*\([^()]{2,30}\)\s*(?:in-?store\s+)?pick[\s-]?up\W*$",
+_LIST_PAGE_RE = re.compile(r"/(?:collections?|categor(?:y|ies)|search|browse|list|campaigns?|brands?|pages|blogs?|c|s|w|b)/(?!.*/products?/)|(?:new|releases?|pre-?orders?|sale|search|shop|drops?|all|home|new-and-\w+|[\w-]*calendar)/?$|/c:\d+", re.IGNORECASE)
+_ENDING_RE = re.compile(r"\s+\|[^|]*\b(?:official|stores?|shop|\w+\.(?:com|co\.uk))\b[^|]*$|[\s(–-]+(?:pre[\s-]?orders?|restocks?|release|re-?release|second\s+release|(?:eql\s+)?raffles?|live(?:\s+now)?|£\s?\d[\d.,]*)\W*$|\s*[(–-]\s*(?:drops?|today|tonight|tomorrow|black\s+friday|\d{1,2}(?:[:.]\d\d)?\s?[ap]m)\W*$|(?:(?<=etb)|(?<=box)|(?<=tin)|(?<=bundle)|(?<=console))\s+drops?\W*$|\s+\w+\s*\([^()]{2,30}\)\s*(?:in-?store\s+)?pick[\s-]?up\W*$",
                         re.IGNORECASE)  # "… - PRE-ORDER", "… Fanatics (London) pick up"
 _ENDS_RE = re.compile(r"^[^\w\"'(]+|[^\w)!?.'\"]+$")
-_AT_SHOP_RE = re.compile(r"(?:\s+[-–—|@]\s*|\s+at\s+|\s*\((?:@\s*|at\s+)?)([\w&'’. ]{2,30}?)\s*\)?\s*$", re.IGNORECASE)  # "PS5 Pro Console @ Argos"
+_AT_SHOP_RE = re.compile(r"(?:\s+[-–—|@]\s*|\s+at\s+|\s*[(\[](?:@\s*|at\s+)?)([\w&'’. ]{2,30}?)\s*[)\]]?\s*$", re.IGNORECASE)  # "PS5 Pro Console @ Argos"
 _SHOPS_SAID = {"snkrs", "smyths", "argos", "game", "selfridges", "offspring", "jd", "size?", "footlocker", "foot locker", "costco", "tesco", "asda", "sainsburys", "very", "amazon"}
 _OTHER_BOX_RE = re.compile(r"\b(?:jumbo|value\s+box(?:es)?|blasters?|mega|delight|hangers?|first\s+day)\b", re.IGNORECASE)
 _ICON_RE = re.compile(r"^\s*[^\w\s£$\"'“‘(\[*_`>~+•–-]")  # "📎 …", "📍 …": where and when, not why
@@ -87,6 +88,8 @@ _GARMENT_RE = re.compile(r"\b(?:hood|fleece|jacket|tee|t-shirt|shirt|jumper|swea
 _YEAR_RE = re.compile(r"\bs\d{4}\b|\b20\d\d\b")
 _SPARE_WORDS = {"2nd", "second", "release", "restock", "the", "and", "box", "with"}
 _BEFORE_RE = re.compile(r"^(?:sales?\s+volume\s*(?:is|are|looks?|seems?)?|risk(?:\s+rating)?)\s*[:–-]*\s*", re.IGNORECASE)
+_KIND_WORDS_RE = re.compile(r"box(?:es)?|cases?|packs?|tins?|bundles?|collections?|decks?|consoles?|controllers?|editions?|jumbo|hobby|value|mega|blasters?|boosters?|elite|trainer|premium|ultra|super|display"
+                            r"|delight|breaker'?s?|starter|poster|binder|figures?|mini|first|day|hangers?|retail|standard|deluxe|special|limited|digital|dis[ck]|black|white|gold|the|and|of")
 _KIND_ALONE_RE = re.compile(r"^(?:[a-z0-9'’]+\s+){0,3}(?:box|boxes|case|packs?|tins?|bundle|collection|deck|edition|console|controller)$", re.IGNORECASE)
 
 
@@ -125,7 +128,7 @@ def _links(text: str) -> list[str]:
 def page_id(url: str) -> str:
     """The page of one product or one Topps release, or "" for the page of a whole shelf ("/collections/new")."""
     if host_of(url or "") == topps_calendar.HOST and (slug := topps_calendar._slug(url)):
-        return "" if slug in _NO_RELEASE else f"topps:{slug}"
+        return "" if slug in _NO_RELEASE or slug.endswith("-calendar") else f"topps:{slug}"
     if m := _CARRIES_RE.match(url or ""):
         return hashlib.sha1(m[1].encode()).hexdigest()
     page = page_of(url or "")
@@ -145,7 +148,8 @@ def _value(name: str, said: str) -> str:
 
 
 def _is_shop(name: str) -> bool:
-    return name.strip().lower().replace("’", "'").replace("'", "") in _SHOPS_SAID or is_known_name(name)
+    names = [re.sub(r"['’]|\s+exclusive$", "", one.strip().lower()) for one in re.split(r"\s*(?:&|\band\b)\s*", name)]
+    return is_known_name(name) and names != ["the game"] or all(one in _SHOPS_SAID or one and one != "the game" and is_known_name(one) for one in names)
 
 
 def _heading(line: str) -> str:
@@ -175,9 +179,12 @@ def _thoughts(lines: list[str], cut: bool = False) -> str:
     said, bots = [], False
     for line in lines:
         plain = _clean(line)
-        if _BOTS_RE.search(plain) and not _HOLDS_RE.search(plain) or line.strip().startswith("`"):
-            bots = True
-            continue
+        if _BOTS_RE.search(plain) or line.strip().startswith("`"):
+            sentences = re.split(r"(?<=[.!?])\s+", plain) if not line.strip().startswith("`") else []
+            plain = " ".join(one for one in sentences if not _BOTS_RE.search(one) or _HOLDS_RE.search(one))
+            if not plain:
+                bots = True
+                continue
         if not re.search(r"\w", plain):
             continue
         if bots and (line.lstrip().startswith(">") or _BULLET_RE.match(line)):
@@ -206,6 +213,9 @@ def _full_name(section: str, release: str) -> str:
     first = next((w for w in re.findall(r"[a-z][a-z0-9]{2,}", release.lower())), "")
     if not release or first and first in section.lower().split() or not _KIND_ALONE_RE.match(section) and len(section.split()) >= 4:
         return section
+    own = [w for w in re.findall(r"[a-z0-9'’]+", section.lower()) if not _KIND_WORDS_RE.fullmatch(w)]
+    if not is_card_product(release) and len(own) >= 2 and not section.lower().endswith("edition") and names_product(section):
+        return section  # "PS5 Pro Console" under "Argos Restock 7:30am"
     return f"{release} - {section}"
 
 
@@ -230,7 +240,7 @@ def _lines(typed: str) -> list[str]:
     joined: list[str] = []
     for line in lines:
         before = _field(joined[-1]) if joined else None
-        if before and before[0] in ("retail", "resell") and not re.search(r"\w", _clean(before[1])) and _field(line) is None and re.match(r"^\W*£?\s?\d", _clean(line)):
+        if before and before[0] in ("retail", "resell") and not re.search(r"\w", _clean(before[1])) and _field(line) is None and re.match(r"^\W*(?:(?:around|between|approx\w*|about|up\s+to|from)\W+)?£?\s?\d", _clean(line), re.IGNORECASE):
             joined[-1] = f"{joined[-1]} {_clean(line)}"
         else:
             joined.append(line)
@@ -304,6 +314,8 @@ def read_write_up(typed: str, cut: bool = False) -> list[Note]:
         # reasons under the last product are for all of them, unless another has its own
         for_all = parts[-1].thoughts if sum(bool(p.thoughts) for p in parts) == 1 else []
         shared = [line for p in parts if p not in items for line in p.lines + (p.thoughts if p.thoughts is not for_all else [])] + for_all
+        if for_all and len(items) > 1 and any(_full_name(p.name, main.name) == p.name for p in items if p is not main):
+            shared[-len(for_all):] = [FOR_ALL, *for_all]  # "Skip this one" is not about each of them
         same = {name: value for name, value in main.said.items() if name in ("returns", "sales", "risk")} if main not in items else {}
         notes = []
         for p in items:
@@ -344,6 +356,8 @@ def _figures(part: str) -> dict[str, str]:
     lines = [line for line in part.splitlines() if _LINK_RE.search(line)]
     if lines and not any(len(_clean(line).split()) >= 2 for line in lines):
         lines = part.splitlines()
+        first = next((i for i, line in enumerate(lines) if "£" in _clean(line)), 0)  # the line with the first sum, and what goes on from it
+        lines = [line for i, line in enumerate(lines) if i == first or i > first and re.match(r"^\W*re(?:tail|-?sell|-?sale)\b", _clean(line), re.IGNORECASE)]
     said, figures = " ".join(map(_clean, lines)), {}
     for name, pattern in _IN_LINE.items():
         sums = {" ".join(m.split()) for m in pattern.findall(said)}
@@ -418,6 +432,11 @@ def _fits_page(said: str, title: str) -> bool:
         and _agree(said.lower(), title.lower()) and not (unexplained(said, title) and unexplained(title, said))
 
 
+def _as_said(row: FlipNote, title: str) -> str:
+    """"Hobby Box" is our own word (_named). A listing that names no box either is compared without it. Not when the post linked to several pages."""
+    return row.release if row.title == row.release + HOBBY_BOX and len(row.pages.split()) == 1 and not kind_of_box(title) else row.title
+
+
 def _aware(when: datetime) -> datetime:
     return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
 
@@ -478,7 +497,7 @@ class FlipNotes:
 
     def of(self, title: str, url: str = "") -> list[dict[str, Any]]:
         """What was said about the product of this listing, for its card: the write-up of just this one (of several the one that links to its page,
-        then the nearest name, then the newest), or the products of the write-up about its page or its whole card release, and a remark made
+        then the nearest name; a newer one in the same words takes its place, one in other words stands beside it), or the products of the write-up about its page or its whole card release, and a remark made
         since. Never raises: a page is drawn without it."""
         try:
             return self._of(title or "", url or "")
@@ -490,9 +509,13 @@ class FlipNotes:
         rows, page, words = self._kept(), page_id(url), _words(title)
         near = [row for row in rows if row.title and len(words & _words(row.title)) >= 2]  # (the strict test takes a millisecond for each)
         named = [row for row in near if _same_thing(row.title, title)]
-        about = [row for row in rows if page and page in row.pages.split() and _fits_page(row.title, title)
+        about = [row for row in rows if page and page in row.pages.split() and _fits_page(_as_said(row, title), title)
                  or row in near and row.release and is_card_product(row.release) and names_product(row.release) and _same_thing(row.release, title)]
-        shown = sorted((row for row in named if row.release), key=lambda row: (row not in about or page not in row.pages.split(), _apart(row.title, title)))[:1]
+        write_ups = [row for row in named if row.release]  # the newest first
+        shown = sorted(write_ups, key=lambda row: (page not in row.pages.split(), _apart(row.title, title)))[:1]
+        if shown and (newest := write_ups[0]).said_at > shown[0].said_at:  # "ETB" of yesterday is news about "Elite Trainer Box" of last month
+            nearest = shown[0]  # anything but the same words may be another product ("case", "set of 6"): both stand there, the listing's own first
+            shown = [newest] if _words(newest.title) == _words(nearest.title) else [nearest, newest] if _words(nearest.title) == words else [newest, nearest]
         if not shown:
             write_ups = [row for row in about if row.release]
             shown = [row for row in write_ups if row.said_at == write_ups[0].said_at][:MOST_SHOWN]
