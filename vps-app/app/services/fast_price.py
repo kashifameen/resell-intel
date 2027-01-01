@@ -93,6 +93,7 @@ class FastPrice:
         self.settings = settings
         self.guard = None  # SearchGuard: who may use a paid search (set in main.py)
         self.asks = None  # AskEstimator: what the other shops ask, when there are only two sales (set in main.py)
+        self.trainer_cache = None  # TrainerValueCache: one stored value per shoe (set in main.py)
         self.stats: Counter = Counter()
 
     @staticmethod
@@ -113,6 +114,9 @@ class FastPrice:
         """A finished analysis from eBay sales alone, or None when it needs the AI."""
         if not getattr(self.settings, "fast_price_enabled", True):
             return None
+        from app.services import streetwear
+        from app.services.trainer_pricing import is_euro_post, pick_trainer_median
+
         text, urls = lead.unified_text or "", list(lead.urls or [])
         post = read_monitor_post(text, urls)
         if post is None or not (post.price and post.title):
@@ -121,6 +125,11 @@ class FastPrice:
             shop_title = post.title
             post.title = plain_title(post.title)  # "Booster Box (36x Packs)" is one box, not 36 things
         shop = (post.product_url if post else "") or first_shop_url(text, urls)
+        if is_euro_post(text, shop) and (post is None or streetwear.kind_of(post.title) == streetwear.SNEAKERS):
+            lead.not_priced = "eu_shop_import_costs"
+            lead.no_profit = True
+            self.stats["eu_shop_import_costs"] += 1
+            return None
         # the maker, when only its own sales can price the item: no model number or well-known product name says it
         maker = post_brand(text) if post is not None and not is_hype(post.title) and not model_numbers(post.title) and "insta360" not in post.title.lower() else ""
         number = number_in_post(text, urls) if post is not None and names_lego_set(post.title) else ""
@@ -182,6 +191,67 @@ class FastPrice:
             lead.not_priced = OVER_CAP  # whatever the plan and whoever would answer
             self.stats[OVER_CAP] += 1
             return None
+        # Part 2a: One stored value per shoe (by style code, else name) — reuse without spending a new search.
+        if (
+            self.trainer_cache is not None
+            and streetwear.kind_of(post.title) == streetwear.SNEAKERS
+            and lead.guild_name != "Day-After Release Check"
+        ):
+            cached_tv = self.trainer_cache.get(post.title)
+            if cached_tv is not None:
+                if cached_tv.status == "no_sales_yet":
+                    lead.not_priced = "value_not_known_yet"
+                    lead.no_profit = True
+                    self.stats["trainer_cache_no_sales"] += 1
+                    return None
+                if cached_tv.status == "valued" and cached_tv.median_gbp > 0:
+                    rt_sized = with_postage(runtime, post.title, post.price)
+                    cashback = getattr(rt_sized, "default_cashback_pct", 0.0) or 0.0
+                    roi = calculate_uk_roi(
+                        buy_price_gbp=post.price,
+                        avg_sold_price_gbp=cached_tv.median_gbp,
+                        fee_pct=rt_sized.platform_fee_pct,
+                        shipping_gbp=rt_sized.default_shipping_gbp,
+                        min_roi_pct=rt_sized.min_roi_pct,
+                        min_net_profit_gbp=rt_sized.min_net_profit_gbp,
+                        cashback_pct=cashback,
+                    )
+                    note = f"Reused stored shoe value from {cached_tv.valued_at.date().isoformat()} ({cached_tv.total_sales} sales)."
+                    if cached_tv.falling_note:
+                        note = f"{note} {cached_tv.falling_note}."
+                    research = MarketResearchResult(
+                        avg_sold_price_gbp=cached_tv.median_gbp,
+                        comps=[],
+                        price_basis=VERIFIED,
+                        price_basis_note=note,
+                        value_driver=f"Stored shoe median £{cached_tv.median_gbp:.2f} ({cached_tv.total_sales} sales, cached {cached_tv.valued_at.date().isoformat()}).",
+                        sell_through_velocity=f"{cached_tv.sold_30d} sold in 30 days.",
+                        sold_30d_count=cached_tv.sold_30d,
+                        risk_liquidity_notes="Reused stored trainer value (0 extra searches).",
+                        retail_availability="",
+                        model_used="Stored trainer value (0 searches)",
+                    )
+                    extracted = ExtractedLead(
+                        is_product_lead=True,
+                        title=post.title[:300],
+                        sku=cached_tv.style_code or post.asin or "N/A",
+                        buy_price_gbp=post.price,
+                        retailer=post.retailer or retailer_name(shop),
+                        buy_url=shop,
+                        search_query=query,
+                        image_url=lead.image_urls[0] if lead.image_urls else "",
+                    )
+                    payout = compute_payout_matrix(
+                        roi.buy_price_gbp,
+                        roi.avg_sold_price_gbp,
+                        FeeConfig.from_settings(rt_sized),
+                        cashback_pct=cashback,
+                    )
+                    self.stats["trainer_cache_hit"] += 1
+                    self.stats["priced"] += 1
+                    self.stats["winners"] += int(roi.qualified)
+                    return LeadAnalysis(extracted, research, roi, payout, SaturationResult())
+
         guard = self.guard if paid else None
 
         def buys(best: float) -> bool:
@@ -319,7 +389,10 @@ class FastPrice:
         if look and not matches and not thorough:
             unsettled(OVER_CAP)  # every word of a long name found nothing, and the shorter search had to wait: that is no "nobody buys it"
             return None
+        is_trainer = streetwear.kind_of(post.title) == streetwear.SNEAKERS
         if len(matches) < MIN_MATCHES and not two_agree:
+            if is_trainer and not matches and thorough and self.trainer_cache is not None:
+                self.trainer_cache.put(post.title, [], uk_shop_url=shop, buy_price_gbp=post.price)
             lead.too_few_sales, lead.few_sales = True, matches
             dead_end("not_priced_few_matches")
             return None
@@ -330,6 +403,11 @@ class FastPrice:
         prices = [c.price_gbp for c in matches]
         worth = value_sales(post.title, matches)
         value, asked_elsewhere = worth.price, ""
+        falling_note = ""
+        if is_trainer:
+            chosen_med, _med14, _falling, falling_note = pick_trainer_median(matches)
+            if chosen_med > 0:
+                value = chosen_med
         if len(matches) < MIN_MATCHES and self.asks is not None:
             value, asked_elsewhere = self.asks.second_opinion(post.title, post.retailer or retailer_name(shop), worth.price, bare=bare)
         if _too_spread(prices):
@@ -343,6 +421,8 @@ class FastPrice:
         if value > post.price * MAX_MARKUP and not cut:  # depends on this post's price, so the product itself is not a dead end
             unsettled("not_priced_odd_prices")
             return None
+        if is_trainer and self.trainer_cache is not None:
+            self.trainer_cache.put(post.title, matches, uk_shop_url=shop, buy_price_gbp=post.price)
         if number and value > post.price * DOUBT_MARKUP and may_be_accessory(post.title, shop):
             lead.seen_sales = []  # they are the set's
             unsettled("lego_maybe_accessory")  # "LEGO 10497 Galaxy Explorer Stand" at a third of the set's price: Claude looks at it
@@ -356,7 +436,9 @@ class FastPrice:
         sold_30d = sold_in_30_days(same_items(post.title, usable))
         basis, note = classify_single(matches, query=query, model="eBay")
         note += asked_elsewhere
-        if value < worth.price:  # the shops' prices decided it, so it must say so
+        if falling_note:
+            note = f"{note} {falling_note}.".strip()
+        if asked_elsewhere and value < worth.price:  # the shops' prices decided it, so it must say so
             basis, note = ASK_ESTIMATE, f"{ASK_LABEL}: {note}"
             worth = judge(post.title, value, basis, matches)
             worth.low, worth.market, worth.high, worth.count = value, value, max(prices), len(matches)

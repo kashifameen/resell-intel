@@ -1125,3 +1125,27 @@ class BacklogLead(Base):
     @validates("buy_url", "image_url")
     def _only_links(self, key: str, value: str | None) -> str:
         return web_link(value)
+
+
+class TrainerValue(Base):
+    """One stored UK eBay value per shoe (keyed by style code, else normalised name) with size bands and date."""
+
+    __tablename__ = "trainer_values"
+
+    shoe_key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    title: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    style_code: Mapped[str] = mapped_column(String(40), default="", index=True, nullable=False)
+    median_gbp: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    recent_14d_median_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    price_falling: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    falling_note: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    sold_30d: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    total_sales: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    size_bands_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="valued", nullable=False, index=True)  # valued / no_sales_yet
+    release_date: Mapped[str] = mapped_column(String(16), default="", nullable=False)
+    rechecked_after_release: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    uk_shop_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    last_uk_price_gbp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    valued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)

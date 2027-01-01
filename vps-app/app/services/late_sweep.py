@@ -45,7 +45,7 @@ async def _honest_check_url(url: str) -> tuple[str, str]:
 WINDOW_START_MIN = 21 * 60  # 21:00 UTC
 WINDOW_END_MIN = 23 * 60 + 30  # 23:30 UTC
 EMERGENCY_BUFFER = 5  # always leave at least 5 searches for live proven channels
-LOOKBACK_HOURS = 12
+LOOKBACK_HOURS = 24  # 24h so morning hyped trainers held back as searches_kept_for_winners are not lost
 MAX_PER_RUN = 5
 POLL_SECONDS = 900  # 15 minutes
 SWEEP_REASONS = tuple(r for r in BORDERLINE_REASONS if r != "no_margin_at_rrp")
@@ -58,6 +58,25 @@ def in_sweep_window(now: datetime | None = None) -> bool:
     return WINDOW_START_MIN <= mins <= WINDOW_END_MIN
 
 
+def _is_hyped_trainer_post(title: str, text: str, url: str) -> bool:
+    """Hyped adult sneaker drops (never ordinary shoes, kids' pairs, second-hand, Vinted, or Euro-only posts)."""
+    from app.services import streetwear
+    from app.services.fast_pass import _TICKET_RE
+    from app.services.normalizer import is_second_hand, is_single_card
+    from app.services.trainer_pricing import is_euro_post
+
+    combined = f"{title} {text} {url}"
+    if (
+        "vinted" in combined.lower()
+        or is_second_hand(combined)
+        or is_single_card(combined)
+        or _TICKET_RE.search(combined)
+        or is_euro_post(text, url)
+    ):
+        return False
+    return streetwear.kind_of(title) == streetwear.SNEAKERS and streetwear.is_hyped(title)
+
+
 class LateDaySweep:
     def __init__(
         self,
@@ -66,6 +85,7 @@ class LateDaySweep:
         worker_pool,
         comps_api=None,
         *,
+        trainer_cache=None,
         link_checker: Callable[[str], Any] = _honest_check_url,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     ) -> None:
@@ -73,6 +93,7 @@ class LateDaySweep:
         self.settings = settings
         self.worker_pool = worker_pool
         self.comps_api = comps_api
+        self.trainer_cache = trainer_cache
         self._check_url = link_checker
         self._clock = clock
         self._swept: set[str] = set()
@@ -94,7 +115,10 @@ class LateDaySweep:
         return max(0, int(comps.left_today()) - EMERGENCY_BUFFER)
 
     def pick_candidates(self, now: datetime | None = None, *, limit: int = 15) -> list[dict[str, Any]]:
-        """Select highest-value held-back posts from the last 12 hours (guardrail-filtered)."""
+        """Select highest-value held-back posts from the last 24 hours; hyped trainers go first."""
+        from app.services import streetwear
+        from app.services.trainer_pricing import is_euro_post
+
         ts = now or self._clock()
         self._roll_day(ts)
         cutoff = ts - timedelta(hours=LOOKBACK_HOURS)
@@ -119,14 +143,17 @@ class LateDaySweep:
             if not url:
                 urls = URL_REGEX.findall(text)
                 url = urls[0] if urls else ""
-            if not url or _violates_guardrails(title, text, url) or is_bulky(title):
+            if not url or is_bulky(title) or is_euro_post(text, url) or streetwear.is_ordinary_shoe(title):
+                continue
+            hyped_trainer = _is_hyped_trainer_post(title, text, url)
+            if not hyped_trainer and _violates_guardrails(title, text, url):
                 continue
             seen_fp.add(r.fingerprint)
             buy_p = post.price if post else None
             was_p = post.was_price if post else None
             disc = parse_discount_pct(text, buy_price=buy_p, was_price=was_p)
             fp = fast_pass_reason(title, text=text, url=url, buy_price=buy_p, was_price=was_p)
-            score = (100 if fp else 0) + disc * 1.5 + (min(buy_p or 0.0, 200.0) / 10.0)
+            score = (200 if hyped_trainer else 0) + (100 if fp else 0) + disc * 1.5 + (min(buy_p or 0.0, 200.0) / 10.0)
             out.append({
                 "id": r.id,
                 "fingerprint": r.fingerprint,
@@ -137,6 +164,7 @@ class LateDaySweep:
                 "buy_price_gbp": buy_p,
                 "discount_pct": disc,
                 "fast_pass": fp,
+                "hyped_trainer": hyped_trainer,
                 "score": score,
             })
 
@@ -195,7 +223,44 @@ class LateDaySweep:
                 queued += 1
                 self.stats["queued"] += 1
 
-        return {"queued": queued, "skipped_dead": skipped_dead, "available_after": self.available_budget()}
+        # Part 2f: Check new trainer releases with no sales yet once the day after release,
+        # only if the UK shop still has stock and spare budget remains above EMERGENCY_BUFFER.
+        rechecked = 0
+        if self.trainer_cache is not None and queued < want and self.available_budget() >= 2:
+            for row in self.trainer_cache.due_for_day_after_recheck(today=ts.date()):
+                if queued >= want or self.available_budget() < 2:
+                    break
+                if not row.uk_shop_url or not row.last_uk_price_gbp:
+                    self.trainer_cache.mark_rechecked(row.shoe_key)
+                    continue
+                try:
+                    status, _detail = await self._check_url(row.uk_shop_url)
+                except Exception:
+                    status = "unchecked"
+                if status in DEAD_STATUSES:
+                    self.trainer_cache.mark_rechecked(row.shoe_key)
+                    rechecked += 1
+                    skipped_dead += 1
+                    self.stats["recheck_oos"] += 1
+                    continue
+                lead = NormalizedLead(
+                    guild_name="Day-After Release Check",
+                    channel_name="sneaker-recheck",
+                    channel_id="",
+                    message_id=f"recheck-{row.shoe_key}",
+                    timestamp=ts.isoformat(),
+                    unified_text=f"Title: {row.title}\nPrice: £{row.last_uk_price_gbp:.2f}\nURL: {row.uk_shop_url}",
+                    urls=[row.uk_shop_url],
+                    dedup_hash=f"recheck-{row.shoe_key}-{ts.strftime('%Y%m%d')}",
+                    item_fingerprint=f"recheck-{row.shoe_key}",
+                )
+                if self.worker_pool.enqueue_nowait(lead):
+                    self.trainer_cache.mark_rechecked(row.shoe_key)
+                    rechecked += 1
+                    queued += 1
+                    self.stats["rechecked"] += 1
+
+        return {"queued": queued, "skipped_dead": skipped_dead, "rechecked": rechecked, "available_after": self.available_budget()}
 
     async def start(self) -> None:
         if self._task is None:
