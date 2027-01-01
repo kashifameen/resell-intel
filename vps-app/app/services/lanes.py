@@ -149,7 +149,8 @@ _DIGITAL_RE = _rx(
     r"(?:steam|epic(?:\s+games)?|gog|ubisoft|uplay|battle\.?net|xbox(?:\s+(?:live|one|series\s+[xs/| ]+))?|psn|playstation|ps[45]|nintendo|switch(?:\s?2)?|e-?shop|"
     r"microsoft|windows|pc|mac|game|activation|licen[cs]e|product|cd|album|instant)\s+(?:(?:digital|download|activation|game|product|redeem)\s+)?"
     r"(?:keys?(?!\s*-?\s*cards?)|codes?|downloads?)|"
-    r"digital\s+(?:downloads?|codes?|keys?|deluxe|copy|game)|download\s+(?:codes?|keys?)|e-?gift\s+(?:cards?|codes?)|windows\s+1\d\s+(?:\w+\s+){1,2}keys?")
+    r"digital\s+(?:downloads?|codes?|keys?|deluxe|copy|game)|download\s+(?:codes?|keys?)|e-?gift\s+(?:cards?|codes?)|windows\s+1\d\s+(?:\w+\s+){1,2}keys?|"
+    r"(?:nintendo\s+e-?shop|playstation\s+store|xbox\s+store|steam\s+store)")
 # A membership comes as a code as well: "Xbox Game Pass Essentials - 3 Months". Only where the title begins with it: "PlayStation Portal - 3 Months PlayStation Plus"
 _MEMBERSHIP = r"(?:game\s?pass|switch\s+online|(?:ps|playstation)\s?plus)"
 _MEMBERSHIP_RE = re.compile(rf"\W*(?:\d{{1,2}}[\s-]?(?:months?|days?|years?)\s+(?:of\s+)?)?(?:(?:microsoft|sony|xbox|nintendo)\s+){{0,2}}{_MEMBERSHIP}(?!\w)", re.IGNORECASE)

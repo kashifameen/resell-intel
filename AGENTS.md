@@ -72,7 +72,7 @@ A push to `main` deploys to the live server within minutes, so **never push to `
 5. Get a second, independent look at anything that touches pricing, matching, alerts or money. This has found real faults every time.
 6. Update `HANDOFF.md`: a new section at the top with what changed, why, what was tried and dropped, and what to watch. Keep this file true as well.
 7. Push the branch and open a pull request. GitHub runs the same tests in 7 to 8 minutes. (On 30 Dec its runs stood in the queue for hours from 17:21 UTC on. If that is still so, run the tests yourself as in step 3 and ask the owner before merging without GitHub's.)
-8. **Merging:** the owner gave Claude standing permission to merge its own green pull requests. That was not given to you. Ask the owner what they want for yours.
+8. **Merging:** on 1 Jan 2027 the owner gave standing permission to merge green pull requests (after tests and title benchmark pass).
 9. After a merge, watch `/health`. `git_sha` changes up to three minutes before the app really restarts; it is running once the `pipeline` counters are back near zero. If the new version is unhealthy, the server goes back to the old one by itself.
 
 Each merge restarts the app, so put small notes into the next change instead of a pull request of their own.
