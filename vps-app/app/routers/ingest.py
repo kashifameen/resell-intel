@@ -296,7 +296,13 @@ async def _check_restock_waves(app, payload: IngestPayload) -> bool:
 
 async def handle_payload(app, payload: IngestPayload) -> dict:
     _flips_say(app, payload)
-    parts = split_products(payload)
+    if (af := getattr(app.state, "active_flips", None)) is not None:
+        _t, _u = flatten_payload(payload)
+        af.hear(payload.channel_name, _t, _u)
+    from app.services.argos_stock import split_argos_stock_payload
+
+    argos_parts = split_argos_stock_payload(payload, app.state.session_factory, getattr(app.state, "price_history", None))
+    parts = argos_parts if argos_parts else split_products(payload)
     results = []
     for part in parts:
         if await _check_restock_waves(app, part):
@@ -396,7 +402,9 @@ def _topps_dates(app, payload: IngestPayload) -> str:
 
             with app.state.session_factory() as db:
                 rt = snapshot_settings(get_or_create_runtime_settings(db, app.state.settings))
-            topps_calendar.take_staff(calendar, payload.content or "", text, urls, posted, runtime_settings=rt)
+            kept_n, _ = topps_calendar.take_staff(calendar, payload.content or "", text, urls, posted, runtime_settings=rt)
+            if kept_n:
+                return f"staff drop reminders ({kept_n})"
         return ""
     except Exception as exc:  # a reminder that cannot be kept must never stop a post being analysed
         logger.warning("Could not keep the date of a release: %s", exc)
@@ -650,12 +658,21 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             worker_pool.stats["ingest_weak_channel_clothes"] += 1
             return {"status": "ignored", "reason": weak}
         free_only = free_only or weak
+    from app.services.active_flips import is_restock_post
+
+    af = getattr(app.state, "active_flips", None)
+    active_restock = bool(
+        af is not None
+        and post is not None
+        and is_restock_post(lead.unified_text, payload.channel_name)
+        and af.matches(post.title, lead.unified_text, payload.channel_name)
+    )
     if free_only and not settings.deal_ai_enabled and comps_api is not None and (
             comps_api.has_spare() or lane_room
-            or (post is not None and (is_hyped_offer(post.title, post.product_url or "", lead.unified_text) or _release_box(post, lead.unified_text))
+            or (post is not None and (is_hyped_offer(post.title, post.product_url or "", lead.unified_text) or _release_box(post, lead.unified_text) or active_restock)
                 and comps_api.paid_plan)):
-        # weaker channels are priced on arrival too, while the searches let out so far today allow it. A hyped post always goes
-        # to the worker: if it may not be searched for now, that is written down and the hourly check gets it
+        # weaker channels are priced on arrival too, while the searches let out so far today allow it. A hyped post or active-flips
+        # restock always goes to the worker ahead of ordinary posts (within existing daily caps and the 60% reserve)
         free_only = ""
         worker_pool.stats["ingest_weak_channel_checked_now"] += 1
     if free_only and _ask_ebay_first(worker_pool, settings, comps_api, lead):

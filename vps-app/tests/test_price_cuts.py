@@ -119,7 +119,10 @@ def sold(price):
 
 
 def test_the_few_sales_ebay_has_are_believed(cuts):
-    assert tell(cuts, too_few_sales=True) == ""  # it was asked, and nobody has sold one
+    assert tell(cuts, too_few_sales=True)  # 70%+ off known make still tells the user marked "eBay could not settle the price"
+    assert "eBay could not settle the price" in hit_alert(cuts.heard[-1])[1]
+    cuts._told.clear()
+    cuts.heard.clear()
     assert tell(cuts, too_few_sales=True, few_sales=[sold(14)]) == ""
     assert tell(cuts, too_few_sales=True, few_sales=[sold(24), sold(31)])
     assert "If it sells for £24, what the cheapest of its few eBay sales made" in cuts.heard[0].note and "Only 2 eBay UK sales found" in cuts.heard[0].note

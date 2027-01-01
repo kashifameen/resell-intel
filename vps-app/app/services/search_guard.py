@@ -124,7 +124,14 @@ class SearchGuard:
         return not self._held(channel) if is_strict(channel) else self.is_proven(channel)
 
     def _favoured(self, channel: str, title: str, url: str = "") -> bool:
-        return self._proven(channel) or (not is_strict(channel) and (opens_reserve(title, url) or is_release_box(title)))
+        if self._proven(channel):
+            return True
+        if is_strict(channel):
+            return False
+        if opens_reserve(title, url) or is_release_box(title):
+            return True
+        af = getattr(self, "active_flips", None)
+        return bool(af is not None and af.matches(title))
 
     def never(self, channel: str) -> bool:
         """A channel whose posts get no paid search of any kind."""

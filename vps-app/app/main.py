@@ -266,7 +266,11 @@ def create_app(
     market_check = MarketCheck(comps_api, app_settings, session_factory)
     from app.services.search_guard import SearchGuard
 
+    from app.services.active_flips import ActiveFlips
+
+    active_flips = ActiveFlips(Path(app_settings.version_file_path).with_name("active_flips.json") if app_settings.version_file_path else None)
     search_guard = SearchGuard(app_settings, session_factory, is_proven=lambda name: channel_picker.is_proven(name))
+    search_guard.active_flips = active_flips
     worker_pool.fast_price.guard = search_guard
     comps_api.set_aside, comps_api.spare_used = search_guard.set_aside, search_guard.spare_used
     comps_api.shops_now = search_guard.shops_now
@@ -645,6 +649,7 @@ def create_app(
     application.state.lego_facts = lego_facts
     application.state.long_holds = long_holds
     application.state.drop_calendar = drop_calendar
+    application.state.active_flips = active_flips
     application.state.merchant_feeds = merchant_feeds
     application.state.free_screener = free_screener
     application.state.raffle_scanner = raffle_scanner
