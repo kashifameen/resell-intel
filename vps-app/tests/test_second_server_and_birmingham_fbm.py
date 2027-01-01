@@ -201,3 +201,62 @@ def test_fb_marketplace_classification_retailer_and_reprice_preservation(app):
     with app.state.session_factory() as db:
         assert db.get(Deal, "fbm-bham-1").status == "new"
         assert db.get(Deal, "vinted-1").status == "passed"
+
+
+def test_source_group_badge_labels_main_and_second_server_privately(app, client):
+    app.state.settings.second_server = "Partner Group Alpha"
+    with app.state.session_factory() as db:
+        db.add(
+            Deal(
+                id="src-main-1",
+                guild_name="Main Server",
+                title="LEGO 75367 Venator",
+                retailer="John Lewis",
+                buy_url="https://www.johnlewis.com/lego-75367/p1",
+                buy_price_gbp=350.0,
+                avg_sold_price_gbp=520.0,
+                fee_amount_gbp=0.0,
+                net_profit_gbp=160.0,
+                net_roi_pct=45.7,
+                qualified=True,
+                status="new",
+                channel_name="lego-deals",
+            )
+        )
+        db.add(
+            Deal(
+                id="src-second-1",
+                guild_name="Second server",
+                title="Milwaukee M18 Combi Drill",
+                retailer="FB Marketplace",
+                buy_url="https://www.facebook.com/marketplace/item/11223344/",
+                buy_price_gbp=85.0,
+                avg_sold_price_gbp=160.0,
+                fee_amount_gbp=0.0,
+                net_profit_gbp=70.0,
+                net_roi_pct=82.4,
+                qualified=True,
+                status="new",
+                source_platform="facebook_marketplace",
+                channel_name="fb-marketplace",
+            )
+        )
+        db.commit()
+
+    # Signed-in user sees "Resell Intel" for main deals and their configured second server name for second-server deals
+    feed_html = client.get("/").text
+    assert "Resell Intel" in feed_html
+    assert "Partner Group Alpha" in feed_html
+
+    report_second = client.get("/reports/src-second-1").text
+    assert "Partner Group Alpha" in report_second
+
+    # Helper hides second server's configured name from guests
+    badge_fn = app.state.templates.env.globals["source_group_badge"]
+    with app.state.session_factory() as db:
+        d_main = db.get(Deal, "src-main-1")
+        d_second = db.get(Deal, "src-second-1")
+        assert badge_fn(d_main, is_guest=False) == {"label": "Resell Intel", "is_second": False}
+        assert badge_fn(d_second, is_guest=False) == {"label": "Partner Group Alpha", "is_second": True}
+        assert badge_fn(d_second, is_guest=True) == {"label": "Second server", "is_second": True}
+

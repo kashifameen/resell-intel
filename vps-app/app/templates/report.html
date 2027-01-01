@@ -34,6 +34,8 @@
 <section class="rounded-2xl border p-5 sm:p-6 shadow-2xl {% if deal.qualified %}glass-qualified border-emerald-500/40 shadow-emerald-500/10{% else %}glass-disqualified border-rose-500/50 shadow-rose-950/20{% endif %}">
   <div class="flex flex-wrap items-center gap-1.5">
     {% if deal.qualified %}<span class="badge badge-good">QUALIFIED FLIP</span>{% else %}<span class="badge badge-bad">✕ DISQUALIFIED</span>{% endif %}
+    {% set _src = source_group_badge(deal, is_guest) if source_group_badge is defined else {"label": "Resell Intel", "is_second": false} %}
+    <span data-source-group class="badge {% if _src.is_second %}border-violet-400/50 bg-violet-500/20 text-violet-200{% else %}border-emerald-500/30 bg-emerald-500/10 text-emerald-200{% endif %}">{{ _src.label }}</span>
     {% if deal.stock_urgency %}<span class="badge badge-flat">{{ deal.stock_urgency }}</span>{% endif %}
     <span class="badge badge-flat">{{ deal.retailer }}</span>
     <span class="badge badge-flat font-normal">#{{ deal.channel_name }}</span>
