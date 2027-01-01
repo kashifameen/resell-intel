@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import select
 
 from app.auth import get_current_user, login_redirect
@@ -20,6 +20,8 @@ GROUPS = {"buy": GOOD, "fair": FAIR, "check": UNKNOWN, "slow": SLOW, "dear": NO,
 @router.get("/holds", response_class=HTMLResponse)
 def holds_page(request: Request):
     """Not "async": it reads the LEGO deals of two weeks, and nothing else may wait for that."""
+    if not getattr(request.app.state.settings, "long_term_holds_enabled", False):
+        return RedirectResponse(url="/", status_code=302)
     user = get_current_user(request)
     if user is None:
         return login_redirect(request)
@@ -35,6 +37,8 @@ def holds_page(request: Request):
 @router.get("/holds/{number}", response_class=HTMLResponse)
 def hold_report_page(number: str, request: Request, deal: str = ""):
     """``?deal=``: at the price of this deal where that still stands, for a link from its own report."""
+    if not getattr(request.app.state.settings, "long_term_holds_enabled", False):
+        return RedirectResponse(url="/", status_code=302)
     user = get_current_user(request)
     if user is None:
         return login_redirect(request)

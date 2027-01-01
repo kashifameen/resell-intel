@@ -28,7 +28,7 @@
   {% for key, label in [("all", "Live"), ("high_value", "High value & fast"), ("gems", "Gems"), ("near_miss", "Near misses"), ("watching", "Watching"), ("bought", "Bought"), ("passed", "Dismissed"), ("scans", "My scans"), ("disqualified", "Disqualified")] if not is_guest or key in ("all", "high_value", "gems", "near_miss", "disqualified") %}
   <a href="{{ address(view=key) }}" class="tab" {% if active_filter == key or (key == 'all' and active_filter == 'high_roi') %}aria-current="page"{% endif %}>{{ label }}</a>
   {% endfor %}
-  {% if not is_guest %}<a href="/holds" class="tab">Long-term holds</a>{% endif %}
+  {% if long_term_holds_enabled and not is_guest %}<a href="/holds" class="tab">Long-term holds</a>{% endif %}
   {% if current_user and current_user.is_admin %}<a href="{{ address(view='gone') }}" title="Deals hidden because the buy link sold out or the listing ended" class="tab" {% if active_filter == 'gone' %}aria-current="page"{% endif %}>Sold out{% if gone_count %} <span class="font-mono text-xs text-slate-500">{{ gone_count }}</span>{% endif %}</a>{% endif %}
   {% if active_filter in ('all', 'high_roi', 'gems') %}<a href="{{ address() }}&hide_dq={{ '0' if hide_disqualified else '1' }}" title="Remembered on this device" class="tab ml-auto font-medium">{{ "Show disqualified too" if hide_disqualified else "Hide disqualified" }}</a>{% endif %}
 </nav>
@@ -39,7 +39,7 @@
   <input type="hidden" name="filter" value="{{ active_filter }}" />
   <div class="flex items-center gap-2">
     <label class="relative min-w-0 flex-1"><span class="sr-only">Search the deals</span><span class="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-slate-500">{{ icon("search", 16) }}</span><input type="search" name="q" id="feedSearch" value="{{ search_q }}" placeholder="Search deals" autocomplete="off" class="field pl-8" /></label>
-    <label class="shrink-0"><span class="sr-only">Order</span><select name="sort" id="feedSort" class="field w-auto">{% for key, label in [("newest", "Newest"), ("value", "Best eBay value"), ("profit", "Profit"), ("roi", "ROI"), ("speed", "Sales speed"), ("confidence", "Confidence")] %}<option value="{{ key }}" {% if active_sort == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <label class="shrink-0"><span class="sr-only">Order</span><select name="sort" id="feedSort" class="field w-auto">{% for key, label in [("newest", "Newest"), ("value", "Best eBay value"), ("profit", "Profit"), ("roi", "Return % (ROI)"), ("speed", "Sales speed"), ("confidence", "Confidence")] %}<option value="{{ key }}" {% if active_sort == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
     <button type="button" id="feedMore" aria-expanded="false" aria-controls="feedFilters" class="btn btn-icon lg:hidden" aria-label="Filters">{{ icon("filter") }}</button>
     <noscript><button type="submit" class="btn">Go</button></noscript>
   </div>

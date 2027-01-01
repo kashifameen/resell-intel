@@ -27,6 +27,7 @@ FACTS = {"77037": SetFacts("77037", "Aloy & Varl vs. Shell-Walker & Sawtooth", 2
 def shelf(app):
     """The app, with two sets that LEGO is about to stop making."""
     app.state.settings.retiring_lego_enabled = True
+    app.state.settings.long_term_holds_enabled = True
     app.state.lego_facts._sets = copy.deepcopy(FACTS)
     going(app, "77037", ALOY, 39.99)
     going(app, "75367", VENATOR, 559.99)
@@ -405,6 +406,7 @@ def test_what_the_user_took_off_or_muted_is_gone_from_it(client, shelf):
 
 
 def test_switched_off_and_empty(client, app):
+    app.state.settings.long_term_holds_enabled = True
     app.state.settings.retiring_lego_enabled = True
     app.state.retiring_lego.state["known"] = {}
     assert "Nothing to hold yet" in page_of(client, "/holds")

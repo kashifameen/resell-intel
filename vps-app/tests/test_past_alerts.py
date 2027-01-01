@@ -50,6 +50,8 @@ def kept(app):
 
 
 def watch(app, **more):
+    if more.get("source", "retiring") == "retiring":
+        app.state.settings.long_term_holds_enabled = True
     with app.state.session_factory() as db:
         row = WatchItem(**{**dict(user_id=me(app), kind="sku", term="LEGO 77037", product_key="lego:77037", source="retiring", note=ALOY, target_price_gbp=27.99, rrp_gbp=39.99), **more})
         db.add(row)
@@ -196,6 +198,7 @@ def test_a_list_that_cannot_be_written_does_not_stop_the_alert(app, phone, monke
 
 
 def test_one_message_about_many_names_them_all(app, client, phone):
+    app.state.settings.long_term_holds_enabled = True
     login(client)
     hits = [WatchHit(n, me(app), f"LEGO {75400 + n}", 70.0, f"LEGO Star Wars {75400 + n} Café <b>", 69.0 + n, None, f"https://www.lego.com/p/{n}", "LEGO", "x", "retiring", rrp_gbp=100.0) for n in range(8)]
     asyncio.run(app.state.worker_pool.watchlist.send_all(hits, "LEGO"))

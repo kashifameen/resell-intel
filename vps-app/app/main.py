@@ -367,6 +367,7 @@ def create_app(
 
     retiring_lego = release_radar.retiring = RetiringLego(app_settings, auto_watch, watchlist)
     watchlist.retiring_on = lambda: app_settings.retiring_lego_enabled
+    watchlist.holds_on = lambda: bool(app_settings.long_term_holds_enabled)
     retiring_lego.remember_watched(session_factory)
     from app.services.lego_facts import LegoFacts
 
@@ -598,9 +599,20 @@ def create_app(
     from app.services.second_server import OWN, ServerCompare
 
     application.state.server_compare = ServerCompare(session_factory, app_settings)
+    from app.services.trainer_pricing import TrainerValueCache, trainer_card_summary
+
+    application.state.trainer_cache = TrainerValueCache(session_factory)
+    if getattr(worker_pool, "fast_price", None) is not None:
+        worker_pool.fast_price.trainer_cache = application.state.trainer_cache
     from app.services.late_sweep import LateDaySweep
 
-    application.state.late_sweep = LateDaySweep(session_factory, app_settings, worker_pool, comps_api)
+    application.state.late_sweep = LateDaySweep(
+        session_factory,
+        app_settings,
+        worker_pool,
+        comps_api,
+        trainer_cache=application.state.trainer_cache,
+    )
     from app.services import demand, streetwear
 
     application.state.demand = demand.Demand(session_factory)
@@ -641,7 +653,12 @@ def create_app(
     application.state.reanalyzing = {}  # deal id -> {done, ok, message} for the report page
     application.state.env_integration_defaults = env_integration_defaults
     application.state.oauth_http_client = None  # tests inject an httpx.AsyncClient(MockTransport)
-    application.state.templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+    application.state.templates = Jinja2Templates(
+        directory=str(TEMPLATES_DIR),
+        context_processors=[
+            lambda req: {"long_term_holds_enabled": bool(getattr(req.app.state.settings, "long_term_holds_enabled", False))}
+        ],
+    )
     from app.static_files import mount_static
 
     application.state.templates.env.globals["static_url"] = mount_static(application)
@@ -650,6 +667,9 @@ def create_app(
     application.state.templates.env.globals["ebay_sold_query_url"] = ebay_sold_query_url
     application.state.templates.env.globals["code_note"] = code_note
     application.state.templates.env.globals["needs_unposted_code"] = needs_unposted_code
+    application.state.templates.env.globals["trainer_card_summary"] = (
+        lambda deal, rt=None: trainer_card_summary(deal, rt, application.state.trainer_cache)
+    )
     application.state.templates.env.globals["cart_link"] = cart_link
     application.state.templates.env.globals["codes_of"] = codes_of
     application.state.templates.env.globals["model_note"] = model_note
