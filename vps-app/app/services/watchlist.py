@@ -156,6 +156,7 @@ class Watchlist:
         self._loaded_at = 0.0
         self.auto_on: Callable[[], bool] = lambda: True  # the auto-watchlist's switch (set in main.py)
         self.retiring_on: Callable[[], bool] = lambda: True  # the same for the LEGO sets that retire soon
+        self.holds_on: Callable[[], bool] = lambda: True  # whether long-term hold alerts are enabled (set in main.py)
         self._by_key: dict[str, float] = {}  # product key -> the highest target of any entry the app priced or added by it
         self._targets: dict[str, float] = {}  # product key -> the highest target of the app's own LEGO entries
         self._recent: dict[tuple[int, str], tuple[float, float | None]] = {}  # (entry, page) -> when it alerted, at what price
@@ -173,6 +174,8 @@ class Watchlist:
 
     async def send(self, hit: WatchHit) -> bool:
         """Send one hit's alert. If it did not arrive, the usual deal alert for the same thing is not held back."""
+        if hit.source == "retiring" and not self.holds_on():
+            return False
         if await self._kept_back(hit):
             return False
         return await self._send(hit)
@@ -244,6 +247,8 @@ class Watchlist:
         by_user: dict[int, list[WatchHit]] = {}
         too_dear: list[WatchHit] = []
         for hit in hits:
+            if hit.source == "retiring" and not self.holds_on():
+                continue
             if hit.source and await self._asked(self.muted, hit):
                 continue
             if await self._kept_back(hit):

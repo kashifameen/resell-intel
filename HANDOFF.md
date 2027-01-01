@@ -1,6 +1,14 @@
 # Handover: Resell Intel
 
-_Last updated: 30 Dec 2026, night. Newest first: High-ROI flip capture suite (Pre-Ranker Fast-Pass safety net + `/near-miss-log`, Zero-Waste Late-Day CompsAPI Sweep 21:00–23:30 UTC, Sniper Tier urgent alerts, and 72h Second-Wave Restock Pinning) on local branch `feat/high-roi-conversion` (not pushed/merged); high-value fast-selling eBay focus and upgraded two-server comparison on `antigravity/resell-value-and-server-compare`; the main Discord feed was gone from 16:46 to 19:32 UTC and is back (live, pull request 28, `1daaa07`). Update this file at the end of any session that changes things._
+_Last updated: 1 Jan 2027. Newest first: Long-Term Holds switched off at the owner's wish (`LONG_TERM_HOLDS_ENABLED=false`, branch `antigravity/part4-disable-long-term-holds`). Update this file at the end of any session that changes things._
+
+## Long-Term Holds switched off (1 Jan 2027 — owner's wish, do not develop further)
+
+The owner no longer wants the **Long-Term Holds** (`/holds`) feature. It is switched off by default (`LONG_TERM_HOLDS_ENABLED=false` in `app/config.py`) and **must not be developed further**.
+
+- **When off (default):** No menu entry (`base.html` top nav and mobile More sheet), no feed tab (`dashboard.html`), no welcome guide help text, no `"As a long-term hold"` block on deal reports (`routers/dashboard.py`), no `/holds` links in Watchlist or Past alerts, and no `"LONG-TERM HOLD"` (`source="retiring"`) alerts (`services/watchlist.py`). Visiting `/holds` or `/holds/{number}` redirects (`302`) to `/` (`routers/holds.py`).
+- **Kept untouched:** No database tables or rows were deleted. **Holdings** (`/holdings` — the owner's own stock) is completely untouched. The retiring LEGO list (`RETIRING_LEGO_ENABLED=true`) stays active for `services/fast_pass.py` so retiring LEGO sets that make a profit today still arrive as normal deals.
+- **Tests:** `tests/test_disable_long_term_holds_part4.py`, `tests/test_long_holds.py`, `tests/test_whole_set.py`, `tests/test_static_ui.py`, and `tests/title_benchmark.py` (0 wrong matches).
 
 ## High-ROI flip capture suite (30 Dec 2026 — branch `feat/high-roi-conversion`, local only)
 
