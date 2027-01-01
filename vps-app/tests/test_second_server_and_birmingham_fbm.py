@@ -317,3 +317,65 @@ def test_fast_price_skips_ebay_search_when_cex_value_is_posted(app, monkeypatch)
     assert result.roi.qualified is True
 
 
+def test_ebay_new_listings_channel_keeps_ebay_buy_url(app):
+    from app.services.monitor_embed import first_ebay_item_url, is_ebay_item_url, retailer_name
+    from app.services.product_memory import ProductMemory
+    from app.services.worker import get_or_create_runtime_settings, snapshot_settings
+
+    ebay_url = "https://www.ebay.co.uk/itm/296845123456"
+    assert is_ebay_item_url(ebay_url) is True
+    assert is_ebay_item_url("https://www.ebay.co.uk/sch/i.html?_nkw=pokemon") is False
+    assert retailer_name(ebay_url) == "eBay UK"
+
+    # Seed an older retail deal (G3toys) in DB so ProductMemory matches it
+    with app.state.session_factory() as db:
+        db.add(
+            Deal(
+                id="g3toys-30th-upc",
+                guild_name="Main",
+                title="Pokémon TCG 30th Celebration Ultra Premium Collection - Day (sealed)",
+                retailer="G3toys",
+                buy_url="https://www.g3toys.co.uk/product/pokemon-30th-upc-day",
+                buy_price_gbp=169.99,
+                avg_sold_price_gbp=335.0,
+                fee_amount_gbp=0.0,
+                net_profit_gbp=158.51,
+                net_roi_pct=93.2,
+                qualified=True,
+                status="new",
+                link_status="sold",
+                price_basis="verified",
+                channel_name="pokemon-restocks",
+            )
+        )
+        db.commit()
+        rt = snapshot_settings(get_or_create_runtime_settings(db, app.state.settings))
+        rt.platform_fee_pct = 0.0
+        rt.min_roi_pct = 25.0
+
+    lead, reason = normalize_ingest_payload(
+        IngestPayload(
+            guild_name="Second server",
+            channel_name="🔔｜ebay-tcg-new-listings",
+            channel_id="ebay-tcg-1",
+            message_id="m-ebay-30th-upc",
+            embeds=[
+                {
+                    "title": "Pokémon TCG 30th Celebration Ultra Premium Collection - Day (sealed)",
+                    "url": ebay_url,
+                    "fields": [{"name": "Price", "value": "£255.00"}],
+                }
+            ],
+        )
+    )
+    assert reason is None and lead is not None
+    assert first_ebay_item_url(lead.unified_text, lead.urls) == ebay_url
+
+    mem = ProductMemory(app.state.session_factory)
+    res = mem.handle(lead, rt)
+    assert res is not None and res.action == "deal" and res.deal is not None
+    assert res.deal.buy_url == ebay_url
+    assert res.deal.retailer == "eBay UK"
+
+
+

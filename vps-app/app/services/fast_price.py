@@ -125,6 +125,10 @@ class FastPrice:
             shop_title = post.title
             post.title = plain_title(post.title)  # "Booster Box (36x Packs)" is one box, not 36 things
         shop = (post.product_url if post else "") or first_shop_url(text, urls)
+        if not shop and "ebay" in (lead.channel_name or "").lower():
+            from app.services.monitor_embed import first_ebay_item_url
+
+            shop = first_ebay_item_url(text, urls)
         if is_euro_post(text, shop) and (post is None or streetwear.kind_of(post.title) == streetwear.SNEAKERS):
             lead.not_priced = "eu_shop_import_costs"
             lead.no_profit = True

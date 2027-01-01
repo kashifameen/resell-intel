@@ -411,10 +411,14 @@ class ProductMemory:
         """None = unknown product, analyse as usual."""
         from app.services.free_screen import parse_price
 
+        from app.services.monitor_embed import first_ebay_item_url
+
         text, urls = lead.unified_text or "", list(lead.urls or [])
         post = read_monitor_post(text, urls)
         price = (post.price if post and post.price else None) or parse_price(text)
         shop = (post.product_url if post else "") or first_shop_url(text, urls)
+        if not shop and "ebay" in (lead.channel_name or "").lower():
+            shop = first_ebay_item_url(text, urls)
         shop_name = (post.retailer if post and post.retailer else "") or (retailer_name(shop) if shop else "")
         if not price:
             return None

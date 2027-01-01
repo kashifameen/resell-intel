@@ -95,12 +95,35 @@ def canonical_shop_url(url: str) -> str:
     return url.rstrip(".,")
 
 
+_EBAY_ITEM_RE = re.compile(r"^https?://(?:www\.|m\.)?ebay\.(?:co\.uk|com)/itm/(?:[^/?#]+/)?\d{8,15}(?:[/?#]|$)", re.IGNORECASE)
+
+
+def is_ebay_item_url(url: str) -> bool:
+    """True only for direct eBay item listings (/itm/<id>), never /sch/ search or sold-comps helper links."""
+    return bool(_EBAY_ITEM_RE.match((url or "").strip()))
+
+
+def first_ebay_item_url(text: str, urls: list[str] | None = None) -> str:
+    """Return the embed's direct eBay /itm/ listing URL if present, else the first direct eBay item URL."""
+    for m in _EMBED_URL_RE.finditer(text or ""):
+        u = m.group(1).rstrip(".,)>]")
+        if is_ebay_item_url(u):
+            return u
+    for u in list(urls or []) + _URL_RE.findall(text or ""):
+        u = (u or "").rstrip(".,)>]")
+        if is_ebay_item_url(u):
+            return u
+    return ""
+
+
 def retailer_name(url: str) -> str:
     """The shop's name when its address is one the app knows, else the address itself, so a stranger can't borrow a name."""
     from app.services.local_marketplace import is_fb_marketplace_url
 
     if is_fb_marketplace_url(url):
         return "FB Marketplace"
+    if is_ebay_item_url(url):
+        return "eBay UK" if "ebay.co.uk" in (url or "").lower() else "eBay"
     return known_shop(url) or host_of(url).removeprefix("www.")
 
 

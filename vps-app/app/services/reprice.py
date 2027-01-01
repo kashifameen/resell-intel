@@ -210,7 +210,7 @@ def sweep_feed(session_factory: sessionmaker[Session]) -> dict:
     """Re-check every open shared deal with today's rules. Second-hand, single cards and eBay tracker posts go to
     Passed. A Buy link that points at an eBay/Vinted listing is swapped for the shop link in the post when there is
     one, and the deal is hidden when there is not (it was price data, not something to buy)."""
-    from app.services.monitor_embed import first_shop_url, is_shop_url, retailer_name
+    from app.services.monitor_embed import first_shop_url, is_ebay_item_url, is_shop_url, retailer_name
     from app.services.normalizer import is_ebay_tracker_post, is_second_hand, is_single_card
 
     from app.services.prefilter import is_bulky
@@ -236,7 +236,7 @@ def sweep_feed(session_factory: sessionmaker[Session]) -> dict:
                 reason = "tracker"
             elif is_bulky(deal.title or ""):
                 reason = "bulky"
-            elif buy and not is_shop_url(buy):
+            elif buy and not is_shop_url(buy) and not is_ebay_item_url(buy):
                 shop = first_shop_url(raw)
                 if shop:
                     deal.buy_url, deal.retailer = shop, retailer_name(shop)
