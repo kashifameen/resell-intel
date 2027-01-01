@@ -12,7 +12,9 @@ The owner asked to **forward deals from the second Discord server into the app w
   - Posts linking to `facebook.com/marketplace` or coming from a Facebook Marketplace channel are checked for a **Birmingham (UK)** location (Birmingham, immediate suburbs like Solihull/Sutton Coldfield/Edgbaston, or full UK `B` postcodes; US `Birmingham, AL` excluded; explicit `Location:` lines judged first).
   - Non-Birmingham Facebook Marketplace listings are dropped immediately as `fb_marketplace_not_birmingham` (zero AI / CompsAPI spend).
   - Birmingham Facebook Marketplace listings pass through for eBay UK price checks (`source_platform="facebook_marketplace"`, retailer `"FB Marketplace"`) and are preserved by `reprice.py`. Vinted, Depop, Gumtree, and all other second-hand platforms remain strictly blocked.
-- **Tests:** `tests/test_second_server_and_birmingham_fbm.py`, `tests/test_second_server.py`, `tests/test_channel_picker.py`, and `tests/title_benchmark.py` (0 wrong matches).
+- **Per-source deal badges (`main.py`, `deal_card.html`, `report.html`):** Every deal card and report shows a source badge (`Resell Intel` vs the owner's configured second-server name from Settings when signed in; guests only see `Second server`, never exposing the name in public code or pages).
+- **Skip eBay checks when a value is already posted (`services/posted_value.py`, `services/fast_price.py`, `services/price_basis.py`):** When a post already states a CeX Cash / CeX Value / CeX Voucher or explicit resale/eBay value (never RRP/Was), `FastPrice` prices it directly (`price_basis="posted_value"`, 0 eBay/CompsAPI searches spent) and only runs an eBay check when no resale value is listed.
+- **Tests:** `tests/test_second_server_and_birmingham_fbm.py`, `tests/test_second_server.py`, `tests/test_channel_picker.py`, `tests/test_fast_price.py`, and `tests/title_benchmark.py` (0 wrong matches).
 
 ## Part 3: Staff drop & draw reminders (1 Jan 2027 — `antigravity/part3-staff-drop-reminders`)
 

@@ -131,12 +131,15 @@ def classify_bundle(items: list[Any], *, web: bool = True) -> tuple[str, str]:
     return basis, "Each item priced separately and added up: " + "; ".join(parts) + "."
 
 
+POSTED_VALUE = "posted_value"
+
 LABELS = {
     VERIFIED: ("Real sales", "verified"),
     MIXED: ("Partly AI estimate", "mixed"),
     AI_ESTIMATE: ("AI estimate", "ai"),
     AI_FOUND: ("Found by Claude, not checked", "mixed"),
     ASK_ESTIMATE: (ASK_LABEL, "ask"),
+    POSTED_VALUE: ("Posted value", "mixed"),
 }
 
 

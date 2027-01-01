@@ -260,3 +260,60 @@ def test_source_group_badge_labels_main_and_second_server_privately(app, client)
         assert badge_fn(d_second, is_guest=False) == {"label": "Partner Group Alpha", "is_second": True}
         assert badge_fn(d_second, is_guest=True) == {"label": "Second server", "is_second": True}
 
+
+def test_posted_value_parser_handles_cex_resell_and_ignores_rrp():
+    from app.services.posted_value import extract_posted_resale_value
+
+    # CeX Cash preferred over CeX Voucher when both appear
+    v = extract_posted_resale_value("Price: £120\nCeX Voucher: £210\nCeX Cash: £175")
+    assert v is not None and v.value_gbp == 175.0 and v.label == "CeX Cash" and v.is_cex is True
+
+    # CeX Value alone
+    v2 = extract_posted_resale_value("Nintendo Switch OLED\nPrice: £130\nCeX Value: £195")
+    assert v2 is not None and v2.value_gbp == 195.0 and v2.label == "CeX Value" and v2.is_cex is True
+
+    # Range takes conservative lower bound
+    v3 = extract_posted_resale_value("Price: £50\nResell: £80-£100")
+    assert v3 is not None and v3.value_gbp == 80.0 and v3.is_cex is False
+
+    # Shop RRP / Was / Old Price / Retail MUST NOT count as a resale value
+    assert extract_posted_resale_value("Price: £50\nWas: £120\nRRP: £130\nRetail: £130") is None
+
+
+def test_fast_price_skips_ebay_search_when_cex_value_is_posted(app, monkeypatch):
+    import asyncio
+    from app.services import ebay_uk
+    from app.services.price_basis import POSTED_VALUE
+    from app.services.worker import get_or_create_runtime_settings, snapshot_settings
+
+    app.state.settings.fast_price_enabled = True
+    called = []
+
+    async def fail_if_searched(*args, **kwargs):
+        called.append(args)
+        raise AssertionError("eBay / CompsAPI search must NOT run when CeX value is already in the post")
+
+    monkeypatch.setattr(ebay_uk, "fetch_ebay_uk_sold_comps_checked", fail_if_searched)
+
+    lead, reason = normalize_ingest_payload(
+        _fb_payload(
+            title="PlayStation 5 Slim Console",
+            price="£250",
+            location="Birmingham, UK",
+            description="Good condition.\nCeX Value: £340",
+        )
+    )
+    assert reason is None and lead is not None
+
+    with app.state.session_factory() as db:
+        rt = snapshot_settings(get_or_create_runtime_settings(db, app.state.settings))
+
+    result = asyncio.run(app.state.worker_pool.fast_price.price(lead, rt))
+    assert result is not None
+    assert called == []  # 0 eBay searches spent!
+    assert result.research.price_basis == POSTED_VALUE
+    assert result.research.avg_sold_price_gbp == 340.0
+    assert result.roi.net_profit_gbp == 90.0  # £340 CeX - £250 buy (£0 fee, £0 postage)
+    assert result.roi.qualified is True
+
+
