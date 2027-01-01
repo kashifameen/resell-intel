@@ -331,6 +331,24 @@ async def sold_from_compsapi(query: str, *, max_items: int = 60) -> list[SoldCom
     return None if paid is None else _keep_paid(query, paid, "compsapi")[:max_items]
 
 
+APIFY_OVERFLOW_SECONDS = 55.0
+
+
+async def sold_from_apify(query: str, *, max_items: int = 60) -> list[SoldCompItem] | None:
+    """One Apify eBay UK sold check (zero CompsAPI spend), with full timeout for Apify actors."""
+    cached = _cache_get(query.strip(), max_items)
+    if cached is not None:
+        return cached
+    if APIFY is None or not APIFY.can_spend_sold():
+        return None
+    try:
+        paid = await asyncio.wait_for(APIFY.sold_comps(query), APIFY_OVERFLOW_SECONDS)
+    except asyncio.TimeoutError:
+        _record("apify_too_slow")
+        return None
+    return None if paid is None else _keep_paid(query, paid, "apify")[:max_items]
+
+
 async def _fetch_sold_direct(
     query: str,
     *,
