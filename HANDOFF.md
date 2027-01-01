@@ -1,6 +1,11 @@
 # Handover: Resell Intel
 
-_Last updated: 1 Jan 2027. Newest first: Phase 2 Apify 70/30 split & sold-price overflow (PR #44), Phase 1 CompsAPI leak & channel cap fixes (PR #43), preserve direct eBay `/itm/` buy links in `#ebay-*` listing channels (PR #42). Update this file at the end of any session that changes things._
+_Last updated: 1 Jan 2027. Newest first: Phase 3 second-server `no_shop_page` link recovery (PR #45), Phase 2 Apify 70/30 split & sold-price overflow (PR #44), Phase 1 CompsAPI leak & channel cap fixes (PR #43). Update this file at the end of any session that changes things._
+
+## Phase 3: Recover second-server `no_shop_page` product posts (1 Jan 2027 — `antigravity/phase3-second-server-links`)
+
+- **`second_server.py` (`product_in()`):** Falls back to `first_shop_url(text, urls)` and (for `#ebay-*` listing channels) `first_ebay_item_url(text, urls)` when `post.product_url` is blank, recovering the `#ebay-*` and non-standard embed posts that were being dropped as `second:no_shop_page` (24 of 52 product posts).
+- **Tests:** `tests/test_second_server.py`, `tests/test_second_server_and_birmingham_fbm.py`, and `tests/title_benchmark.py` (0 wrong matches).
 
 ## Phase 2: Activate idle Apify 70/30 split (1 Jan 2027 — `antigravity/phase2-activate-apify-split`)
 
