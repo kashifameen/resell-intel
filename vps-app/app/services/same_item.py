@@ -100,6 +100,7 @@ def _plain(text: str) -> str:
     t = without_box_count(just_one(re.sub(r"[®™©]", " ", fold(text).lower()))).replace("’", "'")
     t = re.sub(r"\binsta 360\b", "insta360", one_spelling(t))
     t = re.sub(r"\b(\d+)\s+(tb|gb)\b", r"\1\2", t)
+    t = re.sub(r"\b(\d+(?:\.\d+)?)\s*0z\b", r"\1oz", t)  # "25 0z" (zero typed for O) -> "25oz"
     t = _DOTTED_RE.sub(lambda m: m[0].replace(".", ""), t)
     return re.sub(r"\b(?:grand\s+theft\s+auto|gta)\s*(?:6|vi)\b", "gta vi", t)
 

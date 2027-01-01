@@ -1,6 +1,19 @@
 # Handover: Resell Intel
 
-_Last updated: 1 Jan 2027. Newest first: Part 3 staff drop & draw reminders (PR #37), Part 2 trainer pricing (PR #36), Part 1 trainer recognition (PR #35), and Long-Term Holds switched off (PR #38). Update this file at the end of any session that changes things._
+_Last updated: 1 Jan 2027. Newest first: 6 fixes from the 31 Dec 2026 refused-post audit (`antigravity/fix-31-dec-blocked-posts`). Update this file at the end of any session that changes things._
+
+## 31 Dec 2026 refused-post fixes (1 Jan 2027 — `antigravity/fix-31-dec-blocked-posts`)
+
+All search caps and the 60% reserve remain unchanged.
+
+1. **YETI `25 0z` typo & 70%+ off no-sales fallback (`same_item.py`, `price_cuts.py`):** `_plain()` normalises zero-for-O ounce typos (`"25 0z"` -> `"25oz"`). Known makes at 70%+ off that find no eBay sales still send a price-cut alert marked `"eBay could not settle the price"` instead of staying silent.
+2. **Amazon-sold 60%+ off known makes (`price_cuts.py`):** Well-known makes sold by Amazon itself (`Seller: Amazon`, not 3rd-party) at 60%+ off (e.g. `WD_BLACK SN770 2TB NVMe M.2 SSD`, £138.39 was £418.38) now qualify for one of the existing 8 daily price-cut searches even in weak / `below_bar` channels.
+3. **Half-price adult Retro Jordans (`streetwear.py`, `price_cuts.py`):** Adult Retro Jordans at under half their usual UK shop price (e.g. `Nike Air Jordan 3 Retro OG Trainers` at £68.40) pass `streetwear.edge()`, qualify for one of the same 8 daily price-cut searches, and show profit + return % (kids/GS and full-price pairs stay refused).
+4. **Argos in-store multi-SKU stock posts (`services/argos_stock.py`, `routers/ingest.py`):** `#argos-instore-stock-checker` / `#argos-instore` posts without prices are split per product, priced from the last known shop price for that SKU or product, and keep the shops with stock on the listing.
+5. **`#active-flips` restock priority (`services/active_flips.py`, `search_guard.py`, `routers/ingest.py`, `main.py`):** Tracks products posted in staff `#active-flips` so restocks of those products (e.g. `Nintendo Switch 2 Zelda 40th Anniversary` at EE UK) go ahead of ordinary posts for a search within existing caps and reserve.
+6. **`#online-flips` `__Tomorrow__` lists (`topps_calendar.py`, `routers/ingest.py`):** Splits multi-product `__Tomorrow__` lists into one DropCalendar reminder per product with staff retail/resale figures marked `"staff estimate"`, and stops `raffle_lead` from swallowing them as `raffle_unclear`.
+
+- **Tests:** `tests/test_31_dec_blocked_fixes.py`, `tests/test_price_cuts.py`, `tests/test_staff_drop_reminders_part3.py`, `tests/test_streetwear.py`, and `tests/title_benchmark.py` (0 wrong matches).
 
 ## Part 3: Staff drop & draw reminders (1 Jan 2027 — `antigravity/part3-staff-drop-reminders`)
 

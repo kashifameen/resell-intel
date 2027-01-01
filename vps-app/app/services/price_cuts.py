@@ -119,8 +119,21 @@ def _alike(title: str, other: str) -> float:
     return len(words & words_) / min(len(words), len(words_))
 
 
+def _is_half_price_retro(post: MonitorPost) -> bool:
+    from app.services.streetwear import is_half_price_retro_jordan
+
+    return is_half_price_retro_jordan(post.title or "", post.price, post.was_price)
+
+
+def _is_amazon_self_cut(post: MonitorPost, text: str, urls: list[str]) -> bool:
+    """Well-known make sold by Amazon itself at 60%+ off gets one of the existing daily price-cut searches."""
+    if not (post.product_url and "amazon." in post.product_url.lower() and post.seller and "amazon" in post.seller.lower()):
+        return False
+    return is_great_cut(post, text, urls, 60.0)
+
+
 def _can_be_sold_on(post: MonitorPost, text: str, urls: list[str]) -> bool:
-    """New, small, no clothes, and at a shop the app knows."""
+    """New, small, no clothes (except half-price adult Retro Jordans), and at a shop the app knows."""
     if not (post.title and post.product_url and post.price):
         return False
     if "amazon." in post.product_url and post.seller and "amazon" not in post.seller.lower():
@@ -129,6 +142,8 @@ def _can_be_sold_on(post: MonitorPost, text: str, urls: list[str]) -> bool:
         return False  # the link is the deal site's own page, so it says nothing about the shop
     if may_be_accessory(post.title, post.product_url):
         return False  # "LEGO 10497 Galaxy Explorer Stand": what the set sells for says nothing about it
+    if _is_half_price_retro(post):
+        return bool(known_shop(post.product_url) and not is_bulky(post.title))
     return bool(known_shop(post.product_url) and not no_goods(post.title) and not is_bulky(post.title) and not is_clothing_post(text, urls)
                 and not never_worth(post.title, post.price, post.product_url))
 
@@ -166,7 +181,7 @@ class PriceCuts:
         """A big price cut that would be told now with a guess of what it sells for: eBay is asked first (the user, 29 Dec 2026, about a coffee
         grinder: "Why did this not go via eBay to check price", and "yes, check big price cuts on eBay first"). Never raises."""
         try:
-            if self.settings.price_cut_searches_per_day <= 0 or (found := self._new(lead, None)) is None or not found[2]:
+            if self.settings.price_cut_searches_per_day <= 0 or (found := self._new(lead, None, for_search=True)) is None or not found[2]:
                 return False
             post, title, _ = found
             return bool(self._who(title, post, min(self._guesses(title, post)), one=one_each(f"{post.title} {title}", lead.unified_text, lead.channel_name)))
@@ -177,19 +192,23 @@ class PriceCuts:
     def _guesses(self, title: str, post: MonitorPost) -> list[float]:
         """What it may sell for when eBay was not asked: a part of its old price, or what another shop asks for it."""
         asks = [a["price"] for a in self.history.asks(title, post.retailer or "") if a.get("shop") != "HotUKDeals"] if self.history is not None else []
-        return [post.was_price * SELLS_FOR, *asks]
+        usual = post.was_price or (200.0 if _is_half_price_retro(post) else 0.0)
+        return [usual * SELLS_FOR, *asks]
 
-    def _new(self, lead: NormalizedLead, known: Known | None) -> tuple[MonitorPost, str, bool] | None:
+    def _new(self, lead: NormalizedLead, known: Known | None, *, for_search: bool = False) -> tuple[MonitorPost, str, bool] | None:
         """The offer, its name and whether it is a big cut, when it is one to tell of and was not told yet."""
         most, text, urls = self.settings.price_cut_alerts_per_day, lead.unified_text, list(lead.urls or [])
         post = read_monitor_post(text, urls) or read_plain_post(text, urls) if most > 0 else None  # or typed by a person
         if post is None:
             return None
+        retro = _is_half_price_retro(post)
         cut = is_great_cut(post, text, urls, self.settings.price_cut_min_off_pct)
+        if not cut and for_search:
+            cut = _is_amazon_self_cut(post, text, urls) or (retro and _can_be_sold_on(post, text, urls))
         if not cut and not (known is not None and known.sells and _can_be_sold_on(post, text, urls)):
             return None
         title = plain_title(full_title(post.title, text, post.product_url))
-        if not title or no_goods(title):
+        if not title or (no_goods(title) and not retro):
             return None  # the post contradicts itself ("100ml", then "Size: 30ml"), or its fields say "Strap only"
         today, now = datetime.now(LONDON).date().isoformat(), time.time()
         self._told = [t for t in self._told if now - t["at"] < REMEMBERED_DAYS * 86400]
@@ -206,8 +225,8 @@ class PriceCuts:
         (post, title, cut), text = found, lead.unified_text
         today, now = datetime.now(LONDON).date().isoformat(), time.time()
         sales = sorted(s.price_gbp for s in lead.seen_sales or lead.few_sales if s.price_gbp > 0)
-        if known is None and lead.too_few_sales and not sales:
-            return ""  # eBay was asked and nobody has sold one: hardly a make people look for
+        if known is None and lead.too_few_sales and not sales and not cut:
+            return ""  # eBay was asked and nobody has sold one (70%+ off known makes still alert marked "eBay could not settle the price")
         if known is not None:  # no guess is needed
             count = known.in_30_days
             value, basis = known.sold_for, "its last checked price" if known.real else "an estimate"
@@ -220,7 +239,7 @@ class PriceCuts:
             basis = ("what the cheapest of its few eBay sales made" if len(sales) < 3 else f"what at least half of its {len(sales)} eBay sales made") if value in made else \
                 "the lowest price another UK shop asks" if value in asks else f"{SELLS_FOR * 100:.0f}% of its old price"
             checked = (f"Only {len(sales)} eBay UK sale{'' if len(sales) == 1 else 's'} found" if 0 < len(sales) < 3 else f"{len(sales)} eBay UK sales seen, £{sales[0]:.0f} to £{sales[-1]:.0f}" if sales
-                       else "eBay could not settle what it sells for" if lead.searched else "Not checked on eBay") + ": look at what it sells for before you buy several"
+                       else "eBay could not settle the price" if (lead.searched or lead.too_few_sales) else "Not checked on eBay") + ": look at what it sells for before you buy several"
         doubtful = known is None and value > post.price * MAX_MARKUP  # a £34 speaker that "was £260" never was: the maker asks £55 for it
         doubt = "Its old price looks too high to be true, so no profit is named here" if not sales or median_low(sales) <= post.price * MAX_MARKUP else \
             f"It seems to sell for over {MAX_MARKUP:.0f} times this price: make sure it is the same thing. No profit is named here"
@@ -237,11 +256,12 @@ class PriceCuts:
                 logger.info("A price cut was sold out before it could be told: %s", title[:80])
                 return ""
             for user_id, profit, over_bar in self._who(title, post, value, known=known is not None, one=one):  # again: another alert may have gone out meanwhile
+                roi_pct = round((profit / post.price) * 100.0) if post.price > 0 else 0
                 sent = await self._tell(WatchHit(
                     item_id=0, user_id=user_id, term=title, target_price_gbp=None, title=title, price_gbp=post.price, was_price_gbp=post.was_price, url=post.product_url,
                     shop=post.retailer or known_shop(post.product_url), channel_name=lead.channel_name, source="cut", tag="" if cut else "WORTH BUYING SEVERAL", profit_gbp=None if doubtful else profit,
                     note="\n".join(line for line in (
-                        doubt if doubtful else f"If it sells for £{value:.0f}, {basis}, you make about £{profit:.0f} each after fees and postage", checked,
+                        doubt if doubtful else f"If it sells for £{value:.0f}, {basis}, you make about £{profit:.0f} each after fees and postage ({roi_pct}% return)", checked,
                         "" if known is None or not known.real else "One to a person, most likely, and over your own profit bar" if one else
                         ("" if over_bar else "Under your profit bar, but ") + "the post names no limit of one each") if line) + age, cart_url=cart_link_in(text, unwrap_affiliate(post.product_url)),
                     codes=tuple(voucher_codes(text)))) or sent

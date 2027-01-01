@@ -450,6 +450,96 @@ def read_staff_drop(
     ]
 
 
+_TOMORROW_HEADING_RE = re.compile(
+    r"^\s*(?:__|\*\*|#+\s*)?(?:tomorrow(?:'s)?(?:\s+(?:drops?|releases?|flips?))?|releasing\s+tomorrow)(?:__|\*\*)?\s*:?\s*$",
+    re.IGNORECASE,
+)
+_INLINE_RETAIL_RE = re.compile(r"\b(?:retail|rrp|price)\s*[:=\-]?\s*(?:approx\.?\s*)?£\s*(\d[\d,]*(?:\.\d{1,2})?)", re.IGNORECASE)
+_INLINE_RESELL_RE = re.compile(
+    r"\b(?:resell|resale|sells?\s+for)\s*[:=\-]?\s*(?:approx\.?\s*)?£\s*(\d[\d,]*(?:\.\d{1,2})?)(?:\s*[-–to]+\s*£?\s*(\d[\d,]*(?:\.\d{1,2})?))?",
+    re.IGNORECASE,
+)
+
+
+def _read_staff_drop_list(
+    body: str,
+    urls: list[str],
+    posted: datetime,
+    now: datetime,
+    *,
+    runtime_settings: Any = None,
+) -> list[dict[str, Any]]:
+    """Split a staff '__Tomorrow__' multi-product list into one reminder per product.
+
+    Each bullet/line must clearly carry its own product name and retail/resell figures so there is no
+    ambiguity about which price belongs to which product.
+    """
+    lines = [ln.strip() for ln in (body or "").splitlines()]
+    heading_idx = next((i for i, ln in enumerate(lines) if _TOMORROW_HEADING_RE.match(ln)), None)
+    if heading_idx is None:
+        return []
+    day_only = (posted.astimezone(LONDON).date() + timedelta(days=1)).isoformat()
+    if day_only < now.astimezone(LONDON).date().isoformat():
+        return []
+
+    entries: list[dict[str, Any]] = []
+    seen_norms: set[str] = set()
+    for raw in lines[heading_idx + 1 :]:
+        if not raw:
+            continue
+        # Stop if a different section heading appears (e.g. "__Later this week__")
+        if re.match(r"^(?:__|##)\s*[A-Za-z]", raw) and not _TOMORROW_HEADING_RE.match(raw):
+            break
+        ret_m = _INLINE_RETAIL_RE.search(raw)
+        res_m = _INLINE_RESELL_RE.search(raw)
+        if not (ret_m or res_m):
+            continue
+        # Clean the product title before the retail/resell clauses
+        cut_at = min(m.start() for m in (ret_m, res_m) if m is not None)
+        title = re.sub(r"^[\s\-•*▸►\d.)]+", "", raw[:cut_at]).strip(" ,.-–:|*_")
+        title = re.sub(r"https?://\S+", "", title).strip(" ,.-–:|*_")
+        if len(title) < 4:
+            continue
+        if is_second_hand(raw, urls) or is_single_card(title, urls) or _TICKET_DROP_RE.search(raw):
+            continue
+        retail = float(ret_m.group(1).replace(",", "")) if ret_m else None
+        low_resell = float(res_m.group(1).replace(",", "")) if res_m else None
+        high_resell = float(res_m.group(2).replace(",", "")) if (res_m and res_m.group(2)) else low_resell
+        est_label = (
+            f"£{low_resell:.0f}–£{high_resell:.0f} staff estimate"
+            if (low_resell and high_resell and high_resell > low_resell)
+            else f"£{low_resell:.0f} staff estimate"
+            if low_resell
+            else ""
+        )
+        should_ring = _staff_profit_passes(title, retail, low_resell, runtime_settings)
+        norm = _norm_release_title(title)
+        if not norm or norm in seen_norms:
+            continue
+        seen_norms.add(norm)
+        key = hashlib.sha256(f"{STAFF_DROP_SOURCE}:rel:{norm}:{day_only}".encode()).hexdigest()
+        line_urls = re.findall(r"https?://\S+", raw)
+        url = line_urls[0].rstrip(".,)>]") if line_urls else ""
+        entries.append(
+            {
+                "key": key,
+                "lane": CARDS if is_card_product(title) else "warhammer" if "warhammer" in title.lower() else "collectible",
+                "title": title[:160],
+                "edition": est_label[:120],
+                "url": url,
+                "shop": retailer_name(url) if url else "",
+                "opens_at_uk": day_only,
+                "time_stated": False,
+                "price_gbp": retail,
+                "members_only": False,
+                "numbered": False,
+                "source": STAFF_DROP_SOURCE,
+                "alerts": should_ring,
+            }
+        )
+    return entries
+
+
 def take_staff(
     calendar: DropCalendar,
     typed: str,
@@ -461,7 +551,10 @@ def take_staff(
 ) -> tuple[int, bool]:
     """Read and store staff-written drops/draws into DropCalendar (deduped across channels by key)."""
     now = calendar.now()
-    entries = read_staff_drop(typed, text, urls, min(posted or now, now), now, runtime_settings=runtime_settings)
+    when = min(posted or now, now)
+    entries = _read_staff_drop_list(typed or text, urls, when, now, runtime_settings=runtime_settings)
+    if not entries:
+        entries = read_staff_drop(typed, text, urls, when, now, runtime_settings=runtime_settings)
     for entry in entries:
         calendar.put(entry)
     return len(entries), any(e.get("alerts") for e in entries)

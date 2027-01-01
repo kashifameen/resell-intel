@@ -1201,6 +1201,27 @@ def _by_itself(title: str) -> str:
     return ""
 
 
+def is_half_price_retro_jordan(title: str, price: float | None = None, was: float | None = None) -> bool:
+    """Adult Retro Jordans at under half their usual UK shop price (e.g. Jordan 3 Retro OG at £68.40)."""
+    if not title or not price or price <= 0 or not_the_thing(title) or _SALE_RE.search(title):
+        return False
+    if kind_of(title) != SNEAKERS or re.search(r"\bhydro\b", title, re.IGNORECASE):
+        return False
+    said = read(title)
+    if said.ages & _YOUNG:
+        return False
+    is_retro = bool(said.models & _RETROS) or (
+        bool(re.search(r"\bretro\b", title, re.IGNORECASE)) and any(m.startswith("jordan") for m in said.models)
+    )
+    if not is_retro:
+        return False
+    if was and was > 0:
+        return price < was * 0.5 + 0.005
+    # Usual UK retail for adult Retro Jordans is ~£175-£200 (low/mid ~£120-£135).
+    cap = 60.0 if ("low" in said.heights or "mid" in said.heights) else 95.0
+    return price <= cap
+
+
 def edge(title: str, price: float | None = None, was: float | None = None, buyers: int | None = None) -> str:
     """Why this shoe or garment may sell for more than it costs, or "" when it is an ordinary one. It decides whether to look, never what it is worth.
 
@@ -1219,6 +1240,8 @@ def edge(title: str, price: float | None = None, was: float | None = None, buyer
             return f"{round(cut * 100)}% off a name that keeps its price"
         if kind == SNEAKERS and not young and cut >= _NEARLY_FREE and said.makers & _KEEPS_LITTLE:
             return f"{round(cut * 100)}% off the shop's old price"
+    if kind == SNEAKERS and not young and is_half_price_retro_jordan(title, price, was):
+        return "adult Retro Jordan under half usual shop price"
     if young and not said.models & {"kobe6", "kobe5", "kobe4"}:
         return ""  # children's pairs sell a third lower
     if kind == SNEAKERS:
