@@ -23,6 +23,7 @@ Do not loosen these as a side effect of a fix. If a task seems to need it, ask t
 - Brand-new goods for the UK that post easily. No second-hand, no Vinted sourcing, no tickets, no bulky goods.
 - Sealed trading card products are fine. Single or graded cards are not, and neither is TCGplayer.
 - LEGO only sealed, and priced by its set number only.
+- **Long-Term Holds (`/holds`) is switched off at the owner's wish (`LONG_TERM_HOLDS_ENABLED=false`) and is not to be developed further.** Do not delete its tables/data and do not touch **Holdings** (`/holdings`, the owner's own stock). Keep the retiring LEGO list for `services/fast_pass.py` so profitable retiring sets still arrive as normal deals.
 - Shoes and streetwear are allowed since 28 December, but of sneaker drops **only the hyped ones**. The auction hunter still takes no shoes.
 
 **Alerts**

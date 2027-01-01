@@ -1,6 +1,6 @@
 # Handover: Resell Intel
 
-_Last updated: 1 Jan 2027. Newest first: Part 2 trainer pricing (`services/trainer_pricing.py`, `late_sweep.py`, `fast_price.py`, `deal_card.html`, branch `antigravity/part2-trainer-pricing`). Update this file at the end of any session that changes things._
+_Last updated: 1 Jan 2027. Newest first: Part 2 trainer pricing (PR #36), Part 1 trainer recognition (PR #35), and Long-Term Holds switched off (PR #38). Update this file at the end of any session that changes things._
 
 ## Part 2: Price trainers correctly (1 Jan 2027 — `antigravity/part2-trainer-pricing`)
 
@@ -12,6 +12,24 @@ _Last updated: 1 Jan 2027. Newest first: Part 2 trainer pricing (`services/train
 - **Day-after release recheck:** New releases with no sales yet are stored as `"no_sales_yet"` (`"value not known yet"`) and checked once the day after release inside `LateDaySweep` only if a UK shop still has stock.
 - **Trainer card & Return % sort (`deal_card.html`, `dashboard.html`):** Displays sizes that pay, size-band breakdown, falling-price warning, and `Return % (ROI)` sorting without changing alert levels.
 - **Tests:** `tests/test_trainer_pricing_part2.py`, `tests/test_high_roi_conversion.py`, `tests/test_static_ui.py`, and `tests/title_benchmark.py` (0 wrong matches).
+
+## Part 1: Trainer recognition fixes (1 Jan 2027 — `antigravity/part1-trainer-recognition`)
+
+- **`Lucky Charm` vs charms (`services/streetwear.py`):** Added `(?<!lucky\s)` before `charms?` in `_SOLD_AS_A_PART_RE` (matching `_NOT_WORN_RE`) so `"Vans OTW x Satoshi Nakamoto Era 95 Lucky Charm Black"` is no longer dropped as an accessory, while Jibbitz and shoe charms remain refused.
+- **Satoshi Nakamoto + Vans (`_HYPED_WITH`):** Extended `"satoshi nakamoto"` to match both `"nike"` and `"vans"` in `_HYPED_WITH`.
+- **Reading fixes (hype list unchanged):**
+  - Recognised `NikeCraft` (`_MAKERS["nike"]`), `Mars Yard` (`_MODELS`), and `Vans Authentic` (`_MODELS`, guarded by `vans`).
+  - Allowed `Yu-Gi-Oh!` trainer collaborations through `_NOT_WORN_RE` while keeping Yu-Gi-Oh! trading cards refused.
+  - Extended `_unknown_partner()` to handle `<partner> x <model>` (`"Undefeated x Air Max 95 Cobalt Blue"`) and `<maker> <model> x <partner>` (`"Nike Dunk Low x Stranger Things Phantom"`, `"Vans Authentic 44 LX x Lil Uzi Vert"`) so any named partner opens an eBay price check while ordinary pairs remain hidden.
+- **Tests:** `tests/test_trainer_recognition_part1.py`, `tests/test_streetwear.py`, `tests/test_hyped_sneakers.py`, and `tests/title_benchmark.py` (0 wrong matches).
+
+## Long-Term Holds switched off (1 Jan 2027 — owner's wish, do not develop further)
+
+The owner no longer wants the **Long-Term Holds** (`/holds`) feature. It is switched off by default (`LONG_TERM_HOLDS_ENABLED=false` in `app/config.py`) and **must not be developed further**.
+
+- **When off (default):** No menu entry (`base.html` top nav and mobile More sheet), no feed tab (`dashboard.html`), no welcome guide help text, no `"As a long-term hold"` block on deal reports (`routers/dashboard.py`), no `/holds` links in Watchlist or Past alerts, and no `"LONG-TERM HOLD"` (`source="retiring"`) alerts (`services/watchlist.py`). Visiting `/holds` or `/holds/{number}` redirects (`302`) to `/` (`routers/holds.py`).
+- **Kept untouched:** No database tables or rows were deleted. **Holdings** (`/holdings` — the owner's own stock) is completely untouched. The retiring LEGO list (`RETIRING_LEGO_ENABLED=true`) stays active for `services/fast_pass.py` so retiring LEGO sets that make a profit today still arrive as normal deals.
+- **Tests:** `tests/test_disable_long_term_holds_part4.py`, `tests/test_long_holds.py`, `tests/test_whole_set.py`, `tests/test_static_ui.py`, and `tests/title_benchmark.py` (0 wrong matches).
 
 ## High-ROI flip capture suite (30 Dec 2026 — branch `feat/high-roi-conversion`, local only)
 

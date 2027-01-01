@@ -282,6 +282,7 @@ class Settings(BaseSettings):
     affiliate_feed_max_mb: int = 150  # of a packed file; a bigger one is not read
     # LEGO's own list of sets about to retire, read once a week (services/retiring_lego.py). No paid searches
     retiring_lego_enabled: bool = True
+    long_term_holds_enabled: bool = False  # switched off at the owner's wish (1 Jan 2027); retiring_lego stays on for fast_pass.py
     retiring_lego_off_pct: float = 30.0  # the target price is this far under the UK retail price
     retiring_lego_min_rrp_gbp: float = 20.0  # below that, postage and fees eat what a retired set gains
     # New shops and the weekly release check are held tighter still, and never touch the reserve
