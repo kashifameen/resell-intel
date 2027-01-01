@@ -1,6 +1,16 @@
 # Handover: Resell Intel
 
-_Last updated: 1 Jan 2027. Newest first: preserve direct eBay `/itm/` buy links in `#ebay-*` listing channels (PR #42), 6 fixes from the 31 Dec 2026 refused-post audit (PR #40), and second-server live forwarding + Birmingham FB Marketplace + posted-value bypass (PR #39). Update this file at the end of any session that changes things._
+_Last updated: 1 Jan 2027. Newest first: Phase 1 CompsAPI leak & channel cap fixes (PR #43), preserve direct eBay `/itm/` buy links in `#ebay-*` listing channels (PR #42), 6 fixes from the 31 Dec 2026 refused-post audit (PR #40). Update this file at the end of any session that changes things._
+
+## Phase 1: Plug CompsAPI leaks & protect high-margin channels (1 Jan 2027 — `antigravity/phase1-plug-compsapi-leaks`)
+
+- **`ps-direct-uk-online:0` (`config.py`, `search_guard.py`):** Defaulted `ps-direct-uk-online` to `0` paid CompsAPI searches (even if `.env` has an older `CHANNEL_SEARCH_CAPS`, while still allowing explicit positive override) because stock is nearly impossible to check out and it was burning ~30 searches/day.
+- **Pre-search junk blockers (`prefilter.py`, `lanes.py`, `routers/ingest.py`):**
+  - `is_bulky()` now catches Smart/4K/OLED/QLED TVs with size embedded in model codes (e.g. `LG 55NU800B6LA ... 4K Smart TV`) and `27"+` non-portable desktop monitors.
+  - `is_gwp_or_live_rip()` drops free-with-spend GWP promos (`"Free with Any Orders Over £185"`) and rip-and-ship / live break streams (`"Opened Live on Twitch Only"`) before search.
+  - `lanes._DIGITAL_RE` now catches `"Nintendo eShop"` / `"PlayStation Store"` / `"Xbox Store"` / `"Steam Store"` as `digital_code`.
+- **Protect 60% reserve (`channel_picker.py`):** `is_proven()` no longer grants reserve priority to channels with `>= 10` analysed posts, `0` fast winners, `0` £30+ winners, and median winner profit below the profit bar (e.g. `frasers-discount`).
+- **Tests:** `tests/test_phase1_compsapi_leaks.py`, `tests/test_search_guard.py`, `tests/test_channel_picker.py`, and `tests/title_benchmark.py` (0 wrong matches).
 
 ## eBay listing channels keep direct `/itm/` buy URLs (1 Jan 2027 — `antigravity/fix-ebay-listing-buy-url`)
 

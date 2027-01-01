@@ -100,7 +100,7 @@ class SearchGuard:
     def __init__(self, settings, session_factory, is_proven=lambda name: False, clock=time.time) -> None:
         self.settings, self.session_factory = settings, session_factory
         self.is_proven, self._clock = is_proven, clock
-        self.caps = read_caps(settings.channel_search_caps)
+        self.caps = {"ps-direct-uk-online": 0, **read_caps(settings.channel_search_caps)}
         self.lane_caps = {**NEW_LANES, **read_lane_caps(settings.lane_search_caps)}
         both = re.fullmatch(r"\s*(\d+)\s*/\s*(\d+)\s*", settings.lane_search_cap_all or "")
         self.lane_cap_all = (int(both[1]), int(both[2])) if both else (6, 24)

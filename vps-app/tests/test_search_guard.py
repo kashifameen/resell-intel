@@ -34,7 +34,11 @@ def guard(app, monkeypatch):
 
 # ------------------------------------------------------------------------------------------------ who may search
 def test_the_zero_win_channel_is_held_to_two_an_hour_whatever_it_posts(guard, app):
-    assert read_caps(app.state.settings.channel_search_caps) == {"70-90-discount": 2, "restock-oos-monitor": 0}
+    assert read_caps(app.state.settings.channel_search_caps) == {
+        "70-90-discount": 2,
+        "restock-oos-monitor": 0,
+        "ps-direct-uk-online": 0,
+    }
     assert [guard.spend(CAPPED, t) for t in (KETTLE, ETB, ETB, KETTLE)] == ["", "", OVER_CAP, OVER_CAP]
     # an update must not hand it a fresh hour
     again = SearchGuard(app.state.settings, app.state.session_factory, clock=lambda: guard.clock.now)

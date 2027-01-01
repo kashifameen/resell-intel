@@ -296,14 +296,26 @@ class ChannelPicker:
         return self._stats.get(name, (0, 0))
 
     def is_proven(self, name: str) -> bool:
-        """Earns the AI budget first: the online-flips channel, or 2+ new-item winners at a 5%+ win rate."""
+        """Earns the AI budget first: the online-flips channel, or 2+ new-item winners at a 5%+ win rate.
+
+        Channels with 10+ analysed posts, 0 fast winners, 0 £30+ winners, and median winner profit below
+        the profit bar (e.g. slow low-margin clothing) stay watched but do not drain the 60% reserve.
+        """
         if is_focus_channel(name):
             return True
         if skip_words(name):
             return False  # a channel we skip by name (trackers, footwear...) never earns the AI budget
         shop = shop_bucket(name)
         analysed, winners = self._shop_stats.get(shop, (0, 0)) if shop else self.stats(name)
-        return winners >= PROVEN_WINNERS and winners >= analysed * PROVEN_WIN_RATE
+        if not (winners >= PROVEN_WINNERS and winners >= analysed * PROVEN_WIN_RATE):
+            return False
+        if not shop and analysed >= 10:
+            med = self._winner_profit.get(name)
+            fast = self._fast_winners.get(name, 0)
+            high = self._high_value_winners.get(name, 0)
+            if med is not None and med < float(self.min_profit()) and fast == 0 and high == 0:
+                return False
+        return True
 
     @property
     def any_proven(self) -> bool:

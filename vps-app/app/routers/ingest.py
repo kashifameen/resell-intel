@@ -49,7 +49,7 @@ from app.services import drop_items, topps_calendar
 from app.services.drop_calendar import TOPPS
 from app.services.drop_day import still_to_come
 from app.services.new_release import is_announced_edition
-from app.services.prefilter import is_bulky, is_hyped_offer, no_margin_at_rrp, old_price
+from app.services.prefilter import is_bulky, is_gwp_or_live_rip, is_hyped_offer, no_margin_at_rrp, old_price
 from app.services.product_memory import post_title
 from app.services.second_server import MAIN, SECOND, without_its_name
 from app.services.said_elsewhere import full_title
@@ -618,6 +618,10 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
         if is_bulky(post_title(lead.unified_text) or lead.unified_text[:160]):
             worker_pool.stats["ingest_bulky"] += 1  # furniture, big appliances: not a small postable flip
             return {"status": "ignored", "reason": "bulky"}
+
+        if gwp_or_rip := is_gwp_or_live_rip(post_title(lead.unified_text) or lead.unified_text[:160]):
+            worker_pool.stats[f"ingest_{gwp_or_rip}"] += 1
+            return {"status": "ignored", "reason": gwp_or_rip}
 
         if post_is_accessory(lead.unified_text):
             worker_pool.stats["ingest_lego_accessory"] += 1  # a light kit or display case for a set, not the set

@@ -159,6 +159,8 @@ _BULKY_RE = re.compile(
     re.IGNORECASE,
 )
 _BIG_SCREEN_RE = re.compile(r"(?<![\d.])\b(?:4\d|[5-9]\d|1\d\d)[\s-]*(?:\"|”|''|in(?:ch(?:es)?)?\b)", re.IGNORECASE)
+_BIG_MONITOR_RE = re.compile(r"(?<![\d.])\b(?:2[7-9]|3\d)[\s-]*(?:\"|”|''|in(?:ch(?:es)?)?\b)", re.IGNORECASE)
+_SMART_TV_RE = re.compile(r"\b(?:smart|4k|uhd|oled|qled|mini[\s-]?led)\s+tv\b", re.IGNORECASE)
 _SCREEN_RE = re.compile(r"\b(?:tv|television|oled|qled|monitor|soundbar)\b", re.IGNORECASE)
 # Toy and model versions of big things are small boxes.
 _SMALL_VERSION_RE = re.compile(r"\b(?:lego|pok[eé]mon|funko|playmobil|sylvanian|hot\s+wheels|barbie|monster\s+high|dolls?\s*house|miniature|"
@@ -170,13 +172,41 @@ _IN_A_NAME_RE = re.compile(r"\b(?:wardrobe|cabinet|ladder|christmas\s+tree|shed|
                            r"fridge|rug|bicycle|buggy|dresser|mattress|\d+(?:\.\d+)?\s*ft)\b", re.IGNORECASE)
 _HOLDS_THEM_RE = re.compile(r"\b(?:storage|holds?|holder|display|furniture|floor\w*|record\s+cabinet|vinyl\s+(?:cabinet|shed|rug|sofa))\b", re.IGNORECASE)
 
+# Free-with-spend GWP promos and live rip/break streams: not standalone sealed products worth a CompsAPI search
+_GWP_PROMO_RE = re.compile(
+    r"\bfree\s+(?:gift\s+)?with\s+(?:any\s+)?(?:orders?|spend|purchases?)\s+(?:over|of)\s+£?\s*\d",
+    re.IGNORECASE,
+)
+_LIVE_RIP_RE = re.compile(
+    r"\b(?:opened\s+live\s+on\s+(?:twitch|tiktok|youtube|whatnot|instagram)|rip\s*(?:&|and|n)\s*ship|"
+    r"(?:personal|live)\s+(?:box\s+)?break)\b",
+    re.IGNORECASE,
+)
+
+
+def is_gwp_or_live_rip(title: str) -> str:
+    """Return 'gwp_promo' or 'live_rip' when the post is a free-with-spend promo or rip-and-ship stream, else ''."""
+    t = (title or "")[:300]
+    if not t:
+        return ""
+    if _GWP_PROMO_RE.search(t):
+        return "gwp_promo"
+    if _LIVE_RIP_RE.search(t):
+        return "live_rip"
+    return ""
+
 
 def is_bulky(title: str) -> bool:
-    """True for furniture, large appliances, big TVs, garden and gym kit: not a small, easily posted flip."""
+    """True for furniture, large appliances, big TVs, 27\"+ desktop monitors, garden and gym kit: not a small, easily posted flip."""
     t = (title or "")[:300]
     if not t or _SMALL_VERSION_RE.search(t):
         return False
     lane = held_lane(t)
     if lane in (JELLYCAT, POPMART, WARHAMMER, BOOK, VINYL) and not _HOLDS_THEM_RE.search(t):
         t = _IN_A_NAME_RE.sub(" ", t)
-    return bool(_BULKY_RE.search(t)) or bool(_BIG_SCREEN_RE.search(t) and _SCREEN_RE.search(t))
+    return (
+        bool(_BULKY_RE.search(t))
+        or bool(_BIG_SCREEN_RE.search(t) and _SCREEN_RE.search(t))
+        or bool(_SMART_TV_RE.search(t))
+        or bool(_BIG_MONITOR_RE.search(t) and re.search(r"\bmonitor\b", t, re.IGNORECASE) and not re.search(r"\bportable\b", t, re.IGNORECASE))
+    )
