@@ -370,24 +370,30 @@ def _check_watchlist(app, payload: IngestPayload, *, draw: bool = False, announc
 
 
 def _topps_dates(app, payload: IngestPayload) -> str:
-    """Keeps the day and hour a Topps UK release is announced for (services/topps_calendar.py). For a post of the release calendar, which offers
-    nothing: what was kept of it. Any other post goes on as before, and gets ""."""
+    """Keeps the day and hour a Topps UK release or staff-written UK drop/draw is announced for (services/topps_calendar.py)."""
     calendar = getattr(app.state, "drop_calendar", None)
     if calendar is None or not calendar.is_on(TOPPS):
         return ""
     try:
         text, urls = flatten_payload(payload)
-        if topps_calendar.HOST not in text:
-            return ""
         _, why = app.state.channel_picker.decide(payload.channel_id, payload.channel_name, payload.category_name)
         if why.startswith("skip"):
             return ""
-        is_calendar, kept, told = topps_calendar.take(calendar, payload.content or "", text, urls, parse_posted(payload.timestamp, calendar.now()))
-        if is_calendar and not told:  # no reminder follows, and somebody may wait for just this
-            _check_watchlist(app, payload, announced=kept.replace("listed: ", "") if kept.startswith("listed") else "")
-        return kept if is_calendar else ""
+        posted = parse_posted(payload.timestamp, calendar.now())
+        if topps_calendar.HOST in text:
+            is_calendar, kept, told = topps_calendar.take(calendar, payload.content or "", text, urls, posted)
+            if is_calendar and not told:  # no reminder follows, and somebody may wait for just this
+                _check_watchlist(app, payload, announced=kept.replace("listed: ", "") if kept.startswith("listed") else "")
+            return kept if is_calendar else ""
+        elif topps_calendar.is_staff_drop_channel(payload.channel_name):
+            from app.services.worker import get_or_create_runtime_settings, snapshot_settings
+
+            with app.state.session_factory() as db:
+                rt = snapshot_settings(get_or_create_runtime_settings(db, app.state.settings))
+            topps_calendar.take_staff(calendar, payload.content or "", text, urls, posted, runtime_settings=rt)
+        return ""
     except Exception as exc:  # a reminder that cannot be kept must never stop a post being analysed
-        logger.warning("Could not keep the date of a Topps release: %s", exc)
+        logger.warning("Could not keep the date of a release: %s", exc)
         return ""
 
 

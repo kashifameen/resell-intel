@@ -158,6 +158,8 @@ def skip_words(name: str, category: str = "") -> list[str]:
         skip -= {"info", "information"}  # "early-info" names what comes out next
     if name_tokens & RECORD_TOKENS:
         skip.discard("music")  # "music-vinyl" sells records, "music" is where people talk about it
+    if name_tokens & {"flip", "flips"} and name_tokens & {"news", "updates", "releases"}:
+        skip -= {"news", "updates"}  # #flip-news-releases and #flip-updates carry staff drop sheets
     return sorted(skip)
 
 

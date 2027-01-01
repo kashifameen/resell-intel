@@ -196,3 +196,272 @@ def first_fill(session_factory, calendar: DropCalendar) -> int:
     for entry in fresh:
         _keep(calendar, entry, is_calendar=True)
     return len(fresh)
+
+
+# ---- Part 3 (1 Jan 2027): Staff-written release sheets & draws across UK shops ---------------------------------
+STAFF_DROP_SOURCE = "staff_drop"
+_STAFF_CHANNEL_RE = re.compile(
+    r"(?:online|instore|in[\s_-]?store)[\s_-]*flips?|flip[\s_-]*(?:news[\s_-]*releases?|updates?)",
+    re.IGNORECASE,
+)
+_STAFF_DATE_RE = re.compile(
+    r"(?:^|\n|\s/\s)[^\w\n]*(?:(?P<pre>pre[ -]?order)|release|drop|launch)[ ]*(?:date|time)?\b[ \t:–-]*(?P<said>[^\n/]+)",
+    re.IGNORECASE,
+)
+_DRAW_WINDOW_RE = re.compile(
+    r"(?:^|\n|\s/\s)[^\w\n]*(?P<kind>eql|raffle|draw|ballot)\s+(?:opens?|starts?|live|runs?)\s+(?P<when>[^\n/]+?)\s*"
+    r"(?:at\s+)?(?P<h1>\d{1,2})(?::(?P<m1>\d\d))?\s*(?P<ap1>am|pm)?\s*[-–to]+\s*"
+    r"(?P<h2>\d{1,2})(?::(?P<m2>\d\d))?\s*(?P<ap2>am|pm)\b",
+    re.IGNORECASE,
+)
+_RETAIL_RE = re.compile(
+    r"\b(?:retail|rrp|price|cost)\b[^£\n/]{0,20}£\s*(\d[\d,]*(?:\.\d{1,2})?)",
+    re.IGNORECASE,
+)
+_RESELL_RE = re.compile(
+    r"\b(?:resell|resale|est\.?\s*resell|selling\s+for)\b[^£\n/]{0,20}£\s*(\d[\d,]*(?:\.\d{1,2})?)(?:\s*[-–to]+\s*£?\s*(\d[\d,]*(?:\.\d{1,2})?))?",
+    re.IGNORECASE,
+)
+_TICKET_DROP_RE = re.compile(r"\b(?:tickets?|concert|festival|gig|arena\s+tour|vip\s+pass|hospitality)\b", re.IGNORECASE)
+
+
+def is_staff_drop_channel(channel_name: str) -> bool:
+    """True for #online-flips, #instore-flips, #flip-news-releases, and #flip-updates."""
+    return bool(_STAFF_CHANNEL_RE.search(channel_name or ""))
+
+
+def _to_24h(h: int, m: int, ap: str) -> tuple[int, int] | None:
+    ap_l = (ap or "").lower()
+    if ap_l == "pm" and 1 <= h <= 12:
+        h = 12 if h == 12 else h + 12
+    elif ap_l == "am" and 1 <= h <= 12:
+        h = 0 if h == 12 else h
+    if not (0 <= h <= 23 and 0 <= m <= 59):
+        return None
+    return h, m
+
+
+def _norm_release_title(title: str) -> str:
+    """Stable deduplication slug for a release across channels."""
+    t = re.sub(r"[^a-z0-9]+", " ", (title or "").lower()).strip()
+    t = re.sub(r"\b(?:the|a|an|uk|edition|special|limited|drop|release|eql|raffle|draw)\b", " ", t)
+    return " ".join(t.split())[:120]
+
+
+def _extract_staff_title(typed: str, text: str) -> str:
+    """First clean heading/title line before any field labels or '/' separators."""
+    cleaned = _LINK_RE.sub(r"\1", _MARKS_RE.sub("", _NOT_SAID_RE.sub(" ", typed or text or "")))
+    for raw_line in cleaned.splitlines():
+        part = raw_line.split(" / ")[0].strip()
+        part = re.sub(r"^(?:title|product|item|release)\s*[:–-]\s*", "", part, flags=re.IGNORECASE)
+        part = re.sub(r"^[^\w\"'(]+|[^\w)®™!?.'\"]+$", "", part[:200]).strip()
+        if not part or re.match(r"^(?:release|pre[\s-]?order|retail|price|resell|resale|eql|raffle|draw)\b", part, re.IGNORECASE):
+            continue
+        if len(re.findall(r"[A-Za-z]{2,}", part)) >= 2:
+            return part[:180]
+    m = _TITLE_RE.search(text or "")
+    return m[1].strip()[:180] if m else ""
+
+
+def _parse_money(text: str, rx: re.Pattern) -> list[tuple[float, float | None]]:
+    out: list[tuple[float, float | None]] = []
+    for m in rx.finditer(text or ""):
+        lo = float(m.group(1).replace(",", ""))
+        hi = float(m.group(2).replace(",", "")) if m.lastindex and m.lastindex >= 2 and m.group(2) else None
+        out.append((lo, hi))
+    return out
+
+
+def _staff_profit_passes(title: str, retail: float | None, low_resell: float | None, runtime_settings: Any) -> bool:
+    """Ring only if the staff's lowest resale figure passes the owner's profit bar after costs."""
+    if not retail or retail <= 0 or not low_resell or low_resell <= 0:
+        return False
+    from app.services.postage import with_postage
+    from app.services.research import calculate_uk_roi
+
+    if runtime_settings is not None:
+        sized = with_postage(runtime_settings, title, retail)
+        raw_fee = getattr(sized, "platform_fee_pct", None)
+        fee_pct = float(raw_fee) if raw_fee is not None else 0.0
+        raw_ship = getattr(sized, "default_shipping_gbp", None)
+        ship_gbp = float(raw_ship) if raw_ship is not None else 4.50
+        min_roi = float(getattr(sized, "min_roi_pct", 25.0) or 25.0)
+        min_net = float(getattr(sized, "min_net_profit_gbp", 15.0) or 15.0)
+    else:
+        fee_pct, ship_gbp, min_roi, min_net = 0.0, 4.50, 25.0, 15.0
+    roi = calculate_uk_roi(
+        buy_price_gbp=retail,
+        avg_sold_price_gbp=low_resell,
+        fee_pct=fee_pct,
+        shipping_gbp=ship_gbp,
+        min_roi_pct=min_roi,
+        min_net_profit_gbp=min_net,
+    )
+    return bool(roi.qualified)
+
+
+def read_staff_drop(
+    typed: str,
+    text: str,
+    urls: list[str],
+    posted: datetime,
+    now: datetime,
+    *,
+    runtime_settings: Any = None,
+) -> list[dict[str, Any]]:
+    """Parse a staff-written release sheet or draw (e.g. Warhammer SE or EQL draw) into DropCalendar entries.
+
+    Rules:
+    - No tickets, single cards, second-hand, or Vinted.
+    - If a post names two releases or two unclear times, returns [] (sets no reminder).
+    - Labels resale figures strictly as 'staff estimate', never as sold prices.
+    - Rings only when lowest staff estimate passes the owner's profit bar after costs; without figures, lists quietly.
+    - Draws with an opening-closing window create both an opening reminder and a 1-hour-before-close reminder.
+    """
+    body = _MARKS_RE.sub("", _NOT_SAID_RE.sub(" ", typed or text or ""))
+    combined = f"{body}\n{text or ''}"
+    if (
+        _TICKET_DROP_RE.search(combined)
+        or _SINGLES_RE.search(combined)
+        or is_single_card(combined, urls)
+        or is_second_hand(combined, urls)
+        or "vinted" in combined.lower()
+    ):
+        return []
+
+    # Ambiguity check: two distinct retail prices or two distinct shop URLs -> unclear which belongs to which
+    retails = _parse_money(body, _RETAIL_RE)
+    resells = _parse_money(body, _RESELL_RE)
+    distinct_retail = {r[0] for r in retails}
+    shop_urls = [u for u in (urls or []) if known_shop(u) or host_of(u)]
+    distinct_pages = {u.split("?")[0].rstrip("/").lower() for u in shop_urls}
+    if len(distinct_retail) > 1 or len(distinct_pages) > 1:
+        return []
+
+    title = _extract_staff_title(typed, text)
+    if not title:
+        return []
+
+    retail = retails[0][0] if retails else None
+    low_resell = resells[0][0] if resells else None
+    high_resell = resells[0][1] if resells else None
+    url = shop_urls[0] if shop_urls else ""
+    shop = known_shop(url) if url else ("EQL" if re.search(r"\beql\b", body, re.IGNORECASE) else "UK Retail")
+
+    est_label = ""
+    if low_resell:
+        est_label = f"Staff estimate: £{low_resell:g}" + (f"–£{high_resell:g}" if high_resell else "")
+        if retail:
+            est_label += f" (retail £{retail:g})"
+    elif retail:
+        est_label = f"Retail £{retail:g}"
+
+    should_ring = _staff_profit_passes(title, retail, low_resell, runtime_settings)
+    norm = _norm_release_title(title) or hashlib.sha256(title.lower().encode()).hexdigest()[:16]
+
+    # 1) Check for a draw opening-closing window ("EQL opens tomorrow at 12pm - 5pm")
+    draw_matches = list(_DRAW_WINDOW_RE.finditer(body))
+    if len(draw_matches) > 1:
+        return []
+    if len(draw_matches) == 1:
+        m = draw_matches[0]
+        day_str = _opens(m.group("when").strip(), posted, now)
+        if not day_str:
+            return []
+        day_only = day_str[:10]
+        t1 = _to_24h(int(m.group("h1")), int(m.group("m1") or 0), m.group("ap1") or m.group("ap2"))
+        t2 = _to_24h(int(m.group("h2")), int(m.group("m2") or 0), m.group("ap2"))
+        if t1 is None or t2 is None:
+            return []
+        opens_uk = f"{day_only}T{t1[0]:02d}:{t1[1]:02d}"
+        closes_dt = datetime.fromisoformat(f"{day_only}T{t2[0]:02d}:{t2[1]:02d}").replace(tzinfo=LONDON)
+        if closes_dt <= datetime.fromisoformat(opens_uk).replace(tzinfo=LONDON):
+            return []
+        remind_close = closes_dt - timedelta(hours=1)
+        close_uk = f"{remind_close:%Y-%m-%dT%H:%M}"
+        kind_lbl = m.group("kind").upper()
+        base_edition = f"{kind_lbl} draw" + (f" · {est_label}" if est_label else "")
+        open_key = hashlib.sha256(f"{STAFF_DROP_SOURCE}:open:{norm}:{day_only}".encode()).hexdigest()
+        close_key = hashlib.sha256(f"{STAFF_DROP_SOURCE}:close:{norm}:{day_only}".encode()).hexdigest()
+        return [
+            {
+                "key": open_key,
+                "lane": CARDS if is_card_product(title) else "collectible",
+                "title": title,
+                "edition": base_edition[:120],
+                "url": url,
+                "shop": shop or kind_lbl,
+                "opens_at_uk": opens_uk,
+                "time_stated": True,
+                "price_gbp": retail,
+                "members_only": False,
+                "numbered": False,
+                "source": STAFF_DROP_SOURCE,
+                "alerts": should_ring,
+            },
+            {
+                "key": close_key,
+                "lane": CARDS if is_card_product(title) else "collectible",
+                "title": f"{title} ({kind_lbl} closes at {t2[0]:02d}:{t2[1]:02d})",
+                "edition": f"Closes in 1h ({t2[0]:02d}:{t2[1]:02d})" + (f" · {est_label}" if est_label else ""),
+                "url": url,
+                "shop": shop or kind_lbl,
+                "opens_at_uk": close_uk,
+                "time_stated": True,
+                "price_gbp": retail,
+                "members_only": False,
+                "numbered": False,
+                "source": STAFF_DROP_SOURCE,
+                "alerts": should_ring,
+            },
+        ]
+
+    # 2) Standard typed release date ("Release Date: Tomorrow", "Release Date: 5 Jan 10am")
+    if not url and not retail and not low_resell:
+        return []
+    said = [(opens, bool(m.group("pre"))) for m in _STAFF_DATE_RE.finditer(body) if (opens := _opens(m.group("said"), posted, now))]
+    if not said:
+        return []
+    # Ambiguity check: two different days or two different hours -> set no reminder
+    if len({o[:10] for o, _ in said}) != 1 or len({o for o, _ in said if "T" in o}) > 1:
+        return []
+    opens_uk, is_pre = max(said, key=lambda one: len(one[0]))
+    day_only = opens_uk[:10]
+    key = hashlib.sha256(f"{STAFF_DROP_SOURCE}:{'pre' if is_pre else 'rel'}:{norm}:{day_only}".encode()).hexdigest()
+    edition = (PRE_ORDER if is_pre else "")
+    if est_label:
+        edition = f"{edition} · {est_label}".strip(" ·")
+    return [
+        {
+            "key": key,
+            "lane": CARDS if is_card_product(title) else "warhammer" if "warhammer" in title.lower() else "collectible",
+            "title": title,
+            "edition": edition[:120],
+            "url": url,
+            "shop": shop,
+            "opens_at_uk": opens_uk,
+            "time_stated": "T" in opens_uk,
+            "price_gbp": retail,
+            "members_only": False,
+            "numbered": False,
+            "source": STAFF_DROP_SOURCE,
+            "alerts": should_ring,
+        }
+    ]
+
+
+def take_staff(
+    calendar: DropCalendar,
+    typed: str,
+    text: str,
+    urls: list[str],
+    posted: datetime | None,
+    *,
+    runtime_settings: Any = None,
+) -> tuple[int, bool]:
+    """Read and store staff-written drops/draws into DropCalendar (deduped across channels by key)."""
+    now = calendar.now()
+    entries = read_staff_drop(typed, text, urls, min(posted or now, now), now, runtime_settings=runtime_settings)
+    for entry in entries:
+        calendar.put(entry)
+    return len(entries), any(e.get("alerts") for e in entries)
