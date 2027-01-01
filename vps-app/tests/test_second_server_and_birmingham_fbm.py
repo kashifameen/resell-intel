@@ -378,4 +378,27 @@ def test_ebay_new_listings_channel_keeps_ebay_buy_url(app):
     assert res.deal.retailer == "eBay UK"
 
 
+def test_second_server_product_in_keeps_ebay_itm_link():
+    from app.services.second_server import product_in
+
+    ebay_url = "https://www.ebay.co.uk/itm/316543210987"
+    payload = IngestPayload(
+        guild_name="Second server",
+        channel_name="🔔｜ebay-tcg-new-listings",
+        channel_id="ebay-tcg-1",
+        message_id="m-ebay-sec-1",
+        embeds=[
+            {
+                "title": "Pokémon TCG 30th Celebration Ultra Premium Collection - Day (sealed)",
+                "url": ebay_url,
+                "fields": [{"name": "Price", "value": "£255.00"}],
+            }
+        ],
+    )
+    prod, why = product_in(payload)
+    assert why == ""
+    assert prod is not None
+    assert prod["price"] == 255.0
+
+
 

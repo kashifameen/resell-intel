@@ -189,16 +189,23 @@ def product_in(payload) -> tuple[dict[str, Any] | None, str]:
         return None, "bulky"
     if not post.price and "£" not in text and _FOREIGN_RE.search(text):
         return None, "foreign"
-    if not post.product_url:
+    shop_url = post.product_url
+    if not shop_url:
+        from app.services.monitor_embed import first_ebay_item_url, first_shop_url
+
+        shop_url = first_shop_url(text, urls)
+        if not shop_url and "ebay" in (getattr(payload, "channel_name", "") or "").lower():
+            shop_url = first_ebay_item_url(text, urls)
+    if not shop_url:
         return None, "no_shop_page"
-    url = _real(post.product_url)
+    url = _real(shop_url)
     page, product = page_of(url), product_key(post.title, url)
     own = page.id if page is not None and not page.passes_on else ""
     if not own and not product:
         return None, "no_shop_page"  # nothing to know it by when it comes again
     title = " ".join(tidy(post.title).split())[:200]
-    category, _ = classify_deal_category(getattr(payload, "channel_name", "") or "", title, url or post.product_url)
-    return {"title": title, "price": post.price, "shop": _shop(url or post.product_url, page), "page": own, "product": product, "category": category}, ""
+    category, _ = classify_deal_category(getattr(payload, "channel_name", "") or "", title, url or shop_url)
+    return {"title": title, "price": post.price, "shop": _shop(url or shop_url, page), "page": own, "product": product, "category": category}, ""
 
 
 def products_in(payload) -> list[tuple[dict[str, Any] | None, str]]:
