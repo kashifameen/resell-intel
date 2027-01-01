@@ -1,6 +1,16 @@
 # Handover: Resell Intel
 
-_Last updated: 1 Jan 2027. Newest first: Long-Term Holds switched off at the owner's wish (`LONG_TERM_HOLDS_ENABLED=false`, branch `antigravity/part4-disable-long-term-holds`). Update this file at the end of any session that changes things._
+_Last updated: 1 Jan 2027. Newest first: Part 1 trainer recognition fixes (`services/streetwear.py`, branch `antigravity/part1-trainer-recognition`) and Long-Term Holds switched off (`LONG_TERM_HOLDS_ENABLED=false`, PR #38). Update this file at the end of any session that changes things._
+
+## Part 1: Trainer recognition fixes (1 Jan 2027 — `antigravity/part1-trainer-recognition`)
+
+- **`Lucky Charm` vs charms (`services/streetwear.py`):** Added `(?<!lucky\s)` before `charms?` in `_SOLD_AS_A_PART_RE` (matching `_NOT_WORN_RE`) so `"Vans OTW x Satoshi Nakamoto Era 95 Lucky Charm Black"` is no longer dropped as an accessory, while Jibbitz and shoe charms remain refused.
+- **Satoshi Nakamoto + Vans (`_HYPED_WITH`):** Extended `"satoshi nakamoto"` to match both `"nike"` and `"vans"` in `_HYPED_WITH`.
+- **Reading fixes (hype list unchanged):**
+  - Recognised `NikeCraft` (`_MAKERS["nike"]`), `Mars Yard` (`_MODELS`), and `Vans Authentic` (`_MODELS`, guarded by `vans`).
+  - Allowed `Yu-Gi-Oh!` trainer collaborations through `_NOT_WORN_RE` while keeping Yu-Gi-Oh! trading cards refused.
+  - Extended `_unknown_partner()` to handle `<partner> x <model>` (`"Undefeated x Air Max 95 Cobalt Blue"`) and `<maker> <model> x <partner>` (`"Nike Dunk Low x Stranger Things Phantom"`, `"Vans Authentic 44 LX x Lil Uzi Vert"`) so any named partner opens an eBay price check while ordinary pairs remain hidden.
+- **Tests:** `tests/test_trainer_recognition_part1.py`, `tests/test_streetwear.py`, `tests/test_hyped_sneakers.py`, and `tests/title_benchmark.py` (0 wrong matches).
 
 ## Long-Term Holds switched off (1 Jan 2027 — owner's wish, do not develop further)
 
