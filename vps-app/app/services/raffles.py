@@ -853,10 +853,11 @@ Return ONLY a raw JSON object:
         now = datetime.now(timezone.utc)
         with self.session_factory() as db:
             rows = [r for r in db.execute(
-                select(Raffle).where(Raffle.status == "open", Raffle.source != "radar", Raffle.closes_at.is_not(None),
-                                     Raffle.closing_alert_at.is_(None), Raffle.recommendation != "skip")
+                select(Raffle).where(Raffle.status == "open", Raffle.closes_at.is_not(None),
+                                     Raffle.closing_alert_at.is_(None), Raffle.recommendation.notin_(("skip", "restock")))
             ).scalars() if now < _aware(r.closes_at) <= now + timedelta(hours=within_hours)
-                and (expected_profit(r) or 0) > 0 and not (r.notified_at and now - _aware(r.notified_at) < timedelta(hours=1))]
+                and ((expected_profit(r) or 0) > 0 or free_to_ask(r) or r.recommendation == "enter")
+                and not (r.notified_at and now - _aware(r.notified_at) < timedelta(hours=1))]
             for raffle in rows:
                 db.expunge(raffle)
         sent_n = 0

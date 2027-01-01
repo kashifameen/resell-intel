@@ -152,6 +152,30 @@ async def test_raffle_closing_reminder_goes_once(app):
     assert calls[0][:2] == ("r-soon", True) and calls[0][2].startswith("⏰ Closes")
 
 
+@pytest.mark.asyncio
+async def test_raffle_closing_reminder_includes_radar_and_unpriced_enter_draws(app):
+    now = datetime.now(timezone.utc)
+    with app.state.session_factory() as db:
+        db.add_all([
+            Raffle(id="r-radar-enter", title="EQL Topps Merlin Draw", retailer="EQL", source="radar",
+                   status="open", closes_at=now + timedelta(hours=3), est_profit_gbp=65.0, recommendation="enter"),
+            Raffle(id="r-unpriced-enter", title="New Hyped EQL Drop", retailer="EQL", source="discord",
+                   status="open", closes_at=now + timedelta(hours=4), est_profit_gbp=None, recommendation="enter"),
+            Raffle(id="r-radar-restock", title="Sold Out Radar Restock", retailer="Topps", source="radar",
+                   status="open", closes_at=now + timedelta(hours=3), est_profit_gbp=50.0, recommendation="restock"),
+        ])
+        db.commit()
+    scanner, calls = app.state.worker_pool.raffle_scanner, []
+
+    async def notify(raffle, kind=""):
+        calls.append((raffle.id, kind))
+        return True
+
+    scanner.notify = notify
+    assert await scanner.remind_closing() == 2
+    assert {cid for cid, _ in calls} == {"r-radar-enter", "r-unpriced-enter"}
+
+
 # ---------------------------------------------------------------- pre-orders
 
 @pytest.mark.asyncio

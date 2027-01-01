@@ -1,6 +1,11 @@
 # Handover: Resell Intel
 
-_Last updated: 1 Jan 2027. Newest first: Phase 3 second-server `no_shop_page` link recovery (PR #45), Phase 2 Apify 70/30 split & sold-price overflow (PR #44), Phase 1 CompsAPI leak & channel cap fixes (PR #43). Update this file at the end of any session that changes things._
+_Last updated: 1 Jan 2027. Newest first: Phase 4 raffle closing-soon alert fix (PR #46), Phase 3 second-server `no_shop_page` link recovery (PR #45), Phase 2 Apify 70/30 split & sold-price overflow (PR #44), Phase 1 CompsAPI leak & channel cap fixes (PR #43). Update this file at the end of any session that changes things._
+
+## Phase 4: Fix raffle closing-soon alert reminders (1 Jan 2027 — `antigravity/phase4-raffle-closing-alerts`)
+
+- **`raffles.py` (`remind_closing()`):** Now sends closing-soon reminders for worthwhile `enter` and `free_to_ask` draws (including radar-imported draws with a `closes_at` deadline and unpriced hyped EQL draws), while still excluding `skip` and `restock` items.
+- **Tests:** `tests/test_more_money.py` (`test_raffle_closing_reminder_includes_radar_and_unpriced_enter_draws`).
 
 ## Phase 3: Recover second-server `no_shop_page` product posts (1 Jan 2027 — `antigravity/phase3-second-server-links`)
 
