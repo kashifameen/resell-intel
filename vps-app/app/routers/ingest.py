@@ -86,15 +86,21 @@ async def forwarder_heartbeat(
 
 @router.post("/forwarder/second", status_code=status.HTTP_202_ACCEPTED)
 async def second_server_post(payload: IngestPayload, request: Request, x_api_key: str | None = Header(default=None, alias="X-API-Key")) -> dict:
-    """A post of the second Discord server. It is counted, and goes nowhere else, unless the main server sends nothing: then it is
-    read for deals like one of its posts (the owner, 30 Dec 2026, when the main one was lost). Its server's name is taken out first."""
+    """A post of the second Discord server. Always counted for background comparison, and forwarded into the deal pipeline
+    when ``second_server_live`` is enabled (or while the main server is silent and ``second_server_stands_in`` is on).
+    Its server's name is stripped before anything is stored or shown."""
     _require_api_key(request, x_api_key)
     state = request.app.state
     if not state.server_compare.hear(SECOND, payload):
         return {"status": "off"}
-    if not state.settings.second_server_stands_in or not state.forwarder_monitor.main_is_gone():
+    live = bool(getattr(state.settings, "second_server_live", False))
+    stand_in = bool(state.settings.second_server_stands_in and state.forwarder_monitor.main_is_gone())
+    if not (live or stand_in):
         return {"status": "counted"}
-    state.worker_pool.stats["second_server_stood_in"] += 1
+    if stand_in:
+        state.worker_pool.stats["second_server_stood_in"] += 1
+    if live:
+        state.worker_pool.stats["second_server_forwarded"] += 1
     state.worker_pool.speed.record_received(payload.timestamp)
     return await handle_payload(request.app, without_its_name(payload, state.server_compare.wanted))
 

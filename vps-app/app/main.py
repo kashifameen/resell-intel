@@ -670,6 +670,16 @@ def create_app(
     application.state.templates.env.globals["trainer_card_summary"] = (
         lambda deal, rt=None: trainer_card_summary(deal, rt, application.state.trainer_cache)
     )
+
+    def _source_group_badge(deal, is_guest: bool = False) -> dict:
+        is_second = (getattr(deal, "guild_name", "") or "").strip().lower() == "second server"
+        if is_second:
+            configured = (getattr(app_settings, "second_server", "") or "").strip()
+            label = configured if (not is_guest and configured) else "Second server"
+            return {"label": label, "is_second": True}
+        return {"label": "Resell Intel", "is_second": False}
+
+    application.state.templates.env.globals["source_group_badge"] = _source_group_badge
     application.state.templates.env.globals["cart_link"] = cart_link
     application.state.templates.env.globals["codes_of"] = codes_of
     application.state.templates.env.globals["model_note"] = model_note
