@@ -1,6 +1,11 @@
 # Handover: Resell Intel
 
-_Last updated: 1 Jan 2027. Newest first: 6 fixes from the 31 Dec 2026 refused-post audit (PR #40) and second-server live forwarding + Birmingham FB Marketplace + posted-value bypass (PR #39). Update this file at the end of any session that changes things._
+_Last updated: 1 Jan 2027. Newest first: preserve direct eBay `/itm/` buy links in `#ebay-*` listing channels (PR #42), 6 fixes from the 31 Dec 2026 refused-post audit (PR #40), and second-server live forwarding + Birmingham FB Marketplace + posted-value bypass (PR #39). Update this file at the end of any session that changes things._
+
+## eBay listing channels keep direct `/itm/` buy URLs (1 Jan 2027 — `antigravity/fix-ebay-listing-buy-url`)
+
+- **`monitor_embed.py`, `product_memory.py`, `fast_price.py`, `reprice.py`:** Added `is_ebay_item_url` / `first_ebay_item_url` (matching direct `/itm/<id>` listings only, never `/sch/` search links) and `"eBay UK"` / `"eBay"` in `retailer_name()`. When a post comes from an `#ebay-*` listing channel (e.g. `#🔔｜ebay-tcg-new-listings`) and has no retail shop link, `product_memory` and `fast_price` now keep the direct eBay `/itm/` URL as `buy_url` and label the retailer `"eBay UK"` instead of stripping it via `_NOT_A_SHOP` and falling back to an older retailer name with an empty `buy_url`. `reprice.sweep_feed()` preserves direct `/itm/` buy links.
+- **Tests:** `test_ebay_new_listings_channel_keeps_ebay_buy_url` in `tests/test_second_server_and_birmingham_fbm.py`, full pytest suite, and `tests/title_benchmark.py` (0 wrong matches).
 
 ## 31 Dec 2026 refused-post fixes (1 Jan 2027 — `antigravity/fix-31-dec-blocked-posts`)
 
