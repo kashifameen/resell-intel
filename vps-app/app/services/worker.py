@@ -776,8 +776,12 @@ class DealWorkerPool:
         if is_unsealed_lego_extract(getattr(analysis, "extracted", None)):
             self.stats["unsealed_lego"] += 1
             return None
-        if is_second_hand_extract(getattr(analysis, "extracted", None)):
-            self.stats["second_hand"] += 1  # brand-new stock only
+        from app.services.local_marketplace import is_birmingham_fb_marketplace
+
+        if is_second_hand_extract(getattr(analysis, "extracted", None)) and not is_birmingham_fb_marketplace(
+            lead.channel_name, lead.unified_text, list(lead.urls or [])
+        ):
+            self.stats["second_hand"] += 1  # brand-new stock only (except Birmingham FB Marketplace)
             return None
         if is_bulky(getattr(getattr(analysis, "extracted", None), "title", "") or ""):
             self.stats["bulky"] += 1  # small, easily posted items only

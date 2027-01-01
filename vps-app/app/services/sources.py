@@ -43,6 +43,8 @@ def _shop_source(shop) -> Source:
 SOURCES: tuple[Source, ...] = (
     Source("discord_posts_enabled", "Discord channels", "Everything the forwarder sends in. Off means no Discord post is read at all, "
            "not even for your watchlist.", channel=DISCORD),
+    Source("second_server_live", "Second Discord server deals (live)", "Forward posts from the second Discord server into the app for eBay checks and alerts "
+           "while still counting and comparing both servers in the background. Uses the same caps and rules.", "second_server"),
     Source("second_server_stands_in", "Second Discord server as a stand-in", "Only while your main server sends nothing: the second server's posts become deals and "
            "alerts, by the same rules and within the same daily searches. Once the main one is back they are only counted again.", "second_server"),
     Source("deal_feeds_enabled", "HotUKDeals product feeds", "The public feeds for LEGO, Pokémon, consoles and so on, read hourly. "

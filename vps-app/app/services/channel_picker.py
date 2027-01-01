@@ -160,6 +160,10 @@ def skip_words(name: str, category: str = "") -> list[str]:
         skip.discard("music")  # "music-vinyl" sells records, "music" is where people talk about it
     if name_tokens & {"flip", "flips"} and name_tokens & {"news", "updates", "releases"}:
         skip -= {"news", "updates"}  # #flip-news-releases and #flip-updates carry staff drop sheets
+    from app.services.local_marketplace import is_fb_marketplace_channel
+
+    if is_fb_marketplace_channel(name, category):
+        skip.discard("marketplace")  # Birmingham-only Facebook Marketplace filter runs in normalizer.py
     return sorted(skip)
 
 
@@ -180,6 +184,10 @@ def score_channel(name: str, category: str = "", *, produced_deals: bool = False
         skip = []  # "amazon-invites" is about buying by invitation, "server-invites" about joining the server
     if skip:
         return False, f"skip: {', '.join(skip[:3])}"
+    from app.services.local_marketplace import is_fb_marketplace_channel
+
+    if is_fb_marketplace_channel(name, category):
+        return True, "deals: facebook marketplace (Birmingham only)"
     found = (name_tokens | cat_tokens) & WATCH_TOKENS
     hits = sorted(found)
     if hits and (found - UNSURE_TOKENS or len(found & RECORD_TOKENS) > 1 or name_tokens & SURE_BESIDE

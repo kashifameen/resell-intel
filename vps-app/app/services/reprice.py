@@ -132,7 +132,9 @@ def hide_second_hand(session_factory: sessionmaker[Session]) -> dict:
             counts["checked"] += 1
             items = json.loads(deal.bundle_items_json or "[]")
             conditions = " ".join(str(i.get("condition") or "") for i in items if isinstance(i, dict))
-            if deal.source_platform == "vinted" or is_second_hand(f"{deal.title} {conditions}", [deal.buy_url or ""]):
+            if deal.source_platform != "facebook_marketplace" and (
+                deal.source_platform == "vinted" or is_second_hand(f"{deal.title} {conditions}", [deal.buy_url or ""])
+            ):
                 deal.status = "passed"
                 counts["hidden"] += 1
         db.commit()
@@ -223,7 +225,9 @@ def sweep_feed(session_factory: sessionmaker[Session]) -> dict:
             conditions = " ".join(str(i.get("condition") or "") for i in items if isinstance(i, dict))
             buy = deal.buy_url or ""
             reason = None
-            if deal.source_platform == "vinted" or is_second_hand(f"{deal.title} {conditions}", [buy]):
+            if deal.source_platform != "facebook_marketplace" and (
+                deal.source_platform == "vinted" or is_second_hand(f"{deal.title} {conditions}", [buy])
+            ):
                 reason = "second_hand"
             elif is_single_card(deal.title or "", [buy]):
                 reason = "single_card"

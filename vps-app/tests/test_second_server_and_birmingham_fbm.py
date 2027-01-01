@@ -1,0 +1,203 @@
+"""Tests for second-server live forwarding (with background comparison) and Birmingham-only Facebook Marketplace."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import pytest
+
+from app.models import Deal
+from app.schemas import IngestPayload
+from app.services.channel_picker import score_channel
+from app.services.local_marketplace import (
+    is_birmingham_fb_marketplace,
+    is_birmingham_location,
+    is_fb_marketplace_channel,
+)
+from app.services.monitor_embed import retailer_name
+from app.services.normalizer import classify_deal_category, normalize_ingest_payload
+from app.services.reprice import hide_second_hand, sweep_feed
+
+
+def _fb_payload(
+    title: str = "Milwaukee M18 Fuel Combi Drill",
+    price: str = "£85",
+    location: str = "Birmingham, UK",
+    channel: str = "fb-marketplace",
+    url: str = "https://www.facebook.com/marketplace/item/1234567890/",
+    description: str = "Good used condition, collection only.",
+) -> IngestPayload:
+    return IngestPayload(
+        guild_name="Second server",
+        channel_name=channel,
+        channel_id="fbm-1",
+        category_name="MONITORS",
+        message_id="m-fbm-1",
+        content="",
+        timestamp=datetime.now(timezone.utc).isoformat(),
+        embeds=[
+            {
+                "title": title,
+                "url": url,
+                "description": description,
+                "fields": [
+                    {"name": "Price", "value": price},
+                    {"name": "Location", "value": location},
+                ],
+            }
+        ],
+    )
+
+
+def test_second_server_forwards_live_while_still_comparing(app, client, monkeypatch):
+    """When second_server_live is True (default), posts are both counted for comparison AND forwarded."""
+    app.state.settings.second_server = "Second Test Server"
+    assert app.state.settings.second_server_live is True
+    forwarded = []
+
+    async def fake_handle(app_, payload):
+        forwarded.append((payload.guild_name, payload.channel_name, payload.embeds[0].title))
+        return {"status": "queued"}
+
+    monkeypatch.setattr("app.routers.ingest.handle_payload", fake_handle)
+    # Main server is healthy and online
+    app.state.forwarder_monitor.record_heartbeat({"connected": True, "guild": "Main", "channels_watched": 456})
+
+    body = {
+        "guild_name": "Second Test Server",
+        "channel_name": "fb-marketplace",
+        "channel_id": "c-fbm",
+        "category_name": "MONITORS",
+        "message_id": "msg-live-1",
+        "content": "",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "embeds": [
+            {
+                "title": "Nintendo Switch OLED",
+                "url": "https://www.facebook.com/marketplace/item/999888777/",
+                "description": "Collection Birmingham",
+                "fields": [{"name": "Price", "value": "£140"}, {"name": "Location", "value": "Birmingham"}],
+            }
+        ],
+    }
+    res = client.post("/api/forwarder/second", json=body, headers={"X-API-Key": app.state.settings.ingest_secret})
+    assert res.status_code == 202
+    assert res.json() == {"status": "queued"}
+    # Server name stripped before reaching handle_payload
+    assert forwarded == [("Second server", "fb-marketplace", "Nintendo Switch OLED")]
+    assert app.state.worker_pool.stats["second_server_forwarded"] == 1
+
+
+@pytest.mark.parametrize(
+    "name,expected",
+    [
+        ("fb-marketplace", True),
+        ("facebook-marketplace-uk", True),
+        ("fbm-alerts", True),
+        ("marketplace-deals", True),
+        ("fb-marketplace-chat", False),
+        ("vinted-alerts", False),
+        ("gumtree-finds", False),
+        ("depop-marketplace", False),
+    ],
+)
+def test_channel_picker_watches_fb_marketplace_only(name, expected):
+    watch, _ = score_channel(name, "MONITORS")
+    assert watch is expected
+
+
+def test_birmingham_location_matching_and_guards():
+    assert is_birmingham_location("Location: Birmingham, UK")
+    assert is_birmingham_location("Location: Solihull")
+    assert is_birmingham_location("Location: Sutton Coldfield")
+    assert is_birmingham_location("Collection from B15 2TT")
+    assert not is_birmingham_location("Location: Manchester, UK")
+    assert not is_birmingham_location("Location: London\nBought in Birmingham originally")
+    assert not is_birmingham_location("Location: Birmingham, AL, USA")
+    assert not is_birmingham_location("Vitamin B12 1000mcg 180 tablets £12")
+    assert is_fb_marketplace_channel("fb-marketplace")
+    assert not is_fb_marketplace_channel("vinted-alerts")
+
+
+def test_normalizer_allows_birmingham_fb_marketplace_and_blocks_others():
+    # Birmingham FB Marketplace passes (even when item description says 'used')
+    lead, reason = normalize_ingest_payload(_fb_payload(location="Birmingham, UK"))
+    assert reason is None and lead is not None
+    assert is_birmingham_fb_marketplace(lead.channel_name, lead.unified_text, lead.urls)
+
+    # Solihull / B postcode passes
+    lead_sol, reason_sol = normalize_ingest_payload(_fb_payload(location="Solihull B91 3AA"))
+    assert reason_sol is None and lead_sol is not None
+
+    # Non-Birmingham FB Marketplace rejected immediately (0 AI/CompsAPI spend)
+    lead_mcr, reason_mcr = normalize_ingest_payload(_fb_payload(location="Manchester, UK"))
+    assert lead_mcr is None and reason_mcr == "fb_marketplace_not_birmingham"
+
+    # US Birmingham rejected
+    lead_us, reason_us = normalize_ingest_payload(_fb_payload(location="Birmingham, AL"))
+    assert lead_us is None and reason_us == "fb_marketplace_not_birmingham"
+
+    # Vinted in Birmingham STILL strictly blocked as second_hand
+    vinted_payload = _fb_payload(
+        channel="vinted-alerts",
+        url="https://www.vinted.co.uk/items/123456-milwaukee-drill",
+        location="Birmingham, UK",
+    )
+    lead_v, reason_v = normalize_ingest_payload(vinted_payload)
+    assert lead_v is None and reason_v == "second_hand"
+
+
+def test_fb_marketplace_classification_retailer_and_reprice_preservation(app):
+    cat, platform = classify_deal_category(
+        "fb-marketplace",
+        "Milwaukee M18 Fuel Combi Drill",
+        "https://www.facebook.com/marketplace/item/1234567890/",
+    )
+    assert platform == "facebook_marketplace"
+    assert cat == "retail_tech"
+    assert retailer_name("https://www.facebook.com/marketplace/item/1234567890/") == "FB Marketplace"
+
+    with app.state.session_factory() as db:
+        db.add(
+            Deal(
+                id="fbm-bham-1",
+                title="Milwaukee M18 Fuel Drill (Used)",
+                retailer="FB Marketplace",
+                buy_url="https://www.facebook.com/marketplace/item/1234567890/",
+                buy_price_gbp=85.0,
+                avg_sold_price_gbp=160.0,
+                fee_amount_gbp=0.0,
+                net_profit_gbp=65.0,
+                net_roi_pct=76.5,
+                qualified=True,
+                status="new",
+                source_platform="facebook_marketplace",
+                channel_name="fb-marketplace",
+                raw_text="Location: Birmingham, UK",
+            )
+        )
+        db.add(
+            Deal(
+                id="vinted-1",
+                title="Used Drill",
+                retailer="Vinted",
+                buy_url="https://www.vinted.co.uk/items/999",
+                buy_price_gbp=50.0,
+                avg_sold_price_gbp=100.0,
+                fee_amount_gbp=0.0,
+                net_profit_gbp=40.0,
+                net_roi_pct=80.0,
+                qualified=True,
+                status="new",
+                source_platform="vinted",
+                channel_name="vinted-alerts",
+            )
+        )
+        db.commit()
+
+    hide_second_hand(app.state.session_factory)
+    sweep_feed(app.state.session_factory)
+
+    with app.state.session_factory() as db:
+        assert db.get(Deal, "fbm-bham-1").status == "new"
+        assert db.get(Deal, "vinted-1").status == "passed"

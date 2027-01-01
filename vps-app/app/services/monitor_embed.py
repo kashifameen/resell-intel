@@ -97,6 +97,10 @@ def canonical_shop_url(url: str) -> str:
 
 def retailer_name(url: str) -> str:
     """The shop's name when its address is one the app knows, else the address itself, so a stranger can't borrow a name."""
+    from app.services.local_marketplace import is_fb_marketplace_url
+
+    if is_fb_marketplace_url(url):
+        return "FB Marketplace"
     return known_shop(url) or host_of(url).removeprefix("www.")
 
 
