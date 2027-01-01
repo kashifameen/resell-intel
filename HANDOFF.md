@@ -1,6 +1,17 @@
 # Handover: Resell Intel
 
-_Last updated: 1 Jan 2027. Newest first: Part 1 trainer recognition fixes (`services/streetwear.py`, branch `antigravity/part1-trainer-recognition`) and Long-Term Holds switched off (`LONG_TERM_HOLDS_ENABLED=false`, PR #38). Update this file at the end of any session that changes things._
+_Last updated: 1 Jan 2027. Newest first: Part 2 trainer pricing (PR #36), Part 1 trainer recognition (PR #35), and Long-Term Holds switched off (PR #38). Update this file at the end of any session that changes things._
+
+## Part 2: Price trainers correctly (1 Jan 2027 — `antigravity/part2-trainer-pricing`)
+
+- **One value per shoe (`models.py` `TrainerValue`, `services/trainer_pricing.py`, `services/fast_price.py`):** Stores one UK eBay value per shoe keyed by style code (or normalised name when no style code exists) with its date, and reuses it for later posts of the same shoe without spending a new CompsAPI search.
+- **24-hour Late-Day Sweep for hyped trainers (`services/late_sweep.py`):** Raised `LOOKBACK_HOURS` from 12 to 24 so morning hyped trainers held back as `searches_kept_for_winners` wait up to 24h and go **first** in the late-day sweep (ordinary shoes, Vinted, second-hand, and Euro-only posts stay excluded; `EMERGENCY_BUFFER = 5` and all caps unchanged).
+- **Euro posts (`is_euro_post`):** Euro-priced trainer posts (`€` / `EUR` without `£`) are never turned into UK deals/alerts (`"EU shop, import costs not included"`).
+- **Size-band medians & paying sizes (`size_band_summary`, `paying_size_bands`):** Computes UK 3–6.5, UK 7–11, and UK 11.5+ medians from already-fetched, release/age-cleaned sales (under 3 sales -> `"too few sales"`; never mixes bands, children's pairs, or older releases).
+- **14-day recency & falling-price detection (`pick_trainer_median`):** Prefers sales from the last 14 days when 5+ exist and flags falling prices (`-10%+` vs earlier sales).
+- **Day-after release recheck:** New releases with no sales yet are stored as `"no_sales_yet"` (`"value not known yet"`) and checked once the day after release inside `LateDaySweep` only if a UK shop still has stock.
+- **Trainer card & Return % sort (`deal_card.html`, `dashboard.html`):** Displays sizes that pay, size-band breakdown, falling-price warning, and `Return % (ROI)` sorting without changing alert levels.
+- **Tests:** `tests/test_trainer_pricing_part2.py`, `tests/test_high_roi_conversion.py`, `tests/test_static_ui.py`, and `tests/title_benchmark.py` (0 wrong matches).
 
 ## Part 1: Trainer recognition fixes (1 Jan 2027 — `antigravity/part1-trainer-recognition`)
 

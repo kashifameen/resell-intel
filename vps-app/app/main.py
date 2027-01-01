@@ -599,9 +599,20 @@ def create_app(
     from app.services.second_server import OWN, ServerCompare
 
     application.state.server_compare = ServerCompare(session_factory, app_settings)
+    from app.services.trainer_pricing import TrainerValueCache, trainer_card_summary
+
+    application.state.trainer_cache = TrainerValueCache(session_factory)
+    if getattr(worker_pool, "fast_price", None) is not None:
+        worker_pool.fast_price.trainer_cache = application.state.trainer_cache
     from app.services.late_sweep import LateDaySweep
 
-    application.state.late_sweep = LateDaySweep(session_factory, app_settings, worker_pool, comps_api)
+    application.state.late_sweep = LateDaySweep(
+        session_factory,
+        app_settings,
+        worker_pool,
+        comps_api,
+        trainer_cache=application.state.trainer_cache,
+    )
     from app.services import demand, streetwear
 
     application.state.demand = demand.Demand(session_factory)
@@ -656,6 +667,9 @@ def create_app(
     application.state.templates.env.globals["ebay_sold_query_url"] = ebay_sold_query_url
     application.state.templates.env.globals["code_note"] = code_note
     application.state.templates.env.globals["needs_unposted_code"] = needs_unposted_code
+    application.state.templates.env.globals["trainer_card_summary"] = (
+        lambda deal, rt=None: trainer_card_summary(deal, rt, application.state.trainer_cache)
+    )
     application.state.templates.env.globals["cart_link"] = cart_link
     application.state.templates.env.globals["codes_of"] = codes_of
     application.state.templates.env.globals["model_note"] = model_note

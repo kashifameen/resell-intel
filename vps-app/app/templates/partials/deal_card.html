@@ -106,6 +106,15 @@
     {% if stack and stack.saving %}<p data-stack-why class="cashback-note mt-2 text-[13px] text-slate-300">Stacked ({{ "%.1f"|format(stack.roi) }}% ROI) with {{ stack.label }}. Raw is what you make without it.</p>
     {% elif deal.cashback_gbp and not stack %}<p class="cashback-note mt-2 text-[13px] text-slate-300">incl. £{{ "%.2f"|format(deal.cashback_gbp) }} cashback</p>{% endif %}
 
+    {% if trainer_card_summary is defined %}{% set ts = trainer_card_summary(deal, runtime_settings if runtime_settings is defined else none) %}{% if ts %}
+    <div data-trainer-summary class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-slate-300">
+      {% if ts.eu_note %}<span class="rounded bg-amber-500/20 px-1.5 py-0.5 font-semibold text-amber-200">{{ ts.eu_note }}</span>{% endif %}
+      {% if ts.status_note %}<span class="rounded bg-slate-800 px-1.5 py-0.5 font-semibold text-slate-300">{{ ts.status_note }}</span>{% endif %}
+      {% if ts.price_falling %}<span data-price-falling class="rounded bg-rose-500/20 px-1.5 py-0.5 font-semibold text-rose-200">📉 {{ ts.falling_note }}</span>{% endif %}
+      {% if ts.paying_sizes %}<span><strong class="text-emerald-300">Sizes that pay:</strong> {% for ps in ts.paying_sizes %}{{ ps.band }} (£{{ "%.0f"|format(ps.median_gbp) }}){% if not loop.last %}, {% endif %}{% endfor %}</span>{% endif %}
+      {% if ts.size_bands and not ts.status_note %}<span class="text-slate-400">{% for b in ts.size_bands %}{{ b.band }}: {{ b.label }}{% if not loop.last %} · {% endif %}{% endfor %}</span>{% endif %}
+    </div>
+    {% endif %}{% endif %}
     {% if not guest %}{{ flip_notes(deal.title, deal.buy_url) }}{% endif %}
 
     <details class="deal-more mt-1 -mb-1.5">
