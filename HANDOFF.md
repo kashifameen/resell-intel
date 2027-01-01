@@ -1,6 +1,16 @@
 # Handover: Resell Intel
 
-_Last updated: 30 Dec 2026, night. Newest first: High-ROI flip capture suite (Pre-Ranker Fast-Pass safety net + `/near-miss-log`, Zero-Waste Late-Day CompsAPI Sweep 21:00–23:30 UTC, Sniper Tier urgent alerts, and 72h Second-Wave Restock Pinning) on local branch `feat/high-roi-conversion` (not pushed/merged); high-value fast-selling eBay focus and upgraded two-server comparison on `antigravity/resell-value-and-server-compare`; the main Discord feed was gone from 16:46 to 19:32 UTC and is back (live, pull request 28, `1daaa07`). Update this file at the end of any session that changes things._
+_Last updated: 1 Jan 2027. Newest first: Part 3 staff drop & draw reminders (`services/topps_calendar.py`, `services/channel_picker.py`, `routers/ingest.py`, branch `antigravity/part3-staff-drop-reminders`). Update this file at the end of any session that changes things._
+
+## Part 3: Staff drop & draw reminders (1 Jan 2027 — `antigravity/part3-staff-drop-reminders`)
+
+- **New watched channels (`services/channel_picker.py`, `routers/ingest.py`):** Enabled `#flip-news-releases` and `#flip-updates` (previously skipped by `news`/`updates` tokens) alongside `#online-flips` and `#instore-flips` for staff-written release sheets, while keeping ordinary `#server-news` / `#bot-updates` skipped.
+- **Any UK shop & draw windows (`services/topps_calendar.py` `read_staff_drop`, `take_staff`):**
+  - Reads staff-written release sheets for any UK shop (e.g. `"Fire Caste Warhammer Special Edition / Release Date: Tomorrow / Retail: Approx £50 / Resell: £80-£100"` -> 18:00 eve & 08:00 day reminder when no hour is given).
+  - Reads draw windows (e.g. `"Topps Merlin ... Master and Apprentice / EQL opens tomorrow at 12pm - 5pm / Price: £360"` -> opening reminder at 12:00 AND closing reminder 1 hour before close at 16:00).
+  - Labels resale figures strictly as **`staff estimate`** (never a sold price), rings only when the lowest figure clears the owner's profit bar after costs, and lists quietly when no resale figures are given. Existing Topps UK reminders are unchanged.
+  - Strictly excludes tickets, single cards, second-hand, Vinted, and ambiguous multi-release / multi-time posts; deduplicates to one reminder per release across channels.
+- **Tests:** `tests/test_staff_drop_reminders_part3.py`, `tests/test_topps_calendar.py`, `tests/test_channel_picker.py`, and `tests/title_benchmark.py` (0 wrong matches).
 
 ## High-ROI flip capture suite (30 Dec 2026 — branch `feat/high-roi-conversion`, local only)
 
