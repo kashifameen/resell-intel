@@ -593,6 +593,8 @@ def products(app):
 
 
 def test_nothing_but_a_count_comes_of_a_post_of_the_second_server(named, app, monkeypatch):
+    app.state.settings.second_server_live = False
+
     async def never(*args, **kwargs):
         raise AssertionError("a post of the second server must not go this way")
 
@@ -615,6 +617,7 @@ def _reader_says(app, channels, minutes=(3, 0)):
 
 def test_it_stands_in_while_the_main_server_is_gone_and_only_then(named, app):
     """The owner, 30 Dec 2026, with the main server lost: "just pull data from [the second one's] channels for now"."""
+    app.state.settings.second_server_live = False
     send = lambda **kw: named.post("/api/forwarder/second", json=post(**kw), headers=API).json()
     _reader_says(app, 484)
     assert send() == {"status": "counted"}

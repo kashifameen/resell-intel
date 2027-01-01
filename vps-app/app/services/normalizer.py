@@ -412,7 +412,14 @@ def classify_deal_category(
     txt = f"{ch} {(title or '').lower()}"
     url_l = (buy_url or "").lower()
 
-    source_platform = "vinted" if ("vinted.co.uk" in url_l or "vinted.com" in url_l or "vinted" in ch) else "retail"
+    from app.services.local_marketplace import is_fb_marketplace_post
+
+    if "vinted.co.uk" in url_l or "vinted.com" in url_l or "vinted" in ch:
+        source_platform = "vinted"
+    elif is_fb_marketplace_post(channel_name, title, [buy_url]):
+        source_platform = "facebook_marketplace"
+    else:
+        source_platform = "retail"
 
     if is_worn(title or ""):  # "adidas x Pokémon Superstar" is a shoe
         return "clothes", source_platform
@@ -426,7 +433,7 @@ def classify_deal_category(
         return llm_category, source_platform
     if _RETAIL_RE.search(txt):
         return "retail_tech", source_platform
-    return "retail_tech" if source_platform == "retail" else "other", source_platform
+    return "retail_tech" if source_platform in ("retail", "facebook_marketplace") else "other", source_platform
 
 
 _LEGO_WORD_RE = re.compile(r"\b(?:lego|minifig(?:ure)?s?)\b", re.IGNORECASE)
@@ -932,7 +939,12 @@ def normalize_ingest_payload(payload: IngestPayload) -> tuple[NormalizedLead | N
         return None, ORDINARY_SHOES if _what_it_is(unified_text, urls, payload.channel_name)[0] == SHOES else "excluded_category"
     if is_unsealed_lego(unified_text):
         return None, "unsealed_lego"
-    if is_second_hand(unified_text, urls):
+    from app.services.local_marketplace import is_birmingham_location, is_fb_marketplace_post
+
+    if is_fb_marketplace_post(payload.channel_name, unified_text, urls):
+        if not is_birmingham_location(unified_text, payload.channel_name):
+            return None, "fb_marketplace_not_birmingham"
+    elif is_second_hand(unified_text, urls):
         return None, "second_hand"
     if is_single_card(unified_text, urls):
         return None, "single_card"

@@ -130,6 +130,60 @@ class FastPrice:
             lead.no_profit = True
             self.stats["eu_shop_import_costs"] += 1
             return None
+        # If the post already states a CeX or resale/market value (e.g. "CeX Value: £180"),
+        # use it directly and skip running an eBay / CompsAPI search.
+        from app.services.posted_value import extract_posted_resale_value
+        from app.services.price_basis import POSTED_VALUE
+
+        posted_val = extract_posted_resale_value(text) if (post is not None and post.title and post.price and shop and not post_is_accessory(text)) else None
+        if posted_val is not None:
+            rt_sized = with_postage(runtime, post.title, post.price)
+            cashback = getattr(rt_sized, "default_cashback_pct", 0.0) or 0.0
+            fee_pct = 0.0 if posted_val.is_cex else rt_sized.platform_fee_pct
+            ship_gbp = 0.0 if posted_val.is_cex else rt_sized.default_shipping_gbp
+            roi = calculate_uk_roi(
+                buy_price_gbp=post.price,
+                avg_sold_price_gbp=posted_val.value_gbp,
+                fee_pct=fee_pct,
+                shipping_gbp=ship_gbp,
+                min_roi_pct=rt_sized.min_roi_pct,
+                min_net_profit_gbp=rt_sized.min_net_profit_gbp,
+                cashback_pct=cashback,
+            )
+            note = f"{posted_val.label}: £{posted_val.value_gbp:.2f} listed in the post (no eBay search used)."
+            research = MarketResearchResult(
+                avg_sold_price_gbp=posted_val.value_gbp,
+                comps=[],
+                price_basis=POSTED_VALUE,
+                price_basis_note=note,
+                value_driver=note,
+                sell_through_velocity="",
+                risk_liquidity_notes="Priced from value listed in the post (0 eBay searches spent).",
+                retail_availability="",
+                model_used=f"{posted_val.label} (0 searches)",
+            )
+            number = number_in_post(text, urls) if names_lego_set(post.title) else ""
+            extracted = ExtractedLead(
+                is_product_lead=True,
+                title=post.title[:300],
+                sku=number or post.asin or "N/A",
+                buy_price_gbp=post.price,
+                retailer=post.retailer or retailer_name(shop),
+                buy_url=shop,
+                search_query=search_words(post.title),
+                image_url=lead.image_urls[0] if lead.image_urls else "",
+            )
+            payout = compute_payout_matrix(
+                roi.buy_price_gbp,
+                roi.avg_sold_price_gbp,
+                FeeConfig.from_settings(rt_sized),
+                cashback_pct=cashback,
+            )
+            self.stats["posted_value_used"] += 1
+            self.stats["priced"] += 1
+            self.stats["winners"] += int(roi.qualified)
+            return LeadAnalysis(extracted, research, roi, payout, SaturationResult())
+
         # the maker, when only its own sales can price the item: no model number or well-known product name says it
         maker = post_brand(text) if post is not None and not is_hype(post.title) and not model_numbers(post.title) and "insta360" not in post.title.lower() else ""
         number = number_in_post(text, urls) if post is not None and names_lego_set(post.title) else ""
@@ -174,6 +228,7 @@ class FastPrice:
                 post.title = f"{post.title} {number}"[:300]
         if maker and not names_brand(query, maker):  # its words are ones a search leaves out ("On", "A.P.C.", "Off White")
             query = " ".join(dict.fromkeys([*brand_words(maker).split(), *query.split()]))
+
         # a Steam key, a tester, an ordinary £25 Jellycat: nobody pays more for it, so it is not searched for either (services/lanes.py)
         was = old_price(post, text) or 0
         reduced = reduced_machine(shop_title, post.price, was, shop)  # a Dyson in the sale is priced by the rules for any other post
