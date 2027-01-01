@@ -1,6 +1,6 @@
 # Handover: Resell Intel
 
-_Last updated: 1 Jan 2027. Newest first: Part 1 trainer recognition fixes (`services/streetwear.py`, branch `antigravity/part1-trainer-recognition`). Update this file at the end of any session that changes things._
+_Last updated: 1 Jan 2027. Newest first: Part 1 trainer recognition fixes (`services/streetwear.py`, branch `antigravity/part1-trainer-recognition`) and Long-Term Holds switched off (`LONG_TERM_HOLDS_ENABLED=false`, PR #38). Update this file at the end of any session that changes things._
 
 ## Part 1: Trainer recognition fixes (1 Jan 2027 — `antigravity/part1-trainer-recognition`)
 
@@ -11,6 +11,14 @@ _Last updated: 1 Jan 2027. Newest first: Part 1 trainer recognition fixes (`serv
   - Allowed `Yu-Gi-Oh!` trainer collaborations through `_NOT_WORN_RE` while keeping Yu-Gi-Oh! trading cards refused.
   - Extended `_unknown_partner()` to handle `<partner> x <model>` (`"Undefeated x Air Max 95 Cobalt Blue"`) and `<maker> <model> x <partner>` (`"Nike Dunk Low x Stranger Things Phantom"`, `"Vans Authentic 44 LX x Lil Uzi Vert"`) so any named partner opens an eBay price check while ordinary pairs remain hidden.
 - **Tests:** `tests/test_trainer_recognition_part1.py`, `tests/test_streetwear.py`, `tests/test_hyped_sneakers.py`, and `tests/title_benchmark.py` (0 wrong matches).
+
+## Long-Term Holds switched off (1 Jan 2027 — owner's wish, do not develop further)
+
+The owner no longer wants the **Long-Term Holds** (`/holds`) feature. It is switched off by default (`LONG_TERM_HOLDS_ENABLED=false` in `app/config.py`) and **must not be developed further**.
+
+- **When off (default):** No menu entry (`base.html` top nav and mobile More sheet), no feed tab (`dashboard.html`), no welcome guide help text, no `"As a long-term hold"` block on deal reports (`routers/dashboard.py`), no `/holds` links in Watchlist or Past alerts, and no `"LONG-TERM HOLD"` (`source="retiring"`) alerts (`services/watchlist.py`). Visiting `/holds` or `/holds/{number}` redirects (`302`) to `/` (`routers/holds.py`).
+- **Kept untouched:** No database tables or rows were deleted. **Holdings** (`/holdings` — the owner's own stock) is completely untouched. The retiring LEGO list (`RETIRING_LEGO_ENABLED=true`) stays active for `services/fast_pass.py` so retiring LEGO sets that make a profit today still arrive as normal deals.
+- **Tests:** `tests/test_disable_long_term_holds_part4.py`, `tests/test_long_holds.py`, `tests/test_whole_set.py`, `tests/test_static_ui.py`, and `tests/title_benchmark.py` (0 wrong matches).
 
 ## High-ROI flip capture suite (30 Dec 2026 — branch `feat/high-roi-conversion`, local only)
 

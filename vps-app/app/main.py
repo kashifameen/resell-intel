@@ -367,6 +367,7 @@ def create_app(
 
     retiring_lego = release_radar.retiring = RetiringLego(app_settings, auto_watch, watchlist)
     watchlist.retiring_on = lambda: app_settings.retiring_lego_enabled
+    watchlist.holds_on = lambda: bool(app_settings.long_term_holds_enabled)
     retiring_lego.remember_watched(session_factory)
     from app.services.lego_facts import LegoFacts
 
@@ -641,7 +642,12 @@ def create_app(
     application.state.reanalyzing = {}  # deal id -> {done, ok, message} for the report page
     application.state.env_integration_defaults = env_integration_defaults
     application.state.oauth_http_client = None  # tests inject an httpx.AsyncClient(MockTransport)
-    application.state.templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+    application.state.templates = Jinja2Templates(
+        directory=str(TEMPLATES_DIR),
+        context_processors=[
+            lambda req: {"long_term_holds_enabled": bool(getattr(req.app.state.settings, "long_term_holds_enabled", False))}
+        ],
+    )
     from app.static_files import mount_static
 
     application.state.templates.env.globals["static_url"] = mount_static(application)
