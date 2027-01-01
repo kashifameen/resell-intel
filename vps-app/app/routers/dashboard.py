@@ -380,7 +380,7 @@ def log_purchase(deal_id: str, request: Request):
     with state.session_factory() as db:
         deal, runtime = get_visible_deal(db, user, deal_id), get_or_create_runtime_settings(db, state.settings, user.id)
     # at the deal's own price, for that is what they have paid. Asked between two sessions: it can wait for the sold prices to be read
-    hold = None if deal.qualified else state.long_holds.at_price(user.id, runtime, deal.title or "", deal.buy_url or "", deal.buy_price_gbp)
+    hold = None if (deal.qualified or not getattr(state.settings, "long_term_holds_enabled", False)) else state.long_holds.at_price(user.id, runtime, deal.title or "", deal.buy_url or "", deal.buy_price_gbp)
     if hold is not None and (hold.enough_today or hold.looks_wrong):
         hold = None  # today's price is target enough
     with state.session_factory() as db:
@@ -601,7 +601,7 @@ def deal_report_page(report_id: str, request: Request):
         deal = get_visible_deal(db, user, report_id)
         attach_user_state(db, user, [deal])
         runtime_settings = _runtime_settings_for(db, request, user, is_guest)
-    hold = None if is_guest else request.app.state.long_holds.for_deal(request.app.state.session_factory, user.id, runtime_settings, deal)
+    hold = None if (is_guest or not getattr(request.app.state.settings, "long_term_holds_enabled", False)) else request.app.state.long_holds.for_deal(request.app.state.session_factory, user.id, runtime_settings, deal)
 
     try:
         sources = [s for s in json.loads(deal.sources_json or "[]") if isinstance(s, dict) and web_link(str(s.get("url") or ""))]
