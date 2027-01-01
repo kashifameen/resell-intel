@@ -88,6 +88,20 @@ class ApifySold:
             "checks_left_today": max(0, int((min(today_total, cap - data["before_today"]) - data["today"]) / self._check_units())),
         }
 
+    def can_spend_sold(self) -> bool:
+        """True when Apify has allowance for an overflow sold-price check (reserving 30% for auctions when enabled)."""
+        if not self.enabled:
+            return False
+        plan = self.allowance()
+        if not plan["can_spend"]:
+            return False
+        if getattr(self.settings, "apify_auctions_enabled", False):
+            data = self._load()
+            sold_month = max(0.0, float(data.get("results", 0)) - float(data.get("auctions_month", 0)))
+            if sold_month + self._check_units() > float(plan["month_cap"]) * 0.70:
+                return False
+        return True
+
     def _check_units(self) -> float:
         return max(1, self.settings.apify_results_per_check) * UNITS[CHEAP_ACTOR]
 

@@ -37,7 +37,7 @@ from app.services.same_item import (agreeing, is_multi, is_same_item, names_prod
 from app.services.research import LeadAnalysis, SaturationResult, calculate_uk_roi
 from app.services.sales_speed import LABELS as SPEED_LABELS
 from app.services.sales_speed import count_text, rating, sold_in_30_days
-from app.services.search_guard import DEAD_END, OVER_CAP
+from app.services.search_guard import DEAD_END, OVER_CAP, RESERVED
 from app.services.shop_list import sold_by_known_shop
 from app.services.streetwear import considered, of_an_older_release
 from app.services.valuation import judge, put_on, value_sales
@@ -337,6 +337,7 @@ class FastPrice:
             lead.cut_search = lead.cut_search or early
             return "" if early else why
 
+        use_apify_overflow = False
         if guard is not None:
             ended = next((p for p in ends if guard.is_dead_end(p, buys)), "")
             again = look and bool(ended) and ended != product  # its long name alone found nothing: the shorter one may, and only a big cut gets it
@@ -345,6 +346,16 @@ class FastPrice:
             refused = DEAD_END if ended and not again else "" if known else ask()
             if refused and again:
                 refused = DEAD_END  # no search for it now: what the first one found still counts
+            if (
+                refused == RESERVED
+                and not cheap
+                and not self.never(lead.channel_name)
+                and ebay_uk.APIFY is not None
+                and ebay_uk.APIFY.can_spend_sold()
+            ):
+                use_apify_overflow = True
+                refused = ""
+                self.stats["apify_overflow_used"] += 1
             if refused:
                 lead.not_priced = refused
                 self.stats[refused] += 1
@@ -355,18 +366,23 @@ class FastPrice:
                     lead.too_few_sales, lead.few_sales = True, few
                     lead.far_below = bool(few) and min(c.price_gbp for c in few) > post.price * MAX_MARKUP
                 return None
-            lead.searches += int(not known)
+            if not use_apify_overflow:
+                lead.searches += int(not known)
         lead.searched, asked = query, time.monotonic()
         try:
-            comps, ok = await fetch_ebay_uk_sold_comps_checked(
-                query, max_items=60, paid_fallback=look or not cheap)
+            if use_apify_overflow:
+                apify_comps = await ebay_uk.sold_from_apify(query, max_items=60)
+                comps, ok = (apify_comps, True) if apify_comps is not None else ([], False)
+            else:
+                comps, ok = await fetch_ebay_uk_sold_comps_checked(
+                    query, max_items=60, paid_fallback=look or not cheap)
         except Exception as exc:
             logger.info("Fast price lookup failed for %r: %s", query, exc)
             comps, ok = [], False
         if speed is not None:
             speed.record_stage("ebay_lookup" if ok else "ebay_lookup_failed", time.monotonic() - started)
         if not ok:
-            if guard is not None and not known and time.monotonic() - asked < ebay_uk.QUICK_SECONDS:
+            if guard is not None and not known and not use_apify_overflow and time.monotonic() - asked < ebay_uk.QUICK_SECONDS:
                 guard.refund(lead.channel_name, post.title, url=shop, reduced=reduced, big_cut=early)  # refused at once: nothing was charged. A slow one may have been
                 lead.searches -= 1
             lead.not_priced = "not_priced_no_ebay"

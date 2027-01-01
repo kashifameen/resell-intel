@@ -1,6 +1,12 @@
 # Handover: Resell Intel
 
-_Last updated: 1 Jan 2027. Newest first: Phase 1 CompsAPI leak & channel cap fixes (PR #43), preserve direct eBay `/itm/` buy links in `#ebay-*` listing channels (PR #42), 6 fixes from the 31 Dec 2026 refused-post audit (PR #40). Update this file at the end of any session that changes things._
+_Last updated: 1 Jan 2027. Newest first: Phase 2 Apify 70/30 split & sold-price overflow (PR #44), Phase 1 CompsAPI leak & channel cap fixes (PR #43), preserve direct eBay `/itm/` buy links in `#ebay-*` listing channels (PR #42). Update this file at the end of any session that changes things._
+
+## Phase 2: Activate idle Apify 70/30 split (1 Jan 2027 — `antigravity/phase2-activate-apify-split`)
+
+- **70/30 Apify budget split (`apify_sold.py` `can_spend_sold()`):** Reserves 30% of the 1,200/month Apify allowance (`360` results/month) for ending-soon eBay UK auction snipes when `apify_auctions_enabled` is switched on in Settings → Integrations, while letting sold-price overflow use up to 70% (`840` results/month, or 100% if auctions are off).
+- **Zero-CompsAPI overflow (`ebay_uk.py` `sold_from_apify()`, `fast_price.py`):** When CompsAPI holds searches for winners (`searches_kept_for_winners`) and Apify has sold-check allowance, `FastPrice` now routes the lookup to `sold_from_apify()` (with a full 55s timeout instead of `QUICK_SECONDS`) without touching the 60% CompsAPI reserve or spending CompsAPI credits.
+- **Tests:** `tests/test_phase2_apify_split.py`, `tests/test_fast_price.py`, and `tests/title_benchmark.py` (0 wrong matches).
 
 ## Phase 1: Plug CompsAPI leaks & protect high-margin channels (1 Jan 2027 — `antigravity/phase1-plug-compsapi-leaks`)
 
