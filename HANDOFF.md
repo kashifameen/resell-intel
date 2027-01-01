@@ -1,6 +1,16 @@
 # Handover: Resell Intel
 
-_Last updated: 30 Dec 2026, night. Newest first: High-ROI flip capture suite (Pre-Ranker Fast-Pass safety net + `/near-miss-log`, Zero-Waste Late-Day CompsAPI Sweep 21:00–23:30 UTC, Sniper Tier urgent alerts, and 72h Second-Wave Restock Pinning) on local branch `feat/high-roi-conversion` (not pushed/merged); high-value fast-selling eBay focus and upgraded two-server comparison on `antigravity/resell-value-and-server-compare`; the main Discord feed was gone from 16:46 to 19:32 UTC and is back (live, pull request 28, `1daaa07`). Update this file at the end of any session that changes things._
+_Last updated: 1 Jan 2027. Newest first: Part 1 trainer recognition fixes (`services/streetwear.py`, branch `antigravity/part1-trainer-recognition`). Update this file at the end of any session that changes things._
+
+## Part 1: Trainer recognition fixes (1 Jan 2027 — `antigravity/part1-trainer-recognition`)
+
+- **`Lucky Charm` vs charms (`services/streetwear.py`):** Added `(?<!lucky\s)` before `charms?` in `_SOLD_AS_A_PART_RE` (matching `_NOT_WORN_RE`) so `"Vans OTW x Satoshi Nakamoto Era 95 Lucky Charm Black"` is no longer dropped as an accessory, while Jibbitz and shoe charms remain refused.
+- **Satoshi Nakamoto + Vans (`_HYPED_WITH`):** Extended `"satoshi nakamoto"` to match both `"nike"` and `"vans"` in `_HYPED_WITH`.
+- **Reading fixes (hype list unchanged):**
+  - Recognised `NikeCraft` (`_MAKERS["nike"]`), `Mars Yard` (`_MODELS`), and `Vans Authentic` (`_MODELS`, guarded by `vans`).
+  - Allowed `Yu-Gi-Oh!` trainer collaborations through `_NOT_WORN_RE` while keeping Yu-Gi-Oh! trading cards refused.
+  - Extended `_unknown_partner()` to handle `<partner> x <model>` (`"Undefeated x Air Max 95 Cobalt Blue"`) and `<maker> <model> x <partner>` (`"Nike Dunk Low x Stranger Things Phantom"`, `"Vans Authentic 44 LX x Lil Uzi Vert"`) so any named partner opens an eBay price check while ordinary pairs remain hidden.
+- **Tests:** `tests/test_trainer_recognition_part1.py`, `tests/test_streetwear.py`, `tests/test_hyped_sneakers.py`, and `tests/title_benchmark.py` (0 wrong matches).
 
 ## High-ROI flip capture suite (30 Dec 2026 — branch `feat/high-roi-conversion`, local only)
 
