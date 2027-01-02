@@ -88,6 +88,37 @@ def _usual_price(signal: str) -> float:
     return float(found[1]) if found else 0.0
 
 
+_AVG_MARKET_RE = re.compile(
+    r"(?:avg\.?|average)\s+market\s+price[\s:*_~]*£?\s*(\d[\d,]*(?:\.\d{1,2})?)",
+    re.IGNORECASE,
+)
+_DELIVERY_COST_RE = re.compile(
+    r"(?:delivery(?:\s+cost)?|postage|shipping)[\s:*_~]*(?:£\s*(\d[\d,]*(?:\.\d{1,2})?)|free\b)",
+    re.IGNORECASE,
+)
+
+
+def _ebay_avg_market_and_delivery(text: str) -> tuple[float | None, float]:
+    """Extract (avg_market_price_gbp, delivery_cost_gbp) from an eBay listing post, or (None, 0.0)."""
+    m = _AVG_MARKET_RE.search(text or "")
+    if not m:
+        return None, 0.0
+    try:
+        avg_mkt = float(m.group(1).replace(",", ""))
+    except ValueError:
+        return None, 0.0
+    if avg_mkt <= 0:
+        return None, 0.0
+    delivery = 0.0
+    if dm := _DELIVERY_COST_RE.search(text or ""):
+        if dm.group(1):
+            try:
+                delivery = float(dm.group(1).replace(",", ""))
+            except ValueError:
+                delivery = 0.0
+    return avg_mkt, delivery
+
+
 class FastPrice:
     def __init__(self, settings) -> None:
         self.settings = settings
@@ -134,6 +165,19 @@ class FastPrice:
             lead.no_profit = True
             self.stats["eu_shop_import_costs"] += 1
             return None
+        # For eBay listing posts that include "Avg Market Price" (e.g. #ebay-tcg-new-listings),
+        # only pay for a search when price + delivery is at least £15 below Avg Market Price.
+        if post is not None and post.price:
+            avg_mkt, delivery = _ebay_avg_market_and_delivery(text)
+            if avg_mkt is not None:
+                landed = round(post.price + delivery, 2)
+                if avg_mkt - landed < 15.0:
+                    lead.not_priced = "ebay_market_gap_under_15"
+                    lead.no_profit = True
+                    self.stats["ebay_market_gap_under_15"] += 1
+                    return None
+                if delivery > 0:
+                    post.price = landed
         # If the post already states a CeX or resale/market value (e.g. "CeX Value: £180"),
         # use it directly and skip running an eBay / CompsAPI search.
         from app.services.posted_value import extract_posted_resale_value

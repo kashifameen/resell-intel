@@ -95,9 +95,13 @@ def just_one(title: str) -> str:
     return _JUST_ONE_RE.sub("", title or "")
 
 
+_LEADING_DISCOUNT_RE = re.compile(r"^\s*(?:save\s+|up\s+to\s+)?\d{1,2}(?:\.\d+)?\s*%(?:\s+off)?\s*[|:\-–/]*\s*", re.IGNORECASE)
+
+
 def _plain(text: str) -> str:
-    """Lower case, no trade marks ("PlayStation®5"), and one spelling for sizes ("1 TB") and Grand Theft Auto."""
-    t = without_box_count(just_one(re.sub(r"[®™©]", " ", fold(text).lower()))).replace("’", "'")
+    """Lower case, no trade marks ("PlayStation®5"), no leading discount %, and one spelling for sizes ("1 TB") and Grand Theft Auto."""
+    t = _LEADING_DISCOUNT_RE.sub("", text or "")
+    t = without_box_count(just_one(re.sub(r"[®™©]", " ", fold(t).lower()))).replace("’", "'")
     t = re.sub(r"\binsta 360\b", "insta360", one_spelling(t))
     t = re.sub(r"\b(\d+)\s+(tb|gb)\b", r"\1\2", t)
     t = re.sub(r"\b(\d+(?:\.\d+)?)\s*0z\b", r"\1oz", t)  # "25 0z" (zero typed for O) -> "25oz"
@@ -367,8 +371,10 @@ def _name_words(title: str, limit: int, by_name: bool) -> str:
     text = _insta360(text)
     text = re.sub(r"\b\d+\.\d+[a-z]*\b", " ", text)  # "1.9L": searched as "1 9l" it finds nothing
     drop = _STOP | _DESCRIBES | _FILLER | {"limited", "edition"}
-    if card_games.is_card_game(text):  # without_era() has left it in, so nothing else says which one: "Scarlet & Violet Booster Box", "Pokemon Violet"
-        drop -= {"scarlet", "violet"}
+    if card_games.is_card_game(text):  # without_era() has left it in, so nothing else says which one: "Scarlet & Violet Booster Box", "Pitch Black ETB", "Perfect Order", "Black Bolt", "White Flare"
+        drop -= {"scarlet", "violet", "black", "white"}
+        for m_set in card_games._SETS_OF_PLAIN_WORDS_RE.finditer(text):
+            drop -= set(re.findall(r"[a-z0-9]+", m_set.group(0)))
     words = [w for w in re.findall(r"[a-z0-9]+(?:'[a-z]+)?", text) if w not in drop and _stem(w) not in drop]
     if "lego" in words:
         told = number_in(_NOT_ITS_NUMBER_RE.sub(" ", title))  # "F1 Race Week Calendar 2027 (43057)"

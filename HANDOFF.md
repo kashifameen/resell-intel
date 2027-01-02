@@ -1,6 +1,14 @@
 # Handover: Resell Intel
 
-_Last updated: 1 Jan 2027. Newest first: Phase 4 raffle closing-soon alert fix (PR #46), Phase 3 second-server `no_shop_page` link recovery (PR #45), Phase 2 Apify 70/30 split & sold-price overflow (PR #44), Phase 1 CompsAPI leak & channel cap fixes (PR #43). Update this file at the end of any session that changes things._
+_Last updated: 2 Jan 2027. Newest first: 4 fixes from 1–2 Jan posts (PR #47), Phase 4 raffle closing-soon alert fix (PR #46), Phase 3 second-server `no_shop_page` link recovery (PR #45), Phase 2 Apify 70/30 split & sold-price overflow (PR #44), Phase 1 CompsAPI leak & channel cap fixes (PR #43). Update this file at the end of any session that changes things._
+
+## 1–2 Jan 2027 post fixes (2 Jan 2027 — `antigravity/fix-1-jan-mistakes`)
+
+1. **`#ebay-tcg-new-listings` Avg Market Price gate + small daily limit (`fast_price.py`, `search_guard.py`, `config.py`):** Reads `Avg Market Price` and `Delivery Cost` first; skips before spending a CompsAPI search (`ebay_market_gap_under_15`) unless `price + delivery` is at least £15 below `Avg Market Price`. Added default channel limits (`2/hour` and `6/day`) for `ebay-tcg-new-listings`.
+2. **Graded shop name ignored (`normalizer.py`):** `is_single_card()` strips `Author:/Shop:/Site:/Retailer:` metadata lines and URLs before matching `_GRADED_RE`, so sealed boxes from shops like `"The Graded Gallery"` (`Flowing Fists Pokemon Center Elite Trainer Box`) pass while genuine PSA/ACE/CGC/BGS graded cards stay refused.
+3. **Staff bare-link ASIN enrichment (`services/recent_products.py`, `routers/ingest.py`, `services/raffles.py`):** Caches recent post titles/prices/invite flags by product code (Amazon ASIN, Argos/Smyths SKU) for 48h. When staff (`#flip-news-releases`, `#flip-updates`, `#online-flips`, `#instore-flips`) post a bare Amazon link (`"Request invite if you haven't already"`), it inherits the recent title/price and routes as an `invite only` alert even if resale price is not certain.
+4. **Search words (`same_item.py`, `streetwear.py`):** Preserves full Pokémon set names (`Pitch Black`, `Perfect Order`, `Black Bolt`, `White Flare`) instead of stripping `black`/`white`/`order`, and strips leading discount percentages (`"57% | The North Face Horizon Cap"` -> `"the north face horizon cap"`).
+- **Tests:** `tests/test_1_jan_mistakes.py`, `tests/test_search_guard.py`, `tests/test_fast_price.py`, `tests/test_second_server_and_birmingham_fbm.py`, and `tests/title_benchmark.py` (0 wrong matches).
 
 ## Phase 4: Fix raffle closing-soon alert reminders (1 Jan 2027 — `antigravity/phase4-raffle-closing-alerts`)
 

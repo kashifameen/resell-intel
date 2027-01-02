@@ -640,12 +640,18 @@ def _numbered_thing(text: str) -> bool:
     return bool(held_lane(title) or _PRINT_RE.search(title)) and not _NAMES_CARDS_RE.search(text)
 
 
+_SHOP_META_LINE_RE = re.compile(
+    r"(?im)^\s*(?:Author|Shop|Site|Store|Retailer|Seller|Website|Merchant)\s*:.*$"
+)
+
+
 def is_single_card(text: str, urls: list[str] | None = None) -> bool:
     """A single (or graded) trading card: not tracked. Sealed TCG product is allowed."""
     t = _NO_TRADING_CARD_RE.sub(" ", season_as_word(text))
     if not _CARD_WORD_RE.search(t) and not any("pokemoncenter.com" in (u or "").lower() for u in urls or []):
         return False
-    if _GRADED_RE.search(t):
+    graded_scope = URL_REGEX.sub(" ", _SHOP_META_LINE_RE.sub(" ", t))
+    if _GRADED_RE.search(graded_scope):
         return True
     if _numbered_thing(text or ""):
         return False
