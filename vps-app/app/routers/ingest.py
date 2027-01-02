@@ -528,6 +528,15 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
             return {"status": "ignored", "reason": "ignored_channel"}
         picker, budget = app.state.channel_picker, getattr(app.state, "ai_budget", None)
     shop_post = payload.guild_name == SHOP_GUILD and bool(shop_bucket(payload.channel_name))  # from our own shop watchers
+    if not shop_post:
+        recent = getattr(app.state, "recent_products", None)
+        if recent is None:
+            from app.services.recent_products import RecentProducts
+
+            recent = RecentProducts()
+            app.state.recent_products = recent
+        payload, _ = recent.enrich_staff_payload(payload)
+        recent.remember_payload(payload)
     # Raffles/ballots have no buy price yet: route them before the price/chatter/channel filters.
     # Shoes/tickets are excluded inside raffle_lead; channels skipped by name (shoes, chat...) or by the admin stay out.
     raffle = None if shop_post else raffle_lead(payload) or invite_lead(payload)

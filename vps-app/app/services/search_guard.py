@@ -100,7 +100,8 @@ class SearchGuard:
     def __init__(self, settings, session_factory, is_proven=lambda name: False, clock=time.time) -> None:
         self.settings, self.session_factory = settings, session_factory
         self.is_proven, self._clock = is_proven, clock
-        self.caps = {"ps-direct-uk-online": 0, **read_caps(settings.channel_search_caps)}
+        self.caps = {"ps-direct-uk-online": 0, "ebay-tcg-new-listings": 2, **read_caps(settings.channel_search_caps)}
+        self.daily_caps = {"ebay-tcg-new-listings": 6}
         self.lane_caps = {**NEW_LANES, **read_lane_caps(settings.lane_search_caps)}
         both = re.fullmatch(r"\s*(\d+)\s*/\s*(\d+)\s*", settings.lane_search_cap_all or "")
         self.lane_cap_all = (int(both[1]), int(both[2])) if both else (6, 24)
@@ -313,7 +314,7 @@ class SearchGuard:
         boxes and the proven channels have for themselves. The channel's cap an hour and the lanes' caps hold."""
         comps, own, lane = ebay_uk.COMPSAPI, self.settings, self.lane(channel, title, url, reduced=reduced)
         cut, total, kept = self._only_reduced(lane, title, url), comps.day_total(), self.set_aside() + self.lanes_aside()
-        if self.cut_searches_left() <= 0 or self._held(channel) or self.last_hour(channel) >= self.cap(channel, title, url) or lane and self._lane_full(lane, reduced=cut) \
+        if self.cut_searches_left() <= 0 or self._held(channel) or self._over_daily_cap(channel) or self.last_hour(channel) >= self.cap(channel, title, url) or lane and self._lane_full(lane, reduced=cut) \
                 or (1 - own.search_reserve_share) * total - kept - self.spare_used() < 1 \
                 or comps.left_today() - own.search_keep_for_boxes - own.search_keep_for_proven * total - kept < 1:
             return False
@@ -322,11 +323,17 @@ class SearchGuard:
         self.stats["big_cut_searches"] += 1
         return True
 
+    def _over_daily_cap(self, channel: str) -> bool:
+        self._roll()
+        key = bucket(channel)
+        cap = self.daily_caps.get(key)
+        return cap is not None and int(self._data["today"].get(key, 0)) >= cap
+
     def spend(self, channel: str, title: str, *, second: bool = False, url: str = "", reduced: bool = False) -> str:
         """"" and the search is counted, or why this post may not have one. ``url``: the shop, which can say what lane it is."""
         why, comps, lane = "", ebay_uk.COMPSAPI, self.lane(channel, title, url, reduced=reduced)
         cut = self._only_reduced(lane, title, url)
-        if self.last_hour(channel) >= self.cap(channel, title, url) or (second and self.one_search_only(channel, title, url, reduced=reduced)):
+        if self._over_daily_cap(channel) or self.last_hour(channel) >= self.cap(channel, title, url) or (second and self.one_search_only(channel, title, url, reduced=reduced)):
             why = OVER_CAP
         elif lane and self._lane_full(lane, reduced=cut):
             why = OVER_CAP

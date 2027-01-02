@@ -328,10 +328,13 @@ def invitation_told(db: Session, lead: NormalizedLead, price: float | None) -> b
 def invite_lead(payload: IngestPayload) -> NormalizedLead | None:
     """The same for a hyped product a known shop sells by invitation. Brand-new retail only, like any other post, but a missing
     price is no reason to drop it: these posts often leave it out."""
+    from app.services.recent_products import is_staff_channel
+
     text, urls = flatten_payload(payload)
     shop_link = next((to for u in urls if not _FOREIGN_AMAZON_RE.match(to := unwrap_affiliate(u)) and (known_shop(to) or _AMAZON_SHORT_RE.match(to))), "")
     title = post_title(text) or text[:300]
-    if not shop_link or not is_invite_text(text) or not is_hyped_offer(title, shop_link, text) or COMMUNITY_GIVEAWAY_RE.search(text) \
+    staff = is_staff_channel(payload.channel_name)
+    if not shop_link or not is_invite_text(text) or (not staff and not is_hyped_offer(title, shop_link, text)) or COMMUNITY_GIVEAWAY_RE.search(text) \
             or _NO_PRODUCT_RE.search(title):
         return None
     lead, why = normalize_ingest_payload(payload)
@@ -389,10 +392,14 @@ def expected_profit(raffle: Raffle) -> float | None:
 def free_to_ask(raffle: Raffle) -> bool:
     """An invitation to buy something highly hyped whose price nobody gave, or whose estimate did not come. There is no profit to show, but
     asking costs nothing and is over soon, so it is told all the same."""
+    from app.services.recent_products import is_staff_channel
+
     if raffle.est_profit_gbp is not None or raffle.recommendation == "skip" or (raffle.source or "") == "radar" or not is_invite_text(raffle.raw_text):
         return False
     if streetwear.is_ordinary_shoe(raffle.title or "") and streetwear.bought(raffle.title) < streetwear.MANY_BUY:
         return False  # 29 Dec 2026: of shoes the hyped ones only
+    if is_staff_channel(raffle.channel_name or ""):
+        return True
     return raffle.hype == "high" if raffle.valuation_state == "valued" else is_hyped_offer(raffle.title or "", raffle.entry_url or "", raffle.raw_text or "")
 
 

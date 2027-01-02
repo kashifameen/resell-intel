@@ -241,8 +241,12 @@ class Worn(NamedTuple):
     shoes: bool
 
 
+_LEADING_DISCOUNT_RE = re.compile(r"^\s*(?:save\s+|up\s+to\s+)?\d{1,2}(?:\.\d+)?\s*%(?:\s+off)?\s*[|:\-–/]*\s*", re.IGNORECASE)
+
+
 def _plain(title: str) -> str:
-    text = unicodedata.normalize("NFKD", (title or "")[:300].replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"').replace("×", " x ").replace("™", " "))  # (NFKD makes "TM" of that sign)
+    text = _LEADING_DISCOUNT_RE.sub("", (title or "")[:300])
+    text = unicodedata.normalize("NFKD", text.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"').replace("×", " x ").replace("™", " "))  # (NFKD makes "TM" of that sign)
     text = "".join(c for c in text if not unicodedata.combining(c))
     text = re.sub(r"(?<=\w)'(?=\w{3})", " ", re.sub(r"[®©`]", " ", text))  # "Protro'Coals'"
     return " ".join(text.split())
