@@ -102,7 +102,8 @@ PROVEN_WINNERS = 2  # proven = at least this many winners...
 PROVEN_WIN_RATE = 0.05  # ...and at least a 5% win rate: always watched, first in line for the AI budget
 # Raffles/releases don't become "deals", so these channels are never pruned on their win rate
 NEVER_PRUNE_TOKENS = {"raffle", "raffles", "ballot", "ballots", "draw", "draws", "release", "releases",
-                      "drops", "drop", "preorder", "preorders", "invites", "inviteonly", "invitation", "invitations"}
+                      "drops", "drop", "preorder", "preorders", "invites", "inviteonly", "invitation", "invitations",
+                      "flip", "flips"}
 
 
 # Channels the user picked as priority: always watched and first for the AI budget, like the online-flips hub.

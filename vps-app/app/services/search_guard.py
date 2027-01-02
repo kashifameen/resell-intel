@@ -132,7 +132,10 @@ class SearchGuard:
         if opens_reserve(title, url) or is_release_box(title):
             return True
         af = getattr(self, "active_flips", None)
-        return bool(af is not None and af.matches(title))
+        if af is not None and af.matches(title):
+            return True
+        fn = getattr(self, "flip_notes", None)
+        return bool(fn is not None and fn.of(title, url))
 
     def never(self, channel: str) -> bool:
         """A channel whose posts get no paid search of any kind."""

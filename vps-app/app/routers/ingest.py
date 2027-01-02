@@ -614,6 +614,12 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
         if page_prices is not None and post is not None:  # before the claim: a repeat at another price is news for the card
             named = full_title(post.title, lead.unified_text, post.product_url) or post.title  # as its deal is called: with the size
             page_prices.note(post.product_url, named, post.price, parse_posted(payload.timestamp))
+        from app.services.channel_picker import is_focus_channel
+
+        if is_focus_channel(payload.channel_name, payload.category_name):
+            # A skipped/unpriced monitor post from another channel must not block a staff #online-flips write-up
+            lead.dedup_hash = hashlib.sha256(f"online-flips|{lead.dedup_hash}".encode()).hexdigest()
+            lead.extra_hashes = [hashlib.sha256(f"online-flips|{h}".encode()).hexdigest() for h in lead.extra_hashes]
         # another monitor's post of a draw or an invitation that does not say it is one: news only when it says that anybody can buy it, or a lower price
         if (not says_on_sale(lead.unified_text) and is_duplicate_within_24h(db, _as_draw(lead)) and not _under_the_draw(db, lead, post)) or not claim_lead_if_new(db, lead):
             worker_pool.stats["ingest_duplicate_24h"] += 1
@@ -680,12 +686,14 @@ async def _handle_payload(app, payload: IngestPayload) -> dict:
         and is_restock_post(lead.unified_text, payload.channel_name)
         and af.matches(post.title, lead.unified_text, payload.channel_name)
     )
+    fn = getattr(app.state, "flip_notes", None)
+    online_flip_match = bool(fn is not None and post is not None and fn.of(post.title, post.product_url or ""))
     if free_only and not settings.deal_ai_enabled and comps_api is not None and (
             comps_api.has_spare() or lane_room
-            or (post is not None and (is_hyped_offer(post.title, post.product_url or "", lead.unified_text) or _release_box(post, lead.unified_text) or active_restock)
+            or (post is not None and (is_hyped_offer(post.title, post.product_url or "", lead.unified_text) or _release_box(post, lead.unified_text) or active_restock or online_flip_match)
                 and comps_api.paid_plan)):
-        # weaker channels are priced on arrival too, while the searches let out so far today allow it. A hyped post or active-flips
-        # restock always goes to the worker ahead of ordinary posts (within existing daily caps and the 60% reserve)
+        # weaker channels are priced on arrival too, while the searches let out so far today allow it. A hyped post, active-flips
+        # restock, or #online-flips write-up match always goes to the worker ahead of ordinary posts (within existing daily caps and the 60% reserve)
         free_only = ""
         worker_pool.stats["ingest_weak_channel_checked_now"] += 1
     if free_only and _ask_ebay_first(worker_pool, settings, comps_api, lead):

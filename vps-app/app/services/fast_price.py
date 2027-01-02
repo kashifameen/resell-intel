@@ -66,8 +66,18 @@ def _too_spread(prices: list[float]) -> bool:
     return max(prices) > min(prices) * WIDE_SPREAD
 
 
+_RETAIL_PRICE_RE = re.compile(
+    r"(?:^|[\n|•·,])\s*(?:\*+)?(?:retail(?:\s+price)?|shop\s+price|buy(?:\s+price)?|price|cost|rrp)(?:\*+)?\s*[:=\-]?\s*(?:approx\.?|about|around|~)?\s*£\s*(\d[\d,]*(?:\.\d{1,2})?)",
+    re.IGNORECASE,
+)
+
+
 def read_plain_post(text: str, urls: list[str]) -> MonitorPost | None:
-    """A post typed by a person: its title line, its shop link and its price, but only when it names a single price."""
+    """A post typed by a person: its title line, its shop link and its price.
+
+    Accepts a single £ price, shoes/clothes with a 'was' price, or a staff flip write-up
+    that explicitly labels its Retail/Price alongside a Resell estimate.
+    """
     found = {float((a or b).replace(",", "")) for a, b in _POUNDS_RE.findall(text or "")}
     shop = first_shop_url(text, urls)
     lines = (_EXTRAS_RE.sub(" ", line).strip(" -:|*#>") for line in (text or "").splitlines() if not _NOT_A_TITLE_RE.match(line))
@@ -77,6 +87,11 @@ def read_plain_post(text: str, urls: list[str]) -> MonitorPost | None:
         title = " ".join(_EXTRAS_RE.sub(" ", title).split()).strip(" -:|*#>()")
         if was == max(found) and is_worn(title) and 3 <= len(title_tokens(title)) <= 16:
             return MonitorPost(title=title[:300], product_url=shop, retailer=retailer_name(shop), price=min(found), was_price=was)
+    if len(found) > 1 and shop and 3 <= len(title_tokens(title)) <= 16:
+        if rm := _RETAIL_PRICE_RE.search(text or ""):
+            retail_price = float(rm.group(1).replace(",", ""))
+            if retail_price > 0:
+                return MonitorPost(title=title[:300], product_url=shop, retailer=retailer_name(shop), price=retail_price)
     if len(found) != 1 or not shop or not 3 <= len(title_tokens(title)) <= 16:
         return None
     return MonitorPost(title=title[:300], product_url=shop, retailer=retailer_name(shop), price=found.pop())

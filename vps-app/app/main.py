@@ -628,6 +628,7 @@ def create_app(
     from app.services.flip_notes import FlipNotes
 
     application.state.flip_notes = FlipNotes(session_factory)
+    search_guard.flip_notes = application.state.flip_notes
     application.state.shop_watch = shop_watch
     application.state.auto_watch = auto_watch
     application.state.weekly_sweep = weekly_sweep

@@ -1,6 +1,14 @@
 # Handover: Resell Intel
 
-_Last updated: 2 Jan 2027. Newest first: 4 fixes from 1–2 Jan posts (PR #47), Phase 4 raffle closing-soon alert fix (PR #46), Phase 3 second-server `no_shop_page` link recovery (PR #45), Phase 2 Apify 70/30 split & sold-price overflow (PR #44), Phase 1 CompsAPI leak & channel cap fixes (PR #43). Update this file at the end of any session that changes things._
+_Last updated: 2 Jan 2027. Newest first: focus on `#online-flips` (PR #48), 4 fixes from 1–2 Jan posts (PR #47), Phase 4 raffle closing-soon alert fix (PR #46). Update this file at the end of any session that changes things._
+
+## Focus on `#online-flips` (2 Jan 2027 — `antigravity/focus-online-flips`)
+
+- **Parse staff `Retail:` + `Resell:` write-ups (`fast_price.py` `read_plain_post()`):** Previously rejected any human-typed post mentioning more than one £ amount, causing `#online-flips` write-ups (`Retail: Approx £50 / Resell: £95-£120`) to produce 0 deals. Now extracts the explicit `Retail`/`Price`/`Cost`/`RRP` figure cleanly so `FastPrice` prices them immediately.
+- **VIP search priority for `#online-flips` matches (`main.py`, `search_guard.py`, `routers/ingest.py`):** Wired `flip_notes` into `SearchGuard._favoured()` and `ingest.py` `free_only` bypass so any monitor post from any channel matching a product written up in `#online-flips` immediately unlocks the 60% reserve and gets priced on arrival.
+- **Never blocked by earlier skipped monitor posts (`routers/ingest.py`):** `#online-flips` uses a focus-scoped dedup namespace so an earlier monitor post that was skipped/unpriced cannot drop the staff `#online-flips` post as `duplicate_24h`.
+- **Never auto-pruned (`channel_picker.py`):** Added `flip`/`flips` to `NEVER_PRUNE_TOKENS`.
+- **Tests:** `tests/test_focus_online_flips.py`, `tests/test_fast_price.py`, `tests/test_search_guard.py`, and `tests/title_benchmark.py` (0 wrong matches).
 
 ## 1–2 Jan 2027 post fixes (2 Jan 2027 — `antigravity/fix-1-jan-mistakes`)
 
